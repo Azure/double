@@ -32,6 +32,9 @@ const COMMAND: &str = "contoso-expenses-sample";
 const BUSY_PORT: u16 = 5000;
 /// The package the missing-package check removes from the image's prepared packages.
 const MISSING_PACKAGE: &str = "Microsoft.Identity.Web";
+/// The folder where the sample image prepares the app's packages: the dev account's global
+/// packages folder.
+const PREPARED_PACKAGES: &str = "/home/dev/.nuget/packages";
 /// The readiness wait checks every two seconds for about 10 minutes.
 const POLLS: u32 = 300;
 const POLL_SECONDS: u64 = 2;
@@ -624,19 +627,23 @@ fn missing_package(
         ))),
         Start::Stopped(status, log) if status != 0 && stopped_without_a_download(&log) => Ok(()),
         Start::Stopped(status, _) => Err(Outcome::Failed(format!(
-            "Without the package {MISSING_PACKAGE}, the sample didn't stop with an error that names it, NuGet's NU1101 for the prepared packages, and no package source on the network (exit status {status}); see {}",
+            "Without the package {MISSING_PACKAGE}, the sample didn't stop with an error that names it, NuGet's NU1101 for exactly that package with only {PREPARED_PACKAGES} as the source, and no package source on the network (exit status {status}); see {}",
             see.display()
         ))),
     }
 }
 
 /// Whether the missing-package log names the package and shows that restore looked only in the
-/// prepared packages: NU1101 ("unable to find package") from that source, and neither NU1301
-/// (a package source it couldn't reach) nor a package source address on the network.
+/// prepared packages: restore's NU1101 ("unable to find package") for exactly that package with
+/// exactly the prepared folder as its only source, and neither NU1301 (a package source it
+/// couldn't reach) nor a package source address on the network.
 fn stopped_without_a_download(log: &str) -> bool {
+    let searched = format!(
+        "NU1101: Unable to find package {MISSING_PACKAGE}. No packages exist with this id in source(s): {PREPARED_PACKAGES}"
+    );
     log.contains(&format!("the package {MISSING_PACKAGE}"))
         && log.contains("doesn't download packages")
-        && log.contains(&format!("NU1101: Unable to find package {MISSING_PACKAGE}"))
+        && log.lines().any(|line| line.trim() == searched)
         && !log.contains("NU1301")
         && !log.contains("http://")
         && !log.contains("https://")
@@ -1176,6 +1183,21 @@ mod tests {
         )));
         assert!(!stopped_without_a_download(&format!(
             "{stop}\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): https://api.nuget.org/v3/index.json\n"
+        )));
+        // NU1101 for a longer package ID with the same prefix isn't NU1101 for the package.
+        assert!(!stopped_without_a_download(&format!(
+            "{stop}\n  NU1101: Unable to find package Microsoft.Identity.Web.UI. No packages exist with this id in source(s): /home/dev/.nuget/packages\n"
+        )));
+        // NU1101 from another local source, alone or with the prepared folder, doesn't show that
+        // restore searched only the prepared folder.
+        assert!(!stopped_without_a_download(&format!(
+            "{stop}\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): /tmp/other-packages\n"
+        )));
+        assert!(!stopped_without_a_download(&format!(
+            "{stop}\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): /home/dev/.nuget/packages, /tmp/other-packages\n"
+        )));
+        assert!(!stopped_without_a_download(&format!(
+            "{stop}\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): /home/dev/.nuget/packages-other\n"
         )));
     }
 }
