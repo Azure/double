@@ -36,13 +36,13 @@ void start([LIST, SET], "No feature flag service", "This instance doesn't declar
     return listed;
   };
 
-  const confirm = async (result = "") => {
+  const confirm = async (result = "", context = "") => {
     try {
       return await reload();
     } catch (error) {
       confirmed = false;
       if (flags.contains(document.activeElement)) refresh.focus();
-      throw new Error([writeFailure || result, "Flag state is unconfirmed. Select Refresh before editing.", error.message]
+      throw new Error([writeFailure || result, "Flag state is unconfirmed. Select Refresh before editing.", context + error.message]
         .filter(Boolean).join(" "));
     }
   };
@@ -58,8 +58,10 @@ void start([LIST, SET], "No feature flag service", "This instance doesn't declar
     if (pending) return;
     pending = true;
     updateAvailability();
-    line.textContent = command;
-    if (!writeFailure) notice.textContent = "Waiting for Azure Double…";
+    if (!writeFailure) {
+      line.textContent = command;
+      notice.textContent = "Waiting for Azure Double…";
+    }
     await busy(notice, work);
     pending = false;
     updateAvailability();
@@ -100,7 +102,11 @@ void start([LIST, SET], "No feature flag service", "This instance doesn't declar
       h("td", {}, h("div", { className: "actions" }, toggle, state), action)];
   }
 
-  refresh.addEventListener("click", () => void run(LIST, async () => `Showing ${count((await confirm()).length, "flag")}.`));
+  refresh.addEventListener("click", () => void run(LIST, async () => {
+    const listed = await confirm("", writeFailure ? `Refresh (${LIST}) failed: ` : "");
+    line.textContent = LIST;
+    return `Showing ${count(listed.length, "flag")}.`;
+  }));
   await reload();
   status.replaceChildren();
   status.dataset.state = "ready";
