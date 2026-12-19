@@ -983,13 +983,11 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     let rotated = certificate(&untrust, &newer, &[]);
     assert_eq!(rotated.status.code(), Some(0), "{}", text(&rotated.stderr));
     assert!(!database.exists());
-    assert_eq!(
-        undo(&rotated),
-        format!(
-            "azure-double certificate trust --browser-profile {profile_arg} --certificate \
-             <file>, where <file> holds the root {old}"
-        )
+    let from_file = format!(
+        "azure-double certificate trust --browser-profile {profile_arg} --certificate <file>, \
+         where <file> holds the root {old}"
     );
+    assert_eq!(undo(&rotated), from_file);
 
     // Without an installation root, too, only a file that holds the old root restores it.
     let restored = certificate(&trust, &home, &[]);
@@ -1004,13 +1002,7 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     let missing = certificate(&untrust, &empty, &[]);
     assert_eq!(missing.status.code(), Some(0), "{}", text(&missing.stderr));
     assert!(!database.exists());
-    assert_eq!(
-        undo(&missing),
-        format!(
-            "azure-double certificate trust --browser-profile {profile_arg} --certificate \
-             <file>, where <file> holds the root {old}"
-        )
-    );
+    assert_eq!(undo(&missing), from_file);
     assert_eq!(tree(&empty), []);
 }
 
@@ -1395,14 +1387,11 @@ fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
         .find_map(|line| line.strip_prefix("Undo: "))
         .expect("an Undo line");
     let (command, holds) = undo.split_once(", where ").expect("a command and its file");
-    assert_eq!(
-        (command, holds),
-        (
-            format!("azure-double certificate trust --browser-profile {profile_arg} --certificate <file>")
-                .as_str(),
-            format!("<file> holds the root {fingerprint}").as_str()
-        )
+    let trust_from_file = format!(
+        "azure-double certificate trust --browser-profile {profile_arg} --certificate <file>"
     );
+    assert_eq!(command, trust_from_file);
+    assert_eq!(holds, format!("<file> holds the root {fingerprint}"));
     assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
     let restore: Vec<_> = command
         .split(' ')
