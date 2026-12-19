@@ -167,6 +167,10 @@ pub(crate) fn unknown_runner_outcome_is_a_rejection() {
 
 /// Builds the acceptance check in the directory that holds this test's own build, where the
 /// workspace build has usually left it, and returns the executable.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn acceptance_binary() -> PathBuf {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = Command::new(cargo)

@@ -94,6 +94,10 @@ fn parse_version(name: &str) -> Option<u64> {
 }
 
 impl Manifest {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling draws a unique name, not a reproducible value"
+    )]
     pub fn start(root: &Path, runtime: Runtime) -> Result<Self> {
         let base = storage(root, true)?;
         let id = format!(
@@ -201,6 +205,10 @@ impl Manifest {
     }
 
     /// Saves the manifest as `version` unless that version already exists.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling draws a unique name, not a reproducible value"
+    )]
     fn write(&self, version: u64) -> Result<bool> {
         let entries: Vec<_> = self
             .resources

@@ -21,6 +21,10 @@ fn build_with_path(path: &Path) -> std::io::Result<Output> {
 
 /// A scratch directory unique to this test process and this test's label, under the system
 /// temp directory, never inside the checkout.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn scratch_dir(label: &str) -> PathBuf {
     env::temp_dir().join(format!(
         "xtask-portal-assets-test-{}-{label}",

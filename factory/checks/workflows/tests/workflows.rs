@@ -134,6 +134,10 @@ fn workflows_check_all_cases() {
 /// Cases whose expectations differ from what the runner does fail by name, and the case that
 /// matches still passes.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn workflows_check_names_each_failed_case() {
     let cases = env::temp_dir().join(format!("factory-workflows-cases-{}", process::id()));
     let _ = fs::remove_dir_all(&cases);

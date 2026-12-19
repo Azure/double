@@ -1,9 +1,10 @@
 //! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use azure_double_ambient::ServiceClock;
+use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
@@ -23,12 +24,15 @@ const SERVICE_PRINCIPAL_PAGE_LIMIT: usize = 100;
 const CUSTOM_SECURITY_ATTRIBUTES: &str = "customSecurityAttributes";
 
 /// Microsoft Graph's declaration: the service `graph`, which needs the tenant store and the
-/// service clock and serves the Microsoft Graph listener.
-pub(crate) fn declaration() -> Declaration {
-    Declaration::new("graph", "Microsoft Graph v1.0 reads.", |handles| {
+/// service clock and serves the Microsoft Graph listener. `authority` overrides the origin of the
+/// authority whose tokens Graph accepts.
+pub(crate) fn declaration(authority: Option<String>) -> Declaration {
+    Declaration::new("graph", "Microsoft Graph v1.0 reads.", move |handles| {
         let directory = handles.require(&DIRECTORY)?;
         let clock = handles.require(&CLOCK)?;
-        Ok(Built::new().provider(Box::new(Graph::with_clock(directory, clock))))
+        Ok(Built::new().provider(Box::new(
+            Graph::with_clock(directory, clock).with_authority(authority.clone()),
+        )))
     })
     .needs(&DIRECTORY)
     .needs(&CLOCK)
@@ -38,13 +42,51 @@ pub(crate) fn declaration() -> Declaration {
 pub struct Graph {
     directory: Arc<Directory>,
     clock: ServiceClock,
+    authority: Option<String>,
+    /// The seed of the request identifiers, which a test sets to reproduce them.
+    seed: u64,
+    request_ids: AtomicU64,
 }
 
 impl Graph {
     /// Serves the directory on the instance's service clock, which checks token lifetimes and
     /// dates error bodies.
     pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
-        Self { directory, clock }
+        Self {
+            directory,
+            clock,
+            authority: None,
+            seed: Randomness::new().seed(),
+            request_ids: AtomicU64::new(0),
+        }
+    }
+
+    /// Returns the next request identifier: 32 lowercase hexadecimal digits. Each identifier
+    /// draws from the seed at its own position, so one seed and one request order give the same
+    /// identifiers.
+    fn request_id(&self) -> String {
+        let position = self.request_ids.fetch_add(1, Ordering::Relaxed);
+        Randomness::from_seed(self.seed.wrapping_add(position))
+            .next_guid()
+            .to_string()
+            .replace('-', "")
+    }
+
+    /// Accepts tokens from the authority at `authority` instead of the instance's authority
+    /// listener, when `authority` names one.
+    pub fn with_authority(self, authority: Option<String>) -> Self {
+        Self { authority, ..self }
+    }
+
+    /// Draws request identifiers from `seed`, so a rerun with the same seed and the same
+    /// requests sees the same identifiers.
+    #[must_use]
+    pub fn with_seed(self, seed: u64) -> Self {
+        Self {
+            seed,
+            request_ids: AtomicU64::new(0),
+            ..self
+        }
     }
 
     /// The identity a request runs as if the core lets it through against a refusal: the
@@ -61,14 +103,14 @@ impl Graph {
     /// Checks the caller, asks the core whether the request goes on, and answers from the
     /// caller's tenant.
     fn serve(&self, call: &Call<'_>) -> Response {
-        let found = auth::authenticate(call, &self.directory, &self.clock);
+        let found = auth::authenticate(call, &self.directory, &self.clock, self.authority.as_deref());
         let verdict = match &found {
             Ok(identity) => Verdict::Accepted(Principal::verified(
                 identity.oid.clone(),
                 Some(identity.tenant.id().to_owned()),
             )),
             Err(failure) => Verdict::Refused(Refusal {
-                response: failure.render(self.clock.now()),
+                response: failure.render(self.clock.now(), &self.request_id()),
                 stage: Stage::Authentication,
                 accept_all: self.accept_all(call),
             }),
@@ -102,12 +144,12 @@ impl Graph {
                     // limited to reading itself.
                     self_only: false,
                 },
-                None => return failure.render(self.clock.now()),
+                None => return failure.render(self.clock.now(), &self.request_id()),
             },
         };
         match answer(call, &identity) {
             Ok(value) => response(StatusCode::OK, &value),
-            Err(failure) => failure.render(self.clock.now()),
+            Err(failure) => failure.render(self.clock.now(), &self.request_id()),
         }
     }
 }
@@ -527,15 +569,7 @@ pub(super) struct Failure {
 }
 
 impl Failure {
-    fn render(&self, now: SystemTime) -> Response {
-        let mut bytes = [0_u8; 16];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
-            .expect("OS randomness supplies request identifiers");
-        let mut id = String::new();
-        for byte in bytes {
-            use std::fmt::Write;
-            write!(id, "{byte:02x}").expect("writing to a String cannot fail");
-        }
+    fn render(&self, now: SystemTime, id: &str) -> Response {
         let date = time::OffsetDateTime::from(now)
             .format(&time::format_description::well_known::Rfc3339)
             .expect("UTC time is representable");
@@ -726,7 +760,7 @@ mod tests {
         match answer(&call, identity) {
             Ok(value) => (StatusCode::OK, value),
             Err(failure) => {
-                let response = failure.render(SystemTime::UNIX_EPOCH);
+                let response = failure.render(SystemTime::UNIX_EPOCH, "0123456789abcdef0123456789abcdef");
                 (
                     response.status(),
                     serde_json::from_slice(response.body()).expect("a JSON error body"),
@@ -1160,6 +1194,36 @@ mod tests {
             "The bearer token is missing or invalid. Supply a valid token from the configured local authority."
         );
         assert!(!gate.overridden());
+    }
+
+    /// Graph draws request identifiers from its seed: two Graphs with one seed answer the same
+    /// failing requests with the same identifiers, each request gets its own, and the header
+    /// matches the body.
+    #[test]
+    fn request_identifiers_follow_the_seed() {
+        let ids = |seed| {
+            let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new()).with_seed(seed);
+            let origins = origins();
+            let gate = Gate::standard();
+            (0..2)
+                .map(|_| {
+                    let request = get("/v1.0/users", None);
+                    let response = graph.handle(&Call::new("users", &[], &request, &origins, &gate));
+                    let header = response.headers()["request-id"]
+                        .to_str()
+                        .expect("an ASCII header")
+                        .to_owned();
+                    assert_eq!(body(&response)["error"]["innerError"]["request-id"], header);
+                    header
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let first = ids(7);
+        assert_eq!(first, ids(7));
+        assert_ne!(first[0], first[1]);
+        assert_ne!(first, ids(8));
+        assert!(first.iter().all(|id| id.len() == 32), "{first:?}");
     }
 
     /// Graph asks the core and obeys it: when the core lets a refused request through, Graph

@@ -403,6 +403,10 @@ fn end_tree(child: &mut process::Child, _group: Option<&str>) -> Result<(), Stri
 /// Ends the Linux process `group` that a WSL shell leads, if it's known, then the Windows process
 /// tree of the shell `child` with the system's `taskkill`.
 #[cfg(windows)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn end_tree(child: &mut process::Child, group: Option<&str>) -> Result<(), String> {
     let linux = group.map_or(Ok(()), end_group);
     // The system copy, so a `taskkill` earlier on the search path can't stand in for it.

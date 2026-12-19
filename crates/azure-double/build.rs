@@ -14,6 +14,11 @@
 //! the key and `azure-double` doesn't depend on it, because that provider would silently never
 //! run. The generated `declarations()` function is included by `main.rs`.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "Cargo declares a build script's configuration in its environment variables"
+)]
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write as _;

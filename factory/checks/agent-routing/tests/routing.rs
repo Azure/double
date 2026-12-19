@@ -11,6 +11,10 @@ const AGENTS: [&str; 10] = [
     "avery", "dana", "ellis", "iris", "linden", "marin", "noor", "quinn", "rowan", "sage",
 ];
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn plugin() -> PathBuf {
     env::current_dir()
         .expect("cannot resolve the test directory")

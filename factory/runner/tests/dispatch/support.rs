@@ -81,6 +81,10 @@ impl Drop for Scratch {
 }
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn new(test: &str) -> Self {
         let root = env::temp_dir().join(format!("factory-dispatch-{test}-{}", std::process::id()));
         if root.exists() {
@@ -124,6 +128,10 @@ impl Scratch {
     }
 
     /// Puts `dirs`, in order, first on the search path of every later runner command.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn use_checks_from(&self, dirs: &[&Path]) {
         let inherited = env::var_os("PATH").unwrap_or_default();
         let mut search: Vec<PathBuf> = dirs.iter().map(|dir| dir.to_path_buf()).collect();

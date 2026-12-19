@@ -267,6 +267,10 @@ mod tests {
     /// Returns a command that runs a shell script, and the file the script's process writes its
     /// ID to before anything else. The name keeps each test's file apart.
     #[cfg(unix)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(super) fn shell(name: &str, script: &str) -> (Command, PathBuf) {
         let process =
             std::env::temp_dir().join(format!("xtask-bench-{}-{name}", std::process::id()));

@@ -21,6 +21,7 @@ use azure_double_tls::{
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::assembly::Assembly;
+use crate::environment::Environment;
 use crate::requests;
 use crate::server::{self, Failure, Listener, Transport};
 
@@ -275,6 +276,7 @@ fn bind_address(
 pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     registry: Registry,
+    environment: &Environment,
 ) -> io::Result<ExitCode> {
     let plan = match parse(args).and_then(plan) {
         Ok(plan) => plan,
@@ -300,7 +302,7 @@ pub(super) fn run(
             }
         }
     }
-    let mut listeners = match listeners(&plan) {
+    let mut listeners = match listeners(&plan, environment) {
         Ok(listeners) => listeners,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
@@ -696,9 +698,13 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 /// on 127.0.0.1 whose HTTPS hosts include a name under `localhost` also listens on `::1` when this
 /// machine has it, since clients can resolve `localhost` to either address, and some, such as
 /// those on Debian, try `::1` first.
-fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
+fn listeners(plan: &Plan, environment: &Environment) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
-        Some(host_resolver(&plan.host_certificates, &plan.trust_roots)?)
+        Some(host_resolver(
+            &plan.host_certificates,
+            &plan.trust_roots,
+            environment,
+        )?)
     } else {
         None
     };
@@ -781,8 +787,9 @@ type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
 fn host_resolver(
     host_certificates: &[HostCertificateFiles],
     trust_roots: &[PathBuf],
+    environment: &Environment,
 ) -> Result<Resolver, String> {
-    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
+    let state = state_directory(environment).ok_or(NO_STATE_DIRECTORY)?;
     load_resolver(&state, host_certificates, trust_roots).map_err(https_problem)
 }
 

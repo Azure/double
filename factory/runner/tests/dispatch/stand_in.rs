@@ -31,6 +31,10 @@ use std::{
     time::Duration,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     // Leave the runner's working directory so a test can remove it while this process waits.
     env::set_current_dir(env::temp_dir()).unwrap();
@@ -173,6 +177,10 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
 
 /// The grandchild: appends a byte to `file` about ten times a second for about three minutes.
 /// It stops early once the test removed its folder, so a failing test leaves nothing running.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn heartbeat(file: &str) -> ExitCode {
     env::set_current_dir(env::temp_dir()).unwrap();
     for _ in 0..1800 {

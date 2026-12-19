@@ -35,6 +35,10 @@ fn flag<'a>(args: &'a [String], name: &str) -> &'a str {
     &args[at + 1]
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn acceptance() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let (image, suite, report_path) = (

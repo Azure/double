@@ -173,6 +173,10 @@ fn exact(path: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn search(program: &str, _workdir: &Path) -> Option<PathBuf> {
     let name = if program.contains('.') {
         program.to_owned()
@@ -195,6 +199,10 @@ fn search(program: &str, _workdir: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn search(program: &str, workdir: &Path) -> Option<PathBuf> {
     env::var_os("PATH")
         .iter()

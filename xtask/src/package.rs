@@ -331,6 +331,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
 /// Returns an error when the arguments are invalid, the merged files don't match their
 /// `SHA256SUMS` or fail a check, the locked dependencies can't be fetched, the notices are stale or
 /// can't be generated, the build fails, or a file can't be written.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let Options {
         out_dir,
@@ -500,6 +504,10 @@ fn musl_compilers(target: &str) -> [String; 2] {
 /// Otherwise the first of `candidates` that runs is the compiler, whatever `TARGET_CC` or `CC`
 /// name, because the build names it in `CC_<target>`. A relative path in the variable becomes
 /// absolute, because the build scripts that read it run in other directories.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn musl_compiler(
     target: &str,
     lookup: impl Fn(&str) -> Option<OsString>,
@@ -1011,6 +1019,10 @@ mod tests {
     struct Scratch(PathBuf);
 
     impl Scratch {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test harness owns its environment, arguments, and scratch directories"
+        )]
         fn new(name: &str) -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             loop {

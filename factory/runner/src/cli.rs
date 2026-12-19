@@ -207,6 +207,10 @@ const SENT_TO_REPAIR: u8 = 5;
 /// Runs the command the process's arguments name, and returns the status it exits with. A
 /// well-formed command fails before it reads or changes anything when `FACTORY_RUNNER_MINUTE`
 /// is outside its range.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub fn main() -> ExitCode {
     // An argument that isn't Unicode names no command, option, or value the runner can use.
     let Ok(line) = env::args_os()

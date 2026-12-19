@@ -14,6 +14,10 @@ struct Repo {
 }
 
 impl Repo {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         let root =
             std::env::temp_dir().join(format!("factory-review-{}-{name}", std::process::id()));

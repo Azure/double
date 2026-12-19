@@ -40,6 +40,10 @@ struct Fixture<'a> {
     omitted: Option<&'a str>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     let samples = args

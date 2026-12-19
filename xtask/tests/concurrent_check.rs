@@ -18,6 +18,10 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     /// Creates a new directory, so the test removes only what it created.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its process's environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         for index in 0.. {
             let dir = std::env::temp_dir().join(format!(

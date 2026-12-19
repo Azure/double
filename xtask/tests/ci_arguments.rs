@@ -91,6 +91,10 @@ fn a_plain_run_ignores_the_test_variable_and_runs_every_step() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn an_unknown_step_name_starts_no_isolated_run() {
     use std::os::unix::fs::PermissionsExt;
 

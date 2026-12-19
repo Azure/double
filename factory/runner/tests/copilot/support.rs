@@ -49,6 +49,10 @@ impl Drop for Scratch {
 }
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn new(test: &str) -> Self {
         let root = env::temp_dir().join(format!("factory-copilot-{test}-{}", std::process::id()));
         if root.exists() {

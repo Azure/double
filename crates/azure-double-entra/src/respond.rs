@@ -21,6 +21,10 @@ use super::{
 };
 
 /// A random, URL-safe value for codes, refresh tokens and session cookies.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keys and secrets come from the operating system's random source, never a seeded one"
+)]
 pub(super) fn opaque() -> Result<String, String> {
     let mut bytes = [0; 32];
     SystemRandom::new()

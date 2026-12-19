@@ -8,6 +8,7 @@ use azure_double_provider::registry::{Declaration, Registry};
 mod assembly;
 mod banner;
 mod cli;
+mod environment;
 mod faults;
 mod flags;
 mod management;

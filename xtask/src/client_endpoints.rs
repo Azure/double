@@ -111,6 +111,10 @@ fn once<T>(slot: &mut Option<T>, value: Option<T>, flag: &str) -> Result<(), Str
 /// Returns an error when the arguments are invalid, Podman isn't on `PATH`, an image can't be
 /// built or pulled, the pod or stand-in can't start, the boundary check fails, a suite prints
 /// a malformed result, or a file can't be written.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "contributor tooling draws a unique name, not a reproducible value"
+)]
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, Box<dyn Error>> {
     let options = parse(args)?;
     if !Command::new(ENGINE)
@@ -205,6 +209,10 @@ const ADDRESS_VARIABLE: &str = "DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS";
 /// The IPv4 address of Azure Resource Manager that the boundary check tries: the address in
 /// `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS` when it is set, none when it is empty, and otherwise
 /// the first IPv4 address the host's lookup gives, if any.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "contributor tooling reads its configuration from its own command line and environment"
+)]
 fn resource_manager_address() -> Result<Option<Ipv4Addr>, String> {
     if let Some(value) = std::env::var_os(ADDRESS_VARIABLE) {
         return address_override(&value);
@@ -759,6 +767,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its process's environment, arguments, and scratch directories"
+    )]
     fn the_content_tag_changes_with_a_file_name_or_its_contents() {
         let directory = std::env::temp_dir().join(format!(
             "xtask-client-endpoints-tag-{:016x}",

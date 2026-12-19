@@ -63,6 +63,10 @@ pub(super) fn valid_secret(value: &str) -> bool {
 /// A new App Service secret: 16 bytes from the operating system's random source, as 32
 /// lowercase hexadecimal digits. App Service rotates its secret, so a client can't rely on one
 /// value, and each start makes a new one. `None` means the random source failed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keys and secrets come from the operating system's random source, never a seeded one"
+)]
 pub(super) fn new_secret() -> Option<String> {
     let mut bytes = [0_u8; 16];
     SystemRandom::new().fill(&mut bytes).ok()?;

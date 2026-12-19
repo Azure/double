@@ -349,6 +349,10 @@ fn archive_contents() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn checksum_mismatch_stops_the_check_before_any_container() {
     let scratch = Scratch::new("mismatch");
     let release = package_for(&scratch.path("out"), RELEASE);
@@ -452,6 +456,10 @@ fn assert_checks_passed(result: &Output, scratch: &Scratch, passed: &[String]) -
 /// executable for the build, the headers that the task checks, and runs the Cargo that runs the
 /// test for everything else. A stand-in compiler passes the task's check for musl's compiler.
 #[cfg(target_arch = "x86_64")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
     // An ELF header and one program header for a loadable segment of the whole file that holds
     // code, for EM_AARCH64, so the file names no interpreter and needs no library.
@@ -583,6 +591,10 @@ fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Outp
 /// after a release, and runs the Cargo that runs the test for everything else. Returns its path
 /// and the next version.
 #[cfg(target_arch = "x86_64")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn next_version_cargo(scratch: &Scratch, version: &str) -> (PathBuf, String) {
     let (major_minor, patch) = version
         .rsplit_once('.')

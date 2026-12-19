@@ -12,6 +12,10 @@ use std::process::{Command, ExitCode};
 use std::thread;
 use std::time::Duration;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its process's environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let observer =

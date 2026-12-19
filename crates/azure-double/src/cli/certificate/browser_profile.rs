@@ -6,7 +6,6 @@
 //! <file>`, the root comes from a file that holds only its certificate, so a container that runs
 //! the browser needs neither the installation state nor the root's key.
 
-use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read as _, Write};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
@@ -21,6 +20,7 @@ use rustix::io::Errno;
 
 use super::trust_store::state_change;
 use super::{RootSource, fail, now};
+use crate::environment::{Environment, Variable};
 
 mod sqlite;
 
@@ -33,8 +33,12 @@ const DATABASE_NAME: &str = "ServerCertificate";
 /// The file a running browser keeps in the profile directory.
 const MARKER: &str = "SingletonLock";
 
-pub(super) fn trust(source: RootSource<'_>, profile: &Path) -> io::Result<ExitCode> {
-    let checked = match database(profile) {
+pub(super) fn trust(
+    source: RootSource<'_>,
+    profile: &Path,
+    environment: &Environment,
+) -> io::Result<ExitCode> {
+    let checked = match database(profile, environment) {
         Ok(checked) => checked,
         Err(problem) => return fail(problem),
     };
@@ -137,8 +141,12 @@ fn read_root_certificate(file: &Path) -> Result<RootCertificate, String> {
 
 /// Reads the installation root in `state`, if any, to tell whether `trust` can restore what
 /// `untrust` removes.
-pub(super) fn untrust(state: Option<&Path>, profile: &Path) -> io::Result<ExitCode> {
-    let checked = match database(profile) {
+pub(super) fn untrust(
+    state: Option<&Path>,
+    profile: &Path,
+    environment: &Environment,
+) -> io::Result<ExitCode> {
+    let checked = match database(profile, environment) {
         Ok(checked) => checked,
         Err(problem) => return fail(problem),
     };
@@ -274,8 +282,9 @@ struct Found {
 }
 
 /// The profile directory, with its symbolic links and `..` resolved, and its certificate
-/// database, after checking that Azure Double may change the database.
-fn database(profile: &Path) -> Result<Checked, String> {
+/// database, after checking that Azure Double may change the database. `environment` names the
+/// directory where browsers keep everyday profiles, which Azure Double refuses to change.
+fn database(profile: &Path, environment: &Environment) -> Result<Checked, String> {
     // Rebuilt from its components, the path has no trailing separator or final `.`, which would
     // make the system follow a final symbolic link instead of reporting it.
     let named: PathBuf = std::path::absolute(profile)
@@ -305,10 +314,15 @@ fn database(profile: &Path) -> Result<Checked, String> {
             profile.display()
         ));
     }
-    let everyday = env::var_os("XDG_CONFIG_HOME")
+    let everyday = environment
+        .get(Variable::XdgConfigHome)
         .map(PathBuf::from)
         .filter(|config| config.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
+        .or_else(|| {
+            environment
+                .get(Variable::Home)
+                .map(|home| Path::new(home).join(".config"))
+        })
         .filter(|config| config.is_absolute())
         .map(|config| resolve(&config).unwrap_or(config));
     if let Some(everyday) = everyday.filter(|config| profile.starts_with(config)) {
@@ -813,9 +827,13 @@ mod tests {
     struct Scratch(PathBuf);
 
     impl Scratch {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test harness keeps its scratch directories in the system's temporary directory"
+        )]
         fn new(test: &str) -> Self {
-            let path =
-                env::temp_dir().join(format!("azure-double-profile-{}-{test}", process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("azure-double-profile-{}-{test}", process::id()));
             drop(fs::remove_dir_all(&path));
             DirBuilder::new()
                 .mode(0o700)
@@ -1042,7 +1060,7 @@ mod tests {
                 .create(profile.join("Default"))
                 .expect("created");
             fs::write(profile.join(DATABASE), b"theirs").expect("written");
-            let checked = super::database(&profile).expect("a profile it may change");
+            let checked = super::database(&profile, &Environment::default()).expect("a profile it may change");
             let read = read_file(&checked.database)
                 .expect("readable")
                 .expect("a database")

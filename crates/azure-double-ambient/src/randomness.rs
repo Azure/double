@@ -28,6 +28,10 @@ impl Randomness {
     /// Creates a source for a new environment, with a seed derived from the standard library's
     /// randomly keyed hasher, [`RandomState`].
     #[must_use]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the seeded source; its seed is the one value drawn from the host"
+    )]
     pub fn new() -> Self {
         Self::from_seed(RandomState::new().build_hasher().finish())
     }

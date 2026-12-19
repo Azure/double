@@ -605,6 +605,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling reads its configuration from its own command line and environment"
+    )]
     fn startup_fails_when_the_portal_answers_with_another_status() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
         let port = listener.local_addr().expect("the bound address").port();

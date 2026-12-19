@@ -122,6 +122,10 @@ fn address(faults: &[Fault]) -> &'static str {
 
 /// The command that runs the task against a stand-in `podman`, with the file of Podman calls and
 /// the output directory.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its process's environment, arguments, and scratch directories"
+)]
 fn prepare(name: &str, faults: &[Fault]) -> (Command, PathBuf, PathBuf) {
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("client-endpoints-{name}-{}", std::process::id()));
