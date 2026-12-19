@@ -269,6 +269,8 @@ test("reference_page", async (t) => {
   const operations = await listing(instance.portal);
   assert.ok(operations.length > 0);
   const { page } = await openManagement(t, instance.portal);
+  assert.equal(operations.find((op) => op.command === IMPORT).versioned, false);
+  assert.equal(operations.find((op) => op.command === SET).versioned, true);
   const navigation = page.getByRole("navigation", { name: "Portal" });
   assert.equal(await navigation.getByRole("link", { name: "Management", exact: true }).getAttribute("aria-current"), "page");
   assert.equal(await page.locator("#operations-summary").innerText(), `${operations.length} operations`);
@@ -285,4 +287,15 @@ test("reference_page", async (t) => {
     }
     assert.equal(await form.locator('input[name="if-match"]').count(), operation.versioned ? 1 : 0, operation.command);
   }
+});
+
+test("create-only DevOps forms omit the version check", async (t) => {
+  const { portal } = await startInstance(t, ["--devops-port", "0"], process.env.AZURE_DOUBLE);
+  const { page } = await openManagement(t, portal);
+  const versions = (command) => page.locator(`form[data-command="${command}"] input[name="if-match"]`);
+  for (const command of ["azure-double devops scenario import", "azure-double devops extension install"]) {
+    assert.equal(await page.locator(`form[data-command="${command}"]`).count(), 1, command);
+    assert.equal(await versions(command).count(), 0, command);
+  }
+  assert.equal(await versions("azure-double fault set").count(), 1);
 });

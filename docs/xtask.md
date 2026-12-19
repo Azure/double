@@ -26,6 +26,13 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  client-endpoints
+                 Run released Azure clients against a plain-HTTP stand-in in
+                 a Podman pod with no network, and compare each outcome with
+                 tests/acceptance/client-endpoints/cases.json.
+                 --pip-index-url <url>, --nuget-source <source>,
+                 --build-option <option> (repeatable),
+                 --output-directory <directory>
   contoso-sample Sign both users in to the Contoso Expenses sample in
                  Microsoft Edge and check Adele's sign-out, then check that
                  startup stops on a busy port or a missing package, with
@@ -265,6 +272,8 @@ This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `npm ci --prefix portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
 
+The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md#concurrent-engine-host-check), which need `rustc`, `sh`, `git`, `mkfifo`, `sleep`, and GNU `timeout` with `--kill-after` on `PATH`, and `ps` on hosts other than Linux. On macOS, install GNU `timeout` with Homebrew's `coreutils` package.
+
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
 The suite includes both `portal-assets` and `notices`. When all eleven steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
@@ -341,6 +350,18 @@ exit 1
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
 To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`, with `DOUBLE_TEST_CI_STEPS` unset so that it runs the whole suite. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+
+## cargo xtask client-endpoints
+
+This task runs the [client endpoint probes](client-endpoints.md): released Azure clients in a Podman pod with no network, pointed at a plain-HTTP stand-in. It checks that each probe's outcome, detail, and client versions match [cases.json](../tests/acceptance/client-endpoints/cases.json). [Run the probes](client-endpoints.md#run-the-probes) describes the options, the output, and the files a run writes. [xtask/src/client_endpoints.rs](../xtask/src/client_endpoints.rs) holds the task.
+
+The task builds the probe images from released packages and pulls the Azure CLI image, so it needs Podman and network access, and `cargo xtask ci` doesn't run it. It runs Podman from `PATH`, and stops before it builds an image when Podman isn't there. The run's pod is named `client-endpoints-` followed by eight hexadecimal digits unique to the run. [Run the probes](client-endpoints.md#run-the-probes) says which pod the task removes and when. For Ctrl+C, before it builds the images, the task starts a watcher, an `sh` process in its own process group, so the interrupt that Ctrl+C sends doesn't reach it. After it creates the pod, it gives the watcher the pod's ID. When the task removes the pod itself, it tells the watcher to end. When the task ends first, the watcher runs `podman pod rm --force --ignore` with that ID.
+
+The stand-in has 30 seconds to report that it is ready. The task reads the stand-in's log, and checks the limit between reads, 250 milliseconds apart, so a read that Podman doesn't finish can hold the task past the limit.
+
+The boundary check tries Azure Resource Manager by name and by the IPv4 address the host's lookup gives. The task passes the port and the address to the check's script as arguments. `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS` sets that address in place of the lookup. Its value must be an IPv4 address or empty. An empty value skips the check by address. Any other value stops the task with an error before it builds an image. The tests set the variable, so they make no DNS query.
+
+The tests in [xtask/tests/client_endpoints.rs](../xtask/tests/client_endpoints.rs) run the task against a stand-in `podman` that each test writes to a temporary directory on `PATH`. They set `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS`. The stand-in `podman` keeps a file for each pod it has, so the tests can check which pods are left. They check a run without Podman on `PATH`, a passing run, a run that reuses existing images, a boundary check with and without an address, a `FAIL` line, a failed boundary check, a pod name that another pod has, a stand-in log that can't be saved, a pod that can't be removed, and an interrupt to the task's process group after the pod starts. They check that the task asks to remove the pod by its ID after each failure and after the interrupt, that the stand-in then has no pod left, that a failed create leaves the other pod alone, and that the task reports a removal that fails. They don't run Podman, the images, or the clients, so they don't show that Podman removes a real pod.
 
 ## cargo xtask contoso-sample
 

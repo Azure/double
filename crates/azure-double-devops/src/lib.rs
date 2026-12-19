@@ -249,6 +249,10 @@ impl Provider for DevOps {
         ]
     }
 
+    fn unversioned_operations(&self) -> &'static [&'static str] {
+        &["devops.scenario.import", "devops.extension.install"]
+    }
+
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         match call.operation {
             "devops.extension.install" => self.extensions.install(call),

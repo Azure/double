@@ -12,11 +12,12 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use super::{Measurements, Owned};
+use crate::moment::Moment;
 
 /// How long the executable may take to print its ready line.
 const READY_LIMIT: Duration = Duration::from_secs(10);
@@ -78,33 +79,6 @@ const REQUESTS: [Request<'static>; 6] = [
         status: 501,
     },
 ];
-
-/// A moment of real time, which a benchmark measures between.
-#[derive(Debug, Clone, Copy)]
-struct Moment(Instant);
-
-impl Moment {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "A benchmark measures real elapsed time, which no injected clock models."
-    )]
-    fn now() -> Self {
-        Self(Instant::now())
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "A benchmark measures real elapsed time, which no injected clock models."
-    )]
-    fn elapsed(self) -> Duration {
-        self.0.elapsed()
-    }
-
-    /// The time from this moment until `end`.
-    fn until(self, end: Self) -> Duration {
-        end.0.saturating_duration_since(self.0)
-    }
-}
 
 /// The status of a complete response, and the moment the listener closed its connection.
 struct Response {

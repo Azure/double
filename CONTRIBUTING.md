@@ -8,6 +8,10 @@ Search [existing issues](https://github.com/Azure/double/issues) and [pull reque
 
 Do not post credentials, private customer data, or security vulnerabilities in issues or pull requests. Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
+## Do each job one way
+
+Before you write code, read the [building blocks](docs/architecture.md#building-blocks) catalog. It names one home for each job that recurs in the repository, such as reading the service time, building an error body, starting a test instance, launching the portal's browser, or naming the base image. When your change needs one of those jobs, or a job that existing code already does, use that home. When the home lacks something your change needs, extend it in the same pull request. Don't add a second way to do the job. When your change adds a job that other code is likely to need, add its row to the catalog in the same pull request.
+
 ## Documentation for contributors
 
 The [README](README.md) and the [overview](docs/overview.md) link the pages for people who use Azure Double. These pages are for people who change it.
@@ -19,7 +23,7 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
 | [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
-| [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
+| [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the building blocks catalog that names one home for each recurring job, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
@@ -242,7 +246,15 @@ The contribution review decides whether a pull request needs a person. A pull re
 
 When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
 
-[.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) holds the intended rules for `main`. It requires a pull request, squash merges, linear history, resolved review threads, the CLA check, the seven CI checks from GitHub Actions, and an up-to-date branch. It blocks deleting and force pushing `main`, and requires no approval. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) adds a second one and GitHub [applies both](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file. The file itself doesn't change the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`. `gh api repos/Azure/double/rules/branches/main` shows the rules in effect.
+[.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) holds the intended rules for `main`. It requires a pull request, squash merges, linear history, resolved review threads, the CLA check, every check that the [CI workflow](.github/workflows/ci.yml) reports on a pull request, and an up-to-date branch. It blocks deleting and force pushing `main`, and requires no approval. The required checks keep a pull request from merging before its CI finishes: without them, auto-merge merges an approved pull request while its CI is still running, so a change that breaks the build can reach `main`. Each job reports one check named after the job, one for each matrix entry, such as `runtime (cleanup scope)`. A test in [xtask/src/required_checks.rs](xtask/src/required_checks.rs), which `cargo xtask ci` runs, fails when the file doesn't require a check that the workflow reports or requires one that no job reports, so a change that adds or renames a job updates the file too.
+
+[Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) adds a second one and GitHub [applies both](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin replaces the active ruleset for `main` with the file instead. `gh api repos/Azure/double/rulesets` lists the rulesets and their IDs. From a checkout of `main`, with the ID of the branch ruleset for `main` in place of `<id>`, this command replaces its name, conditions, bypass list, and every rule with the file's:
+
+```sh
+gh api --method PUT repos/Azure/double/rulesets/<id> --input .github/rulesets/protect-main.json
+```
+
+The file itself doesn't change the rules in effect until an admin runs that command. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`. `gh api repos/Azure/double/rules/branches/main` shows the rules in effect.
 
 ## Review your change with the contribution review agent
 
