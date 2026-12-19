@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Directory, Tenant};
-use azure_double_provider::{Call, Origins, http};
+use azure_double_provider::{Call, Host, Origins, http};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
@@ -41,6 +41,20 @@ pub enum Checked {
         /// The service clock's time.
         now: u64,
     },
+}
+
+/// The audiences a provider on `host` accepts: `public`, and `host`'s local origin.
+///
+/// The local origin counts with and without its final `/`. A client that registers that origin as
+/// the resource asks for `<origin>/.default`, and the authority writes the resource into `aud`
+/// with or without the final `/`, as the client sent it.
+#[must_use]
+pub fn audiences<'a>(public: &[&'a str], origins: &'a Origins, host: Host) -> Vec<&'a str> {
+    let mut audiences = public.to_vec();
+    if let Some(local) = origins.get(host) {
+        audiences.extend([local, local.trim_end_matches('/')]);
+    }
+    audiences
 }
 
 /// Verifies `call`'s bearer token for one of `audiences` within its lifetime on `clock`.
