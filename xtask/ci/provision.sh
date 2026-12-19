@@ -61,19 +61,23 @@ restore_system() {
 # Unpacks each crate that Cargo.lock pins into a directory source and points crates.io at it.
 # Cargo checks each crate against the checksum in Cargo.lock, which .cargo-checksum.json repeats.
 restore_crates() {
-    local source=$HOME/.cargo/input-cache name version sum
+    local source=$HOME/.cargo/input-cache line name="" version="" sum
     mkdir -p "$source"
-    while read -r name version sum; do
-        [[ -f $cache/sha256/$sum ]] || missing "crate $name $version" crates
-        mkdir "$source/$name-$version"
-        tar xzf "$cache/sha256/$sum" -C "$source/$name-$version" --strip-components=1
-        printf '{"files":{},"package":"%s"}' "$sum" > "$source/$name-$version/.cargo-checksum.json"
-    done < <(awk -F'"' '
-        /^\[\[package\]\]/ { name = ""; version = "" }
-        /^name = / { name = $2 }
-        /^version = / { version = $2 }
-        /^checksum = / { print name, version, $2 }
-    ' Cargo.lock)
+    # Parsed in bash because the images have no awk.
+    while IFS= read -r line; do
+        case $line in
+            '[[package]]') name="" version="" ;;
+            'name = "'*) name=${line#*\"} name=${name%\"} ;;
+            'version = "'*) version=${line#*\"} version=${version%\"} ;;
+            'checksum = "'*)
+                sum=${line#*\"} sum=${sum%\"}
+                [[ -f $cache/sha256/$sum ]] || missing "crate $name $version" crates
+                mkdir "$source/$name-$version"
+                tar xzf "$cache/sha256/$sum" -C "$source/$name-$version" --strip-components=1
+                printf '{"files":{},"package":"%s"}' "$sum" > "$source/$name-$version/.cargo-checksum.json"
+                ;;
+        esac
+    done < Cargo.lock
     printf '[source.crates-io]\nreplace-with = "input-cache"\n\n[source.input-cache]\ndirectory = "%s"\n' \
         "$source" > "$HOME/.cargo/config.toml"
 }
