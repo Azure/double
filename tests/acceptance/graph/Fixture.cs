@@ -44,7 +44,7 @@ sealed class Fixture : IAsyncDisposable
   public string? Bearer;
   public bool ProbeHost;
   public const long Now = 1800000000;
-  /// The seed of the product's Graph request identifiers, which suite.toml also gives the product.
+  /// The seed of Graph's request identifiers in each product this program starts.
   public const ulong RequestSeed = 5570557055705570557;
   readonly RSA signing = RSA.Create(2048);
   readonly string temporary = Path.Combine(Path.GetTempPath(), "graph-acceptance-" + Guid.NewGuid());

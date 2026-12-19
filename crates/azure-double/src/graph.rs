@@ -64,16 +64,27 @@ pub(crate) fn declaration(settings: Settings) -> Declaration {
     Declaration::new("graph", "Microsoft Graph v1.0 reads.", move |handles| {
         let directory = handles.require(&DIRECTORY)?;
         let clock = handles.require(&CLOCK)?;
-        let graph = Graph::with_clock(directory, clock).with_authority(settings.authority.clone());
-        let graph = match settings.seed()? {
-            Some(seed) => graph.with_seed(seed),
-            None => graph,
-        };
+        let graph = configured(directory, clock, &settings, || Randomness::new().seed())?;
         Ok(Built::new().provider(Box::new(graph)))
     })
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .hosts(&[Host::Graph])
+}
+
+/// Graph with `settings`. Its request identifiers come from the configured seed, and only without
+/// one from `host_seed`, which draws a seed from the host.
+fn configured(
+    directory: Arc<Directory>,
+    clock: ServiceClock,
+    settings: &Settings,
+    host_seed: impl FnOnce() -> u64,
+) -> Result<Graph, String> {
+    let seed = match settings.seed()? {
+        Some(seed) => seed,
+        None => host_seed(),
+    };
+    Ok(Graph::with_seed(directory, clock, seed).with_authority(settings.authority.clone()))
 }
 
 pub struct Graph {
@@ -87,13 +98,14 @@ pub struct Graph {
 
 impl Graph {
     /// Serves the directory on the instance's service clock, which checks token lifetimes and
-    /// dates error bodies.
-    pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
+    /// dates error bodies. Its request identifiers come from `seed`, so a rerun with the same seed
+    /// and the same requests sees the same identifiers.
+    pub fn with_seed(directory: Arc<Directory>, clock: ServiceClock, seed: u64) -> Self {
         Self {
             directory,
             clock,
             authority: None,
-            seed: Randomness::new().seed(),
+            seed,
             request_ids: AtomicU64::new(0),
         }
     }
@@ -113,17 +125,6 @@ impl Graph {
     /// listener, when `authority` names one.
     pub fn with_authority(self, authority: Option<String>) -> Self {
         Self { authority, ..self }
-    }
-
-    /// Draws request identifiers from `seed`, so a rerun with the same seed and the same
-    /// requests sees the same identifiers.
-    #[must_use]
-    pub fn with_seed(self, seed: u64) -> Self {
-        Self {
-            seed,
-            request_ids: AtomicU64::new(0),
-            ..self
-        }
     }
 
     /// The identity a request runs as if the core lets it through against a refusal: the
@@ -1062,7 +1063,7 @@ mod tests {
     #[test]
     fn me_membership_forms_are_routed() {
         use azure_double_provider::Provider;
-        let graph = Graph::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let graph = Graph::with_seed(Arc::new(Directory::new()), ServiceClock::new(), 0);
         let routes = graph.routes();
         for (me, _, suffix) in ME_FORMS {
             let path = format!("/v1.0/me/{suffix}");
@@ -1152,7 +1153,7 @@ mod tests {
         clock
             .set(SystemTime::UNIX_EPOCH + Duration::from_hours(500_000), None)
             .expect("a fresh clock");
-        let graph = Graph::with_clock(Arc::new(Directory::new()), clock);
+        let graph = Graph::with_seed(Arc::new(Directory::new()), clock, 0);
         let request = get("/v1.0/me", None);
         let origins = origins();
         let gate = Gate::standard();
@@ -1220,7 +1221,7 @@ mod tests {
     /// that Graph answered before it asked the core.
     #[test]
     fn a_request_without_a_token_gets_graphs_401_through_the_default_gate() {
-        let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new());
+        let graph = Graph::with_seed(Arc::new(seeded()), ServiceClock::new(), 0);
         let request = get("/v1.0/users", None);
         let origins = origins();
         let gate = Gate::standard();
@@ -1245,7 +1246,7 @@ mod tests {
     #[test]
     fn request_identifiers_follow_the_seed() {
         let ids = |seed| {
-            let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new()).with_seed(seed);
+            let graph = Graph::with_seed(Arc::new(seeded()), ServiceClock::new(), seed);
             let origins = origins();
             let gate = Gate::standard();
             (0..2)
@@ -1293,11 +1294,51 @@ mod tests {
         );
     }
 
+    /// A configured seed is Graph's seed, and Graph draws from the host only without one.
+    #[test]
+    fn a_configured_graph_seed_draws_nothing_from_the_host() {
+        let settings = |seed: Option<&str>| super::Settings {
+            authority: None,
+            seed: seed.map(Into::into),
+        };
+        let build = |settings: &super::Settings, host_seed: &dyn Fn() -> u64| {
+            super::configured(
+                Arc::new(Directory::new()),
+                ServiceClock::new(),
+                settings,
+                host_seed,
+            )
+        };
+
+        let graph = build(&settings(Some("42")), &|| {
+            panic!("a configured seed draws nothing from the host")
+        })
+        .expect("a whole number is a seed");
+        assert_eq!(graph.seed, 42);
+
+        let draws = std::cell::Cell::new(0);
+        let graph = build(&settings(None), &|| {
+            draws.set(draws.get() + 1);
+            7
+        })
+        .expect("no seed is a valid setting");
+        assert_eq!((graph.seed, draws.get()), (7, 1));
+
+        let draws = std::cell::Cell::new(0);
+        assert!(
+            build(&settings(Some("0x2a")), &|| {
+                draws.set(draws.get() + 1);
+                7
+            })
+            .is_err()
+        );
+        assert_eq!(draws.get(), 0, "a refused seed draws nothing from the host");
+    }
     /// Graph asks the core and obeys it: when the core lets a refused request through, Graph
     /// answers from the tenant, as an application with no delegated permission.
     #[test]
     fn graph_answers_a_request_the_core_lets_through_as_an_app_only_caller() {
-        let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new());
+        let graph = Graph::with_seed(Arc::new(seeded()), ServiceClock::new(), 0);
         let origins = origins();
         let gate = Gate::new(Arc::new(LetsRefusalsThrough));
 
@@ -1345,7 +1386,7 @@ mod tests {
     /// a request that names none and finds no tenant to answer from stays refused.
     #[test]
     fn graph_keeps_the_refusal_when_there_is_no_tenant_to_answer_from() {
-        let graph = Graph::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let graph = Graph::with_seed(Arc::new(Directory::new()), ServiceClock::new(), 0);
         let request = get("/v1.0/users", None);
         let origins = origins();
         let gate = Gate::new(Arc::new(LetsRefusalsThrough));
@@ -1358,7 +1399,7 @@ mod tests {
 
     #[test]
     fn graph_answers_as_the_core_decides_when_the_core_refuses() {
-        let graph = Graph::with_clock(Arc::new(seeded()), ServiceClock::new());
+        let graph = Graph::with_seed(Arc::new(seeded()), ServiceClock::new(), 0);
         let request = get("/v1.0/users", None);
         let origins = origins();
         let gate = Gate::new(Arc::new(RefusesEverything));

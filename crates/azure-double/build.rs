@@ -14,11 +14,6 @@
 //! the key and `azure-double` doesn't depend on it, because that provider would silently never
 //! run. The generated `declarations()` function is included by `main.rs`.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "Cargo declares a build script's configuration in its environment variables"
-)]
-
 use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write as _;
@@ -26,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    let manifest_dir = cargo_directory("CARGO_MANIFEST_DIR");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
     let manifest = read(&manifest_dir.join("Cargo.toml"));
@@ -91,8 +86,18 @@ fn main() {
         writeln!(source, "        {call},").expect("a string accepts text");
     }
     source.push_str("    ]\n}\n");
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets it")).join("declarations.rs");
+    let out = cargo_directory("OUT_DIR").join("declarations.rs");
     fs::write(out, source).expect("the output directory is writable");
+}
+
+/// The directory that Cargo's environment variable `name` names. Cargo declares a build script's
+/// configuration in its environment, so this is the script's only reader of it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Cargo declares a build script's configuration in its environment variables"
+)]
+fn cargo_directory(name: &str) -> PathBuf {
+    PathBuf::from(env::var_os(name).expect("cargo sets it"))
 }
 
 /// Whether a manifest says its crate declares a provider.

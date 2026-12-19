@@ -83,7 +83,7 @@ impl SigningKey {
         let mut signature = vec![0; self.pair.public().modulus_len()];
         #[expect(
             clippy::disallowed_methods,
-            reason = "RSA signing draws its padding from the operating system's random source"
+            reason = "Ring uses operating system randomness to blind the RSA signing operation."
         )]
         let random = SystemRandom::new();
         self.pair

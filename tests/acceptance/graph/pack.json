@@ -806,16 +806,16 @@
       "case": {
         "id": "reproduce-request-ids-from-seed",
         "kind": "positive",
-        "initial_state": "The product starts with AZURE_DOUBLE_GRAPH_SEED set to 5570557055705570557. A valid delegated token reads the isolated tenant, and no user has the requested IDs.",
-        "action": "Using Microsoft.Graph 5.99.0, call Users[id].GetAsync three times in a row, each with an ID that no user has, and read the request-id response header and the ODataError's innerError request-id from each error.",
-        "expected_result": "Each request returns 404 with code Request_ResourceNotFound. Each response's request-id header equals its body's innerError request-id. The three identifiers differ, and they are consecutive identifiers in the sequence that the seed defines, so every run with the same seed draws them from the same sequence.",
+        "initial_state": "Two fresh products start, each with AZURE_DOUBLE_GRAPH_SEED set to 5570557055705570557 and the same tenant. A valid delegated token reads each isolated tenant, and no user has the requested IDs.",
+        "action": "Using Microsoft.Graph 5.99.0, against each product in turn, call Users[id].GetAsync three times in a row, each with an ID that no user has, and read the request-id response header and the ODataError's innerError request-id from each error.",
+        "expected_result": "Each request returns 404 with code Request_ResourceNotFound. Each response's request-id header equals its body's innerError request-id. Each product's three identifiers differ, and the two products return the same three identifiers in the same order.",
         "source": {
           "location": "../../../docs/services/graph/routes.md",
           "license": "MIT",
           "retrieved_on": "2026-12-19",
           "content": "AZURE_DOUBLE_GRAPH_SEED: An optional seed for the request-id values in Graph's error responses, a whole number from 0 to 18446744073709551615. The same seed and the same requests give the same identifiers, so a test can reproduce them. Otherwise Graph draws a seed from the host. A value that isn't a whole number stops start with a message that names the variable."
         },
-        "comparison_rules": "Compare each header value with its body value exactly. Require three distinct values. Compute identifier n of the sequence as Randomness::from_seed(seed + n).next_guid() in docs/ambient-sources.md does, from the first two SplitMix64 values, written without hyphens; find the first identifier's position among the first 4096, and require the next two at the next two positions. Earlier scenarios in the same product run may have drawn identifiers, so don't fix the starting position.",
+        "comparison_rules": "Compare each header value with its body value exactly. Require three distinct values from each product. Compare the two products' lists of identifiers exactly, in order. The scenario starts the products itself, so it runs only when the suite starts the product; under the acceptance check, which starts one product for the suite, it reports skipped.",
         "api_version": "v1.0",
         "conditions": "Emulator behavior: Azure's request-id values aren't reproducible, so this case checks Azure Double's seeded identifiers only. Valid signature, issuer, audience and lifetime. Trusted localhost HTTPS, no faults and stable tenant data.",
         "client": {
