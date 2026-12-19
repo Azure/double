@@ -1426,6 +1426,79 @@ fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_with_a_browser_profile_never_takes_an_option_as_its_certificate_file() {
+    let home = test_directory("browser-profile-certificate-option");
+    let (exported, root) = exported_root(&home);
+    let state = home.join("state");
+    let work = home.join("work");
+    fs::create_dir(&state).expect("created");
+    fs::create_dir(&work).expect("created");
+    // Files named like options hold a valid root, so only the parser can refuse them.
+    for name in ["--help", "-root.pem"] {
+        fs::write(work.join(name), &exported).expect("written");
+    }
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    // An empty option stands for a missing file: the arguments end after the option.
+    for option in ["--help", "-root.pem", "--browser-profile", ""] {
+        let mut args = vec![
+            "certificate",
+            "trust",
+            "--browser-profile",
+            profile_arg,
+            "--certificate",
+        ];
+        args.extend(Some(option).filter(|option| !option.is_empty()));
+        let output = certificate_command(&args, &state, &[])
+            .current_dir(&work)
+            .output()
+            .expect("azure-double starts");
+        assert_eq!(output.status.code(), Some(2), "{option}");
+        assert_eq!(output.stdout, b"", "{option}");
+        assert!(
+            text(&output.stderr).starts_with("Missing a file for \"--certificate\""),
+            "{option}: {}",
+            text(&output.stderr)
+        );
+        assert!(
+            fs::symlink_metadata(&profile).is_err(),
+            "{option} created the profile"
+        );
+    }
+    assert_eq!(tree(&state), []);
+
+    // A file whose name starts with `-` is named `./-name`.
+    let output = certificate_command(
+        &[
+            "certificate",
+            "trust",
+            "--browser-profile",
+            profile_arg,
+            "--certificate",
+            "./--help",
+        ],
+        &state,
+        &[],
+    )
+    .current_dir(&work)
+    .output()
+    .expect("azure-double starts");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout).lines().last(),
+        Some(
+            format!(
+                "Trusted the installation root {} in the browser profile {profile_arg}.",
+                root.fingerprint()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(tree(&state), []);
+}
+
 /// A file trust refuses: its name, its contents, and the reason trust gives.
 #[cfg(target_os = "linux")]
 type Refused = (&'static str, Vec<u8>, &'static str);
