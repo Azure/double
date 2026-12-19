@@ -411,10 +411,11 @@ fn store_system(downloads: &Path, directory: &Path) -> Result<()> {
     let mut index = String::new();
     for entry in fs::read_dir(downloads.join("packages"))? {
         let path = entry?.path();
+        // provision.sh installs the files that match *.rpm.
         let file = path
             .file_name()
             .and_then(OsStr::to_str)
-            .filter(|file| file.ends_with(".rpm"))
+            .filter(|_| path.extension().is_some_and(|extension| extension == "rpm"))
             .ok_or_else(|| format!("fill-system downloaded {}", path.display()))?;
         let bytes = fs::read(&path)?;
         let digest = hex(&Sha256::digest(&bytes));
