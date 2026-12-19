@@ -10,6 +10,8 @@
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
 //!   [`server_config`] builds the rustls server configuration around it.
 //! - [`load_trust_roots`] reads the roots an operator names for every provider to trust.
+//! - [`RootCertificate`] reads an installation root certificate without its key, and checks that
+//!   it certifies no more than a root Azure Double generates.
 //!
 //! [`InstallationRoot::load_or_create`] keeps the root in a state directory only when no other
 //! user can read the root file or change the directory. Unix and Windows systems keep a root;
@@ -32,6 +34,7 @@ mod local_names;
 mod published;
 mod resolver;
 mod root;
+mod root_certificate;
 #[cfg(unix)]
 mod storage;
 #[cfg(windows)]
@@ -50,6 +53,7 @@ pub use local_names::{authority_leaf_covers, is_local_dns_name, is_local_wildcar
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
+pub use root_certificate::{RootCertificate, RootCertificateError, x509_time};
 #[cfg(windows)]
 pub use storage::powershell_string;
 pub use trust_root::{TrustRootError, load_trust_roots};

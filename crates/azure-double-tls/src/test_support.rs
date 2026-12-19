@@ -17,6 +17,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::time_provider::TimeProvider;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
 
+use crate::der;
 use crate::key::EcdsaKey;
 
 /// The time every unit test runs at: 2027-01-15T08:00:00Z.
@@ -189,6 +190,34 @@ impl OperatorAuthority {
 /// Encodes bytes as one PEM block.
 pub(crate) fn pem_text(tag: &str, contents: &[u8]) -> String {
     pem::encode(&pem::Pem::new(tag, contents))
+}
+
+/// `certificate`, which `key` signed, with the contents of its serial number replaced by
+/// `serial` and signed again, so that the serial number is the only thing that changed.
+pub(crate) fn with_serial_number(certificate: &[u8], serial: &[u8], key: &EcdsaKey) -> Vec<u8> {
+    let parts = der::sequence(certificate).expect("a certificate");
+    let [tbs, algorithm, _] = parts.as_slice() else {
+        panic!("a certificate has three parts");
+    };
+    let mut fields = Vec::new();
+    for (index, field) in der::sequence(tbs.encoded)
+        .expect("certificate fields")
+        .iter()
+        .enumerate()
+    {
+        if index == 1 {
+            fields.extend(der::encode(0x02, serial));
+        } else {
+            fields.extend_from_slice(field.encoded);
+        }
+    }
+    let tbs = der::encode(der::SEQUENCE, &fields);
+    let signature = rcgen::SigningKey::sign(key, &tbs).expect("a signature");
+    let bits = der::encode(der::BIT_STRING, &[&[0][..], &signature].concat());
+    der::encode(
+        der::SEQUENCE,
+        &[tbs.as_slice(), algorithm.encoded, &bits].concat(),
+    )
 }
 
 /// A directory under the system's temporary directory, removed when dropped.

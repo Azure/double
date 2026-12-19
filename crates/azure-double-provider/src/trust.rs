@@ -320,8 +320,9 @@ fn check_validity(end_entity: &CertificateDer<'_>, now: UnixTime) -> Result<(), 
 /// general certificate parser: it walks past the fields that come before `Validity` in
 /// `TBSCertificate` without interpreting them, then reads the two `Time` values `Validity` holds.
 mod der {
-    use std::time::Duration;
+    use std::time::UNIX_EPOCH;
 
+    use azure_double_tls::x509_time;
     use rustls::pki_types::UnixTime;
 
     const SEQUENCE: u8 = 0x30;
@@ -388,112 +389,19 @@ mod der {
     }
 
     /// Reads one `Time` (a `UTCTime` or `GeneralizedTime`, RFC 5280 section 4.1.2.5.1/.2) from
-    /// the front of `input` and returns it with the remaining input. Refuses any `Time` with
-    /// fractional seconds or a UTC offset rather than the `Z` suffix RFC 5280 requires, since
-    /// this parser only needs to handle what a certificate is allowed to carry.
+    /// the front of `input` and returns it with the remaining input. [`x509_time`] refuses any
+    /// `Time` with fractional seconds or a UTC offset rather than the `Z` suffix RFC 5280
+    /// requires, and this refuses a time before the Unix epoch, which `UnixTime` can't hold.
     fn time(input: &[u8]) -> Option<(UnixTime, &[u8])> {
-        let is_utc = input.first() == Some(&UTC_TIME);
-        let (value, rest) = tlv(input, if is_utc { UTC_TIME } else { GENERALIZED_TIME })?;
-        let digits = value.strip_suffix(b"Z")?;
-        if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let (year, digits) = if is_utc {
-            let (yy, digits) = digits.split_at_checked(2)?;
-            let yy = parse_digits(yy)?;
-            (if yy < 50 { 2000 + yy } else { 1900 + yy }, digits)
+        let tag = if input.first() == Some(&UTC_TIME) {
+            UTC_TIME
         } else {
-            let (yyyy, digits) = digits.split_at_checked(4)?;
-            (parse_digits(yyyy)?, digits)
+            GENERALIZED_TIME
         };
-        let (month, digits) = digits.split_at_checked(2)?;
-        let (day, digits) = digits.split_at_checked(2)?;
-        let (hour, digits) = digits.split_at_checked(2)?;
-        let (minute, digits) = digits.split_at_checked(2)?;
-        let (second, digits) = digits.split_at_checked(2)?;
-        if !digits.is_empty() {
-            return None;
-        }
-        let seconds = unix_seconds(
-            year,
-            parse_digits(month)?,
-            parse_digits(day)?,
-            parse_digits(hour)?,
-            parse_digits(minute)?,
-            parse_digits(second)?,
-        )?;
-        Some((
-            UnixTime::since_unix_epoch(Duration::from_secs(seconds)),
-            rest,
-        ))
+        let (value, rest) = tlv(input, tag)?;
+        let since_epoch = x509_time(tag, value)?.duration_since(UNIX_EPOCH).ok()?;
+        Some((UnixTime::since_unix_epoch(since_epoch), rest))
     }
-
-    /// The decimal value of `digits`, which [`time`] has already checked are ASCII digits.
-    fn parse_digits(digits: &[u8]) -> Option<u32> {
-        std::str::from_utf8(digits).ok()?.parse().ok()
-    }
-
-    /// Seconds since the Unix epoch for a UTC calendar date and time, or `None` for a date
-    /// before the epoch, or a month, day, hour, minute, or second out of range.
-    fn unix_seconds(
-        year: u32,
-        month: u32,
-        day: u32,
-        hour: u32,
-        minute: u32,
-        second: u32,
-    ) -> Option<u64> {
-        if year < 1970 || hour > 23 || minute > 59 || second > 59 || day == 0 {
-            return None;
-        }
-        let days_in_month = match month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 if is_leap_year(year) => 29,
-            2 => 28,
-            _ => return None,
-        };
-        if day > days_in_month {
-            return None;
-        }
-        let days_before_month: u64 = match month {
-            1 => 0,
-            2 => 31,
-            3 => 59,
-            4 => 90,
-            5 => 120,
-            6 => 151,
-            7 => 181,
-            8 => 212,
-            9 => 243,
-            10 => 273,
-            11 => 304,
-            12 => 334,
-            _ => unreachable!("month is 1..=12, checked above"),
-        };
-        let leap_day_before_march = u64::from(month > 2 && is_leap_year(year));
-        let days_since_epoch = (days_before_civil_year(year) - days_before_civil_year(1970))
-            + days_before_month
-            + leap_day_before_march
-            + u64::from(day - 1);
-        Some(
-            days_since_epoch * 86_400
-                + u64::from(hour) * 3_600
-                + u64::from(minute) * 60
-                + u64::from(second),
-        )
-    }
-
-    fn is_leap_year(year: u32) -> bool {
-        (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
-    }
-
-    /// Days from the start of year 1 (proleptic Gregorian) up to the start of `year`.
-    fn days_before_civil_year(year: u32) -> u64 {
-        let y = u64::from(year) - 1;
-        y * 365 + y / 4 - y / 100 + y / 400
-    }
-
     #[cfg(test)]
     mod tests {
         use std::time::{Duration, UNIX_EPOCH};
@@ -532,6 +440,30 @@ mod der {
                     .expect("a time after 1970")
                     .as_secs()
             );
+        }
+
+        #[test]
+        fn reads_a_time_with_the_shared_parser_and_refuses_one_before_1970() {
+            let time = |tag: u8, text: &[u8]| {
+                let mut input = vec![tag, u8::try_from(text.len()).expect("a short time")];
+                input.extend_from_slice(text);
+                input.extend_from_slice(b"rest");
+                super::time(&input).map(|(at, rest)| (at.as_secs(), rest.to_vec()))
+            };
+            assert_eq!(time(0x17, b"700101000001Z"), Some((1, b"rest".to_vec())));
+            assert_eq!(
+                time(0x18, b"20500101000000Z"),
+                Some((2_524_608_000, b"rest".to_vec()))
+            );
+            for (tag, text) in [
+                (0x17, &b"691231235959Z"[..]),
+                (0x18, b"19691231235959Z"),
+                (0x18, b"19700101000000.5Z"),
+                (0x17, b"700101000000+0100"),
+                (0x04, b"700101000000Z"),
+            ] {
+                assert_eq!(time(tag, text), None, "{}", String::from_utf8_lossy(text));
+            }
         }
 
         #[test]

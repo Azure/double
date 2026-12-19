@@ -2,7 +2,9 @@
 //! Chromium browser, started with `--user-data-dir=<dir>` keeps the certificates a person
 //! adds to its profile in `<dir>/Default/ServerCertificate`, and validates server certificates
 //! against them as it does against the system's. Azure Double writes the installation root to
-//! that database, and changes no other file, profile, or trust store.
+//! that database, and changes no other file, profile, or trust store. With `--certificate
+//! <file>`, the root comes from a file that holds only its certificate, so a container that runs
+//! the browser needs neither the installation state nor the root's key.
 
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -11,14 +13,14 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as 
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 
-use azure_double_tls::InstallationRoot;
+use azure_double_tls::{InstallationRoot, RootCertificate, RootCertificateError};
 use rustix::fs::{
     AtFlags, CWD, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, statat, unlinkat,
 };
 use rustix::io::Errno;
 
 use super::trust_store::state_change;
-use super::{fail, now};
+use super::{RootSource, fail, now};
 
 mod sqlite;
 
@@ -31,7 +33,7 @@ const DATABASE_NAME: &str = "ServerCertificate";
 /// The file a running browser keeps in the profile directory.
 const MARKER: &str = "SingletonLock";
 
-pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
+pub(super) fn trust(source: RootSource<'_>, profile: &Path) -> io::Result<ExitCode> {
     let checked = match database(profile) {
         Ok(checked) => checked,
         Err(problem) => return fail(problem),
@@ -56,21 +58,27 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
         }
         old => old.map(|old| old.hash),
     };
-    let root = match InstallationRoot::load_or_create(state, now()) {
-        Ok(root) => root,
-        Err(error) => return fail(error),
+    let (root_fingerprint, certificate) = match source {
+        RootSource::State(state) => match InstallationRoot::load_or_create(state, now()) {
+            Ok(root) => (root.fingerprint(), root.certificate_der().clone()),
+            Err(error) => return fail(error),
+        },
+        RootSource::File(file) => match read_root_certificate(file) {
+            Ok(root) => (root.fingerprint(), root.certificate_der().clone()),
+            Err(problem) => return fail(problem),
+        },
     };
-    let hash = hash_of(&root.fingerprint());
+    let hash = hash_of(&root_fingerprint);
     if replaced.as_ref() == Some(&hash) {
         writeln!(
             io::stdout().lock(),
             "Nothing changed: the browser profile {} already trusts the installation root {}.",
             profile.display(),
-            root.fingerprint()
+            root_fingerprint
         )?;
         return Ok(ExitCode::SUCCESS);
     }
-    let contents = match sqlite::database(&hash, root.certificate_der()) {
+    let contents = match sqlite::database(&hash, &certificate) {
         Ok(contents) => contents,
         Err(problem) => return fail(problem),
     };
@@ -81,7 +89,7 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
              installation root {}{}.",
             database.display(),
             profile.display(),
-            root.fingerprint(),
+            root_fingerprint,
             replaced.map_or_else(String::new, |old| format!(
                 " in place of the root {}",
                 fingerprint(&old)
@@ -106,10 +114,25 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
     writeln!(
         io::stdout().lock(),
         "Trusted the installation root {} in the browser profile {}.",
-        root.fingerprint(),
+        root_fingerprint,
         profile.display()
     )?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Reads the installation root certificate in `file`, and refuses any file that holds more,
+/// or a certificate broader than an installation root.
+fn read_root_certificate(file: &Path) -> Result<RootCertificate, String> {
+    let contents =
+        fs::read(file).map_err(|error| format!("Cannot read {}: {error}", file.display()))?;
+    RootCertificate::from_file_contents(&contents, now()).map_err(|problem| {
+        format!(
+            "Azure Double doesn't trust {} in a browser profile, because {problem}. Use the \
+             certificate that 'azure-double certificate export' prints. The browser profile is \
+             unchanged.",
+            file.display()
+        )
+    })
 }
 
 /// Reads the installation root in `state`, if any, to tell whether `trust` can restore what
@@ -166,9 +189,12 @@ pub(super) fn untrust(state: Option<&Path>, profile: &Path) -> io::Result<ExitCo
     Ok(ExitCode::SUCCESS)
 }
 
-/// The `Undo:` text for removing `removed` from `profile`: the `trust` command when it writes
-/// back exactly the entry removed, and otherwise why no command does. `trust` writes the
-/// installation root in `state`, trusted, so it restores only that root with that setting.
+/// The `Undo:` text for removing `removed` from `profile`: a `trust` command that writes back
+/// exactly the entry removed, or why no command does. `trust` writes a root trusted, so it
+/// can't restore another setting. It writes the installation root in `state`, so when that
+/// isn't the removed root, only `--certificate` with a file that holds the removed root restores
+/// it, and only if the file import accepts that root now: it refuses an expired root, for
+/// example. The check is the import's own, at the same clock.
 fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) -> String {
     let old = fingerprint(&removed.hash);
     if !removed.trusted {
@@ -183,15 +209,22 @@ fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) 
             "azure-double certificate trust --browser-profile {}",
             shell_word(profile)
         ),
-        Some(Ok(Some(root))) => format!(
-            "Azure Double can't restore the removed entry, which held the root {old}: trust \
-             would add the installation root {} instead.",
-            root.fingerprint()
-        ),
-        _ => format!(
-            "Azure Double can't restore the removed entry, which held the root {old}: the \
-             installation state doesn't hold that root, so trust would add another."
-        ),
+        _ => match RootCertificate::from_file_contents(&removed.der, now()) {
+            Ok(_) => format!(
+                "azure-double certificate trust --browser-profile {} --certificate <file>, \
+                 where <file> holds the root {old}",
+                shell_word(profile)
+            ),
+            Err(problem) => format!(
+                "Azure Double can't restore the removed entry: the installation state doesn't \
+                 hold the root {old}, and trust --certificate refuses a file that holds it, \
+                 because {}.",
+                match problem {
+                    RootCertificateError::NotRoot(reason) => reason,
+                    other => other.to_string(),
+                }
+            ),
+        },
     }
 }
 

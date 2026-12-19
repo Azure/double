@@ -120,6 +120,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rcgen",
  "ring",
  "rustix",
  "rustls",
