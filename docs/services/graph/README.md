@@ -38,7 +38,7 @@ For the signed-in user's memberships, see [Routes and queries](routes.md#routes-
 
 ## Point a client at the emulator
 
-Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [Getting Started group-membership walkthrough](../../getting-started.md#try-it-check-a-group-membership) gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
+Use Azure Double's [Microsoft Entra ID authority listener](../entra/README.md) for normal local sign-in and token issuance. Send the resulting Graph access token as a bearer token to the separate Graph listener. Graph uses the local authority by default; no separate issuer is required. The [group-membership walkthrough](../../building.md#try-it-check-a-group-membership) in Build from source gets a token from the local authority with `client_credentials` and calls `/v1.0/users/{user-id}/checkMemberGroups` on Graph. That application token isn't for `/me`.
 
 To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 
@@ -59,6 +59,12 @@ To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 | Microsoft.Identity.Web | 4.16.1 | None, for the same reason. |
 | Microsoft.Identity.Web.TokenCache | 4.16.1 | None. It caches tokens that a sign-in authority issued. |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.0 | None. It signs users in through a sign-in authority. |
+
+### Accept the Azure CLI's Graph token
+
+The [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) 2.94.1 uses a registered cloud's `--endpoint-microsoft-graph-resource-id` as both the Graph address and the token resource: [`GraphClient`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L34-L44) asks for the scope `<endpoint>/.default` and sends requests to the endpoint without its final `/`. With the `az cloud register` command that `azure-double start` prints, that endpoint is the Graph listener's origin, such as `http://localhost:7403/`. Microsoft Graph therefore accepts a token whose `aud` is the Graph listener's origin, with or without its final slash, as [Local authentication](routes.md#local-authentication) describes. Microsoft Graph [national cloud deployments](https://learn.microsoft.com/en-us/graph/deployments) each serve Graph at their own endpoint, which is the endpoint clients request tokens for; Azure Double treats its local Graph origin the same way. Real Microsoft Graph has no local origin, so only Azure Double has this rule. The rest of the Azure CLI sign-in flow needs the subscription list from [#357](https://github.com/Azure/double/issues/357).
+
+For the authority to issue that token, import the tenant with the Microsoft Graph service principal listing the Graph listener's origin in `servicePrincipalNames`, with and without its final slash, besides `https://graph.microsoft.com` and `00000003-0000-0000-c000-000000000000`. A token request for `http://localhost:7403//.default` then returns `200` with an `access_token` whose `aud` is `http://localhost:7403/`. Without that entry, the request fails with `invalid_scope` and "The resource is not imported."
 
 ### Isolate Graph token validation
 

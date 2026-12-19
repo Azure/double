@@ -70,7 +70,7 @@ enum SecretState {
 }
 
 /// A stateful Key Vault secrets provider.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct KeyVault {
     secrets: Store<SecretState>,
     directory: Arc<Directory>,
@@ -87,15 +87,40 @@ pub struct KeyVault {
 }
 
 impl KeyVault {
-    /// Creates a provider that reads the runtime's shared tenant store, on its own clock that
-    /// follows the host.
-    #[must_use]
-    pub fn new(directory: Arc<Directory>) -> Self {
-        Self::with_clock(directory, ServiceClock::new())
-    }
-
     /// Creates a provider that reads the runtime's shared tenant store on the instance's service
     /// clock, which dates secret versions and deletions and checks token lifetimes.
+    ///
+    /// This is the only constructor. A host that embeds the vault passes the same
+    /// [`ServiceClock`] its other services read, so moving that clock moves the vault's dates too:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use azure_double_ambient::ServiceClock;
+    /// use azure_double_directory::Directory;
+    /// use azure_double_keyvault::KeyVault;
+    ///
+    /// let clock = ServiceClock::new();
+    /// let vault = KeyVault::with_clock(Arc::new(Directory::new()), clock.clone());
+    /// ```
+    ///
+    /// There is no constructor that makes a private clock, so a vault can't fall off the
+    /// instance's clock:
+    ///
+    /// ```compile_fail
+    /// use std::sync::Arc;
+    ///
+    /// use azure_double_directory::Directory;
+    /// use azure_double_keyvault::KeyVault;
+    ///
+    /// let vault = KeyVault::new(Arc::new(Directory::new()));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use azure_double_keyvault::KeyVault;
+    ///
+    /// let vault = KeyVault::default();
+    /// ```
     #[must_use]
     pub fn with_clock(directory: Arc<Directory>, clock: ServiceClock) -> Self {
         Self {

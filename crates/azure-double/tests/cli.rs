@@ -133,9 +133,23 @@ fn start_help_lists_each_listener_option_and_its_default() {
             .unwrap_or_else(|| panic!("no {option} line in:\n{help}"));
         assert!(line.contains(&format!("Default: {default}.")), "{line}");
     }
-    for expected in ["--output json", "127.0.0.1", "az cloud register", "Ctrl+C"] {
+    for expected in [
+        "--output json",
+        "127.0.0.1",
+        "az cloud register",
+        "Ctrl+C",
+        "--portal-bind moves the portal's listener",
+    ] {
         assert!(help.contains(expected), "{expected}: {help}");
     }
+    let portal_bind = help
+        .lines()
+        .find(|line| line.trim_start().starts_with("--portal-bind <address>"))
+        .unwrap_or_else(|| panic!("no --portal-bind option line in:\n{help}"));
+    assert!(
+        portal_bind.contains("Listen on this IP address for the portal."),
+        "{portal_bind}"
+    );
     assert!(
         help.contains("\n\nOptions:\n"),
         "a blank line precedes Options: {help}"

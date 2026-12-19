@@ -1,7 +1,7 @@
 // Runs an Azure Double executable, its generated commands, and its portal in a headless browser, so
 // a test can make the same change through each and compare what they send and what they leave.
-// Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable and PORTAL_BROWSER to
-// a Chromium-based browser.
+// Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable. portal/browser.mjs
+// chooses the browser.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,6 +11,7 @@ import { createServer, request as forward } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../../browser.mjs";
 import { supervise } from "../../supervisor.mjs";
 
 export const PREFIX = "/api/management";
@@ -26,9 +27,18 @@ const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-p
 export async function startInstance(t, options = [], executable = binary) {
   assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable.");
   const { ready, stop } = await supervise(executable,
-    ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"]);
+    ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"],
+    { env: unseeded() });
   t.after(stop);
   return { portal: ready.endpoints.portal, graph: ready.endpoints.graph, endpoints: ready.endpoints };
+}
+
+// This process's environment without AZURE_DOUBLE_SEED, which a developer's shell may set so that
+// each `start` imports tenant documents; a seed there would change what the tests see.
+function unseeded() {
+  const env = { ...process.env };
+  delete env.AZURE_DOUBLE_SEED;
+  return env;
 }
 
 // The words of a command line a page shows, as a POSIX shell splits it: the page quotes a word in
@@ -113,7 +123,7 @@ export async function recordingProxy(t, target) {
 
 // Launches the headless browser. It closes when the test ends.
 export async function launch(t) {
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   return browser.newContext({ serviceWorkers: "block" });
 }

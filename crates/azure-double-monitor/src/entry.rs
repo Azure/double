@@ -2,6 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use azure_double_guid::Guid;
 use azure_double_provider::Host;
 use azure_double_provider::http::StatusCode;
 
@@ -40,7 +41,7 @@ impl Outcome {
 /// One request: when it ended, where it arrived, what it asked for, and how it ended.
 ///
 /// An entry holds nothing else. It never holds a header, a credential, a query string, or a body,
-/// and its correlation ID is a 128-bit number, so no other text from a request or a response
+/// and its correlation ID is a parsed GUID, so no other text from a request or a response
 /// reaches it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -50,7 +51,7 @@ pub struct Entry {
     method: String,
     path: String,
     outcome: Outcome,
-    correlation_id: Option<u128>,
+    correlation_id: Option<Guid>,
     answered_by: Option<String>,
     took: Option<Duration>,
 }
@@ -94,7 +95,7 @@ impl Entry {
 
     /// This entry, with the correlation ID its response carried.
     #[must_use]
-    pub fn correlated(mut self, id: u128) -> Self {
+    pub fn correlated(mut self, id: Guid) -> Self {
         self.correlation_id = Some(id);
         self
     }
@@ -145,7 +146,7 @@ impl Entry {
     /// The correlation ID the response carried, as a lowercase GUID, when it carried one.
     #[must_use]
     pub fn correlation_id(&self) -> Option<String> {
-        self.correlation_id.map(guid)
+        self.correlation_id.map(|id| id.to_string())
     }
 
     /// What answered the request, such as `route:graph-users` or `unrouted`. `None` for an aborted
@@ -160,19 +161,6 @@ impl Entry {
     pub fn took(&self) -> Option<Duration> {
         self.took
     }
-}
-
-/// `id` as a lowercase GUID: 8, 4, 4, 4, and 12 hexadecimal digits.
-fn guid(id: u128) -> String {
-    let hex = format!("{id:032x}");
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
 }
 
 /// `path` up to its first `?` or `#`. The server passes a path with no query, so this only keeps

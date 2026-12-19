@@ -3,7 +3,6 @@
 use azure_double::Faults;
 use azure_double_provider::registry::Declaration;
 
-mod bearer;
 mod graph;
 
 include!(concat!(env!("OUT_DIR"), "/declarations.rs"));

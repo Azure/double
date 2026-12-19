@@ -6,12 +6,15 @@ use azure_double_provider::registry::{Built, CLOCK, Declaration};
 
 use crate::Entra;
 
-/// The authority's declaration: the service `authority`, which needs the tenant store and the
+/// The name of the sign-in authority's service, the word a person gives `--service`.
+pub const SERVICE: &str = "authority";
+
+/// The authority's declaration: the service [`SERVICE`], which needs the tenant store and the
 /// service clock and serves the sign-in authority listener.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new(
-        "authority",
+        SERVICE,
         "The Microsoft Entra sign-in authority.",
         |handles| {
             let directory = handles.require(&DIRECTORY)?;

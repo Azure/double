@@ -4,6 +4,7 @@ import { createServer, request } from "node:http";
 import test from "node:test";
 import { webDarkTheme, webLightTheme } from "@fluentui/tokens";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../browser.mjs";
 import { startPortal, themes } from "../launch.mjs";
 import { contrast, readRing } from "./focus.mjs";
 
@@ -34,7 +35,7 @@ async function openPortal(t, theme, slowAsset) {
   const portal = await startPortal();
   t.after(() => portal.stop());
   const base = await forward(t, portal.url);
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER, args: themes[theme] });
+  const browser = await launchBrowser(chromium, { args: themes[theme] });
   t.after(() => browser.close());
   // The page reads the theme from the browser's operating system settings, not from emulation.
   const context = await browser.newContext({
@@ -203,7 +204,7 @@ test("translucent_focus_outline_is_blended_before_its_contrast_is_measured", () 
 });
 
 test("translucent_background_is_blended_over_what_is_under_it", async (t) => {
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   const page = await browser.newPage();
   const ring = "outline: 3px solid rgb(0, 0, 0); outline-offset: 2px";
@@ -308,7 +309,7 @@ test("services_say_none_installed_only_when_nothing_is_declared", async (t) => {
 });
 
 test("local_files_navigate_offline", async (t) => {
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  const browser = await launchBrowser(chromium);
   t.after(() => browser.close());
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();

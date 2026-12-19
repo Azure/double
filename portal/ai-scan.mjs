@@ -1,11 +1,12 @@
 // Runs the accessibility check on every portal page in each operating system theme.
 // Usage: node ai-scan.mjs [report directory]. AZURE_DOUBLE names the azure-double executable and
-// PORTAL_BROWSER names a Chromium-based browser. Exits with status 1 when any page fails.
+// browser.mjs chooses the browser. Exits with status 1 when any page fails.
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import axe from "axe-core";
 import { chromium } from "playwright-core";
 import { axeOptions } from "./axe-config.mjs";
+import { launchBrowser } from "./browser.mjs";
 import { startPortal, themes } from "./launch.mjs";
 
 const dist = new URL("dist/", import.meta.url);
@@ -51,10 +52,8 @@ async function scanPage(context, url) {
   }
 }
 
-async function scanTheme(executablePath, switches, urls) {
-  const browser = await chromium.launch({
-    executablePath, args: ["--window-size=1920,1080", ...switches],
-  });
+async function scanTheme(switches, urls) {
+  const browser = await launchBrowser(chromium, { args: ["--window-size=1920,1080", ...switches] });
   try {
     const context = await browser.newContext({
       viewport, deviceScaleFactor: 1, bypassCSP: true, serviceWorkers: "block",
@@ -106,8 +105,6 @@ function writeJson(file, value) {
 
 /** Scans the built portal, or a supplied origin and routes, and writes summary.json. */
 export async function scan(report, { origin, routes: given } = {}) {
-  const browser = process.env.PORTAL_BROWSER;
-  if (!browser) throw new Error("set PORTAL_BROWSER to the path of a Chromium-based browser");
   const routes = given ?? (await readdir(dist)).filter((file) => file.endsWith(".html")).sort();
   const portal = origin ? undefined : await startPortal();
   try {
@@ -118,7 +115,7 @@ export async function scan(report, { origin, routes: given } = {}) {
       const name = theme.replaceAll(" ", "-");
       let results = [];
       try {
-        results = await scanTheme(browser, switches, urls);
+        results = await scanTheme(switches, urls);
       } catch (error) {
         summary.errors.push(`${theme}: ${error.message}`);
       }

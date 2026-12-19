@@ -14,9 +14,9 @@ FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4
 COPY --chmod=0755 azure-double /usr/local/bin/azure-double
 ENV XDG_STATE_HOME=/tmp
 USER 65532:65532
-EXPOSE 7401 7402 7403 7404
+EXPOSE 7400 7401 7402 7403 7404
 ENTRYPOINT ["/usr/local/bin/azure-double"]
-CMD ["start", "--bind", "0.0.0.0"]
+CMD ["start", "--bind", "0.0.0.0", "--portal-bind", "0.0.0.0"]
 ```
 
 Each line is there for a reason:
@@ -25,15 +25,15 @@ Each line is there for a reason:
 - `COPY` puts the executable in `/usr/local/bin` with mode `0755`. The image adds no other file.
 - `ENV XDG_STATE_HOME=/tmp` moves the installation root, where Azure Double keeps its state, to `/tmp/azure-double`. The default location is under the user's home directory, which is read-only or absent in a container. Podman mounts a writable memory file system on `/tmp` when the root file system is read-only, so the state has a place to live. It lasts as long as the container, and removing the container removes it.
 - `USER 65532:65532` runs the executable as an unprivileged user and group, so the process has no root rights in the container.
-- `EXPOSE` documents the four ports that serve the emulated services: 7401 Resource Manager, 7402 sign-in authority, 7403 Microsoft Graph and 7404 Key Vault.
+- `EXPOSE` documents the portal's port, 7400, and the four ports that serve the emulated services: 7401 Resource Manager, 7402 sign-in authority, 7403 Microsoft Graph and 7404 Key Vault.
 - `ENTRYPOINT` makes the container the executable, so arguments after the image name are `azure-double` arguments.
-- `CMD` is the default arguments. `start --bind 0.0.0.0` makes the services listen on every address in the container, which is what lets a published port reach them. Without a default command the executable prints its help and exits, and the container stops at once.
+- `CMD` is the default arguments. `start --bind 0.0.0.0 --portal-bind 0.0.0.0` makes the portal and the services listen on every address in the container, which is what lets a published port reach them. Without a default command the executable prints its help and exits, and the container stops at once.
 
 The image needs no network when it runs: the services are in the executable, and the test runs the image with `--network none`.
 
 ## Run a release image
 
-Each GitHub Release of Azure Double holds the image for each Linux architecture: `azure-double-<version>-linux-amd64.tar.gz` for x86-64 and `azure-double-<version>-linux-arm64.tar.gz` for arm64. Each file is the image that the Containerfile above builds around the release's static executable for that architecture, saved with `podman save --format docker-archive` and compressed with gzip. Inside, the image is named `localhost/azure-double:<version>`. The release doesn't push the image to a registry.
+Each GitHub Release of Azure Double holds the image for each Linux architecture: `azure-double-<version>-linux-amd64.tar.gz` for x86-64 and `azure-double-<version>-linux-arm64.tar.gz` for arm64. Each file is the image that the Containerfile above builds around the release's static executable for that architecture, saved with `podman save --format docker-archive` and compressed with gzip. Inside, the image is named `localhost/azure-double:<version>`. The release doesn't push the image to a registry. A [next pre-release](releases.md#next-pre-releases) holds the same files with its build version, such as `0.1.0-next.3`.
 
 Download the file for your machine's architecture and `SHA256SUMS` from the release. On a Mac, start your container engine before you load the image. For Podman, run `podman machine init` once, then `podman machine start`, as [Podman's macOS guide](https://podman.io/docs/installation#macos) describes. For Docker, start Docker Desktop. A Mac with Apple silicon runs arm64 Linux containers, so it uses the arm64 file, and an Intel Mac uses the amd64 file. Set the version you downloaded and your architecture once, then check the file before you load it:
 
@@ -43,11 +43,11 @@ arch=amd64
 grep -- "-$version-linux-$arch.tar.gz" SHA256SUMS | sha256sum -c
 ```
 
-Replace `1.2.3` with the release's version, and use `arch=arm64` on an arm64 machine. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`. Either command must print the file name and `OK`. Then load the image and run it with a read-only root file system, with the four service ports published on the loopback address of the host:
+Replace `1.2.3` with the release's version, and use `arch=arm64` on an arm64 machine. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`. Either command must print the file name and `OK`. Then load the image and run it with a read-only root file system, with the portal and the four service ports published on the loopback address of the host:
 
 ```shell
 podman load -i "azure-double-$version-linux-$arch.tar.gz"
-podman run -d --name double --read-only --pull=never -p 127.0.0.1:7401-7404:7401-7404 "localhost/azure-double:$version"
+podman run -d --name double --read-only --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:$version"
 ```
 
 `podman load` prints `Loaded image: localhost/azure-double:<version>`. The rest of this page applies to the release image as well as to one you build.
@@ -56,7 +56,7 @@ podman run -d --name double --read-only --pull=never -p 127.0.0.1:7401-7404:7401
 
 ```shell
 docker load -i "azure-double-$version-linux-$arch.tar.gz"
-docker run -d --name double --read-only --tmpfs /tmp --pull=never -p 127.0.0.1:7401-7404:7401-7404 "localhost/azure-double:$version"
+docker run -d --name double --read-only --tmpfs /tmp --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:$version"
 ```
 
 ## Build the image
@@ -75,17 +75,17 @@ Successfully tagged localhost/azure-double:latest
 
 ## Run the image
 
-Run it with a read-only root file system and publish the four service ports on the loopback address of the host:
+Run it with a read-only root file system and publish the portal and the four service ports on the loopback address of the host:
 
 ```console
-$ podman run --detach --name double --read-only --publish 127.0.0.1:7401-7404:7401-7404 azure-double
+$ podman run --detach --name double --read-only --publish 127.0.0.1:7400-7404:7400-7404 azure-double
 ```
 
-Naming `127.0.0.1` keeps the ports reachable from the host only. A `--publish` without a host address, or with `0.0.0.0`, exposes the sign-in authority, Microsoft Graph, Key Vault and Resource Manager emulators to every machine that reaches the host, and any of those machines can call them, so publish on a wider address only on purpose.
+Naming `127.0.0.1` keeps the ports reachable from the host only. A `--publish` without a host address, or with `0.0.0.0`, exposes the portal and the sign-in authority, Microsoft Graph, Key Vault and Resource Manager emulators to every machine that reaches the host, and any of those machines can call them, so publish on a wider address only on purpose.
 
 Add `--network none` and the container still starts, and nothing outside it can reach it.
 
-The log lists the endpoints and one warning:
+The log lists the endpoints and two warnings:
 
 ```console
 $ podman logs double
@@ -97,14 +97,22 @@ Azure Double is running on this machine. It never stands in for Azure in product
   Microsoft Graph    http://127.0.0.1:7403/
   Key Vault          http://127.0.0.1:7404/
 ...
-Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services. The portal and the management API stay on 127.0.0.1.
+Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services.
+Warning: --portal-bind 0.0.0.0 lets any machine that reaches this address use the portal and its management API, which have no authentication. In a container, publish its port only on the host's loopback address, as in -p 127.0.0.1:7400:7400.
 ```
 
-The portal and the management API always listen on `127.0.0.1` inside the container, so they are never published. Run the portal and management commands in the container with `podman exec`.
+The image's command runs `start --bind 0.0.0.0 --portal-bind 0.0.0.0`, because inside a container `127.0.0.1` is the container's own loopback address, which a published port can't reach. Open the portal at `http://127.0.0.1:7400/` on the host. The management API has no authentication, so publish port 7400 only on the host's loopback address. That limits the host's side. Another container on the same container network reaches the container's own address directly, so don't run untrusted containers on its network. [Choose the addresses that listeners bind](start-azure-double.md#choose-the-addresses-that-listeners-bind) explains both options.
 
 ## Check that it is ready
 
-The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. The image has no `curl`, so the probe uses the shell's `/dev/tcp`.
+The readiness endpoint is `GET /api/status` on the portal. It answers `200` with `"status":"ready"` when the services are up. From the host, through the published port:
+
+```console
+$ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7400/api/status
+200
+```
+
+In a container with `--network none`, ask from inside it. The image has no `curl`, so the probe uses the shell's `/dev/tcp`:
 
 ```console
 $ podman exec double bash -c 'exec 3<>/dev/tcp/127.0.0.1/7400; printf "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3; cat <&3'
@@ -156,7 +164,7 @@ The command creates the installation root, `/tmp/azure-double`, owned by `65532:
 
 ## Import a tenant
 
-The management commands run in the container, so the tenant seed document has to reach it. Copy it in and import it:
+The image holds the `azure-double` command, so `podman exec` runs the management commands without installing anything on the host. The command in the container reaches the portal at `127.0.0.1:7400`, and the tenant seed document has to reach the container. Copy it in and import it:
 
 ```console
 $ podman cp contoso.json double:/tmp/contoso.json

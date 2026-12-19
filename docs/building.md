@@ -1,4 +1,4 @@
-# Get started with Azure Double
+# Build and run Azure Double from source
 
 > **Experimental.** Azure Double is an experimental project. Its commands, output, and behavior may change in any version.
 
@@ -17,7 +17,7 @@ Azure Double runs local *fakes* of Azure services, small working stand-ins that 
 
 You need:
 
-- A computer with an x86-64 processor that runs Linux, such as [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), or Windows. By default, the service listeners bind to loopback, so only local programs can connect. An explicit [`--bind`](start-azure-double.md#choose-the-addresses-that-listeners-bind) can expose some service listeners beyond loopback. The portal and management API stay on loopback.
+- A computer with an x86-64 processor that runs Linux, such as [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 on the [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/about), or Windows. By default, the service listeners bind to loopback, so only local programs can connect. An explicit [`--bind`](start-azure-double.md#choose-the-addresses-that-listeners-bind) can expose some service listeners beyond loopback. The portal and management API stay on loopback unless [`--portal-bind`](start-azure-double.md#choose-the-addresses-that-listeners-bind) moves them, as the container image does.
 - About 3 GB of free disk space for Rust and the build.
 - Internet access to download Rust, the source code, and the libraries that the build uses.
 - A GitHub account with read access to the [Azure/double](https://github.com/Azure/double) repository. The repository is private, so `git clone` asks you to sign in. On Linux, it asks for your GitHub user name and a password, and the password is a [personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) that can read the repository. On Windows, Git for Windows opens a GitHub sign-in window instead.
@@ -98,7 +98,7 @@ The repository asks for Rust 1.100.1 in `rust-toolchain.toml`, and the first `ca
 
 ## Install
 
-Azure Double has no published release to download, so you build it from the source code.
+To run a published build in a container, follow [Installation](../README.md#installation). This guide builds Azure Double from its source code instead.
 
 ### Install on Linux
 

@@ -13,8 +13,8 @@
 // opted-in profile.
 //
 // It runs in the portal check image that portal/Containerfile.test builds, from the image's
-// working directory, with the portal's locked playwright-core, the browser at PORTAL_BROWSER, and
-// azure-double on the path.
+// working directory, with the portal's locked playwright-core, the image's browser.mjs to choose
+// the browser, and azure-double on the path.
 
 import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
@@ -22,8 +22,10 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const { chromium } = createRequire(join(process.cwd(), "package.json"))("playwright-core");
+const { launchBrowserProfile } = await import(pathToFileURL(join(process.cwd(), "browser.mjs")).href);
 
 const app = "http://localhost:5000";
 const authority = "https://localhost:7402";
@@ -32,10 +34,6 @@ const password = setting("SIGN_IN_PASSWORD");
 
 let passed = 0;
 let failed = 0;
-const launchOptions = {
-  executablePath: setting("PORTAL_BROWSER"),
-  headless: true,
-};
 const certificate = "/run/contoso-root/root-ca.crt";
 requirePublicCertificate(certificate);
 requireProfileCertificateOption();
@@ -61,8 +59,8 @@ function newProfile(name) {
 }
 
 function openProfile(profile) {
-  return chromium.launchPersistentContext(profile, {
-    ...launchOptions,
+  return launchBrowserProfile(chromium, profile, {
+    headless: true,
     chromiumSandbox: true,
     ignoreHTTPSErrors: false,
   });

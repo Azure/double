@@ -12,6 +12,8 @@
     reason = "these tests need only the process, its commands, and the management routes"
 )]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use instance::{Instance, send};
 use serde_json::{Value, json};

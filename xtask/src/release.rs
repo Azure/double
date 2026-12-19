@@ -30,15 +30,35 @@ pub const BUILD_TARGETS: [&str; STATIC_TARGETS.len() + 1] = {
 };
 
 /// Whether `text` is a release version: three numbers separated by dots, such as `1.2.3`, each
-/// without a leading zero unless it is `0`.
+/// without a leading zero unless it is `0`, optionally followed by a pre-release, such as
+/// `1.2.3-rc.1` or `0.1.0-next.14`. The pre-release is `-` and dot-separated identifiers of ASCII
+/// letters, digits, and hyphens, and a numeric identifier has no leading zero. Build metadata,
+/// such as `+build.1`, isn't part of a release version.
 pub fn is_version(text: &str) -> bool {
-    let parts: Vec<&str> = text.split('.').collect();
+    let (core, pre_release) = match text.split_once('-') {
+        Some((core, pre_release)) => (core, Some(pre_release)),
+        None => (text, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
     parts.len() == 3
-        && parts.iter().all(|part| {
-            !part.is_empty()
-                && part.bytes().all(|byte| byte.is_ascii_digit())
-                && (part.len() == 1 || !part.starts_with('0'))
+        && parts.iter().all(|part| is_number(part))
+        && pre_release.is_none_or(|pre_release| {
+            pre_release.split('.').all(|identifier| {
+                !identifier.is_empty()
+                    && identifier
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    && (!identifier.bytes().all(|byte| byte.is_ascii_digit())
+                        || is_number(identifier))
+            })
         })
+}
+
+/// Whether `text` is a number without a leading zero, unless it is `0`.
+fn is_number(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && (text.len() == 1 || !text.starts_with('0'))
 }
 
 #[cfg(test)]
@@ -46,8 +66,16 @@ mod tests {
     use super::is_version;
 
     #[test]
-    fn accepts_only_three_numbers() {
-        for version in ["0.1.0", "1.2.3", "10.20.30"] {
+    fn accepts_three_numbers_and_an_optional_pre_release() {
+        for version in [
+            "0.1.0",
+            "1.2.3",
+            "10.20.30",
+            "1.2.3-rc.1",
+            "0.1.0-next.14",
+            "1.0.0-alpha-1.x",
+            "1.0.0-0",
+        ] {
             assert!(is_version(version), "{version} is a version");
         }
         for text in [
@@ -57,8 +85,14 @@ mod tests {
             "v1.2.3",
             "1.2.x",
             "01.2.3",
-            "1.2.3-rc.1",
             "1..3",
+            "1.2.3-",
+            "1.2.3-rc..1",
+            "1.2.3-rc.01",
+            "1.2.3-rc_1",
+            "1.2.3+build.1",
+            "1.2.3-rc.1+build.1",
+            "1.2-rc.1",
         ] {
             assert!(!is_version(text), "{text:?} is not a version");
         }

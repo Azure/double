@@ -32,7 +32,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let portal = portal_dir();
     if !portal.join("node_modules").is_dir() {
         return Err(
-            "portal/node_modules is missing; run `npm ci --prefix portal` first (missing prerequisite: portal/node_modules)"
+            "portal/node_modules is missing; run `bash xtask/ci/prepare.sh portal` first (missing prerequisite: portal/node_modules)"
                 .into(),
         );
     }

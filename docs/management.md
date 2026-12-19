@@ -70,7 +70,7 @@ The management API changes data on this machine, and any web page open in a brow
 - A change must come from the portal's own page or from a program that isn't a browser. Browsers name the sending page in the `Origin` and `Sec-Fetch-Site` headers, and the server refuses a change from any other page.
 - A change must send its body as `Content-Type: application/json`. Before a page on another origin can send JSON, the browser asks the server for permission, a *CORS preflight*, and the server never grants it.
 
-The portal's listener, which serves the API, binds only `127.0.0.1`, even when `--bind` moves the other listeners ([CLI guide](start-azure-double.md#choose-the-addresses-that-listeners-bind)), so programs on other machines can't reach the API.
+The portal's listener, which serves the API, binds `127.0.0.1` unless `--portal-bind` names another address, even when `--bind` moves the other listeners ([CLI guide](start-azure-double.md#choose-the-addresses-that-listeners-bind)), so by default programs on other machines can't reach the API. The [container image](container-image.md#run-the-image) uses `--portal-bind 0.0.0.0` and publishes the port only on the host's loopback address.
 
 ## Declare management operations in a provider
 
@@ -111,6 +111,8 @@ After you add or change an operation, regenerate the reference with `UPDATE_REFE
 The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) directory, the tenants with their users, groups, applications, and service principals, lives in the `azure-double-directory` crate. [main.rs](../crates/azure-double/src/main.rs) creates one `Directory`, and the management operations hold it. Code that reads it takes one `Arc<Tenant>` per request with `Directory::tenant(id)` or `Directory::tenant_by_domain(name)`, so a request sees one consistent version of the tenant.
 
 `azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`. `azure-double directory check tenant.json` runs the same check without a running Azure Double, including the 16 MiB limit on a management request's body, and names the field to fix and its reference page; [Check a tenant document](cli.md#check-a-tenant-document) shows it.
+
+`azure-double start --seed <document>`, or the `AZURE_DOUBLE_SEED` environment variable, gives the tenant documents that `start` imports before any listener starts. [Load tenants at start](start-azure-double.md#load-tenants-at-start) describes them.
 
 A tenant document is a JSON object with up to eight keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 or Azure Resource Manager publishes for that resource type, with the IDs you choose:
 
@@ -357,6 +359,8 @@ etag     "5"
 See [Versions and If-Match](#versions-and-if-match) for how to make a clock change conditional.
 
 The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
+
+Token lifetimes are where this matters most. The authority's token responses carry `expires_in`, a duration in seconds from issuance, and moving the service clock does not change the duration in `expires_in`. The managed identity responses carry timestamps on the service clock: the IMDS response carries `expires_on` and `not_before` beside `expires_in`, and the App Service response carries `expires_on` alone. A token's own `nbf` and `exp` claims are timestamps on the service clock too. A released SDK checks expiry against its own wall clock, so while the service clock is away from the host's, a client that compares those timestamps with its own clock sees the token start or expire early or late. Moving the clock doesn't change the timestamps in a token that was already issued, so a test that uses a released client after moving the service clock runs `azure-double time synchronize` before it obtains a fresh token.
 
 ### Reproduce token expiry without waiting
 

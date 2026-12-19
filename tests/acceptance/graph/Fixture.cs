@@ -174,6 +174,7 @@ sealed class Fixture : IAsyncDisposable
       info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
       info.Environment["XDG_STATE_HOME"] = temporary;
       info.Environment["LOCALAPPDATA"] = temporary;
+      info.Environment.Remove("AZURE_DOUBLE_SEED");
       product = Process.Start(info)!;
       product.ErrorDataReceived += (_, e) => { if (e.Data != null) Diagnostics.Enqueue(e.Data); };
       product.BeginErrorReadLine();

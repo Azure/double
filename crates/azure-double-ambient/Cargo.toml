@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+azure-double-guid = { version = "0.1.0", path = "../azure-double-guid" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 
 [lints]

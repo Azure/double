@@ -12,10 +12,12 @@ publish.workspace = true
 arc-swap = "1.9.5"
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-arm = { version = "0.1.0", path = "../azure-double-arm" }
+azure-double-bearer = { version = "0.1.0", path = "../azure-double-bearer" }
 azure-double-devops = { version = "0.1.0", path = "../azure-double-devops" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-entra = { version = "0.1.0", path = "../azure-double-entra" }
 azure-double-flags = { version = "0.1.0", path = "../azure-double-flags" }
+azure-double-guid = { version = "0.1.0", path = "../azure-double-guid" }
 azure-double-keyvault = { version = "0.1.0", path = "../azure-double-keyvault" }
 azure-double-mail = { version = "0.1.0", path = "../azure-double-mail" }
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }

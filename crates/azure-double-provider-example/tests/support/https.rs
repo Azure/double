@@ -2,6 +2,9 @@
 //! exports, a rustls client that trusts only the roots a test names, and an operator's own
 //! certificate authority, as the acceptance harness creates for the Microsoft host names.
 
+#[path = "../../../azure-double/tests/support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -61,7 +64,7 @@ impl Server {
     }
 
     fn try_start_with(bin: &str, state: &Scratch, args: &[&str]) -> Result<Self, String> {
-        let mut child = Command::new(bin)
+        let mut child = unseeded::command(bin)
             .args(args)
             .env("XDG_STATE_HOME", state.path())
             .stdin(Stdio::null())
@@ -120,7 +123,7 @@ fn refuses_https_with(bin: &str, state: &Scratch, args: &[&str]) -> bool {
     }
     let root = state.path().join("azure-double");
     let root_existed = root.exists();
-    let mut child = Command::new(bin)
+    let mut child = unseeded::command(bin)
         .args(args)
         .env("XDG_STATE_HOME", state.path())
         .stdin(Stdio::null())

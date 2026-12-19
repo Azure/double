@@ -137,7 +137,8 @@ fn load(
 /// Runs the image's default command with a read-only root file system and no network, waits
 /// until `/api/status` reports ready with the release version, and checks that each service
 /// listener answers a path no provider serves with `501`, sent from inside the container, and
-/// that `/proc/net/tcp` shows it listening on every address, which `podman run --publish` needs.
+/// that `/proc/net/tcp` shows the portal and each service listening on every address, which
+/// `podman run --publish` needs.
 fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
     let label = format!("{LABEL}={}", run.id);
     run.engine_ok(&[
@@ -185,7 +186,7 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
             "GET {status_url} did not report ready after {READY_ATTEMPTS} attempts: {last}"
         ));
     }
-    let mut ports = Vec::new();
+    let mut ports = vec![portal];
     for (key, _, port) in &ENDPOINTS[1..] {
         let url = format!("http://127.0.0.1:{port}/{UNROUTED}");
         let (status, body) = request(run, container, *port, &format!("/{UNROUTED}"))?;

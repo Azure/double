@@ -20,6 +20,8 @@ mod graph;
     reason = "these tests need only the process and its commands"
 )]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use authority::{Answer, decode, send};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -33,6 +35,8 @@ const OTHER: &str = "https://other.example";
 const OTHER_APP: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const OTHER_SP: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const OTHER_ROLE: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const OTHER_LOCAL_APP: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const OTHER_LOCAL_SP: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 /// The stopped service time every token here is issued at.
 const SELECTED: &str = "2030-01-02T03:04:05Z";
 /// `SELECTED` in seconds since 1970.
@@ -45,22 +49,51 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
-        let graph = Graph::start(|document| {
-            graph::grant_graph_role(document, USER_READ_ALL, "User.Read.All");
+        Self::at_fixed_time(Graph::start(Self::resources))
+    }
+
+    fn start_with_local_origins() -> Self {
+        let graph = Graph::start_with_instance(|instance, document| {
+            Self::resources(document);
+            let graph_origin = instance.endpoint("graph");
+            let graph_names =
+                graph::service_principal(document, graph::GRAPH_SP)["servicePrincipalNames"]
+                    .as_array_mut()
+                    .expect("Graph service principal names");
+            graph_names.extend([
+                json!(graph_origin),
+                json!(graph_origin.trim_end_matches('/')),
+            ]);
+            let resource_manager_origin = instance.endpoint("resourceManager");
             graph::add(
                 document,
                 "servicePrincipals",
-                json!({"id":OTHER_SP,"appId":OTHER_APP,"servicePrincipalNames":[OTHER],
-                    "appRoles":[{"id":OTHER_ROLE,"value":"Other.Read","isEnabled":true,
-                        "allowedMemberTypes":["Application"]}]}),
-            );
-            graph::add(
-                document,
-                "appRoleAssignments",
-                json!({"id":"other-reader","principalId":graph::CLIENT_SP,
-                    "resourceId":OTHER_SP,"appRoleId":OTHER_ROLE}),
+                json!({"id":OTHER_LOCAL_SP,"appId":OTHER_LOCAL_APP,
+                    "servicePrincipalNames":[resource_manager_origin,
+                        resource_manager_origin.trim_end_matches('/')]}),
             );
         });
+        Self::at_fixed_time(graph)
+    }
+
+    fn resources(document: &mut Value) {
+        graph::grant_graph_role(document, USER_READ_ALL, "User.Read.All");
+        graph::add(
+            document,
+            "servicePrincipals",
+            json!({"id":OTHER_SP,"appId":OTHER_APP,"servicePrincipalNames":[OTHER],
+                "appRoles":[{"id":OTHER_ROLE,"value":"Other.Read","isEnabled":true,
+                    "allowedMemberTypes":["Application"]}]}),
+        );
+        graph::add(
+            document,
+            "appRoleAssignments",
+            json!({"id":"other-reader","principalId":graph::CLIENT_SP,
+                "resourceId":OTHER_SP,"appRoleId":OTHER_ROLE}),
+        );
+    }
+
+    fn at_fixed_time(graph: Graph) -> Self {
         graph.instance.run_json(&["time", "stop"]);
         let server = Self { graph };
         server.set(SELECTED);
@@ -157,6 +190,20 @@ fn graph_accepts_each_of_its_audiences() {
     server.refuses(Some(&format!("Bearer {shouted}")));
 }
 
+/// Microsoft Graph accepts the local origin that the registered cloud uses as its audience, with
+/// or without the final slash.
+#[test]
+fn graph_accepts_its_local_origin_as_an_audience_with_or_without_the_final_slash() {
+    let server = Server::start_with_local_origins();
+    let origin = server.graph.instance.endpoint("graph");
+
+    for audience in [origin, origin.trim_end_matches('/')] {
+        let token = server.graph_token(audience);
+        assert_eq!(claims(&token)["aud"], audience);
+        server.reads_member(&format!("Bearer {token}"));
+    }
+}
+
 /// A valid token for another resource is refused even though it carries a role, and a valid
 /// Microsoft Graph token that carries neither a role nor a delegated scope is denied the read with
 /// Graph's 403 `Authorization_RequestDenied`.
@@ -188,6 +235,21 @@ fn graph_refuses_other_audiences_and_callers_without_a_role() {
         "{}",
         denied.body
     );
+}
+
+/// A token for another local listener is not a Microsoft Graph token.
+#[test]
+fn graph_refuses_another_local_origin_as_an_audience() {
+    let server = Server::start_with_local_origins();
+    let audience = server
+        .graph
+        .instance
+        .endpoint("resourceManager")
+        .trim_end_matches('/');
+    let token = server.graph_token(audience);
+
+    assert_eq!(claims(&token)["aud"], audience);
+    server.refuses(Some(&format!("Bearer {token}")));
 }
 
 /// A missing, malformed or altered token is refused, while the same token unaltered is accepted.

@@ -253,6 +253,14 @@ mod tests {
             ),
         ]);
         check(&repo.0, &built, &PREPARED).expect("a version change is prepared");
+        repo.commit(&[
+            ("crates/azure-double/Cargo.toml", &manifest("0.2.0-next.3")),
+            (
+                "Cargo.lock",
+                "[[package]]\nname = \"azure-double\"\nversion = \"0.2.0-next.3\"\n",
+            ),
+        ]);
+        check(&repo.0, &built, &PREPARED).expect("a pre-release version change is prepared");
 
         let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
         let error = check(&repo.0, &tree, &PREPARED)

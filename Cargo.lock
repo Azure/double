@@ -106,10 +106,12 @@ dependencies = [
  "aws-lc-rs",
  "azure-double-ambient",
  "azure-double-arm",
+ "azure-double-bearer",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
  "azure-double-flags",
+ "azure-double-guid",
  "azure-double-keyvault",
  "azure-double-mail",
  "azure-double-monitor",
@@ -136,6 +138,7 @@ dependencies = [
 name = "azure-double-ambient"
 version = "0.1.0"
 dependencies = [
+ "azure-double-guid",
  "azure-double-state",
 ]
 
@@ -143,7 +146,24 @@ dependencies = [
 name = "azure-double-arm"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
+ "azure-double-bearer",
+ "azure-double-directory",
  "azure-double-provider",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "azure-double-bearer"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-directory",
+ "azure-double-provider",
+ "base64 0.23.1",
+ "ring",
+ "rustls",
  "serde_json",
 ]
 
@@ -168,6 +188,7 @@ dependencies = [
 name = "azure-double-directory"
 version = "0.1.0"
 dependencies = [
+ "azure-double-guid",
  "azure-double-provider",
  "azure-double-state",
  "base64 0.23.1",
@@ -200,6 +221,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-guid"
+version = "0.1.0"
+
+[[package]]
 name = "azure-double-keyvault"
 version = "0.1.0"
 dependencies = [
@@ -229,6 +254,7 @@ name = "azure-double-monitor"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "azure-double-guid",
  "azure-double-provider",
  "serde_json",
  "time",
@@ -262,6 +288,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double",
  "azure-double-ambient",
+ "azure-double-directory",
  "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
@@ -668,6 +695,14 @@ dependencies = [
 [[package]]
 name = "factory-plugin-checks"
 version = "0.1.0"
+
+[[package]]
+name = "factory-pr-dispatch"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "factory-prompts-check"

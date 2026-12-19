@@ -32,11 +32,13 @@ mod tenant;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+use azure_double_guid::Guid;
 use azure_double_provider::ManagementError;
 use azure_double_provider::http::StatusCode;
 use azure_double_state::{Precondition, PreconditionFailed, PutRefused, Snapshot, Store, Version};
 use serde_json::{Map, Value};
 
+pub use build::changes;
 pub use certificate::KeyCredential;
 pub use declaration::{DIRECTORY, declaration};
 pub use manage::Management;
@@ -684,7 +686,7 @@ fn resource_id(collection: Collection, id: &str) -> Result<String, ManagementErr
             Collection::Organization | Collection::Subscriptions
         )
     {
-        if build::is_guid(id) {
+        if id.parse::<Guid>().is_ok() {
             return Ok(id.to_ascii_lowercase());
         }
         return Err(ManagementError::invalid_input(format!(

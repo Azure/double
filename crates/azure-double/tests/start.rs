@@ -5,6 +5,9 @@
 //! Every test sets each port option to 0, so the operating system picks free ports and the tests
 //! never collide with each other or with an Azure Double someone is running.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -13,6 +16,10 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
+
+#[cfg(target_os = "linux")]
+#[path = "start/listeners.rs"]
+mod listeners;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
@@ -317,7 +324,7 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
         .expect("a bound address")
         .port()
         .to_string();
-    let child = Command::new(BIN)
+    let child = unseeded::command(BIN)
         .args([
             "start",
             "--portal-port",
@@ -724,7 +731,7 @@ fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, 
 }
 
 fn start_command(args: &[&str]) -> Command {
-    let mut command = Command::new(BIN);
+    let mut command = unseeded::command(BIN);
     command.arg("start");
     if !args.contains(&"--portal-port") {
         command.args(["--portal-port", "0"]);
@@ -758,6 +765,8 @@ fn interrupt_stops_start_and_releases_every_port() {
         .iter()
         .map(|name| port_of(&ready["endpoints"][name]))
         .collect();
+    #[cfg(target_os = "linux")]
+    let listeners = listeners::owned_by(server.id(), &ports);
     let idle = TcpStream::connect(("127.0.0.1", ports[0])).expect("the portal accepts");
 
     let sent = Command::new("sh")
@@ -769,6 +778,9 @@ fn interrupt_stops_start_and_releases_every_port() {
     let (status, _, stderr) = finish(server.take(), STOP_LIMIT);
     assert_eq!(status.code(), Some(0), "{stderr}");
     drop(idle);
+    #[cfg(target_os = "linux")]
+    listeners::assert_released(&listeners);
+    #[cfg(not(target_os = "linux"))]
     for port in ports {
         TcpListener::bind(("127.0.0.1", port))
             .unwrap_or_else(|error| panic!("port {port} is free again: {error}"));
@@ -783,7 +795,7 @@ struct Server {
 
 impl Server {
     fn start(output: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args([
                 "start",
                 "--portal-port",

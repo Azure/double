@@ -1,6 +1,6 @@
 # Install or build the Azure Double CLI
 
-Use the Linux installer to run `azure-double` by name on an x86-64 or arm64 machine, or build a debug executable from the repository root. For a first run with the installed command, follow [Get started](getting-started.md).
+Use the Linux installer to run `azure-double` by name on an x86-64 or arm64 machine, or build a debug executable from the repository root. For a first run with the installed command, follow [Build from source](building.md).
 
 ## Install the CLI
 
@@ -19,7 +19,7 @@ The target in the file names says which CPU and which C library the executable u
 
 Both install the same files under a prefix: the executable `bin/azure-double`, and `share/doc/azure-double/LICENSE` and `share/doc/azure-double/THIRD-PARTY-NOTICES.txt`.
 
-To make the three files from a source checkout on x86-64, follow the build step in [Install on Linux](getting-started.md#install-on-linux). On arm64 Linux, build them with `cargo xtask package --target aarch64-unknown-linux-musl` after you install musl's C compiler, as [cargo xtask package](xtask.md#cargo-xtask-package) describes, and run the commands below from `target/package` with that target in the file names. Run the checks and installer below from `target/package`, or from the directory that holds all three files if you already have them. The installer needs no network, compiler, or container engine. It needs only `sh` and the core utilities `id`, `mkdir`, `tail`, `head`, `wc`, `chmod`, `mv`, and `rm`, so it also works where `tar` and `gzip` aren't installed, as in the [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 core image. Then run `azure-double` in the same shell.
+To make the three files from a source checkout on x86-64, follow the build step in [Install on Linux](building.md#install-on-linux). On arm64 Linux, build them with `cargo xtask package --target aarch64-unknown-linux-musl` after you install musl's C compiler, as [cargo xtask package](xtask.md#cargo-xtask-package) describes, and run the commands below from `target/package` with that target in the file names. Run the checks and installer below from `target/package`, or from the directory that holds all three files if you already have them. The installer needs no network, compiler, or container engine. It needs only `sh` and the core utilities `id`, `mkdir`, `tail`, `head`, `wc`, `chmod`, `mv`, and `rm`, so it also works where `tar` and `gzip` aren't installed, as in the [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 core image. Then run `azure-double` in the same shell.
 
 A GitHub Release of Azure Double also holds a container image for each Linux architecture, which [Run a release image](container-image.md#run-a-release-image) describes. Its `SHA256SUMS` lists the images and the files of both Linux targets. When you downloaded only the Linux files for your machine from a release, check them with `grep -- "-$(uname -m)-unknown-linux-musl" SHA256SUMS | sha256sum -c` in place of the first command below, and confirm that both Linux files print `OK` before you run the installer. It checks only the lines of those files, so it doesn't fail on the files you didn't download, and it also works with BusyBox's `sha256sum` in Alpine. The commands below show the files of a local x86-64 build. Replace the target in the file names with the target you built or downloaded:
 
@@ -60,7 +60,7 @@ tar -xzf azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz -C /usr/local --stri
 
 ## Run Azure Double on macOS
 
-A release has no macOS executable. On a Mac, run the release's container image with Podman or Docker, as [Run a release image](container-image.md#run-a-release-image) describes. The run commands in that guide publish the emulated services on the Mac's loopback address. The portal and the management API stay inside the container, so run management commands there with `podman exec` or `docker exec`. To use the portal in a browser on the Mac, stop the container, then build the CLI from source and start it on the Mac, as [Build the CLI](#build-the-cli) describes. That is a separate instance, so its portal doesn't show the container's state.
+A release has no macOS executable. On a Mac, run the release's container image with Podman or Docker, as [Run a release image](container-image.md#run-a-release-image) describes. The run commands in that guide publish the portal and the emulated services on the Mac's loopback address, so open the portal at `http://127.0.0.1:7400/`. Run management commands in the container with `podman exec` or `docker exec`.
 
 ## Build the CLI
 

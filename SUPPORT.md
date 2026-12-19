@@ -1,6 +1,6 @@
 # Support
 
-Azure Double is an experimental project. It has no published release, so you build and install it from the source code, as [Get started](docs/getting-started.md) describes.
+Azure Double is an experimental project. To run a build in a container, follow [Installation](README.md#installation). To build and install it from the source code, follow [Build from source](docs/building.md).
 
 ## Questions, bugs, and ideas
 

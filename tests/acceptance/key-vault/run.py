@@ -112,6 +112,7 @@ class Cases(unittest.TestCase):
         self.authority = authority["origin"]
         env = dict(os.environ, XDG_STATE_HOME=self.scratch.name)
         env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
+        env.pop("AZURE_DOUBLE_SEED", None)
         self.product = subprocess.Popen([
             binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",

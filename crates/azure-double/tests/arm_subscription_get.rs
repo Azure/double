@@ -1,0 +1,484 @@
+//! Resource Manager's `Subscriptions_Get`, through a running instance: a subscription comes from
+//! the tenant store, a token from the instance's own sign-in authority reads it, and a request
+//! without a valid token is refused before any subscription is read.
+//!
+//! The operation is `Subscriptions_Get` from `Microsoft.Resources` api-version 2022-12-01, readme
+//! tag `package-subscriptions-2022-12`, in
+//! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
+//! The not-found, missing-token and expired-token answers are the ones the locked acceptance
+//! cases `subscription-not-found`, `arm-missing-token` and `arm-expired-token` of factory run
+//! `arm-resource-groups-1` assert, and the read fields are the ones `tenant-two-subscriptions`
+//! compares. The missing-api-version answer is the one in
+//! [azure-sdk-for-go@afe50fd7](https://github.com/Azure/azure-sdk-for-go/blob/afe50fd72562cd72673e00aa90a9d191e67e3ab1/sdk/internal/recording/testdata/recordings/TestRecordingSanitizer/TestUriSubscriptionIdSanitizer.json).
+//! The other-tenant code is the one
+//! [Azure PowerShell@e267d09d](https://github.com/Azure/azure-powershell/blob/e267d09dc4707bcbed12401478a395d983503424/src/Accounts/Accounts/Models/RMProfileClient.cs)
+//! reads from a subscription read with another tenant's token. Its status, message and challenge
+//! are the ones in the response quoted in
+//! [Microsoft Q&A 1055230](https://learn.microsoft.com/en-us/answers/questions/1055230/logic-app-run-issues),
+//! which no Microsoft page or recording confirms.
+
+#[path = "support/authority.rs"]
+#[expect(dead_code, reason = "these tests need only the request helpers")]
+mod authority;
+#[path = "support/instance.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need only the process and its commands"
+)]
+mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
+use authority::{Answer, decode, form, random, send};
+use instance::Instance;
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const OTHER_TENANT: &str = "22222222-2222-4222-8222-222222222222";
+const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
+const CLIENT_SP: &str = "77777777-7777-4777-8777-777777777777";
+const ARM_SP: &str = "88888888-8888-4888-8888-888888888888";
+/// Azure Resource Manager's application ID.
+const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const FIRST: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const SECOND: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+const FOREIGN: &str = "bbbbbbbb-0000-4000-8000-000000000003";
+/// A subscription no tenant has.
+const UNKNOWN: &str = "cccccccc-0000-4000-8000-000000000004";
+const VERSION: &str = "api-version=2022-12-01";
+/// The instant the expiry test stops the service clock at before a token is issued.
+const ISSUED: &str = "2030-01-02T03:04:05Z";
+
+/// Each subscription's policies differ, so a read can't return another subscription's.
+fn policies(quota: &str, limit: &str) -> Value {
+    json!({"locationPlacementId": "Internal_2014-09-01", "quotaId": quota, "spendingLimit": limit})
+}
+
+struct Server {
+    instance: Instance,
+    secret: String,
+}
+
+impl Server {
+    fn start() -> Self {
+        let server = Self {
+            instance: Instance::start(BIN, &[]),
+            secret: random(),
+        };
+        let subscription = |id: &str, name: &str, policies: Value| json!({"subscriptionId": id, "displayName": name, "subscriptionPolicies": policies});
+        let tenant = json!({
+            "organization": {"id": TENANT, "displayName": "Contoso",
+                "verifiedDomains": [{"name": "contoso.example"}]},
+            "applications": [{"id": CLIENT, "appId": CLIENT,
+                "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                    "secretText": server.secret, "startDateTime": "2020-01-01T00:00:00Z",
+                    "endDateTime": "2099-01-01T00:00:00Z"}]}],
+            "servicePrincipals": [{"id": CLIENT_SP, "appId": CLIENT},
+                {"id": ARM_SP, "appId": ARM_APP, "servicePrincipalNames": [ARM_APP,
+                    "https://management.azure.com/", "https://management.azure.com",
+                    "https://management.core.windows.net/", "https://management.core.windows.net"]}],
+            "subscriptions": [
+                subscription(FIRST, "First", policies("Internal_2014-09-01", "Off")),
+                subscription(SECOND, "Second", policies("PayAsYouGo_2014-09-01", "On")),
+            ]
+        });
+        let other = json!({
+            "organization": {"id": OTHER_TENANT, "displayName": "Fabrikam",
+                "verifiedDomains": [{"name": "fabrikam.example"}]},
+            "subscriptions": [subscription(FOREIGN, "Foreign",
+                policies("Sponsored_2016-01-01", "CurrentPeriodOff"))]
+        });
+        for document in [tenant, other] {
+            let imported = send(
+                server.instance.endpoint("portal"),
+                "POST",
+                "/api/management/tenants",
+                &json!({"document": document}).to_string(),
+                &[],
+            );
+            assert_eq!(imported.status, 200, "{}", imported.body);
+        }
+        server
+    }
+
+    /// A Resource Manager token for the client, issued by the instance's authority.
+    fn token(&self) -> String {
+        let issued = send(
+            self.instance.endpoint("authority"),
+            "POST",
+            &format!("/{TENANT}/oauth2/v2.0/token"),
+            &form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &self.secret),
+                ("scope", "https://management.azure.com/.default"),
+            ]),
+            &[],
+        );
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        issued.json()["access_token"]
+            .as_str()
+            .expect("an access token")
+            .to_owned()
+    }
+
+    fn get(&self, path: &str, token: Option<&str>) -> Answer {
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let mut headers = vec![("Accept", "application/json")];
+        if let Some(bearer) = &bearer {
+            headers.push(("Authorization", bearer));
+        }
+        send(
+            self.instance.endpoint("resourceManager"),
+            "GET",
+            path,
+            "",
+            &headers,
+        )
+    }
+
+    fn set_time(&self, instant: &str) {
+        self.instance
+            .run_json(&["time", "set", "--instant", instant]);
+    }
+
+    /// The local authority origin a challenge names, without a trailing slash.
+    fn authority(&self) -> &str {
+        self.instance.endpoint("authority").trim_end_matches('/')
+    }
+}
+
+/// The parameters of a `Bearer` challenge, sorted by name, since their order isn't asserted.
+fn challenge(header: Option<&str>) -> Vec<(String, String)> {
+    let header = header.expect("a WWW-Authenticate header");
+    let (scheme, rest) = header.split_once(' ').expect("a scheme and parameters");
+    assert_eq!(scheme, "Bearer", "{header}");
+    let mut parameters = Vec::new();
+    let mut rest = rest.trim_start();
+    while !rest.is_empty() {
+        let (name, value) = rest.split_once("=\"").expect("a quoted parameter");
+        let (value, tail) = value.split_once('"').expect("a closing quote");
+        parameters.push((name.trim().to_owned(), value.to_owned()));
+        rest = tail.trim_start().trim_start_matches(',').trim_start();
+    }
+    parameters.sort();
+    parameters
+}
+
+/// The days since 1970-01-01 as a proleptic Gregorian (year, month, day).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// A Unix time in the invariant `M/d/yyyy h:mm:ss tt` form the expiry message uses.
+fn invariant(seconds: i64) -> String {
+    let (year, month, day) = civil(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    let (hour, minute, second) = (of_day / 3600, of_day % 3600 / 60, of_day % 60);
+    let (twelve, half) = match hour {
+        0 => (12, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        _ => (hour - 12, "PM"),
+    };
+    format!("{month}/{day}/{year} {twelve}:{minute:02}:{second:02} {half}")
+}
+
+/// A Unix time as an RFC 3339 UTC instant.
+fn instant(seconds: i64) -> String {
+    let (year, month, day) = civil(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}
+
+#[test]
+fn the_time_forms_are_the_invariant_ones() {
+    // 2030-01-02T03:04:05Z and the same time twelve and twenty-one hours later.
+    assert_eq!(instant(1_893_553_445), ISSUED);
+    assert_eq!(invariant(1_893_553_445), "1/2/2030 3:04:05 AM");
+    assert_eq!(invariant(1_893_553_445 + 12 * 3600), "1/2/2030 3:04:05 PM");
+    assert_eq!(invariant(1_893_553_445 + 21 * 3600), "1/3/2030 12:04:05 AM");
+}
+
+/// `Subscriptions_Get` returns each of the token's tenant's subscriptions with the fields the
+/// tenant store holds, under the property names the 2022-12-01 model gives them.
+#[test]
+fn a_token_reads_each_subscription_of_its_tenant() {
+    let server = Server::start();
+    let token = server.token();
+
+    for (id, name, policies) in [
+        (FIRST, "First", policies("Internal_2014-09-01", "Off")),
+        (SECOND, "Second", policies("PayAsYouGo_2014-09-01", "On")),
+    ] {
+        let shown = server.get(&format!("/subscriptions/{id}?{VERSION}"), Some(&token));
+        assert_eq!(shown.status, 200, "{id}: {}", shown.body);
+        let shown = shown.json();
+        assert_eq!(shown["id"], format!("/subscriptions/{id}"), "{shown}");
+        assert_eq!(shown["subscriptionId"], id, "{shown}");
+        assert_eq!(shown["displayName"], name, "{shown}");
+        assert_eq!(shown["tenantId"], TENANT, "{shown}");
+        assert_eq!(shown["state"], "Enabled", "{shown}");
+        assert_eq!(shown["subscriptionPolicies"], policies, "{shown}");
+    }
+}
+
+/// A subscription of another tenant is Azure's `InvalidAuthenticationTokenTenant`: the message
+/// names the token's issuer, the issuer of the subscription's tenant and the authority to sign in
+/// to, and the challenge names the subscription's tenant. Nothing of the subscription is shown.
+#[test]
+fn another_tenants_subscription_is_refused_with_its_tenants_authority() {
+    let server = Server::start();
+    let token = server.token();
+    let payload = token.split('.').nth(1).expect("a JWS payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("claims");
+    let issuer = claims["iss"].as_str().expect("an iss claim");
+    assert!(issuer.contains(TENANT), "{issuer}");
+    let expected = issuer.replace(TENANT, OTHER_TENANT);
+
+    let foreign = server.get(&format!("/subscriptions/{FOREIGN}?{VERSION}"), Some(&token));
+    assert_eq!(foreign.status, 401, "{}", foreign.body);
+    assert_eq!(foreign.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        challenge(foreign.header("www-authenticate")),
+        [
+            (
+                "authorization_uri".to_owned(),
+                format!("{}/{OTHER_TENANT}", server.authority())
+            ),
+            ("error".to_owned(), "invalid_token".to_owned()),
+            (
+                "error_description".to_owned(),
+                "The access token is from the wrong issuer. It must match the tenant associated \
+                 with this subscription. Please use correct authority to get the token."
+                    .to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        foreign.json(),
+        json!({"error": {"code": "InvalidAuthenticationTokenTenant",
+            "message": format!("The access token is from the wrong issuer '{issuer}'. It must \
+                match the tenant '{expected}' associated with this subscription. Please use the \
+                authority (URL) '{}/{OTHER_TENANT}' to get the token. Note, if the subscription is \
+                transferred to another tenant there is no impact to the services, but information \
+                about new tenant could take time to propagate (up to an hour). If you just \
+                transferred your subscription and see this error message, please try back later.",
+                server.authority())}})
+    );
+    for withheld in [
+        "Foreign",
+        "Sponsored_2016-01-01",
+        "CurrentPeriodOff",
+        "subscriptionPolicies",
+    ] {
+        assert!(
+            !foreign.body.contains(withheld),
+            "{withheld}: {}",
+            foreign.body
+        );
+    }
+}
+/// A subscription no tenant has is the gateway's `SubscriptionNotFound`.
+#[test]
+fn an_unknown_subscription_is_not_found_at_the_gateway() {
+    let server = Server::start();
+    let token = server.token();
+
+    let missing = server.get(&format!("/subscriptions/{UNKNOWN}?{VERSION}"), Some(&token));
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    assert_eq!(missing.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        missing.json(),
+        json!({"error": {"code": "SubscriptionNotFound",
+            "message": format!("The subscription '{UNKNOWN}' could not be found.")}})
+    );
+}
+
+/// An api-version the operation doesn't have is the gateway's `InvalidApiVersionParameter`, and
+/// its message names the version. The supported-version list in the message isn't asserted.
+#[test]
+fn an_invalid_api_version_is_refused_at_the_gateway() {
+    let server = Server::start();
+    let token = server.token();
+
+    let refused = server.get(
+        &format!("/subscriptions/{FIRST}?api-version=1500-10-10"),
+        Some(&token),
+    );
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+    let error = &refused.json()["error"];
+    assert_eq!(
+        error["code"], "InvalidApiVersionParameter",
+        "{}",
+        refused.body
+    );
+    let message = error["message"].as_str().expect("a message");
+    assert!(
+        message
+            .starts_with("The api-version '1500-10-10' is invalid. The supported versions are '")
+            && message.ends_with("'."),
+        "{message}"
+    );
+    assert!(!refused.body.contains("First"), "{}", refused.body);
+}
+
+/// A read without an api-version is the gateway's `MissingApiVersionParameter`.
+#[test]
+fn a_read_without_an_api_version_is_refused_at_the_gateway() {
+    let server = Server::start();
+    let token = server.token();
+
+    let refused = server.get(&format!("/subscriptions/{FIRST}"), Some(&token));
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        refused.json(),
+        json!({"error": {"code": "MissingApiVersionParameter",
+            "message": "The api-version query parameter (?api-version=) is required for all requests."}})
+    );
+}
+
+/// A repeated api-version is refused, and the message names every value the request sent,
+/// joined with a comma. This answer is Azure Double's own rule.
+#[test]
+fn a_repeated_api_version_is_refused_with_the_values_sent() {
+    let server = Server::start();
+    let token = server.token();
+
+    for (query, sent) in [
+        (format!("{VERSION}&{VERSION}"), "2022-12-01,2022-12-01"),
+        (
+            format!("{VERSION}&api-version=2016-06-01"),
+            "2022-12-01,2016-06-01",
+        ),
+        (format!("{VERSION}&api-version"), "2022-12-01,"),
+        (format!("api-version&{VERSION}"), ",2022-12-01"),
+    ] {
+        let refused = server.get(&format!("/subscriptions/{FIRST}?{query}"), Some(&token));
+        assert_eq!(refused.status, 400, "{query}: {}", refused.body);
+        assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+        assert_eq!(
+            refused.json(),
+            json!({"error": {"code": "InvalidApiVersionParameter",
+                "message": format!("The api-version '{sent}' is invalid. The supported versions are '2022-12-01'.")}}),
+            "{query}"
+        );
+    }
+}
+
+/// A read without a token of a subscription no tenant has is refused with a challenge at the
+/// authority's `common` tenant. The `common` challenge is Azure Double's own rule.
+#[test]
+fn an_unknown_subscription_without_a_token_is_challenged_at_common() {
+    let server = Server::start();
+
+    let refused = server.get(&format!("/subscriptions/{UNKNOWN}?{VERSION}"), None);
+    assert_eq!(refused.status, 401, "{}", refused.body);
+    assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        challenge(refused.header("www-authenticate")),
+        [
+            (
+                "authorization_uri".to_owned(),
+                format!("{}/common", server.authority())
+            ),
+            ("error".to_owned(), "invalid_token".to_owned()),
+            (
+                "error_description".to_owned(),
+                "The authentication failed because of missing 'Authorization' header.".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        refused.json(),
+        json!({"error": {"code": "AuthenticationFailed",
+            "message": "Authentication failed. The 'Authorization' header is missing."}})
+    );
+}
+/// A read without an `Authorization` header is refused with a challenge that names the
+/// subscription's tenant at the instance's authority.
+#[test]
+fn a_read_without_a_token_is_refused_with_a_challenge() {
+    let server = Server::start();
+
+    let refused = server.get(&format!("/subscriptions/{FIRST}?{VERSION}"), None);
+    assert_eq!(refused.status, 401, "{}", refused.body);
+    assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        challenge(refused.header("www-authenticate")),
+        [
+            (
+                "authorization_uri".to_owned(),
+                format!("{}/{TENANT}", server.authority())
+            ),
+            ("error".to_owned(), "invalid_token".to_owned()),
+            (
+                "error_description".to_owned(),
+                "The authentication failed because of missing 'Authorization' header.".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        refused.json(),
+        json!({"error": {"code": "AuthenticationFailed",
+            "message": "Authentication failed. The 'Authorization' header is missing."}})
+    );
+}
+
+/// A token the instance issued is refused once the service clock is an hour past its `exp`, and
+/// the message gives both times.
+#[test]
+fn an_expired_token_is_refused_with_both_times() {
+    let server = Server::start();
+    server.instance.run_json(&["time", "stop"]);
+    server.set_time(ISSUED);
+    let token = server.token();
+
+    let payload = token.split('.').nth(1).expect("a JWS payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("claims");
+    assert_eq!(claims["aud"], "https://management.azure.com");
+    let exp = claims["exp"].as_i64().expect("an exp claim");
+    let now = exp + 3600;
+    server.set_time(&instant(now));
+
+    let expired = server.get(&format!("/subscriptions/{FIRST}?{VERSION}"), Some(&token));
+    assert_eq!(expired.status, 401, "{}", expired.body);
+    assert_eq!(expired.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        challenge(expired.header("www-authenticate")),
+        [
+            (
+                "authorization_uri".to_owned(),
+                format!("{}/{TENANT}", server.authority())
+            ),
+            ("error".to_owned(), "invalid_token".to_owned()),
+            (
+                "error_description".to_owned(),
+                "The access token has expired.".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        expired.json(),
+        json!({"error": {"code": "ExpiredAuthenticationToken",
+            "message": format!("The access token expiry UTC time '{}' is earlier than current UTC time '{}'.",
+                invariant(exp), invariant(now))}})
+    );
+}

@@ -33,7 +33,7 @@ mod tenancy;
 #[cfg(test)]
 mod tests;
 mod versions;
-pub use declaration::declaration;
+pub use declaration::{SERVICE, declaration};
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
@@ -516,6 +516,27 @@ fn sole<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
         .as_object()
         .filter(|object| object.len() == 1)?
         .get(key)
+}
+
+/// The principal names that sign in to `tenant` as its own users, sorted ignoring case.
+///
+/// They are each enabled member, which the account picker signs in, and each enabled guest with a
+/// test password, which the password form signs in. A guest without one signs in with its home
+/// account instead, which its home tenant lists.
+#[must_use]
+pub fn sign_in_names<T: TenantRead>(tenant: &T) -> Vec<&str> {
+    let mut names: Vec<&str> = tenant
+        .users()
+        .into_iter()
+        .filter(|user| {
+            pages::enabled(user.graph())
+                && (text(user.graph(), "userType") == "Member"
+                    || tenant.password(user.id()).is_some())
+        })
+        .map(|user| text(user.graph(), "userPrincipalName"))
+        .collect();
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names
 }
 
 fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> Option<String> {

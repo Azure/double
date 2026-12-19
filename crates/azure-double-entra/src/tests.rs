@@ -230,3 +230,62 @@ fn a_tenant_that_takes_the_spare_key_starts_the_next_one() {
 
     assert!(!entra.spare.is_empty(), "no next spare key was started");
 }
+
+/// `sign_in_names` lists exactly the users that sign in with their own name, by the account
+/// picker or by their test password.
+#[test]
+fn sign_in_names_lists_the_users_that_sign_in() {
+    let password = "Fictional-Pass-1!";
+    let user = |id: &str, name: &str, kind: Option<&str>, enabled: bool, keyed: bool| {
+        let mut user = json!({"id": id, "userPrincipalName": name, "accountEnabled": enabled});
+        if let Some(kind) = kind {
+            user["userType"] = json!(kind);
+        }
+        if keyed {
+            user["passwordProfile"] = json!({"password": password});
+        }
+        user
+    };
+    let document = json!({
+        "organization": {"id": TENANT, "verifiedDomains": [{"name": "tenant.example"}]},
+        "users": [
+            user("a1111111-1111-4111-8111-111111111111", "Picked@tenant.example", Some("Member"), true, false),
+            user("a2222222-2222-4222-8222-222222222222", "keyed@tenant.example", Some("Member"), true, true),
+            user("a3333333-3333-4333-8333-333333333333", "off@tenant.example", Some("Member"), false, true),
+            user("a4444444-4444-4444-8444-444444444444", "guest_home.example#EXT#@tenant.example", Some("Guest"), true, true),
+            user("a5555555-5555-4555-8555-555555555555", "visitor_home.example#EXT#@tenant.example", Some("Guest"), true, false),
+            user("a6666666-6666-4666-8666-666666666666", "untyped@tenant.example", None, true, true),
+        ],
+    });
+    let directory = Directory::new();
+    let tenant = directory
+        .import(document.as_object().expect("tenant document"), None)
+        .expect("import");
+
+    let listed = sign_in_names(&*tenant);
+
+    assert_eq!(
+        listed,
+        [
+            "guest_home.example#EXT#@tenant.example",
+            "keyed@tenant.example",
+            "Picked@tenant.example",
+        ]
+    );
+    for user in tenant.users() {
+        let name = text(user.graph(), "userPrincipalName");
+        let signs_in = [("pick", None), ("password", Some(password))]
+            .into_iter()
+            .any(|(path, password)| {
+                let mut fields = HashMap::from([
+                    ("path".to_owned(), path.to_owned()),
+                    ("username".to_owned(), name.to_owned()),
+                ]);
+                if let Some(password) = password {
+                    fields.insert("password".to_owned(), password.to_owned());
+                }
+                authenticate(&*tenant, &fields).is_some()
+            });
+        assert_eq!(listed.contains(&name), signs_in, "{name}");
+    }
+}

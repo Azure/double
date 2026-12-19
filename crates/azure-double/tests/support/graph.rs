@@ -1,9 +1,10 @@
 //! The synthetic tenant and token helpers the Microsoft Graph integration tests share.
 //!
-//! The base tenant holds one member, a confidential client the member has consented to, a second
-//! client with no Microsoft Graph role, and Microsoft Graph's service principal with no
-//! application roles. A test adds the applications, roles, and cases only it needs before the
-//! tenant is imported, so each ID here means the same thing in every test that uses it.
+//! The base tenant holds one member, a confidential client that the tenant grants Microsoft
+//! Graph's delegated `User.Read` for all users, a second client with no Microsoft Graph role, and
+//! Microsoft Graph's service principal with no application roles. A test adds the applications,
+//! roles, and cases only it needs before the tenant is imported, so each ID here means the same
+//! thing in every test that uses it.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::digest;
@@ -42,6 +43,11 @@ pub struct Graph {
 impl Graph {
     /// Starts an instance and imports the base tenant after `extend` changes its document.
     pub fn start(extend: impl FnOnce(&mut Value)) -> Self {
+        Self::start_with_instance(|_, document| extend(document))
+    }
+
+    /// Starts an instance and imports the base tenant after `extend` uses its origins.
+    pub fn start_with_instance(extend: impl FnOnce(&Instance, &mut Value)) -> Self {
         let graph = Self {
             instance: Instance::start(BIN, &[]),
             password: random(),
@@ -75,7 +81,7 @@ impl Graph {
             "oauth2PermissionGrants":[{"id":"graph-consent","clientId":CLIENT_SP,
                 "resourceId":GRAPH_SP,"consentType":"AllPrincipals","scope":"User.Read"}]
         });
-        extend(&mut document);
+        extend(&graph.instance, &mut document);
         let imported = send(
             graph.instance.endpoint("portal"),
             "POST",

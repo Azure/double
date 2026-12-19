@@ -12,7 +12,7 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 
 | Page | What it covers |
 |---|---|
-| [Get started](getting-started.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
+| [Build from source](building.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
 | [Run in a container](container-image.md) | Load a release image or build one locally, run it, export its root certificate, and import a tenant |
 | [CLI guide](cli.md) | Find the task you need: [install or build the CLI](install-cli.md), [check a tenant document](check-tenant-document.md), [manage the installation root](manage-installation-root.md), or [read CLI output](cli-output.md) |
 | [Start Azure Double](start-azure-double.md) | The listeners that `azure-double start` runs, their default ports, and the options that change them |
@@ -28,7 +28,7 @@ Each emulated service has a page for test authors. It lists the operations the e
 | Page | What it covers |
 |---|---|
 | [Microsoft Entra ID authority](services/entra/README.md) | [Pick a local test account](services/entra/README.md#local-sign-in), HTTPS sign-in, application tokens, signing keys, and local protocol tests |
-| [Azure Resource Manager](services/arm/README.md) | Discover local service endpoints when registering a cloud with the Azure CLI |
+| [Azure Resource Manager](services/arm/README.md) | Discover local endpoints with the Azure CLI and [read a subscription](services/arm/README.md#read-a-subscription) by ID |
 | [Microsoft Graph](services/graph/README.md) | Directory reads, membership checks, and released-client coverage |
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 | [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
