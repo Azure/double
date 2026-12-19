@@ -11,7 +11,7 @@
 
 use std::error::Error;
 use std::fmt::{self, Display};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,8 +34,11 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most response header lines [`Origins::fetch`] reads.
 const MAX_HEADERS: usize = 64;
 
-/// How much more than [`FETCH_LIMIT`] the response head and chunk framing may take.
-const HEAD_ALLOWANCE: usize = 64 * 1024;
+/// The most bytes the response's status line and headers may take.
+const HEAD_LIMIT: usize = 64 * 1024;
+
+/// The most bytes one chunk-size line of a chunked body may take, with its line end.
+const CHUNK_LINE_LIMIT: u64 = 4 * 1024;
 
 /// Why [`Origins::fetch`] returned no response. Its message names the URL and the problem.
 #[derive(Debug)]
@@ -321,11 +324,10 @@ fn send(
         target.request_path(),
         target.authority,
     );
-    let received = match tls {
+    match tls {
         Some(connection) => exchange(StreamOwned::new(connection, socket), &head),
         None => exchange(socket, &head),
-    };
-    parse(&received?)
+    }
 }
 
 /// The server name to check the certificate against: the URL's host, or its IP address.
@@ -347,39 +349,56 @@ fn connect(address: SocketAddr) -> io::Result<TcpStream> {
     Ok(socket)
 }
 
-/// Sends `head` and reads until the server closes the connection, up to the limit.
-fn exchange(mut stream: impl Read + Write, head: &str) -> Result<Vec<u8>, Problem> {
+/// Sends `head`, then reads the response as it arrives.
+fn exchange(mut stream: impl Read + Write, head: &str) -> Result<Response, Problem> {
     stream.write_all(head.as_bytes()).map_err(Problem::Io)?;
     stream.flush().map_err(Problem::Io)?;
-    let limit = FETCH_LIMIT + HEAD_ALLOWANCE;
-    let mut received = Vec::new();
-    let read = stream
-        .take(u64::try_from(limit + 1).unwrap_or(u64::MAX))
-        .read_to_end(&mut received);
-    match read {
-        // A server may close the connection without a TLS close_notify once it has answered.
-        Err(error) if error.kind() == ErrorKind::UnexpectedEof && !received.is_empty() => {}
-        Err(error) => return Err(Problem::Io(error)),
-        Ok(_) => {}
-    }
-    if received.len() > limit {
-        return Err(Problem::TooLarge);
-    }
-    Ok(received)
+    parse(BufReader::new(stream))
 }
 
-/// Reads an HTTP/1.1 response: its head, then a body framed by `Content-Length`, by chunks, or
-/// by the end of the connection.
-fn parse(received: &[u8]) -> Result<Response, Problem> {
+/// The problem for a read that failed: the stream ending early is a response that `ended`, and
+/// anything else is the read's own error.
+fn read_failed(error: io::Error, ended: &'static str) -> Problem {
+    if error.kind() == ErrorKind::UnexpectedEof {
+        Problem::Response(ended)
+    } else {
+        Problem::Io(error)
+    }
+}
+
+/// Reads an HTTP/1.1 response: its head, of at most [`HEAD_LIMIT`] bytes, then a body framed by
+/// `Content-Length`, by chunks, or by the end of the connection. The body is read as its framing
+/// says, and only the body itself counts against [`FETCH_LIMIT`].
+fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
+    let mut received = Vec::new();
+    loop {
+        let room = HEAD_LIMIT + 1 - received.len();
+        let start = received.len();
+        let read = reader
+            .by_ref()
+            .take(u64::try_from(room).unwrap_or(u64::MAX))
+            .read_until(b'\n', &mut received)
+            .map_err(|error| read_failed(error, "ended before its head did"))?;
+        if received.len() > HEAD_LIMIT {
+            return Err(Problem::Response("has a head over 64 KiB"));
+        }
+        if read == 0 || !received.ends_with(b"\n") {
+            return Err(Problem::Response("ended before its head did"));
+        }
+        let line = &received[start..];
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+    }
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut parsed = httparse::Response::new(&mut headers);
-    let end = match parsed.parse(received) {
-        Ok(httparse::Status::Complete(end)) => end,
+    match parsed.parse(&received) {
+        Ok(httparse::Status::Complete(_)) => {}
         Ok(httparse::Status::Partial) => {
             return Err(Problem::Response("ended before its head did"));
         }
         Err(_) => return Err(Problem::Response("isn't HTTP/1.1")),
-    };
+    }
     let status = parsed
         .code
         .and_then(|code| StatusCode::from_u16(code).ok())
@@ -408,53 +427,82 @@ fn parse(received: &[u8]) -> Result<Response, Problem> {
         }
         response.headers_mut().append(name, value);
     }
-    let rest = &received[end..];
     let body = if chunked {
-        dechunk(rest)?
+        dechunk(&mut reader)?
     } else if let Some(length) = length {
-        rest.get(..length)
-            .ok_or(Problem::Response("ended before its body did"))?
-            .to_vec()
+        if length > FETCH_LIMIT {
+            return Err(Problem::TooLarge);
+        }
+        let mut body = vec![0; length];
+        reader
+            .read_exact(&mut body)
+            .map_err(|error| read_failed(error, "ended before its body did"))?;
+        body
     } else {
-        rest.to_vec()
+        let mut body = Vec::new();
+        let read = reader
+            .take(u64::try_from(FETCH_LIMIT + 1).unwrap_or(u64::MAX))
+            .read_to_end(&mut body);
+        match read {
+            // A server may close the connection without a TLS close_notify once it has answered.
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => {}
+            Err(error) => return Err(Problem::Io(error)),
+            Ok(_) => {}
+        }
+        if body.len() > FETCH_LIMIT {
+            return Err(Problem::TooLarge);
+        }
+        body
     };
-    if body.len() > FETCH_LIMIT {
-        return Err(Problem::TooLarge);
-    }
     *response.body_mut() = Bytes::from(body);
     Ok(response)
 }
 
-/// Joins a chunked body's chunks, up to the last, empty one.
-fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, Problem> {
+/// Reads a chunked body's chunks, up to the last, empty one. Each chunk-size line may take at
+/// most [`CHUNK_LINE_LIMIT`] bytes, and the joined chunks at most [`FETCH_LIMIT`].
+fn dechunk(reader: &mut impl BufRead) -> Result<Vec<u8>, Problem> {
     let mut body = Vec::new();
+    let mut line = Vec::new();
     loop {
-        let line_end = rest
-            .windows(2)
-            .position(|pair| pair == b"\r\n")
-            .ok_or(Problem::Response("ended inside a chunk size"))?;
-        let size = std::str::from_utf8(&rest[..line_end])
+        line.clear();
+        reader
+            .by_ref()
+            .take(CHUNK_LINE_LIMIT)
+            .read_until(b'\n', &mut line)
+            .map_err(|error| read_failed(error, "ended inside a chunk size"))?;
+        let Some(size) = line.strip_suffix(b"\r\n") else {
+            return Err(Problem::Response(
+                if u64::try_from(line.len()).unwrap_or(u64::MAX) >= CHUNK_LINE_LIMIT {
+                    "has an invalid chunk size"
+                } else {
+                    "ended inside a chunk size"
+                },
+            ));
+        };
+        let size = std::str::from_utf8(size)
             .ok()
             .map(|line| line.split(';').next().unwrap_or_default().trim())
             .and_then(|size| usize::from_str_radix(size, 16).ok())
             .ok_or(Problem::Response("has an invalid chunk size"))?;
-        rest = &rest[line_end + 2..];
         if size == 0 {
             return Ok(body);
         }
-        if body.len() + size > FETCH_LIMIT {
+        if size > FETCH_LIMIT - body.len() {
             return Err(Problem::TooLarge);
         }
-        let chunk = rest
-            .get(..size)
-            .ok_or(Problem::Response("ended inside a chunk"))?;
-        body.extend_from_slice(chunk);
-        rest = rest
-            .get(size..)
-            .and_then(|after| after.strip_prefix(b"\r\n"))
-            .ok_or(Problem::Response("has a chunk without its line end"))?;
+        let start = body.len();
+        body.resize(start + size, 0);
+        reader
+            .read_exact(&mut body[start..])
+            .map_err(|error| read_failed(error, "ended inside a chunk"))?;
+        let mut end = [0; 2];
+        reader
+            .read_exact(&mut end)
+            .map_err(|error| read_failed(error, "has a chunk without its line end"))?;
+        if &end != b"\r\n" {
+            return Err(Problem::Response("has a chunk without its line end"));
+        }
     }
 }
-
 #[cfg(test)]
 mod tests;

@@ -182,40 +182,85 @@ fn a_url_that_cant_be_a_request_target_is_refused_without_a_connection() {
 #[test]
 fn a_response_is_read_by_length_by_chunks_or_to_the_end() {
     let response = parse(
-        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}extra",
+        &b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}extra"[..],
     )
     .expect("a response");
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "application/json");
     assert_eq!(response.body().as_ref(), b"{}");
-    let response = parse(b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n")
+    let response = parse(&b"HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\n\r\n"[..])
         .expect("a response");
     assert_eq!(response.status(), 404);
     assert_eq!(response.body().as_ref(), b"abcde");
-    let response = parse(b"HTTP/1.1 200 OK\r\n\r\nto the end").expect("a response");
+    let response = parse(&b"HTTP/1.1 200 OK\r\n\r\nto the end"[..]).expect("a response");
     assert_eq!(response.body().as_ref(), b"to the end");
-    parse(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort").unwrap_err();
-    parse(b"not http\r\n\r\n").unwrap_err();
+    parse(&b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort"[..]).unwrap_err();
+    parse(&b"not http\r\n\r\n"[..]).unwrap_err();
     let oversized = format!("{:x}\r\n", FETCH_LIMIT + 1);
     assert!(matches!(
-        dechunk(oversized.as_bytes()),
+        dechunk(&mut oversized.as_bytes()),
         Err(Problem::TooLarge)
     ));
 }
 
 /// Answers one request on a loopback port with `answer`, and returns the port and the request
 /// head the client sent.
-fn answer_once(answer: &'static [u8]) -> (u16, thread::JoinHandle<String>) {
+fn answer_once(answer: impl AsRef<[u8]> + Send + 'static) -> (u16, thread::JoinHandle<String>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port is free");
     let port = listener.local_addr().expect("a bound address").port();
     let request = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("the client connects");
         let mut head = [0; 1024];
         let read = stream.read(&mut head).expect("the client sends a request");
-        stream.write_all(answer).expect("the answer is sent");
+        // A client that refuses the answer part way through closes the connection, so the rest
+        // of the answer may not be sent.
+        let _ = stream.write_all(answer.as_ref());
         String::from_utf8_lossy(&head[..read]).into_owned()
     });
     (port, request)
+}
+
+/// A `200 OK` chunked answer whose JSON body is `size` bytes long, sent in 16-byte chunks, so
+/// the chunk framing adds more than a third to what the body takes on the wire.
+fn chunked_metadata(size: usize) -> Vec<u8> {
+    let open = b"{\"keys\":[],\"padding\":\"";
+    let close = b"\"}";
+    let mut body = open.to_vec();
+    body.resize(size - close.len(), b'a');
+    body.extend_from_slice(close);
+    let mut answer =
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+            .to_vec();
+    for chunk in body.chunks(16) {
+        answer.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+        answer.extend_from_slice(chunk);
+        answer.extend_from_slice(b"\r\n");
+    }
+    answer.extend_from_slice(b"0\r\n\r\n");
+    answer
+}
+
+/// The body limit applies to the decoded body, not to the chunk framing around it: a chunked
+/// key set of exactly [`FETCH_LIMIT`] bytes is read, however many bytes its framing takes, and
+/// one byte more is refused as too large.
+#[test]
+fn chunk_framing_doesnt_count_against_the_body_limit() {
+    let answer = chunked_metadata(FETCH_LIMIT);
+    assert!(answer.len() > FETCH_LIMIT + FETCH_LIMIT / 4);
+    let (port, request) = answer_once(answer);
+    let metadata = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/tenant/discovery/v2.0/keys"))
+        .expect("a key set within the body limit is read");
+    request.join().expect("the issuer answers");
+    assert_eq!(metadata["keys"], serde_json::json!([]));
+    assert_eq!(metadata["padding"].as_str().map(str::len), Some(FETCH_LIMIT - 24));
+
+    let (port, request) = answer_once(chunked_metadata(FETCH_LIMIT + 1));
+    let error = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/tenant/discovery/v2.0/keys"))
+        .expect_err("a key set over the body limit is refused");
+    request.join().expect("the issuer answers");
+    assert!(matches!(error.problem, Problem::TooLarge), "{error}");
 }
 
 /// An issuer outside Azure Double is reached on IPv4 loopback at the URL's port, whatever host
