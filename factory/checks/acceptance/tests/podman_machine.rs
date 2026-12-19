@@ -169,6 +169,8 @@ fn succeeded(output: &Output) {
 const RUSTUP_URL: &str =
     "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init";
 const ZIG_URL: &str = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz";
+/// Where the script writes its cc and ar, relative to the scratch folder, given `HOME` there.
+const SHIMS: &str = "home/.local/share/azure-double/bin";
 
 /// On a machine with no C compiler, the first run installs rustup, the toolchain, and Zig, and
 /// a second run downloads nothing and leaves the installation working. Neither run changes the
@@ -222,7 +224,7 @@ fn a_second_run_downloads_nothing_and_keeps_the_cargo_configuration() {
 
     // The cc and ar the script wrote run Zig for the machine's architecture, and cc drops the
     // Rust target name that the cc crate passes, which Zig doesn't parse.
-    let bin = scratch.path("cargo-home/bin");
+    let bin = scratch.path(SHIMS);
     for (command, arguments) in [
         (
             "cc",
@@ -259,10 +261,30 @@ fn a_system_c_compiler_is_kept() {
     let output = scratch.run();
     succeeded(&output);
     assert_eq!(scratch.lines("urls"), [RUSTUP_URL]);
-    assert!(!scratch.path("cargo-home/bin/cc").exists());
+    assert!(!scratch.path(SHIMS).exists());
     let stdout = text(&output.stdout);
     assert!(
         stdout.contains("Linking with the C compiler at"),
+        "{stdout}"
+    );
+}
+
+/// The cc and ar commands go into the script's own folder, so an `ar` the user keeps in the Cargo
+/// home stays as it was.
+#[test]
+fn an_existing_ar_is_left_alone() {
+    let scratch = Scratch::new("user-ar");
+    scratch.executable("cargo-home/bin", "ar", "echo the user's ar");
+    let ar = scratch.path("cargo-home/bin/ar");
+    let before = fs::read(&ar).expect("the user's ar is read");
+    let output = scratch.run();
+    succeeded(&output);
+    assert_eq!(fs::read(&ar).expect("the user's ar is read"), before);
+    assert!(!scratch.path("cargo-home/bin/cc").exists());
+    assert!(scratch.path(SHIMS).join("ar").is_file());
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(&format!("Add {} to PATH", scratch.path(SHIMS).display())),
         "{stdout}"
     );
 }

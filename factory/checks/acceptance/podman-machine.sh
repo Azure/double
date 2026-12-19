@@ -3,8 +3,9 @@
 # Podman run side by side in the machine, as they do on the CI engine host. It installs rustup
 # and the toolchain in rust-toolchain.toml under the user's home, with no system package and no
 # sudo. The machine has no C compiler, and Rust links through one, so when none is on PATH the
-# script also installs Zig under the user's home and adds `cc` and `ar` commands that run
-# `zig cc` and `zig ar`.
+# script also installs Zig under the user's home, with `cc` and `ar` commands that run `zig cc`
+# and `zig ar` in a directory of their own, which the user adds to PATH. It never writes a
+# command into a directory that already holds the user's programs.
 #
 # Run it from a checkout inside the machine, as the machine's user. Running it again installs
 # only what is missing. It reads and writes no Cargo configuration file, so crates come from
@@ -53,16 +54,16 @@ shim() {
   mv "$bin/$name.new" "$bin/$name"
 }
 
-# Installs Zig and the cc and ar commands, unless a C compiler that this script didn't write is
-# on PATH.
+# Installs Zig, and the cc and ar commands in its own bin directory, unless a C compiler that this
+# script didn't write is on PATH.
 linker() {
-  local bin=$1 arch=$2 found sha256=$ZIG_SHA256 dir downloads
+  local data=$1 arch=$2 found sha256=$ZIG_SHA256 dir downloads
   found=$(command -v cc || true)
   if [[ -n $found ]] && ! grep -qxF "$SHIM_MARK" "$found"; then
     echo "Linking with the C compiler at $found."
     return
   fi
-  dir=${XDG_DATA_HOME:-$HOME/.local/share}/azure-double/zig-$ZIG_VERSION
+  dir=$data/zig-$ZIG_VERSION
   if [[ -x $dir/zig ]]; then
     echo "Zig $ZIG_VERSION is already installed in $dir."
   else
@@ -77,8 +78,10 @@ linker() {
     mv "$downloads/zig" "$dir"
     rm -r "$downloads"
   fi
-  shim "$bin" cc "$dir/zig" "cc -target $arch-linux-gnu"
-  shim "$bin" ar "$dir/zig" ar
+  mkdir -p "$data/bin"
+  shim "$data/bin" cc "$dir/zig" "cc -target $arch-linux-gnu"
+  shim "$data/bin" ar "$dir/zig" ar
+  echo "Add $data/bin to PATH to link with Zig."
 }
 
 install() {
@@ -86,7 +89,7 @@ install() {
     echo "Run podman-machine.sh as the machine's own user, not as root." >&2
     return 1
   fi
-  local bin=${CARGO_HOME:-$HOME/.cargo}/bin arch
+  local bin=${CARGO_HOME:-$HOME/.cargo}/bin data=${XDG_DATA_HOME:-$HOME/.local/share}/azure-double arch
   arch=$(machine)
   rustup_install "$bin" "$arch"
   export PATH="$bin:$PATH"
@@ -94,7 +97,7 @@ install() {
   rustup set auto-self-update disable
   cd "$root"
   rustup toolchain install
-  linker "$bin" "$arch"
+  linker "$data" "$arch"
   rustc --version
   cargo --version
   podman --version
