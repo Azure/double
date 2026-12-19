@@ -7,6 +7,7 @@ COPY --chown=dev:dev .cargo .cargo
 COPY --chown=dev:dev crates crates
 COPY --chown=dev:dev factory factory
 COPY --chown=dev:dev xtask xtask
+COPY --chown=dev:dev samples/contoso-dotnet/launcher samples/contoso-dotnet/launcher
 COPY --chown=dev:dev portal/dist portal/dist
 RUN . /etc/os-release && test "$ID" = azurelinux && test "$VERSION_ID" = 4.0 && \
     cargo fetch --locked && \
