@@ -12,7 +12,7 @@ pub(crate) const SUITE: &str = "tests/acceptance/resource-groups/suite.toml";
 /// Puts the `acceptance` stand-in on the tree's `PATH`, writes the suite file, and scripts the
 /// stand-in to exit with `exit` and report `report`. Returns the suite's path.
 pub(crate) fn script_acceptance(tree: &Tree, exit: u8, report: &Value) -> PathBuf {
-    stand_in::install_acceptance(&tree.root.join("bin"));
+    stand_in::install_acceptance(tree);
     let suite = tree.work().join(SUITE);
     fs::create_dir_all(suite.parent().unwrap()).unwrap();
     fs::write(&suite, "# The required scenarios for resource groups.\n").unwrap();

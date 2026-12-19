@@ -1,6 +1,7 @@
 //! A private copy of the repository files the check reads, the step fixtures, and CLI runs.
 use serde_json::Value;
 use std::{
+    cell::OnceCell,
     env,
     ffi::OsString,
     fs,
@@ -102,10 +103,14 @@ impl Checked {
 /// A private copy of the files under the system temporary directory, outside every repository.
 pub(crate) struct Tree {
     pub(crate) root: PathBuf,
+    acceptance_bin: OnceCell<PathBuf>,
 }
 
 impl Drop for Tree {
     fn drop(&mut self) {
+        if let Some(bin) = self.acceptance_bin.get() {
+            let _ = fs::remove_dir_all(bin);
+        }
         let _ = fs::remove_dir_all(&self.root);
     }
 }
@@ -116,7 +121,10 @@ impl Tree {
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }
-        let tree = Self { root };
+        let tree = Self {
+            root,
+            acceptance_bin: OnceCell::new(),
+        };
         for file in FILES {
             let to = tree.work().join(file);
             fs::create_dir_all(to.parent().unwrap()).unwrap();
@@ -131,7 +139,7 @@ impl Tree {
             }
         }
         copy_tree(&repo().join(DOCS), &tree.work().join("docs"));
-        for dir in ["files", "state", "bin"] {
+        for dir in ["files", "state"] {
             fs::create_dir_all(tree.root.join(dir)).unwrap();
         }
         tree
@@ -164,11 +172,25 @@ impl Tree {
         path
     }
 
-    /// `PATH` with this tree's `bin` directory, then the `prompts` binary's, first. Stand-ins
-    /// in `bin` come before anything built beside `prompts`.
+    pub(crate) fn install_acceptance(&self, executable: &Path) {
+        assert!(
+            self.acceptance_bin.get().is_none(),
+            "acceptance already installed"
+        );
+        // The temp tree can be on another filesystem. Link beside the built executable
+        // so a concurrent test cannot inherit a write handle to a copy.
+        let bin = executable.with_file_name(self.root.file_name().unwrap());
+        fs::create_dir(&bin).unwrap();
+        self.acceptance_bin.set(bin.clone()).unwrap();
+        let name = format!("acceptance{}", env::consts::EXE_SUFFIX);
+        fs::hard_link(executable, bin.join(name)).unwrap();
+    }
+
+    /// `PATH` with this tree's private tools before anything built beside `prompts`.
     pub(crate) fn path(&self) -> OsString {
         let prompts = Path::new(env!("CARGO_BIN_EXE_prompts")).parent().unwrap();
-        let mut dirs = vec![self.root.join("bin"), prompts.to_path_buf()];
+        let mut dirs: Vec<_> = self.acceptance_bin.get().cloned().into_iter().collect();
+        dirs.push(prompts.to_path_buf());
         dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
         env::join_paths(dirs).unwrap()
     }

@@ -20,9 +20,8 @@ const AGENT_STEPS: &[&str] = &[
     "publish-results",
 ];
 
-/// Builds the runner in the directory that holds this test's own build, where the workspace
-/// build has usually left it, and copies it into `bin`.
-pub(crate) fn install_runner(bin: &Path) {
+/// Resolves the Cargo-built runner without copying it into temporary storage.
+pub(crate) fn build_runner() -> PathBuf {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = Command::new(cargo)
         .args(["build", "--quiet", "--locked", "--offline", "-j", "6"])
@@ -39,22 +38,23 @@ pub(crate) fn install_runner(bin: &Path) {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "building the runner failed: {stdout}");
-    let executable = stdout
+    assert!(
+        out.status.success(),
+        "building the runner failed: {stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let message = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|message| message["target"]["name"] == "runner" && message["executable"].is_string())
-        .unwrap()["executable"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let name = format!("runner{}", env::consts::EXE_SUFFIX);
-    fs::copy(executable, bin.join(name)).unwrap();
+        .unwrap();
+    PathBuf::from(message["executable"].as_str().unwrap())
 }
 
 /// A run of the production workflow in a private tree.
 struct Walk {
     tree: Tree,
+    runner: PathBuf,
     script: PathBuf,
     inputs: Vec<String>,
 }
@@ -65,8 +65,7 @@ impl Walk {
     fn new(test: &str, references: &Value, answers: &[(&str, Vec<Value>)]) -> Self {
         let tree = Tree::new(test);
         let base = commit_all(&tree.work(), "Base");
-        let bin = tree.root.join("bin");
-        install_runner(&bin);
+        let runner = build_runner();
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let mut script = Map::new();
         for step in AGENT_STEPS {
@@ -100,13 +99,14 @@ impl Walk {
         }
         Self {
             tree,
+            runner,
             script: script_path,
             inputs,
         }
     }
 
-    fn command(&self, program: &str) -> Command {
-        let mut command = Command::new(program);
+    fn runner_command(&self) -> Command {
+        let mut command = Command::new(&self.runner);
         command
             .env("PATH", self.tree.path())
             .env("HOME", &self.tree.root)
@@ -123,7 +123,7 @@ impl Walk {
 
     /// Runs the workflow to its end with the stand-in dispatch program.
     fn run(&self, run: &str) -> Output {
-        let mut command = self.command("runner");
+        let mut command = self.runner_command();
         command
             .args(["run", "--state", &self.state(), "--run", run])
             .args(["--workflow", WORKFLOW, "--budget", "1000", "--workdir"])
@@ -142,7 +142,7 @@ impl Walk {
     /// Runs a record command and returns its standard output, failing the test if it fails.
     fn runner(&self, run: &str, command: &str, rest: &[&str]) -> String {
         let out = self
-            .command("runner")
+            .runner_command()
             .args([command, "--state", &self.state(), "--run", run])
             .args(rest)
             .output()
@@ -375,7 +375,7 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     // The documented sequence: each input is the finished run's last accepted output.
     let record: Value = serde_json::from_str(&walk.runner("rg-old", "status", &[])).unwrap();
     let state = walk.state();
-    let mut command = walk.command("runner");
+    let mut command = walk.runner_command();
     command
         .args(["run", "--state", &state, "--run", "rg-old-docs"])
         .args(["--workflow", DOCS_WORKFLOW, "--budget", "45", "--workdir"])
