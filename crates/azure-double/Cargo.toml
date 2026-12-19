@@ -65,6 +65,10 @@ name = "certificate_env_dotnet"
 required-features = ["engine"]
 
 [[test]]
+name = "certificate_browser_profile"
+required-features = ["engine"]
+
+[[test]]
 name = "trust_store"
 required-features = ["trust-store"]
 

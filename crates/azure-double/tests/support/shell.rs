@@ -7,9 +7,10 @@ use std::process::{Command, Stdio};
 
 /// The variables `azure-double certificate` reads, which each test sets only as it says.
 #[cfg(unix)]
-pub const ENVIRONMENT: [&str; 5] = [
+pub const ENVIRONMENT: [&str; 6] = [
     "HOME",
     "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
     "SSL_CERT_DIR",
     "NODE_EXTRA_CA_CERTS",
     "SUDO_UID",

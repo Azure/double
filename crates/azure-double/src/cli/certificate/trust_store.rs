@@ -440,7 +440,7 @@ fn scope() -> &'static str {
 }
 
 /// States a change, what it affects, and how to undo it, before the command makes it.
-fn state_change(change: &str, affects: &str, undo: &str) -> io::Result<()> {
+pub(super) fn state_change(change: &str, affects: &str, undo: &str) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "Change: {change}")?;
     writeln!(stdout, "Affects: {affects}")?;
