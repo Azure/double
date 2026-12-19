@@ -622,7 +622,7 @@ mod tests {
             pem_text("PRIVATE KEY", key.pkcs8()).as_bytes(),
         ]
         .concat();
-        assert!(RootCertificate::from_file_contents(&der_and_key, at).is_err());
+        RootCertificate::from_file_contents(&der_and_key, at).unwrap_err();
     }
 
     /// A positive serial number of three bytes, as the CLI's fixture has, reads from a file at a
