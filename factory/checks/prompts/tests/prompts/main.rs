@@ -202,6 +202,10 @@ const TESTS: &[harness::Test] = &[
         late::open_azure_validation_is_listed,
     ),
     (
+        "malformed_open_azure_validation_id_is_escaped",
+        late::malformed_open_azure_validation_id_is_escaped,
+    ),
+    (
         "earned_azure_validation_is_published",
         late::earned_azure_validation_is_published,
     ),

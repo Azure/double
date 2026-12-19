@@ -16,7 +16,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 1. Record the service, the tested commit from `{input:check-and-repair}`, the base `{input:target-base}`, and the exact API and client versions from `{input:select-scope}`.
 2. Copy the required count and passed count from `{input:run-acceptance}`. Don't recompute them, and don't drop a case to make them agree.
 3. For each scenario, record whether it is required, its acceptance outcome (`open` when it wasn't run), its evidence level (`implemented` or `released-client passed`; `reference-compared` only with an Azure reference result), and whether it is Azure-validated.
-4. List every scenario whose Azure validation is open in `azure_validated_open`. Report open validation as open; never describe a scenario locked from the contract as validated against Azure.
+4. Build `azure_validated_open` from `{input:write-and-validate-scenarios}`, not the acceptance report or your `outcomes` list. Include each scenario ID whose `azure_validated` isn't `true`, even if the scenario wasn't run offline or appears in `excluded`. An offline pass or exclusion doesn't establish Azure validation.
 5. List excluded cases with reasons, and every gap: open cases, missing recordings, and unresolved client paths. Set `gap` to `true` when the caller still needs evidence or input before the change is complete.
 6. Write the pull request draft in `pull_request`: a `title` that says what the change adds, and a `body` that a reviewer can read without the run record:
    - What the change adds, and why the service needs it.
