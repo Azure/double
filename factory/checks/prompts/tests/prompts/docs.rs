@@ -255,6 +255,56 @@ pub(crate) fn coverage_credits_only_the_case_client() {
     }
 }
 
+/// A case whose client name or version is blank credits no release, even when the runner reports
+/// the same blank entry; the row shows only the outcome.
+pub(crate) fn coverage_credits_no_blank_client_release() {
+    let tree = Tree::new("docs-blank-client");
+    let image = format!("sha256:{}", "c".repeat(64));
+    let blank_package = json!({
+        "name": "dotnet-secrets",
+        "image": image,
+        "versions": {"": "4.12.0", "Azure.Core": "1.64.0"}
+    });
+    let blank_version = json!({
+        "name": "python-secrets",
+        "image": image,
+        "versions": {"azure-keyvault-secrets": " ", "azure-core": "1.41.0"}
+    });
+    let acceptance = json!({
+        "clients": [&blank_package, &blank_version],
+        "scenarios": [
+            {"id": "blank-package", "outcome": "passed", "runner": &blank_package},
+            {"id": "blank-version", "outcome": "passed", "runner": &blank_version}
+        ]
+    });
+    let cases = [
+        ("blank-package", "", "4.12.0"),
+        ("blank-version", "azure-keyvault-secrets", " "),
+    ];
+    let scenarios = json!({"scenarios": cases.map(|(id, package, version)| json!({
+        "locked": true, "required": true,
+        "case": {"id": id, "client": {"name": package, "version": version}}
+    }))});
+    let build =
+        json!({"scenarios": cases.map(|(id, _, _)| json!({"id": id, "status": "implemented"}))});
+    let (code, matrix) = generated(
+        &tree,
+        &[
+            ("write-and-validate-scenarios", &scenarios),
+            ("build-the-fake", &build),
+            ("run-acceptance", &acceptance),
+        ],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    for (id, _, _) in cases {
+        let expected = format!("| `{id}` | Supported | Required. Acceptance: passed. |");
+        assert!(
+            matrix.lines().any(|line| line == expected),
+            "{expected}\n{matrix}"
+        );
+    }
+}
+
 /// The matrix in the fixture page is the one the command generates from the step's inputs, and
 /// the output records its hash.
 pub(crate) fn coverage_matrix_is_generated() {
