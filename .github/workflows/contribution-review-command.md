@@ -7,6 +7,8 @@ on:
   roles: [admin, maintainer, write]
   reaction: none
   status-comment: false
+# GitHub also sends edited comments. Only a new comment starts a review, so fixing a typo in one doesn't spend credits.
+if: github.event.action == 'created'
 permissions:
   contents: read
   pull-requests: read
