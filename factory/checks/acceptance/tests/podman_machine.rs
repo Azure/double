@@ -431,10 +431,12 @@ fn the_env_file_restores_custom_homes() {
     );
 }
 
-/// A download that fails, or doesn't match its checksum, stops the script before it unpacks or
-/// runs the download, and leaves nothing installed.
+/// A download that fails to arrive or to match its checksum stops the script before it runs or
+/// unpacks that download. When rustup-init fails, rustup isn't installed and nothing else is
+/// written. When Zig fails, rustup, installed before it, stays, but nothing is unpacked, and no
+/// Zig, `cc`/`ar` command or `env` file is written.
 #[test]
-fn a_failed_download_installs_nothing() {
+fn a_failed_download_is_neither_run_nor_unpacked() {
     let zig = "home/.local/share/azure-double/zig-0.17.1";
     for (case, failing, curl) in [
         ("bad-rustup", "b1c8cb14", ""),
@@ -476,6 +478,7 @@ fn a_failed_download_installs_nothing() {
             );
             let checks = if case == "lost-zig" { 1 } else { 2 };
             assert_eq!(scratch.lines("checked").len(), checks, "{case}");
+            assert!(scratch.path("cargo-home/bin/rustup").is_file(), "{case}");
         }
         assert_eq!(scratch.lines("tar-calls"), Vec::<String>::new(), "{case}");
         assert!(!scratch.path(zig).exists(), "{case}");
