@@ -378,10 +378,11 @@ fn metadata_at_a_listener_is_fetched_from_its_recorded_address() {
 /// the response says about its length: the reader never returns a body it hasn't decoded.
 #[test]
 fn metadata_with_a_transfer_encoding_it_cant_decode_is_refused() {
-    let answers: [&[u8]; 3] = [
+    let answers: [&[u8]; 4] = [
         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: \r\nContent-Length: 2\r\n\r\n{}",
     ];
     for answer in answers {
         let (port, request) = answer_once(answer);

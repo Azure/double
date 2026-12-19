@@ -413,6 +413,7 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
     let mut response = Response::new(Bytes::new());
     *response.status_mut() = status;
     let mut length = None;
+    let mut encoded = false;
     let mut codings = Vec::new();
     for header in parsed.headers.iter() {
         let (Ok(name), Ok(value)) = (
@@ -430,6 +431,7 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
             );
         }
         if name == http::header::TRANSFER_ENCODING {
+            encoded = true;
             codings.extend(
                 header
                     .value
@@ -441,14 +443,14 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
         response.headers_mut().append(name, value);
     }
     // A body is read only as it was sent: chunked alone is the one coding this reader decodes, so
-    // any other list is refused rather than read by its length or to the end.
-    let chunked = !codings.is_empty();
-    if chunked && !(codings.len() == 1 && codings[0].eq_ignore_ascii_case(b"chunked")) {
+    // any other list, an empty one included, is refused rather than read by its length or to the
+    // end.
+    if encoded && !(codings.len() == 1 && codings[0].eq_ignore_ascii_case(b"chunked")) {
         return Err(Problem::Response(
             "has a transfer encoding other than chunked",
         ));
     }
-    let body = if chunked {
+    let body = if encoded {
         dechunk(&mut reader)?
     } else if let Some(length) = length {
         if length > FETCH_LIMIT {
