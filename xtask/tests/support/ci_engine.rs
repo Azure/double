@@ -1,6 +1,10 @@
 use std::env;
 use std::process::{self, Command, ExitCode};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
     let failure = env::var("DOUBLE_TEST_ENGINE_FAILURE").unwrap_or_default();

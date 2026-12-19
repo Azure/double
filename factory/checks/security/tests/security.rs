@@ -53,6 +53,10 @@ fn check(example: &str) -> (Output, Value) {
 }
 
 /// Runs the check on one fixtures directory and returns its output and the report it wrote.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn check_cases(example: &str, fixtures: &str) -> (Output, Value) {
     let report = std::env::temp_dir().join(format!(
         "factory-security-report-{}-{}-{example}.json",

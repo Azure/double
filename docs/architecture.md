@@ -260,7 +260,12 @@ The `[workspace.lints]` table in [Cargo.toml](../Cargo.toml) applies to every me
 [clippy.toml](../clippy.toml) bans types and methods that break a design principle:
 
 - **[No locks](design/principles.md#p9-no-locks).** `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock` are disallowed types. Shared state uses ownership, a channel, or an atomic version check.
-- **[Tests control every input](design/principles.md#p7-tests-control-every-input).** `SystemTime::now`, `Instant::now`, and their `elapsed` methods are disallowed. Code reads time from an injected clock.
+- **[Tests control every input](design/principles.md#p7-tests-control-every-input).** Code reads time, generated values, and configuration only from the sources an instance injects, so these are disallowed:
+  - Time: `SystemTime::now`, `Instant::now`, their `elapsed` methods, and the `time` and `chrono` crates' `now` functions. Code reads the [service clock](#service-clock).
+  - Randomness and identifiers: `RandomState::new`, the `rand` crate's global generators, `getrandom`, `ring`'s `SystemRandom::new`, and the `uuid` crate's `new_v4` and time-based constructors. Code draws from a seeded `Randomness`; keys and secrets alone read the operating system's random source.
+  - Environment and locations: `std::env::var`, `var_os`, `vars`, `args`, `temp_dir`, `home_dir`, and `current_dir`. Code reads the declared configuration in `Environment`.
+
+  Each entry's reason names the source to use instead. [Ambient sources](ambient-sources.md) lists the few places that read the host under a narrowly scoped `#[expect]` attribute, and why.
 
 ### The one crate with unsafe code
 

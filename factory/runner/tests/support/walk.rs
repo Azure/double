@@ -51,6 +51,10 @@ impl Walk {
     /// Copies `name` and its schemas and starts a run with each of `inputs` as a file named
     /// after itself. `failing` command steps exit 1; every other step passes when its output
     /// equals `pass/<step>.json`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn new(name: &str, test: &str, failing: &[&str], inputs: &[&str]) -> Self {
         let root = env::temp_dir().join(format!("factory-workflow-{test}-{}", std::process::id()));
         if root.exists() {

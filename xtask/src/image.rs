@@ -195,6 +195,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn refuses_an_archive_that_sha256sums_does_not_list_or_an_image_already_there() {
         let dir = std::env::temp_dir().join(format!("xtask-image-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

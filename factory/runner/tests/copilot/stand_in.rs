@@ -24,6 +24,10 @@ use std::{
 /// The variable that makes the test binary act as the stand-in.
 pub(crate) const VAR: &str = "STAND_IN_COPILOT";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn copilot(dir: &Path) -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut log = fs::OpenOptions::new()

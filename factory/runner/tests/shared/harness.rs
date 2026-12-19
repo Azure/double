@@ -120,6 +120,10 @@ fn count(source: &str, value: &str) -> Result<usize, String> {
     clippy::print_stderr,
     reason = "A plain harness reports a command-line error on standard error, as libtest does."
 )]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn main(tests: &[Test], args: &[String]) -> ExitCode {
     let env_threads = env::var("RUST_TEST_THREADS").ok();
     let processors = thread::available_parallelism().map_or(1, usize::from);

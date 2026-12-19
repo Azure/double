@@ -158,6 +158,10 @@ impl CargoHome {
     /// `name`, beside the run's [`RUN_CONFIG`]. Creating a directory that
     /// already exists fails, so the next number is tried, and no two runs ever
     /// get the same directory.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn empty(name: &str) -> Self {
         let parent = std::env::temp_dir().join("azure-double-deny-tests");
         fs::create_dir_all(&parent).expect("the parent of the test runs is created");

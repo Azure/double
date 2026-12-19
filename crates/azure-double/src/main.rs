@@ -12,7 +12,18 @@ include!(concat!(env!("OUT_DIR"), "/declarations.rs"));
 /// provider is its own crate, with `provider = true` in its manifest, and never an entry here.
 /// An entry leaves when its module becomes a crate.
 fn in_executable() -> Vec<Declaration> {
-    vec![graph::declaration()]
+    vec![graph::declaration(graph_authority())]
+}
+
+/// The origin of the authority whose tokens Microsoft Graph accepts in place of the instance's
+/// authority listener, from `AZURE_DOUBLE_GRAPH_AUTHORITY`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the executable reads Graph's declared authority override from the process environment \
+              once, when it starts"
+)]
+fn graph_authority() -> Option<String> {
+    std::env::var("AZURE_DOUBLE_GRAPH_AUTHORITY").ok()
 }
 
 fn main() -> std::process::ExitCode {

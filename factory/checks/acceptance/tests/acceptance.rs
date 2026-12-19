@@ -32,6 +32,10 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn scratch(name: &str) -> PathBuf {
     env::temp_dir().join(format!("acceptance-{}-{name}", std::process::id()))
 }
@@ -410,6 +414,10 @@ impl Drop for Sentinel {
 }
 
 /// Container engine settings on this machine, as file contents keyed by path.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn host_settings() -> Vec<(PathBuf, u64)> {
     let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
     let mut stack: Vec<PathBuf> = home

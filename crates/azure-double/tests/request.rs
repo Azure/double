@@ -578,6 +578,10 @@ fn concurrent_requests_reach_the_file_in_the_listed_order() {
 /// Without `--request-log` the log stays in memory, and a path that cannot be opened stops `start`
 /// with a message that names the option.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn a_request_log_that_cannot_be_opened_stops_start() {
     let directory = env::temp_dir();
     let output = Command::new(BIN)
@@ -684,6 +688,10 @@ fn later(seconds: u64) -> String {
 }
 
 /// A file path in the temporary folder that no other test uses.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn scratch(name: &str) -> PathBuf {
     env::temp_dir().join(format!(
         "azure-double-request-log-{name}-{}.jsonl",

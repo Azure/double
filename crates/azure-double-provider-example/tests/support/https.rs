@@ -461,6 +461,10 @@ struct EcdsaKey {
 }
 
 impl EcdsaKey {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness makes keys from the operating system's random source"
+    )]
     fn generate() -> Self {
         let random = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)
@@ -511,6 +515,10 @@ impl SigningKey for EcdsaKey {
 pub struct Scratch(PathBuf);
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub fn new(test: &str) -> Self {
         let path = env::temp_dir().join(format!("azure-double-https-{}-{test}", process::id()));
         if path.exists() {

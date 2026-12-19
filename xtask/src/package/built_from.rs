@@ -181,6 +181,10 @@ mod tests {
     struct Repo(PathBuf);
 
     impl Repo {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test harness owns its environment, arguments, and scratch directories"
+        )]
         fn new() -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "xtask-built-from-{}-{:?}",

@@ -29,6 +29,10 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 /// A copy of the sample suite whose runner names the test behind `product-answers`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn named_suite() -> PathBuf {
     let mut text = fs::read_to_string(fixture("pass.toml")).expect("read the sample suite");
     let pack = fixture("pass-pack.json");
@@ -59,6 +63,10 @@ fn outcome<'a>(list: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn control_product_fails_the_scenarios_that_reach_the_product() {
     let suite = named_suite();
     let report = env::temp_dir().join(format!("control-run-{}-report.json", std::process::id()));

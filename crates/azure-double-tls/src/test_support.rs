@@ -225,6 +225,10 @@ pub(crate) fn with_serial_number(certificate: &[u8], serial: &[u8], key: &EcdsaK
 pub(crate) struct ScratchDirectory(PathBuf);
 
 impl ScratchDirectory {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness keeps its scratch directories in the system's temporary directory"
+    )]
     pub(crate) fn new(test: &str) -> Self {
         let path = std::env::temp_dir().join(format!("azure-double-tls-{}-{test}", process::id()));
         if path.exists() {

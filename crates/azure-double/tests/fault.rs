@@ -767,6 +767,10 @@ fn every_listener_start_reports_takes_rules() {
 /// The new options make the same rule from the command line as from the API, whether the body
 /// comes from a file or inline, and the rules give the same answer.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn the_command_and_the_api_set_the_same_rule() {
     let server = Server::start();
     let file = env::temp_dir().join(format!("fault-body-{}.json", std::process::id()));

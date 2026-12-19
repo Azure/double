@@ -1,4 +1,3 @@
-use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
@@ -8,6 +7,7 @@ use azure_double_provider::{CommandGroup, usage_error};
 
 use crate::assembly::Assembly;
 use crate::banner;
+use crate::environment::{Environment, Variable};
 use crate::management::Catalog;
 
 mod certificate;
@@ -63,16 +63,30 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 const HELP_COMMAND: &str = "azure-double --help";
 
 pub(crate) fn run(registry: Registry) -> io::Result<ExitCode> {
-    dispatch(env::args_os().skip(1), registry)
+    dispatch(arguments(), registry, &Environment::from_process())
 }
 
-/// Runs the command that `args`, the arguments after the program's name, select.
-fn dispatch(mut args: impl Iterator<Item = OsString>, registry: Registry) -> io::Result<ExitCode> {
+/// The arguments after the program's name.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the command line reads the process's arguments once, when it starts"
+)]
+fn arguments() -> impl Iterator<Item = OsString> {
+    std::env::args_os().skip(1)
+}
+
+/// Runs the command that `args`, the arguments after the program's name, select, with the declared
+/// configuration in `environment`.
+fn dispatch(
+    mut args: impl Iterator<Item = OsString>,
+    registry: Registry,
+    environment: &Environment,
+) -> io::Result<ExitCode> {
     let option = args.next();
     // `start` selects the services it starts, so it assembles them itself, after it reads the
     // command line and before it binds a listener.
     if option.as_deref().is_some_and(|command| command == "start") {
-        return start::run(args, registry);
+        return start::run(args, registry, environment);
     }
     let Assembly {
         providers,
@@ -93,7 +107,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>, registry: Registry) -> io:
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(group) if group == "certificate" => return certificate::run(args),
+        Some(group) if group == "certificate" => return certificate::run(args, environment),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => {
             return portal::run(args, &providers, catalog, services);
@@ -117,7 +131,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>, registry: Registry) -> io:
     }
 
     let text = if help {
-        show_banner()?;
+        show_banner(environment)?;
         help_text(&groups, &catalog)
     } else {
         VERSION.to_owned()
@@ -151,9 +165,9 @@ fn help_text(groups: &[CommandGroup], catalog: &Catalog) -> String {
 
 /// Decorates help for a person at a terminal. Redirected standard error stays empty, so
 /// scripts and log files see only the help on standard output.
-fn show_banner() -> io::Result<()> {
+fn show_banner(environment: &Environment) -> io::Result<()> {
     let stderr = io::stderr();
-    let no_color = banner::no_color(env::var_os("NO_COLOR").as_deref());
+    let no_color = banner::no_color(environment.get(Variable::NoColor));
     match banner::palette(stderr.is_terminal(), no_color) {
         Some(palette) => stderr.lock().write_all(banner::render(palette).as_bytes()),
         None => Ok(()),
@@ -168,6 +182,7 @@ mod tests {
     use azure_double_provider::{Call, Host, Provider, Response, Route};
 
     use super::{BUILT_IN_GROUPS, CAPABILITIES, dispatch};
+    use crate::environment::Environment;
 
     /// A provider that reports each [`Provider::serving`] call it gets.
     struct Told(mpsc::Sender<Vec<Host>>);
@@ -206,7 +221,11 @@ mod tests {
             .hosts(&[Host::Graph]);
             let registry = Registry::new(vec![crate::assembly::clock(), told]);
 
-            let ran = dispatch(args.iter().map(OsString::from), registry);
+            let ran = dispatch(
+                args.iter().map(OsString::from),
+                registry,
+                &Environment::default(),
+            );
 
             assert!(ran.is_ok(), "{args:?}");
             assert_eq!(receiver.try_iter().count(), 0, "{args:?}");

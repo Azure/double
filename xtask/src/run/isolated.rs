@@ -99,6 +99,10 @@ fn checkout(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Pat
     Ok(clone)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Resource> {
     let runtime = run.runtime;
     let base = BASE.trim();
@@ -207,6 +211,10 @@ fn build_jobs(requested: Option<&str>) -> Result<u32> {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn check(root: &Path, run: &Manifest) -> Result<ExitCode> {
     let requested = env::var("DOUBLE_CI_BUILD_JOBS").ok();
     let jobs = format!("CARGO_BUILD_JOBS={}", build_jobs(requested.as_deref())?);

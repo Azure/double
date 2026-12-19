@@ -95,6 +95,10 @@ struct Call {
     prompt: Option<PathBuf>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let options = match options(env::args().skip(1).collect()) {
         Ok(options) => options,
@@ -228,6 +232,10 @@ fn value(args: &mut impl Iterator<Item = String>, option: &str) -> Result<String
 }
 
 /// The Copilot call for the work order: its agent, prompt, spending limit, files, and logs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn call(options: &Options) -> Result<Call, String> {
     let read = |path: &Path| {
         fs::read(path).map_err(|error| format!("cannot read `{}`: {error}", path.display()))

@@ -43,6 +43,10 @@ impl Report {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn arguments() -> Result<[PathBuf; 3], String> {
     let mut values: [Option<PathBuf>; 3] = [None, None, None];
     let mut input = env::args_os().skip(1);
@@ -330,6 +334,10 @@ fn hook_output(shell: &'static str, output: &str, expected: &str, report: &mut R
 }
 
 /// Runs the PowerShell and shell session-start hooks with a temporary home directory.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn hooks(directory: &Path, table: &Path, report: &mut Report) -> Result<(), String> {
     let file = directory.join("hooks.json");
     let entry = parse(&file)?["hooks"]["sessionStart"]

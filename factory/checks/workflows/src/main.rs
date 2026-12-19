@@ -24,6 +24,10 @@ struct Report {
     failed: usize,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(setup) = options(&args) else {

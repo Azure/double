@@ -220,6 +220,10 @@ steps:
 /// On Windows the system folders come before the search path: a copy of the test binary named
 /// `fc.exe` first on the path isn't the file found.
 #[cfg(windows)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn system_folders_come_before_path() {
     let scratch = Scratch::new("lookup-system");
     fs::write(scratch.work.join("flow.yaml"), SYSTEM).unwrap();

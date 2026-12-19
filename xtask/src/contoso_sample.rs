@@ -117,6 +117,10 @@ fn report(outcome: &Outcome, out: &mut impl Write) -> ExitCode {
     ExitCode::from(code)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
     let (mut browser, mut sample, mut output) = (None, None, None);
     let mut args = args.into_iter();
@@ -150,6 +154,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
 }
 
 /// A fresh 32-digit hexadecimal run ID.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling draws a unique name, not a reproducible value"
+)]
 fn run_id() -> String {
     let half = || RandomState::new().build_hasher().finish();
     format!("{:016x}{:016x}", half(), half())
@@ -799,6 +807,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn runs_sharing_a_parent_read_only_their_own_readiness_and_exit_files() {
         let parent = std::env::temp_dir().join(format!("contoso-isolation-{}", run_id()));
         fs::create_dir_all(&parent).unwrap();
@@ -928,6 +940,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn a_failed_check_with_an_unconfirmed_cleanup_is_unverified_and_keeps_both_reasons() {
         let parent = std::env::temp_dir().join(format!("contoso-left-{}", run_id()));
         let options = Options {
@@ -1035,6 +1051,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn every_check_starts_its_containers_within_the_kernel_host_name_limit() {
         let parent = std::env::temp_dir().join(format!("contoso-passing-{}", run_id()));
         let options = Options {
@@ -1049,6 +1069,10 @@ mod tests {
         assert_eq!(engine.hosts.len(), 3, "{:?}", engine.hosts);
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn browser_outcome(browser: Browser) -> Outcome {
         let parent = std::env::temp_dir().join(format!("contoso-browser-{}", run_id()));
         let options = Options {
@@ -1109,6 +1133,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn the_browser_container_exits_with_the_checks_status_and_records_tees() {
         let script = |checks: &str, tee: &str| {
             let fake = std::env::temp_dir().join(format!("contoso-wrapper-{}", run_id()));

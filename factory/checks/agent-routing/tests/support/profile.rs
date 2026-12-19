@@ -7,6 +7,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub fn root() -> PathBuf {
     env::current_dir()
         .expect("cannot resolve the test directory")
@@ -98,6 +102,10 @@ impl Profile {
     /// Starts a Copilot command in the scratch clone with this profile. The command sees only the
     /// variables [`session_environment`] allows, and a home directory that holds no real
     /// credentials.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub fn copilot(&self) -> Command {
         let user_home = self.user_home();
         fs::create_dir_all(&user_home).expect("cannot create the session home");

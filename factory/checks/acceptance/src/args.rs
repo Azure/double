@@ -26,6 +26,10 @@ pub struct Args {
 }
 
 /// Reads the arguments after the program name.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub fn parse() -> Result<Args, String> {
     let mut found = BTreeMap::new();
     let mut control = false;

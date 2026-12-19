@@ -14,6 +14,10 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 const KEY_IDENTIFIER_LENGTH: usize = 20;
 
 /// Bytes from the operating system's random source.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "keys and secrets come from the operating system's random source, never a seeded one"
+)]
 pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N], rcgen::Error> {
     let mut bytes = [0; N];
     SystemRandom::new()
@@ -31,6 +35,10 @@ pub(crate) struct EcdsaKey {
 
 impl EcdsaKey {
     /// Generates a key pair from the operating system's random source.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "keys and secrets come from the operating system's random source, never a seeded one"
+    )]
     pub(crate) fn generate() -> Result<Self, rcgen::Error> {
         let random = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)
@@ -39,6 +47,10 @@ impl EcdsaKey {
     }
 
     /// Reads a PKCS #8 document that holds an ECDSA P-256 key pair.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ECDSA signing draws its nonces from the operating system's random source"
+    )]
     pub(crate) fn from_pkcs8(pkcs8: &[u8]) -> Result<Self, rcgen::Error> {
         let random = SystemRandom::new();
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &random)

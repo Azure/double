@@ -30,6 +30,10 @@ const BODY_SHA256: &str = "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d
 struct Scratch(PathBuf);
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         let base = std::env::temp_dir();
         for attempt in 0.. {
@@ -86,6 +90,10 @@ fn text(bytes: &[u8]) -> String {
 /// A `bash` command in the repository root with a cleared environment:
 /// `scratch/bin` first on `PATH`, `HOME` and `CARGO_HOME` in the scratch
 /// folder, `$SCRATCH` naming it, and `PORTAL=false`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn bash(scratch: &Scratch) -> Command {
     let inherited = std::env::var("PATH").unwrap_or_default();
     let mut command = Command::new("bash");
