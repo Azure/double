@@ -82,3 +82,108 @@ impl Assembly {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use azure_double_flags::{FEATURE_FLAGS, Flags, TEST};
+    use azure_double_provider::http::Method;
+    use azure_double_provider::{
+        Call, Field, Kind, Manage, ManagementError, Operation, Origins, Output, Provider, Record,
+        Reply, Response, Route,
+    };
+    use serde_json::{Map, Value};
+
+    use super::{Assembly, Built, Declaration, Registry, clock};
+    use crate::management::{Catalog, Lookup};
+
+    const READ_FLAG: &str = "/test-provider/flag";
+
+    struct FlagReader(Flags);
+
+    impl Provider for FlagReader {
+        fn routes(&self) -> Vec<Route> {
+            Vec::new()
+        }
+
+        fn handle(&self, _: &Call<'_>) -> Response {
+            unreachable!("the test provider only serves a management operation")
+        }
+
+        fn management(&self) -> Vec<Operation> {
+            vec![Operation {
+                id: "test-provider-flag",
+                summary: "Read the test flag from the provider's handle.",
+                noun: "test-provider",
+                verb: "flag",
+                method: Method::GET,
+                path: READ_FLAG,
+                input: &[],
+                output: Output::Item(&[Field {
+                    name: "on",
+                    kind: Kind::Boolean,
+                    required: true,
+                    summary: "Whether the test flag is on.",
+                }]),
+            }]
+        }
+
+        fn manage(&self, _: &Manage<'_>) -> Result<Reply, ManagementError> {
+            Ok(Reply::Item(Record {
+                fields: Map::from_iter([("on".to_owned(), Value::from(self.0.is_on("test")))]),
+                version: None,
+            }))
+        }
+    }
+
+    fn flag_value(
+        catalog: &Catalog,
+        method: &Method,
+        path: &str,
+        mut input: Map<String, Value>,
+    ) -> bool {
+        let Lookup::Operation { entry, captured } = catalog.find(method, path) else {
+            panic!("the assembly serves {method} {path}");
+        };
+        input.extend(
+            captured
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), Value::from(value))),
+        );
+        let reply = entry
+            .provider
+            .manage(&Manage {
+                operation: entry.operation.id,
+                input: &input,
+                if_match: None,
+                origins: &Origins::default(),
+            })
+            .unwrap_or_else(|error| panic!("{method} {path} succeeds: {error:?}"));
+        let Reply::Item(record) = reply else {
+            panic!("{method} {path} returns one item");
+        };
+        record.fields["on"].as_bool().expect("a Boolean flag value")
+    }
+
+    #[test]
+    fn a_provider_reads_feature_flag_changes_made_by_management() {
+        let provider = Declaration::new("test-provider", "Reads the test flag.", |handles| {
+            Ok(Built::new().provider(Box::new(FlagReader(handles.require(&FEATURE_FLAGS)?))))
+        })
+        .needs(&FEATURE_FLAGS);
+        let assembly = Assembly::new(Registry::new(vec![clock(), provider]), &[])
+            .unwrap_or_else(|error| panic!("the test provider starts with FEATURE_FLAGS: {error}"));
+        let catalog = &assembly.catalog;
+
+        assert!(!flag_value(catalog, &Method::GET, READ_FLAG, Map::new()));
+        assert!(flag_value(
+            catalog,
+            &Method::PUT,
+            &format!("/flags/{TEST}"),
+            Map::from_iter([("on".to_owned(), Value::Bool(true))]),
+        ));
+        assert!(
+            flag_value(catalog, &Method::GET, READ_FLAG, Map::new()),
+            "the running provider sees the management write"
+        );
+    }
+}
