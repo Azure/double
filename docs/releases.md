@@ -148,6 +148,7 @@ A push to `main` whose [CI workflow](../.github/workflows/ci.yml) run passes pub
 | Tag | `v<version>`, such as `v0.1.0-next.3`. It points at a commit that sets the version on top of the commit that CI tested. No branch gets that commit, and `main` doesn't change. |
 | Files | The release's files, named for the build's version, such as `azure-double-0.1.0-next.3-linux-amd64.tar.gz`. Each image is named `localhost/azure-double:0.1.0-next.3`, and `azure-double --version` prints `azure-double 0.1.0-next.3`. |
 | GitHub Release | Marked **Pre-release**, never **Latest**, with notes that GitHub generates since the highest stable tag. |
+| Kept | The newest 20 builds, through the channel's [`keep` setting](https://github.com/dblock/rust-crate-release/blob/v0.4.0/docs/cli.md#pre-release-channels). After each build, the release tool deletes the pre-releases and tags of older builds. It never deletes a stable release, and it keeps the newest build of each release version, such as the last `0.1.0-next.<n>` after builds of `0.1.1` start. |
 | Starts for | A successful CI run of a push to `main` in `Azure/double`. A pull request, a fork, a failed CI run, or a push to another branch starts no build. |
 
 The manifest's version must be a stable version that has no release. A release prepares the next patch development version, such as `0.1.1`, and later builds count from `v0.1.1-next.1`.
