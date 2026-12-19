@@ -3,7 +3,9 @@
 //! need none: a request that carries no token.
 
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
+use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
 use azure_double_keyvault::KeyVault;
 use azure_double_provider::http::header::WWW_AUTHENTICATE;
@@ -118,6 +120,11 @@ fn body(response: &Response) -> Value {
     serde_json::from_slice(response.body()).expect("a JSON body")
 }
 
+/// A vault with an empty tenant store, on a clock of its own.
+fn vault() -> KeyVault {
+    KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new())
+}
+
 /// A vault that a tenant and an authority are configured for.
 fn configured() -> KeyVault {
     let directory = Arc::new(Directory::new());
@@ -125,7 +132,7 @@ fn configured() -> KeyVault {
     directory
         .import(tenant.as_object().expect("an object"), None)
         .expect("the tenant imports");
-    let vault = KeyVault::new(directory);
+    let vault = KeyVault::with_clock(directory, ServiceClock::new());
     let input = Map::from_iter([(
         "document".to_owned(),
         json!({"tenant": TENANT, "authority": "http://127.0.0.1:7499/", "grants": {}}),
@@ -146,7 +153,7 @@ fn configured() -> KeyVault {
 /// challenge, and nothing is stored.
 #[test]
 fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() {
-    let vault = KeyVault::default();
+    let vault = vault();
     let gate = Gate::standard();
 
     let response = send(&vault, &gate, "set-secret", &set(r#"{"value":"x"}"#));
@@ -184,7 +191,7 @@ fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() 
 /// with no token, and the gate reports that it overrode the vault.
 #[test]
 fn a_gate_that_lets_refusals_through_serves_a_set_and_a_get_without_a_token() {
-    let vault = KeyVault::default();
+    let vault = vault();
 
     let setting = Gate::new(Arc::new(LetsRefusalsThrough));
     let response = send(&vault, &setting, "set-secret", &set(r#"{"value":"x"}"#));
@@ -212,7 +219,7 @@ fn a_gate_that_lets_refusals_through_serves_a_set_and_a_get_without_a_token() {
 /// further.
 #[test]
 fn a_denial_from_the_authorizer_is_the_answer_and_stores_nothing() {
-    let vault = KeyVault::default();
+    let vault = vault();
 
     let response = send(
         &vault,
@@ -241,7 +248,7 @@ fn a_denial_from_the_authorizer_is_the_answer_and_stores_nothing() {
 #[test]
 fn the_vault_asks_on_the_data_plane_with_its_permission_and_the_request_path() {
     let unconfigured = send(
-        &KeyVault::default(),
+        &vault(),
         &Gate::new(Arc::new(Echo)),
         "set-secret",
         &set(r#"{"value":"x"}"#),
@@ -261,4 +268,30 @@ fn the_vault_asks_on_the_data_plane_with_its_permission_and_the_request_path() {
         String::from_utf8_lossy(configured.body()),
         format!("Data KeyVault get /secrets/s1 Authentication Some(\"{TENANT}\")")
     );
+}
+
+/// The vault dates each secret version from the clock it's given, so a test that moves that clock
+/// moves the vault's dates with it.
+#[test]
+fn the_vault_dates_secret_versions_from_the_clock_it_is_given() {
+    let clock = ServiceClock::new();
+    let vault = KeyVault::with_clock(Arc::new(Directory::new()), clock.clone());
+    let gate = Gate::new(Arc::new(LetsRefusalsThrough));
+    clock.stop(None).expect("the clock stops");
+    let created = |seconds: u64| {
+        clock
+            .set(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds), None)
+            .expect("the stopped clock sets and stays stopped");
+        let response = send(&vault, &gate, "set-secret", &set(r#"{"value":"x"}"#));
+        assert_eq!(
+            response.status(),
+            http::StatusCode::OK,
+            "{}",
+            body(&response)
+        );
+        body(&response)["attributes"]["created"].clone()
+    };
+
+    assert_eq!(created(1_900_000_000), 1_900_000_000);
+    assert_eq!(created(2_000_000_000), 2_000_000_000);
 }
