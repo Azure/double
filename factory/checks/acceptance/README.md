@@ -31,6 +31,73 @@ acceptance --evaluation <evaluation file> --report <report file> [--timeout <sec
 
 The check runs the product image in the evaluation's `package.image` with the suite in its `package.suite`, read relative to the current directory, and turns on `--control`. `--evaluation` can't be combined with `--image` or `--suite`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose prompt writes the suite and its specification pack. `--image` takes only an image: a value that names an existing file exits 2 and points to `--evaluation`.
 
+### Run on Windows and macOS
+
+The check needs cargo and rootless Podman on the same Linux system, as on the CI engine host. On Linux, both are on the host, so run the check from a checkout there. On Windows and macOS, run it inside the Podman machine, the Linux virtual machine that Podman uses on those systems, as the machine's own user. This is the one supported way on those systems: the check never runs with a container-engine socket mounted into a container.
+
+[podman-machine.sh](podman-machine.sh) prepares the machine's user, with no system package and no `sudo`, and installs into two places in the user's home:
+
+- rustup, pinned and checked as in [xtask/ci/prepare.sh](../../../xtask/ci/prepare.sh), and the toolchain in [rust-toolchain.toml](../../../rust-toolchain.toml) go to rustup's usual homes, `${CARGO_HOME:-~/.cargo}` and `${RUSTUP_HOME:-~/.rustup}`.
+- The script's own files go to `${XDG_DATA_HOME:-~/.local/share}/azure-double`. Rust links through a C compiler, and the machine has none, so when no `cc` is on `PATH` the script installs [Zig](https://ziglang.org/) 0.17.1 there, pinned by checksum, and writes `cc` and `ar` commands that run `zig cc` and `zig ar` into its `bin` folder, so it never replaces a program of yours. When a native `cc` is on `PATH`, the script uses it and removes any `cc` and `ar` commands an earlier run wrote. Last, it writes an `env` file there that sets `CARGO_HOME` and `RUSTUP_HOME` to the homes it used and puts `$CARGO_HOME/bin` on `PATH`, after the `bin` folder when Zig is the C compiler, so a shell that loads it finds the same toolchain even when it doesn't set those homes.
+
+The script checks each download against its pinned checksum and stops at the first that fails to arrive or to match, without running or unpacking it. Each step keeps what it installed, so when the Zig download fails on a fresh machine, rustup and the toolchain, installed before it, stay installed, and Zig, its `cc` and `ar`, and `env` are not written; running the script again resumes from there. It neither reads nor writes `~/.cargo/config.toml`, so Cargo downloads crates from the registry that the user's own Cargo settings name, or from crates.io when there are none. Running it again downloads only what is missing. This workflow requires an x86-64 Podman machine, the only kind it is tested on; on any other machine, such as an arm64 Mac with Apple silicon, the script stops with an error before it downloads anything.
+
+1. In PowerShell on Windows, or a terminal on macOS, create the machine if you have none, and start it:
+
+   ```shell
+   podman machine init
+   podman machine start
+   ```
+
+   If `podman machine init` reports that the machine exists, only start it. Check that the machine runs containers rootless; the command prints `false`:
+
+   ```shell
+   podman machine inspect --format '{{.Rootful}}'
+   ```
+
+   If it prints `true`, run `podman machine stop`, `podman machine set --rootful=false`, and `podman machine start`.
+
+2. Open a shell in the machine as its user:
+
+   ```shell
+   podman machine ssh
+   ```
+
+3. In the machine, clone the repository into the machine's own file system, because a build on a folder shared from Windows or macOS is slow, and prepare the user:
+
+   ```shell
+   git clone https://github.com/Azure/double ~/double
+   cd ~/double
+   bash factory/checks/acceptance/podman-machine.sh
+   ```
+
+   The script ends with the versions of `rustc`, `cargo`, and `podman`, and `rustc` reports the channel in `rust-toolchain.toml`. Its last line is the command that loads its `env` file, which step 4 runs.
+
+4. In the same shell, set the environment the CI engine host uses, and pull the pinned Azure Linux 4 image and build the tools image:
+
+   The first command below loads the `env` file from its default place. If you set `XDG_DATA_HOME` for step 3, run the command that step 3 printed last instead.
+
+   ```shell
+   . "${XDG_DATA_HOME:-$HOME/.local/share}/azure-double/env"
+   export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+   podman pull "$(cat xtask/ci/azure-linux-image)"
+   podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
+   ```
+
+5. In the same shell, run the check's sample suite, whose product, clients, and tools come from the pinned Azure Linux image and the tools image of step 4. It prints `accepted` last and exits 0:
+
+   ```shell
+   product=mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
+   suite=factory/checks/acceptance/tests/fixtures/pass.toml
+   report="$HOME/acceptance-report.json"
+   podman pull "$product"
+   cargo run --locked -p factory-acceptance-check --bin acceptance -- --image "$product" --suite "$suite" --report "$report"
+   ```
+
+   One sample scenario asks the sample app, not the product, so it would still pass under `--control`, and the sample runs without that option. To run a service's suite, build its product and client images in the machine as the suite's page describes, then set `product` to the product image's ID or name, `suite` to the suite file, relative to `~/double`, and `report` to the file the check writes its JSON report to, and run the same command with `--control` added.
+
+To confirm that the machine is ready before you run a suite, run the container tests in [Run the tests](#run-the-tests) from the same shell. Each later session needs only step 2 and the first two commands of step 4, run from `~/double`; the `env` file restores the Cargo and rustup homes that step 3 used.
+
 ## Output and exit codes
 
 The check prints `Run ID: <id>` to standard error first. It then copies each runner's output to standard error, followed by a summary line, `accepted` or `not accepted`, and one indented line per reason. It prints the report to standard output and writes the same JSON to `--report`.
