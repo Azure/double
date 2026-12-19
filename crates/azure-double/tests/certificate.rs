@@ -463,43 +463,45 @@ fn trust_with_a_browser_profile_refuses_profiles_it_mustn_t_change() {
     std::os::unix::fs::symlink("host-1234", running.join("SingletonLock")).expect("a lock");
     let linked = home.join("linked");
     std::os::unix::fs::symlink(&running, &linked).expect("a link");
+    // A link to a directory the command could otherwise change, named with the trailing slash
+    // that shell completion adds, which makes the system follow the link.
+    let plain = home.join("plain");
+    fs::create_dir(&plain).expect("created");
+    let linked_plain = home.join("linked-plain");
+    std::os::unix::fs::symlink(&plain, &linked_plain).expect("a link");
     let everyday = home.join(".config/microsoft-edge");
     let home_variable = home.to_str().expect("a UTF-8 path");
+    let path = |profile: &Path| profile.to_str().expect("UTF-8").to_owned();
     for (profile, reason) in [
-        (&running, "A browser is using the profile"),
-        (&linked, "is a symbolic link"),
+        (path(&running), "A browser is using the profile"),
+        (path(&linked), "is a symbolic link"),
+        (format!("{}/", path(&linked_plain)), "is a symbolic link"),
+        (format!("{}//", path(&linked_plain)), "is a symbolic link"),
+        (format!("{}/.", path(&linked_plain)), "is a symbolic link"),
         (
-            &everyday,
+            path(&everyday),
             "where browsers keep the profiles people use every day",
         ),
     ] {
         for command in ["trust", "untrust"] {
             let output = certificate(
-                &[
-                    "certificate",
-                    command,
-                    "--browser-profile",
-                    profile.to_str().expect("UTF-8"),
-                ],
+                &["certificate", command, "--browser-profile", &profile],
                 &home,
                 &[("HOME", home_variable)],
             );
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{command} {}",
-                profile.display()
-            );
-            assert_eq!(output.stdout, b"", "{command} {}", profile.display());
+            assert_eq!(output.status.code(), Some(1), "{command} {profile}");
+            assert_eq!(output.stdout, b"", "{command} {profile}");
             assert!(
                 text(&output.stderr).contains(reason),
-                "{}",
+                "{command} {profile}: {}",
                 text(&output.stderr)
             );
         }
     }
     assert_eq!(tree(&running), [(PathBuf::from("SingletonLock"), 0o777)]);
+    assert_eq!(tree(&plain), []);
     assert!(!home.join(".config").exists());
+    assert!(!home.join("azure-double").exists(), "no state is created");
 
     let missing = certificate(&["certificate", "trust", "--browser-profile"], &home, &[]);
     assert_eq!(missing.status.code(), Some(2));
