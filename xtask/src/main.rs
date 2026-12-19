@@ -7,6 +7,7 @@ mod ci;
 mod content;
 mod deny;
 mod dev_container;
+mod flags;
 mod guide_check;
 mod lint_fixtures;
 mod lint_map;
@@ -47,6 +48,9 @@ Tasks:
                  Check that the version pins in .devcontainer/Containerfile,
                  or in <file>, and the release workflow's container match
                  the files CI reads them from
+  flags [<root>] Check the feature flags against the workspace version and
+                 the code that reads them, in this workspace or the one at
+                 <root>; docs/design/feature-flags.md has the rules
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
@@ -92,6 +96,10 @@ fn main() -> ExitCode {
         Some("deny") => deny::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {
             (containerfile, None) => dev_container::run(containerfile.as_deref().map(Path::new)),
+            (_, Some(_)) => Err(USAGE.into()),
+        },
+        Some("flags") => match (args.next(), args.next()) {
+            (root, None) => flags::run(root.as_deref().map(Path::new)),
             (_, Some(_)) => Err(USAGE.into()),
         },
         Some("guide-check") => guide_check::run(args),

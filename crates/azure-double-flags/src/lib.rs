@@ -4,11 +4,12 @@
 //! version that turned it on by default, if any, and the version by which it and the code it
 //! guards must be gone. Everything that lists, reads, or checks flags reads this declaration.
 //! [Feature flags](https://github.com/Azure/double/blob/main/docs/design/feature-flags.md)
-//! describes the lifetime rule each flag follows.
+//! describes the lifetime rule that `cargo xtask flags` enforces.
 //!
 //! [`Flags`] holds whether each flag is on in one running instance. A flag starts on when the
 //! declaration says it's on by default, and a test can turn it on or off at run time. Code reads
-//! a flag with [`Flags::is_on`] and names it with a string literal, so a search finds each read.
+//! a flag with [`Flags::is_on`] and names it with a string literal, which is how
+//! `cargo xtask flags` finds each read.
 
 use std::error::Error;
 use std::fmt;
@@ -60,7 +61,8 @@ pub struct Flag {
     /// The workspace version when the flag turned on by default, or `None` while it's off by
     /// default.
     pub on_by_default: Option<ReleaseVersion>,
-    /// The version by which the flag and the code it guards are removed.
+    /// The version by which the flag and the code it guards are removed. `cargo xtask flags`
+    /// fails once the workspace version reaches it.
     pub remove_by: ReleaseVersion,
 }
 
@@ -159,7 +161,7 @@ impl Flags {
     fn declared(declared: &'static [Flag]) -> Self {
         let store = Store::new();
         for flag in declared {
-            // A name declared twice keeps its first entry.
+            // `cargo xtask flags` refuses a name declared twice, so each write is the first.
             let _ = store.put(
                 flag.name,
                 flag.on_by_default.is_some(),
@@ -174,8 +176,8 @@ impl Flags {
 
     /// Returns whether the flag `name` is on.
     ///
-    /// Name the flag with a string literal, such as `flags.is_on("test")`, so a search finds the
-    /// read. A name that no flag has is off.
+    /// Name the flag with a string literal, such as `flags.is_on("test")`, so `cargo xtask flags`
+    /// finds the read. A name that no flag has is off.
     #[must_use]
     pub fn is_on(&self, name: &str) -> bool {
         self.store.get(name).is_some_and(|entry| *entry.value)
