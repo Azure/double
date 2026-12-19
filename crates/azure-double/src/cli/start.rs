@@ -7,7 +7,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -120,6 +120,7 @@ enum StartOption {
     Output,
     RequestLog,
     Bind,
+    PortalBind,
     Service,
     Seed,
 }
@@ -156,6 +157,9 @@ impl StartOption {
         if arg == "--bind" {
             return Some(Self::Bind);
         }
+        if arg == "--portal-bind" {
+            return Some(Self::PortalBind);
+        }
         if arg == "--service" {
             return Some(Self::Service);
         }
@@ -181,6 +185,8 @@ struct Arguments {
     request_log: Option<PathBuf>,
     /// The addresses `--bind` names, in order.
     binds: Vec<IpAddr>,
+    /// The address `--portal-bind` names, if any.
+    portal_bind: Option<IpAddr>,
     /// The services --service names, in order. Empty starts every service.
     services: Vec<String>,
     /// The tenant documents `--seed` names, in order.
@@ -213,6 +219,56 @@ fn sign_in(roster: &Roster) -> seed::SignIn {
         seed::SignIn::NotStarted
     } else {
         seed::SignIn::Absent
+    }
+}
+
+impl Arguments {
+    /// Adds the address that a `--bind` names, or returns the problem with it.
+    fn add_bind(&mut self, text: Option<&str>) -> Result<(), &'static str> {
+        let address = bind_address(
+            text,
+            "Give --bind the IPv4 form of the IPv4-mapped address",
+            "Invalid bind address",
+        )?;
+        self.binds.push(address);
+        Ok(())
+    }
+
+    /// Sets the address that `--portal-bind` names, or returns the problem with it.
+    fn set_portal_bind(&mut self, text: Option<&str>) -> Result<(), &'static str> {
+        let address = bind_address(
+            text,
+            "Give --portal-bind the IPv4 form of the IPv4-mapped address",
+            "Invalid portal bind address",
+        )?;
+        // The management API answers only requests addressed to 127.0.0.1, localhost, or [::1],
+        // so the portal's page works only at an address that one of those names reaches.
+        if !(address.is_unspecified()
+            || address == Ipv4Addr::LOCALHOST
+            || address == Ipv6Addr::LOCALHOST)
+        {
+            return Err("Give --portal-bind 0.0.0.0, ::, 127.0.0.1, or ::1, not");
+        }
+        if self.portal_bind.is_some() {
+            return Err("Give --portal-bind once. It is given again with");
+        }
+        self.portal_bind = Some(address);
+        Ok(())
+    }
+}
+
+/// The IP address in `text`, or the problem with it: `invalid` when it's no IP address, and
+/// `mapped` for an IPv4-mapped address, which names an IPv4 address (RFC 4291, section 2.5.5.2)
+/// that an IPv6-only socket can't bind.
+fn bind_address(
+    text: Option<&str>,
+    mapped: &'static str,
+    invalid: &'static str,
+) -> Result<IpAddr, &'static str> {
+    match text.and_then(|text| text.parse().ok()) {
+        Some(IpAddr::V6(address)) if address.to_ipv4_mapped().is_some() => Err(mapped),
+        Some(address) => Ok(address),
+        None => Err(invalid),
     }
 }
 
@@ -279,7 +335,7 @@ pub(super) fn run(
             assembly.services,
             secret.clone(),
             |origins, bound| {
-                warn_beyond_loopback(&plan.binds)?;
+                warn_beyond_loopback(&plan.binds, plan.portal_bind)?;
                 let managed_identity = plan.managed_identity.as_ref().zip(secret.as_deref()).map(
                     |(origin, secret)| {
                         let sockets = &bound[plan.listeners.len()];
@@ -333,6 +389,19 @@ fn app_service_secret(plan: &Plan) -> Result<Option<String>, NoRandomSource> {
 /// The operating system's random source couldn't be read.
 struct NoRandomSource;
 
+/// The option that chose `address` for the listener of `services`, if one did: `--portal-bind`
+/// for the portal's listener, and `--bind` for any other.
+fn bind_option(plan: &Plan, services: &[usize], address: IpAddr) -> Option<&'static str> {
+    if services
+        .iter()
+        .any(|&index| SERVICES[index].host == Host::Portal)
+    {
+        (plan.portal_bind == Some(address)).then_some("--portal-bind")
+    } else {
+        plan.binds.contains(&address).then_some("--bind")
+    }
+}
+
 /// Explains why the servers in `plan` stopped with `failure`.
 fn failure_message(plan: &Plan, failure: Failure) -> String {
     match failure {
@@ -369,10 +438,10 @@ fn failure_message(plan: &Plan, failure: Failure) -> String {
                     "Port {port}{place} is already in use, so {listener} can't start. Stop the \
                      program that uses it, or choose another port with {options}."
                 )
-            } else if plan.binds.contains(&address) {
+            } else if let Some(option) = bind_option(plan, services, address) {
                 format!(
                     "{} can't listen on {address}: {source}. Choose an address this machine has \
-                     with --bind.",
+                     with {option}.",
                     capitalized(&listener)
                 )
             } else {
@@ -415,16 +484,31 @@ fn managed_identity_bind_failure(
     }
 }
 
-/// Writes a warning for each address in `binds` beyond loopback, which other machines may reach.
-/// The management API has no authentication, so only the portal's listener serves it, and that
-/// listener stays on 127.0.0.1 (CWE-306, missing authentication for critical functionality).
-fn warn_beyond_loopback(binds: &[IpAddr]) -> io::Result<()> {
+/// Writes a warning for each address in `binds` and `portal_bind` beyond loopback, which other
+/// machines may reach. The management API has no authentication, so only the portal's listener
+/// serves it, and that listener stays on 127.0.0.1 unless `--portal-bind` moves it (CWE-306,
+/// missing authentication for critical functionality).
+fn warn_beyond_loopback(binds: &[IpAddr], portal_bind: Option<IpAddr>) -> io::Result<()> {
     let mut stderr = io::stderr().lock();
+    // --portal-bind gets its own warning, so this one names the portal only when it stays.
+    let portal = if portal_bind.is_none() {
+        " The portal and the management API stay on 127.0.0.1."
+    } else {
+        ""
+    };
     for address in binds.iter().filter(|address| !address.is_loopback()) {
         writeln!(
             stderr,
             "Warning: --bind {address} lets any machine that reaches this address call the \
-             emulated services. The portal and the management API stay on 127.0.0.1."
+             emulated services.{portal}"
+        )?;
+    }
+    if let Some(address) = portal_bind.filter(|address| !address.is_loopback()) {
+        writeln!(
+            stderr,
+            "Warning: --portal-bind {address} lets any machine that reaches this address use \
+             the portal and its management API, which have no authentication. In a container, \
+             publish its port only on the host's loopback address, as in -p 127.0.0.1:7400:7400."
         )?;
     }
     stderr.flush()
@@ -478,6 +562,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         json: false,
         request_log: None,
         binds: Vec::new(),
+        portal_bind: None,
         services: Vec::new(),
         seeds: Vec::new(),
     };
@@ -562,18 +647,8 @@ impl Arguments {
                 }
                 None => Err("Invalid service name"),
             },
-            StartOption::Bind => match text.and_then(|text| text.parse().ok()) {
-                // An IPv4-mapped address names an IPv4 address (RFC 4291, section 2.5.5.2), and
-                // an IPv6-only socket can't bind it.
-                Some(IpAddr::V6(address)) if address.to_ipv4_mapped().is_some() => {
-                    Err("Give --bind the IPv4 form of the IPv4-mapped address")
-                }
-                Some(address) => {
-                    self.binds.push(address);
-                    Ok(())
-                }
-                None => Err("Invalid bind address"),
-            },
+            StartOption::Bind => self.add_bind(text),
+            StartOption::PortalBind => self.set_portal_bind(text),
             StartOption::Seed if value.is_empty() => Err("Invalid seed"),
             StartOption::Seed => {
                 self.seeds.push(PathBuf::from(value));
@@ -616,10 +691,11 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 /// hosts. An `Err` holds the message that explains why HTTPS can't start.
 ///
 /// Each listener listens on the addresses `--bind` names, or on 127.0.0.1 without it. The
-/// portal's listener always listens on 127.0.0.1, since the management API it serves has no
-/// authentication. A listener on 127.0.0.1 whose HTTPS hosts include a name under `localhost`
-/// also listens on `::1` when this machine has it, since clients can resolve `localhost` to either
-/// address, and some, such as those on Debian, try `::1` first.
+/// portal's listener listens on the address `--portal-bind` names, or on 127.0.0.1 without it,
+/// whatever `--bind` says, since the management API it serves has no authentication. A listener
+/// on 127.0.0.1 whose HTTPS hosts include a name under `localhost` also listens on `::1` when this
+/// machine has it, since clients can resolve `localhost` to either address, and some, such as
+/// those on Debian, try `::1` first.
 fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
         Some(host_resolver(&plan.host_certificates, &plan.trust_roots)?)
@@ -649,17 +725,20 @@ fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
                 .services
                 .iter()
                 .any(|&index| SERVICES[index].host == Host::Portal);
-            let (addresses, ipv6_loopback) = if plan.binds.is_empty() || portal {
-                let local = match &transport {
-                    Transport::Https { hosts, .. } => hosts
-                        .iter()
-                        .any(|(_, name)| is_local_dns_name(name) || is_local_wildcard_name(name)),
-                    Transport::Http(_) => false,
+            let (addresses, ipv6_loopback) =
+                if let (true, Some(address)) = (portal, plan.portal_bind) {
+                    (vec![address], false)
+                } else if plan.binds.is_empty() || portal {
+                    let local = match &transport {
+                        Transport::Https { hosts, .. } => hosts.iter().any(|(_, name)| {
+                            is_local_dns_name(name) || is_local_wildcard_name(name)
+                        }),
+                        Transport::Http(_) => false,
+                    };
+                    (vec![IpAddr::V4(Ipv4Addr::LOCALHOST)], local)
+                } else {
+                    (plan.binds.clone(), false)
                 };
-                (vec![IpAddr::V4(Ipv4Addr::LOCALHOST)], local)
-            } else {
-                (plan.binds.clone(), false)
-            };
             Ok(Listener {
                 port: listener.port,
                 addresses,

@@ -38,11 +38,11 @@ With Docker, use `docker load` in place of `podman load`. [Run a release image](
 In the same terminal, start Azure Double, then print the address of each fake:
 
 ```bash
-podman run -d --name double --read-only --pull=never -p 127.0.0.1:7401-7404:7401-7404 "localhost/azure-double:${tag#v}"
+podman run -d --name double --read-only --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:${tag#v}"
 podman logs double
 ```
 
-The portal and the management API listen only inside the container. With Docker, use `docker` in place of `podman` and add `--tmpfs /tmp` to `docker run`. Stop Azure Double with `podman rm -f double`.
+Open the portal at http://127.0.0.1:7400/ to see what Azure Double holds and change it. With Docker, use `docker` in place of `podman` and add `--tmpfs /tmp` to `docker run`. Stop Azure Double with `podman rm -f double`.
 
 To use Azure Double from your own application, open the [guide of the service](docs/overview.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that Azure Double prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
 

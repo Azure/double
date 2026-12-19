@@ -6,7 +6,7 @@ use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
 use super::seed::{self, Seeding};
-use super::{SERVICES, managed_identity};
+use super::{SERVICES, Service, managed_identity};
 
 /// The name the printed Azure CLI commands register the endpoints under.
 const CLOUD: &str = "AzureDouble";
@@ -22,6 +22,7 @@ const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
+                          [--portal-bind <address>]
                           [--trust-root <certificate>]... [--request-log <path>] [--service <name>]...
                           [--seed <document>]...
                           [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
@@ -29,12 +30,12 @@ Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origi
 
 Runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own
 listener unless HTTPS origins share a port. Every listener listens on 127.0.0.1 unless --bind
-names other addresses. The portal serves plain HTTP, and each other listener does too unless its
-origin option makes it serve HTTPS. The managed identity listener, when it runs, listens on the
-address its origin names instead, which can be 169.254.169.254. Once every listener accepts
-connections, standard output lists each endpoint and the 'az cloud register' command that points
-the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and the command exits
-with status 0.
+or --portal-bind names other addresses. The portal serves plain HTTP, and each other listener
+does too unless its origin option makes it serve HTTPS. The managed identity listener, when it
+runs, listens on the address its origin names instead, which can be 169.254.169.254. Once every
+listener accepts connections, standard output lists each endpoint and the 'az cloud register'
+command that points the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and
+the command exits with status 0.
 
 Options:
 ";
@@ -81,11 +82,21 @@ with 'sudo ip address add 169.254.169.254/32 dev lo'. Port 80 needs root or the
 CAP_NET_BIND_SERVICE capability.
 
 --bind moves every listener but the portal's and the managed identity listener to the addresses
-it names, in place of 127.0.0.1 and ::1. The portal stays on 127.0.0.1, since its management API
-has no authentication. The managed identity listener stays at the address its origin names, since
-released clients look for it only there. 0.0.0.0 is every IPv4 address and :: every IPv6
-address. Any address beyond loopback lets other machines reach the emulated services, which also
-have no authentication, so start warns about each one.
+it names, in place of 127.0.0.1 and ::1. The portal stays on 127.0.0.1 unless --portal-bind moves
+it, since its management API has no authentication. The managed identity listener stays at the
+address its origin names, since released clients look for it only there. 0.0.0.0 is every IPv4
+address and :: every IPv6 address. Any address beyond loopback lets other machines reach the
+emulated services, which also have no authentication, so start warns about each one.
+
+--portal-bind moves the portal's listener, with the management API it serves, to the address it
+names, in place of 127.0.0.1: 0.0.0.0, ::, 127.0.0.1, or ::1, the addresses whose portal page the
+management API answers. It's for a container, where 127.0.0.1 is the container's own
+loopback and a published port can't reach it. Run 'start --portal-bind 0.0.0.0' in the container,
+and publish the port only on the host's loopback address, as in
+'podman run -p 127.0.0.1:7400:7400 ...'. The management API refuses a request whose Host header
+names another address than 127.0.0.1, localhost, or [::1]. That stops DNS rebinding, where a web
+page points its own host name at this machine, but any program that reaches the port can still
+name 127.0.0.1 and use the API, so start warns about an address beyond loopback.
 ";
 
 /// The help rows of the options that name a file, two rows each.
@@ -107,34 +118,36 @@ const FILE_OPTIONS: [(&str, &str); 6] = [
     ("", "listener starts. Repeatable."),
 ];
 
+/// The help lines for one listener's port option and, when it has one, its origin option.
+fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)> {
+    let port = (
+        format!("{} <port>", service.option),
+        if service.host == Host::DevOps {
+            "Run the Azure DevOps listener on this plain-HTTP port. Off by default.".to_owned()
+        } else {
+            format!(
+                "The {} listener's plain-HTTP port. Default: {}.",
+                service.listener, service.port
+            )
+        },
+    );
+    let origin = service.origin.map(|origin| {
+        (
+            format!("{origin} <origin>"),
+            format!(
+                "Serve the {} listener over HTTPS at <origin>.",
+                service.listener
+            ),
+        )
+    });
+    [Some(port), origin].into_iter().flatten()
+}
+
 /// The help, with lines for each listener's port and origin options.
 pub(super) fn help() -> String {
     let options: Vec<(String, String)> = SERVICES
         .iter()
-        .flat_map(|service| {
-            let port = (
-                format!("{} <port>", service.option),
-                if service.host == Host::DevOps {
-                    "Run the Azure DevOps listener on this plain-HTTP port. Off by default."
-                        .to_owned()
-                } else {
-                    format!(
-                        "The {} listener's plain-HTTP port. Default: {}.",
-                        service.listener, service.port
-                    )
-                },
-            );
-            let origin = service.origin.map(|origin| {
-                (
-                    format!("{origin} <origin>"),
-                    format!(
-                        "Serve the {} listener over HTTPS at <origin>.",
-                        service.listener
-                    ),
-                )
-            });
-            [Some(port), origin].into_iter().flatten()
-        })
+        .flat_map(listener_options)
         .chain(
             FILE_OPTIONS
                 .iter()
@@ -174,6 +187,10 @@ pub(super) fn help() -> String {
             (
                 "--bind <address>".to_owned(),
                 "Listen on this IP address. Repeatable.".to_owned(),
+            ),
+            (
+                "--portal-bind <address>".to_owned(),
+                "Listen on this IP address for the portal.".to_owned(),
             ),
             (
                 "--service <name>".to_owned(),

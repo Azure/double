@@ -180,14 +180,32 @@ impl Answer {
 
 /// Sends one HTTP/1.1 request with these headers and a `Host` header.
 pub fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    send_to(
+        "127.0.0.1",
+        &format!("127.0.0.1:{port}"),
+        port,
+        method,
+        path,
+        headers,
+        body,
+    )
+}
+
+/// Sends one HTTP/1.1 request to `port` on `address`, with `host` in the `Host` header.
+pub fn send_to(
+    address: &str,
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
+    let mut stream = TcpStream::connect((address, port)).expect("the listener accepts");
     stream
         .set_read_timeout(Some(HANG_LIMIT))
         .expect("the timeout is valid");
-    let mut lines = vec![
-        format!("{method} {path} HTTP/1.1"),
-        format!("Host: 127.0.0.1:{port}"),
-    ];
+    let mut lines = vec![format!("{method} {path} HTTP/1.1"), format!("Host: {host}")];
     lines.extend(
         headers
             .iter()
