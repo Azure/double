@@ -210,7 +210,7 @@ fn add_reads(file: &str, tokens: TokenStream, reads: &mut Vec<Read>) {
             add_reads(file, group.stream(), reads);
         }
         if let TokenTree::Ident(ident) = &token
-            && *ident == READ
+            && (*ident == READ || *ident == "r#is_on")
             && !after_fn
             && let Some(TokenTree::Group(arguments)) = tokens.peek()
             && arguments.delimiter() == Delimiter::Parenthesis
@@ -397,19 +397,23 @@ mod tests {
     fn a_flag_at_or_past_its_remove_by_version_fails() {
         let flags = [flag("preview", V0_3_0, Some(V0_4_0), V0_6_0)];
 
-        for version in [
-            V0_6_0,
-            ReleaseVersion::new(0, 6, 1),
-            ReleaseVersion::new(1, 0, 0),
+        for (text, version) in [
+            ("0.6.0", V0_6_0),
+            ("0.6.0-rc.1", V0_6_0),
+            ("0.6.1", ReleaseVersion::new(0, 6, 1)),
+            ("1.0.0", ReleaseVersion::new(1, 0, 0)),
         ] {
+            let manifest = format!("[package]\nversion = \"{text}\"\n");
+            let workspace = workspace_version(&manifest).expect("the fixture version is valid");
+
             assert_eq!(
-                check(&flags, version, &[read("preview")]),
+                check(&flags, workspace, &[read("preview")]),
                 [Finding::PastRemoval {
                     name: "preview",
                     remove_by: V0_6_0,
                     version,
                 }],
-                "{version}"
+                "{text}"
             );
         }
     }
@@ -497,6 +501,27 @@ mod tests {
     /// The reads in a fixture `source` at `crates/demo/src/lib.rs`.
     fn reads(source: &str) -> Vec<Read> {
         reads_in("crates/demo/src/lib.rs", source).expect("the fixture is Rust tokens")
+    }
+
+    #[test]
+    fn equivalent_plain_escaped_and_raw_arguments_name_the_same_flag() {
+        let flags = [flag("preview", V0_3_0, None, V0_6_0)];
+        let reads = reads(
+            r##"fn guarded(flags: &Flags) -> bool {
+    flags.is_on("preview") && flags.is_on("\x70re\u{76}iew") && flags.is_on(r#"preview"#,)
+}"##,
+        );
+
+        assert_eq!(reads.len(), 3);
+        assert_eq!(check(&flags, V0_3_0, &reads), Vec::<Finding>::new());
+    }
+
+    #[test]
+    fn an_empty_declaration_passes_when_no_code_reads_a_flag() {
+        assert_eq!(
+            check(&[], V0_6_0, &reads("fn main() {}")),
+            Vec::<Finding>::new()
+        );
     }
 
     #[test]
@@ -588,7 +613,6 @@ fn guarded(flags: &Flags) -> Vec<bool> {
 
     #[test]
     fn a_read_of_an_undeclared_flag_or_without_a_literal_fails() {
-        let flags = [flag(TEST, V0_3_0, None, V0_6_0)];
         let reads = [
             read("no-such-flag"),
             Read {
@@ -598,7 +622,7 @@ fn guarded(flags: &Flags) -> Vec<bool> {
         ];
 
         assert_eq!(
-            check(&flags, V0_3_0, &reads),
+            check(&[], V0_3_0, &reads),
             [
                 Finding::Undeclared {
                     at: "crates/demo/src/lib.rs:7".to_owned(),

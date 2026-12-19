@@ -52,7 +52,7 @@ stateDiagram-v2
 
 ## Stale references
 
-The build also fails when the code and the declaration disagree. The check tokenizes every Rust source under [crates](../../crates) and finds each call to `is_on`: the name `is_on` followed by its arguments in parentheses, at any depth. It reads tokens, not text, so a comment, a doc comment, or a string literal that mentions `is_on` isn't a read. It skips the whole declaration crate, [crates/azure-double-flags](../../crates/azure-double-flags), because that crate defines `is_on` and its tests read fixture flags.
+The build also fails when the code and the declaration disagree. The check tokenizes every Rust source under [crates](../../crates) and finds the name `is_on` or its raw identifier spelling `r#is_on` followed by arguments in parentheses, at any depth. It reads tokens, not text, so a comment, a doc comment, or a string literal that mentions `is_on` isn't a read. It skips the whole declaration crate, [crates/azure-double-flags](../../crates/azure-double-flags), because that crate defines `is_on` and its tests read fixture flags.
 
 - A read that names a flag the declaration doesn't have fails, with its file and line.
 - A read with anything other than one string literal and an optional trailing comma fails. The check compares the literal's decoded value with the declared names, so equivalent plain, escaped, and raw strings name the same flag.
@@ -66,7 +66,8 @@ The build also fails when the code and the declaration disagree. The check token
 ## Remove a flag
 
 1. Remove each read. For a flag that's on by default, keep the code that runs when the flag is on and remove the other path. For a dropped preview, remove the code the flag guards.
-2. Remove the flag's entry from `FLAGS`, and the tests that turn it on or off.
-3. Run `cargo xtask flags`. It prints one `ok:` line when every check passes.
+2. Remove the flag's entry from `FLAGS` and its name constant, if it has one.
+3. Update tests, fixtures, and examples that require the flag, including store, management API, CLI, and portal tests. Keep coverage of behavior that remains after the flag is gone.
+4. Run `cargo xtask flags`. It prints one `ok:` line when every check in the validator passes. Run the tests for the affected surfaces as well.
 
-The `test` flag follows the same rule.
+When removing `test`, also remove the checker's exception for flags with no readers and its test for that exception. The checker's lifetime and literal-spelling fixtures use synthetic declarations and do not need the `test` flag.
