@@ -35,7 +35,7 @@ The check runs the product image in the evaluation's `package.image` with the su
 
 The check needs cargo and rootless Podman on the same Linux system, as on the CI engine host. On Linux, both are on the host, so run the check from a checkout there. On Windows and macOS, run it inside the Podman machine, the Linux virtual machine that Podman uses on those systems, as the machine's own user. This is the one supported way on those systems: the check never runs with a container-engine socket mounted into a container.
 
-[podman-machine.sh](podman-machine.sh) prepares the machine's user. It installs rustup, pinned and checked as in [xtask/ci/prepare.sh](../../../xtask/ci/prepare.sh), and the toolchain in [rust-toolchain.toml](../../../rust-toolchain.toml), all under the user's home, with no system package and no `sudo`. Rust links through a C compiler, and the machine has none, so when no `cc` is on `PATH` the script also installs [Zig](https://ziglang.org/) 0.17.1, pinned by checksum, under `~/.local/share/azure-double`, and writes `cc` and `ar` commands that run `zig cc` and `zig ar` into `~/.local/share/azure-double/bin`, a folder of its own, so it never replaces a program of yours. It neither reads nor writes `~/.cargo/config.toml`, so Cargo downloads crates from the registry that the user's own Cargo settings name, or from crates.io when there are none. Running it again installs only what is missing.
+[podman-machine.sh](podman-machine.sh) prepares the machine's user. It installs rustup, pinned and checked as in [xtask/ci/prepare.sh](../../../xtask/ci/prepare.sh), and the toolchain in [rust-toolchain.toml](../../../rust-toolchain.toml), all under the user's home, with no system package and no `sudo`. Rust links through a C compiler, and the machine has none, so when no `cc` is on `PATH` the script also installs [Zig](https://ziglang.org/) 0.17.1, pinned by checksum, under `~/.local/share/azure-double`, and writes `cc` and `ar` commands that run `zig cc` and `zig ar` into `~/.local/share/azure-double/bin`, a folder of its own, so it never replaces a program of yours. It neither reads nor writes `~/.cargo/config.toml`, so Cargo downloads crates from the registry that the user's own Cargo settings name, or from crates.io when there are none. Running it again installs only what is missing. These steps are tested on x86-64 machines only; on an arm64 machine, such as a Mac with Apple silicon, they are untested.
 
 1. In PowerShell on Windows, or a terminal on macOS, create the machine if you have none, and start it:
 
@@ -76,14 +76,17 @@ The check needs cargo and rootless Podman on the same Linux system, as on the CI
    podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
    ```
 
-5. Build the product and client images in the machine, as the suite's page describes, such as [the Graph routes](../../../docs/services/graph/routes.md) or [the Key Vault acceptance suite](../../../tests/acceptance/key-vault/README.md), and add `-t localhost/acceptance-product` to the command that builds the product image. Then set `product` to that image's name, `suite` to the suite file, relative to `~/double`, and `report` to the file the check writes its JSON report to, and run the check with the [syntax](#syntax) above. For the Key Vault suite:
+5. In the same shell, run the check's sample suite, whose product, clients, and tools come from the pinned Azure Linux image and the tools image of step 4. It prints `accepted` last and exits 0:
 
    ```shell
-   product=localhost/acceptance-product
-   suite=tests/acceptance/key-vault/suite.toml
+   product=mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
+   suite=factory/checks/acceptance/tests/fixtures/pass.toml
    report="$HOME/acceptance-report.json"
-   cargo run --locked -p factory-acceptance-check --bin acceptance -- --image "$product" --suite "$suite" --report "$report" --control
+   podman pull "$product"
+   cargo run --locked -p factory-acceptance-check --bin acceptance -- --image "$product" --suite "$suite" --report "$report"
    ```
+
+   One sample scenario asks the sample app, not the product, so it would still pass under `--control`, and the sample runs without that option. To run a service's suite, build its product and client images in the machine as the suite's page describes, then set `product` to the product image's ID or name, `suite` to the suite file, relative to `~/double`, and `report` to the file the check writes its JSON report to, and run the same command with `--control` added.
 
 To confirm that the machine is ready before you run a suite, run the container tests in [Run the tests](#run-the-tests) from the same shell. Each later session needs only step 2 and the `export` command of step 4, run from `~/double`.
 

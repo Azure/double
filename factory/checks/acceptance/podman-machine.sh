@@ -13,7 +13,7 @@
 set -euo pipefail
 
 ZIG_VERSION=0.17.1
-# The checksums without a suffix are those of the x86_64 downloads.
+# The checksums without a suffix are those of the x86_64 downloads. Only x86_64 is tested.
 ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 ZIG_AARCH64_SHA256=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
 # The first line of each command this script writes, so a later run can tell them apart from a

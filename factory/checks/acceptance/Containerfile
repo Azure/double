@@ -18,7 +18,7 @@ ARG RUST_TOOLCHAIN=1.100.1
 # The base image defines no PATH, so the image sets the whole search path.
 ENV PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# The installer and its checksum follow the image's architecture.
+# The installer and its checksum follow the image's architecture. Only the x86_64 build is tested.
 RUN tdnf install -y ca-certificates curl gcc glibc-devel \
     && tdnf clean all \
     && arch=$(uname -m) \
