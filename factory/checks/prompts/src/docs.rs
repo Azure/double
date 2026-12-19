@@ -186,6 +186,8 @@ fn acceptance_evidence(result: &Value, client: Option<&Value>) -> String {
         && let Some(client) = client
         && let Some(package) = client["name"].as_str()
         && let Some(version) = client["version"].as_str()
+        && !package.trim().is_empty()
+        && !version.trim().is_empty()
         && versions.get(package).and_then(Value::as_str) == Some(version)
         && let Some(dependencies) = versions
             .iter()
