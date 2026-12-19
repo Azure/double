@@ -277,11 +277,11 @@ fn the_vault_dates_secret_versions_from_the_clock_it_is_given() {
     let clock = ServiceClock::new();
     let vault = KeyVault::with_clock(Arc::new(Directory::new()), clock.clone());
     let gate = Gate::new(Arc::new(LetsRefusalsThrough));
+    clock.stop(None).expect("the clock stops");
     let created = |seconds: u64| {
         clock
             .set(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds), None)
-            .expect("the clock sets");
-        clock.stop(None).expect("the clock stops");
+            .expect("the stopped clock sets and stays stopped");
         let response = send(&vault, &gate, "set-secret", &set(r#"{"value":"x"}"#));
         assert_eq!(
             response.status(),
