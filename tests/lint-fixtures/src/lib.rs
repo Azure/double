@@ -11,6 +11,7 @@ pub mod condvar;
 pub mod console_logging;
 pub mod exceptions;
 pub mod folder_per_namespace;
+pub mod guid_by_hand;
 pub mod instant_elapsed;
 pub mod instant_now;
 pub mod lazy_lock;

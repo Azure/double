@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use azure_double_ambient::{Guid, Randomness};
+use azure_double_ambient::Randomness;
+use azure_double_guid::Guid;
 
 fn draw(source: &mut Randomness, count: usize) -> Vec<Guid> {
     (0..count).map(|_| source.next_guid()).collect()

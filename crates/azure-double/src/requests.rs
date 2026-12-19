@@ -6,8 +6,8 @@
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
 //! long the answer took, and what answered it. An entry never holds a header, a body, or any
 //! other part of a request, so tokens and credentials never reach it. The one value taken from a
-//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a 128-bit number and
-//! read only by the monitor.
+//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid` and read
+//! only by the monitor.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operation for any generated page. `azure-double start
@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwapOption;
 use azure_double_ambient::HostTime;
+use azure_double_guid::Guid;
 use azure_double_monitor::{self as monitor, Capture};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
@@ -193,8 +194,8 @@ struct Entry {
     status: StatusCode,
     duration_ms: u64,
     answered_by: String,
-    /// The GUID in the answer's correlation header, as a number, if it had one.
-    correlation_id: Option<u128>,
+    /// The GUID in the answer's correlation header, if it had one.
+    correlation_id: Option<Guid>,
 }
 
 impl Entry {
@@ -219,8 +220,8 @@ pub(crate) struct Ending {
     pub(crate) done: HostTime,
     /// The service time then.
     pub(crate) service_time: SystemTime,
-    /// The GUID in the answer's correlation header, as a number, if it had one.
-    pub(crate) correlation_id: Option<u128>,
+    /// The GUID in the answer's correlation header, if it had one.
+    pub(crate) correlation_id: Option<Guid>,
 }
 
 /// The request log of one instance.
@@ -472,26 +473,6 @@ fn plain(text: &str, extra: &[u8]) -> bool {
 /// The header whose value ties an answer to the rest of one operation.
 pub(crate) const CORRELATION_ID: &str = "x-ms-correlation-request-id";
 
-/// The number a GUID names, when `text` is a GUID: 32 hexadecimal digits in groups of 8, 4, 4, 4,
-/// and 12, separated by hyphens. Any other text is `None`, so the log keeps no part of it.
-pub(crate) fn guid(text: &str) -> Option<u128> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 36 {
-        return None;
-    }
-    let mut number = 0_u128;
-    for (at, byte) in bytes.iter().enumerate() {
-        if matches!(at, 8 | 13 | 18 | 23) {
-            if *byte != b'-' {
-                return None;
-            }
-        } else {
-            number = (number << 4) | u128::from(char::from(*byte).to_digit(16)?);
-        }
-    }
-    Some(number)
-}
-
 impl Provider for Requests {
     fn routes(&self) -> Vec<Route> {
         Vec::new()
@@ -669,33 +650,6 @@ mod tests {
     }
 
     #[test]
-    fn a_correlation_id_is_kept_as_a_number_only_when_it_is_a_guid() {
-        assert_eq!(
-            guid("9b2d6c52-0000-4000-8000-000000000042"),
-            Some(0x9b2d_6c52_0000_4000_8000_0000_0000_0042)
-        );
-        assert_eq!(
-            guid("9B2D6C52-0000-4000-8000-00000000004F"),
-            Some(0x9b2d_6c52_0000_4000_8000_0000_0000_004f)
-        );
-        for text in [
-            "",
-            "not-a-guid",
-            "9b2d6c5200004000800000000000004",
-            "9b2d6c52-0000-4000-8000-00000000004",
-            "9b2d6c52-0000-4000-8000-0000000000420",
-            "9b2d6c520-000-4000-8000-000000000042",
-            "9b2d6c52-0000-4000-8000-00000000004g",
-            "+b2d6c52-0000-4000-8000-000000000042",
-            "{9b2d6c52-0000-4000-8000-000000000042}",
-            "9b2d6c52-0000-4000-8000-000000000042 ",
-            "ébé6c52-0000-4000-8000-00000000004",
-        ] {
-            assert_eq!(guid(text), None, "{text:?}");
-        }
-    }
-
-    #[test]
     fn the_monitor_reads_the_service_time_and_the_correlation_id_of_an_answer() {
         let requests = Requests::new(3);
         let service_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_893_553_445);
@@ -705,7 +659,7 @@ mod tests {
             Ending {
                 done: at(9),
                 service_time,
-                correlation_id: guid("9b2d6c52-0000-4000-8000-000000000042"),
+                correlation_id: "9b2d6c52-0000-4000-8000-000000000042".parse().ok(),
             },
             StatusCode::OK,
             &Answerer::Route("example"),
@@ -809,7 +763,7 @@ mod tests {
                 Ending {
                     done: at(1),
                     service_time,
-                    correlation_id: guid("9b2d6c52-0000-4000-8000-000000000042"),
+                    correlation_id: "9b2d6c52-0000-4000-8000-000000000042".parse().ok(),
                 },
                 status,
                 &by,

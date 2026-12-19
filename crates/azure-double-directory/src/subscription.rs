@@ -8,9 +8,9 @@
 
 use std::collections::BTreeMap;
 
+use azure_double_guid::Guid;
 use serde_json::{Map, Value};
 
-use crate::build::is_guid;
 use crate::{Collection, Problem};
 
 type Object = Map<String, Value>;
@@ -145,7 +145,7 @@ fn one(item: &Object, at: &str, id: &str, tenant: &str) -> Result<Object, Proble
 /// Checks that `item.subscriptionId` is a GUID, and returns it in lowercase.
 fn subscription_id(item: &Object, at: &str) -> Result<String, Problem> {
     match item.get("subscriptionId") {
-        Some(Value::String(id)) if is_guid(id) => Ok(id.to_ascii_lowercase()),
+        Some(Value::String(id)) if id.parse::<Guid>().is_ok() => Ok(id.to_ascii_lowercase()),
         None | Some(Value::Null) => Err(problem(format!(
             "{at} needs subscriptionId: the GUID that names the subscription. Azure Double never chooses one, so the same document always makes the same subscriptions."
         ))),
@@ -219,7 +219,7 @@ fn managed_by_tenants(item: &Object, at: &str) -> Result<Option<Value>, Problem>
             )));
         }
         match tenant.get("tenantId") {
-            Some(Value::String(id)) if is_guid(id) => {
+            Some(Value::String(id)) if id.parse::<Guid>().is_ok() => {
                 normalized.push(serde_json::json!({ "tenantId": id.to_ascii_lowercase() }));
             }
             Some(other) => {

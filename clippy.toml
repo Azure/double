@@ -19,4 +19,5 @@ disallowed-methods = [
     { path = "std::time::Instant::now", reason = "P7 Tests control every input: read time from the injected clock" },
     { path = "std::time::SystemTime::elapsed", reason = "P7 Tests control every input: read time from the injected clock" },
     { path = "std::time::Instant::elapsed", reason = "P7 Tests control every input: read time from the injected clock" },
+    { path = "u128::from_str_radix", reason = "P14 Don't repeat yourself: a 128-bit number in text is a GUID, so parse it with azure_double_guid::Guid" },
 ]
