@@ -8,4 +8,4 @@ In the sample's dev container, one command, run in this folder, starts Azure Dou
 contoso-expenses-sample
 ```
 
-The dev container image builds that command from [launcher](launcher) and prepares the app's locked packages, so it runs without network access. [The sample's page](../../docs/samples/contoso-dotnet.md) walks through the dev container from a clean clone to a signed-in page and describes how the app signs users in.
+The dev container image builds that command from [launcher](launcher) and prepares the app's locked packages, so it runs without network access. [The sample's page](../../docs/samples/contoso-dotnet.md) starts the app in the dev container from a clean clone, runs both sign-ins separately in an offline browser, and describes how the app signs users in.
