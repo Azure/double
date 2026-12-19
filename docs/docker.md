@@ -4,25 +4,21 @@ Azure Double's own instructions use [Podman](https://podman.io/). Docker runs th
 
 Install [Docker](https://docs.docker.com/get-started/get-docker/) and the [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`. On a Mac or Windows, start [Docker Desktop](https://docs.docker.com/desktop/), which runs Linux containers by default.
 
-## Download and load the image
+## Download and run
 
-Set `version` to the newest build in Bash or PowerShell, as [Installation](../README.md#installation) shows. Then, in either shell, download the image for Docker's CPU and load it:
+To download the newest build, start it, and print the address of each fake, paste this in Bash or PowerShell. Paste it again later to replace it with a newer build. That removes the running Azure Double and everything it holds. The first time, `docker rm` reports that there's no container named `double`, and the rest runs.
 
 ```shell
-gh release download "v$version" --repo Azure/double --pattern "*-linux-$(docker version --format '{{.Server.Arch}}').tar.gz" --output azure-double.tar.gz --clobber
+docker rm -f double
+gh release download $(gh release list --repo Azure/double --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName') --repo Azure/double --pattern "*-linux-$(docker version --format '{{.Server.Arch}}').tar.gz" --output azure-double.tar.gz --clobber
 docker load -i azure-double.tar.gz
-```
-
-To check the image against the release's `SHA256SUMS` before you load it, follow [Run a release image](container-image.md#run-a-release-image), with `docker version --format '{{.Server.Arch}}'` in place of `podman info --format '{{.Host.Arch}}'`.
-
-## Run it
-
-The root file system is read-only, so give Docker a writable `/tmp`, where Azure Double keeps its state, with `--tmpfs /tmp`. Podman provides one by default.
-
-```shell
-docker run -d --name double --read-only --tmpfs /tmp --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:$version"
+docker run -d --name double --read-only --tmpfs /tmp --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:$(gh release list --repo Azure/double --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName[1:]')"
 docker logs double
 ```
+
+If `docker run` reports that it doesn't know the image, a newer build came out while the block ran: paste it again.
+
+The root file system is read-only, so `--tmpfs /tmp` gives Azure Double a writable `/tmp`, where it keeps its state. Podman provides one by default. To check the image against the release's `SHA256SUMS` before you load it, follow [Run a release image](container-image.md#run-a-release-image), with `docker version --format '{{.Server.Arch}}'` in place of `podman info --format '{{.Host.Arch}}'`.
 
 Open the portal at http://127.0.0.1:7400/. Stop Azure Double with `docker rm -f double`.
 
