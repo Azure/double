@@ -12,6 +12,8 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 Before you write code, read the [building blocks](docs/architecture.md#building-blocks) catalog. It names one home for each job that recurs in the repository, such as reading the service time, building an error body, starting a test instance, launching the portal's browser, or naming the base image. When your change needs one of those jobs, or a job that existing code already does, use that home. When the home lacks something your change needs, extend it in the same pull request. Don't add a second way to do the job. When your change adds a job that other code is likely to need, add its row to the catalog in the same pull request.
 
+An issue labeled `needs human decision` asks a maintainer to choose one way to do a job. The pull request that carries out the choice does three things: it moves the code to the chosen way, adds or updates the job's row in the catalog, and adds a guard that fails when code does the job the old way, so the old way can't return. A guard is a behavior test or a code-analysis lint, such as a Clippy `disallowed-methods` entry in [clippy.toml](clippy.toml) or a `cargo xtask` check that parses code or configuration as data. A test that compares file text or documentation wording is not a guard. The ban on `SystemTime::now` in [clippy.toml](clippy.toml), which sends every read of the time through the service clock, is an example. A maintainer who closes the issue as not planned has decided to keep the code as it is; don't reopen it.
+
 ## Documentation for contributors
 
 The [README](README.md) and the [overview](docs/overview.md) link the pages for people who use Azure Double. These pages are for people who change it.
