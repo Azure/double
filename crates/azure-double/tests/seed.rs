@@ -696,3 +696,39 @@ fn a_seed_error_shows_control_characters_as_text() {
     );
     assert!(!message.contains('\u{1b}'), "{message:?}");
 }
+
+/// `--service graph` starts the directory without the authority, so the seed is imported but no
+/// one can sign in to it: `--output json` gives its `authority` as `null`, the banner says the
+/// authority isn't running instead of giving an address, and the authority's listener answers
+/// that its service isn't running.
+#[test]
+fn a_seeded_start_without_the_authority_says_no_one_can_sign_in() {
+    let folder = folder("no-authority");
+    let seed = contoso(&folder);
+    let server = Instance::start(BIN, &["--service", "graph", "--seed", &seed]);
+    let tenant = &server.ready["tenants"][0];
+    assert_eq!(tenant["tenant"], CONTOSO, "{}", server.ready);
+    assert_eq!(tenant["authority"], Value::Null, "{}", server.ready);
+    assert_eq!(
+        tenant["users"],
+        json!(["dev@contoso.example"]),
+        "{}",
+        server.ready
+    );
+    let discovery = send(
+        server.port("authority"),
+        "GET",
+        &discovery_path(CONTOSO),
+        &[],
+        b"",
+    );
+    assert_eq!(discovery.status, 503, "{}", discovery.text());
+
+    let banner = start_banner(&["--service", "graph", "--seed", &seed]);
+    let section = format!(
+        "\nSeeded tenants. The authority service isn't running, so no one can sign in to them:\n\n  \
+         Contoso\n    Tenant     {CONTOSO}\n    Authority  not running; add --service authority \
+         to sign in\n    Users      dev@contoso.example\n\nTo use the Azure CLI"
+    );
+    assert!(banner.contains(&section), "{banner}");
+}

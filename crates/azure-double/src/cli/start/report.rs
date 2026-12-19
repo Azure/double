@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
-use super::seed::{self, Seeded};
+use super::seed::{self, Seeding};
 use super::{SERVICES, managed_identity};
 
 /// The name the printed Azure CLI commands register the endpoints under.
@@ -55,7 +55,8 @@ variable. A seed that can't be read or imported, or a start without the director
 start with status 1, and no listener starts. Tenants live only in memory, so give the same seeds
 each time start runs, or set AZURE_DOUBLE_SEED once. The banner lists each seeded tenant, its
 authority address, and the users who can sign in to it, and --output json lists them as
-\"tenants\".
+\"tenants\". Without the authority service, no one can sign in, so the banner gives no authority
+address and --output json gives it as null.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
@@ -253,7 +254,7 @@ pub(super) fn ready_json(
     origins: &Origins,
     reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
-    seeded: &[Seeded],
+    seeding: &Seeding,
 ) -> String {
     let mut endpoints: Map<String, Value> = SERVICES
         .iter()
@@ -286,8 +287,8 @@ pub(super) fn ready_json(
     }
     ready["endpoints"] = Value::Object(endpoints);
     ready["hosts"] = Value::from(hosts);
-    if !seeded.is_empty() {
-        ready["tenants"] = seed::json_tenants(seeded, endpoint(origins, Host::Authority));
+    if !seeding.tenants.is_empty() {
+        ready["tenants"] = seed::json_tenants(seeding, endpoint(origins, Host::Authority));
     }
     format!("{ready}\n")
 }
@@ -325,7 +326,7 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 pub(super) fn banner(
     origins: &Origins,
     managed_identity: Option<&ManagedIdentity<'_>>,
-    seeded: &[Seeded],
+    seeding: &Seeding,
 ) -> String {
     let mut rows: Vec<(&str, &str)> = SERVICES
         .iter()
@@ -372,7 +373,7 @@ pub(super) fn banner(
     // its other endpoints with one, so the commands do the same.
     let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
     let graph = endpoint(origins, Host::Graph);
-    let tenants = seed::banner_section(seeded, authority);
+    let tenants = seed::banner_section(seeding, authority);
     format!(
         "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
          {endpoints}\n{tenants}To use the Azure CLI with Azure Double, register it as a cloud and \
@@ -389,10 +390,14 @@ pub(super) fn banner(
 mod tests {
     use azure_double_provider::{Host, Origins};
 
-    use super::banner;
+    use super::{Seeding, banner};
 
     fn banner_of(origins: &Origins) -> String {
-        banner(origins, None, &[])
+        let unseeded = Seeding {
+            tenants: Vec::new(),
+            sign_in: true,
+        };
+        banner(origins, None, &unseeded)
     }
 
     fn origins(key_vault: &str) -> Origins {

@@ -452,15 +452,19 @@ impl Roster {
         &self.integrations
     }
 
+    /// Whether a running service serves `host`'s listener.
+    #[must_use]
+    pub fn serves(&self, host: Host) -> bool {
+        self.running
+            .iter()
+            .any(|service| service.hosts.contains(&host))
+    }
+
     /// The service to name when a request reaches `host`, whose listener no running service
     /// serves, and a service that isn't running declares.
     #[must_use]
     pub fn not_started_on(&self, host: Host) -> Option<&NotStarted> {
-        if self
-            .running
-            .iter()
-            .any(|service| service.hosts.contains(&host))
-        {
+        if self.serves(host) {
             return None;
         }
         self.not_started

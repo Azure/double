@@ -189,12 +189,15 @@ struct Arguments {
 
 /// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
 /// before any listener binds, so a plan that can't run fails with its reason and no port taken.
-fn assemble(registry: Registry, plan: &Plan) -> Result<(Assembly, Vec<seed::Seeded>), String> {
+fn assemble(registry: Registry, plan: &Plan) -> Result<(Assembly, seed::Seeding), String> {
     let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
     let assembly = Assembly::new(registry, &selection)?;
     let seeds = seed::Seeds::choose(&plan.seeds, env::var_os(seed::VARIABLE).as_deref());
-    let seeded = seed::import(assembly.directory.as_deref(), &seeds)?;
-    Ok((assembly, seeded))
+    let seeding = seed::Seeding {
+        tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
+        sign_in: assembly.catalog.roster().serves(Host::Authority),
+    };
+    Ok((assembly, seeding))
 }
 
 pub(super) fn run(
@@ -205,7 +208,7 @@ pub(super) fn run(
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
-    let (assembly, seeded) = match assemble(registry, &plan) {
+    let (assembly, seeding) = match assemble(registry, &plan) {
         Ok(assembled) => assembled,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
@@ -280,10 +283,10 @@ pub(super) fn run(
                         origins,
                         &reach(&plan, bound),
                         managed_identity.as_ref(),
-                        &seeded,
+                        &seeding,
                     )
                 } else {
-                    banner(origins, managed_identity.as_ref(), &seeded)
+                    banner(origins, managed_identity.as_ref(), &seeding)
                 };
                 let mut stdout = io::stdout().lock();
                 stdout.write_all(text.as_bytes())?;
