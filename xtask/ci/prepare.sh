@@ -25,9 +25,29 @@ system() {
   tdnf clean all
 }
 
+# Each attempt allows 20 seconds to open the connection, and stops if the transfer stays below
+# 1 byte per second for 60 seconds. curl can retry up to 5 times.
 download() {
-  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output "$2" "$1"
+  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+    --connect-timeout 20 --speed-limit 1 --speed-time 60 --retry 5 --retry-all-errors \
+    --output "$2" "$1"
   echo "$3  $2" | sha256sum --check --strict
+}
+
+# Runs a command up to 3 times, for fetches that have no retry of their own.
+retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    if "$@"; then
+      return 0
+    fi
+    if [[ $attempt -lt 3 ]]; then
+      echo "Attempt $attempt of $* failed. Retrying in $((attempt * 10)) seconds." >&2
+      sleep $((attempt * 10))
+    fi
+  done
+  echo "$* failed 3 times." >&2
+  return 1
 }
 
 tools() {
@@ -49,13 +69,18 @@ tools() {
   tar xzf "$downloads/deny.tar.gz" -C "$bin" --strip-components=1 "$deny/cargo-deny"
   rm -r "$downloads"
   cargo deny --version
-  cargo deny fetch db
+  retry cargo deny fetch db
   cargo fetch --locked
   if [[ $portal == true ]]; then
     npm ci --prefix portal --ignore-scripts --no-audit --no-fund --no-update-notifier
   fi
 }
 
+# xtask/tests/prepare_script.rs sources the script to test its functions, so the steps run
+# only when the script runs as a program or from standard input, as CI runs it.
+if [[ ${BASH_SOURCE[0]:-$0} != "$0" ]]; then
+  return 0
+fi
 if [[ $# == 0 ]]; then
   echo "Usage: prepare.sh system|tools..." >&2
   exit 2
