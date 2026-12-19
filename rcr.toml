@@ -2,9 +2,10 @@ publication = ["github"]
 changelog-format = "github-release-notes"
 manifest = "crates/azure-double/Cargo.toml"
 validation = [["cargo", "xtask", "ci"]]
-# The release workflow's release-files job builds the release files from the dispatched commit,
-# or for a channel build from the build commit with the build's version. It runs
-# cargo xtask artifact-check on them, and uploads them as the release-files artifact of the run.
+# The release workflow's build jobs build the release files from the dispatched commit, or for a
+# channel build from the build commit with the build's version. Each job runs
+# cargo xtask artifact-check on its architecture's files. The release-files job merges the
+# checked files, and uploads them as the release-files artifact of the run.
 # This command downloads them with the release job's token, which needs actions: read, into an
 # empty directory. It builds nothing, so the release attaches the files that passed the checks.
 # It also stops unless the release commit, HEAD, has the tree of the commit that the files were
@@ -47,7 +48,7 @@ package-command = [
   unzip -q "$download/release-files.zip" -d target/release-assets
   ''',
 ]
-# The release job's container can't start Podman, so the release-files job runs
+# The release job's container can't start Podman, so the build jobs run
 # cargo xtask artifact-check before this job starts. This command checks that the files the
 # release tool selected and retained are those files, for the release version, and no others.
 # The inventory lists every file that the assets glob selected.

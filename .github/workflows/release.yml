@@ -163,7 +163,8 @@ jobs:
       - name: Run cargo xtask artifact-check
         run: cargo xtask artifact-check --dir "$RUNNER_TEMP/linux-arm64"
 
-      # The release-files job checks the files against this SHA256SUMS before it adds them.
+      # The release-files job merges these files with the x86-64 files, and checks them against
+      # this SHA256SUMS first.
       - name: Upload the checked files for the release-files job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -173,9 +174,9 @@ jobs:
           overwrite: true
           compression-level: 0
 
-  release-files:
-    name: Build and check the release files
-    needs: [source, linux-arm64-files]
+  linux-x86-64-files:
+    name: Build and check the Linux x86-64 files
+    needs: source
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -203,55 +204,103 @@ jobs:
           git checkout --quiet --detach "$COMMIT"
           test "$(git rev-parse HEAD)" = "$COMMIT"
 
-      - name: Download the Linux arm64 files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-arm64-files
-          path: ${{ runner.temp }}/linux-arm64
-
-      # The package step checks the arm64 archive, installer, and image again, and copies them
-      # unchanged. It doesn't copy this SHA256SUMS, and writes its own.
-      - name: Check the Linux arm64 files against the SHA256SUMS that their job checked
-        working-directory: ${{ runner.temp }}/linux-arm64
-        run: sha256sum --check --strict SHA256SUMS
-
       # Builds in the pinned Azure Linux 4 image, which CI and the release job use. The Linux
       # executable links musl statically, so it runs on other Linux distributions too. Both build
       # jobs build the same commit: the dispatched commit, whose version the release tool
       # releases because the workflow passes it no version, or the build commit of a channel
       # build, whose version the workflow passes.
-      - name: Build the Linux x86-64 files and add the other files
+      - name: Build the x86_64-unknown-linux-musl installer and archive
         run: |
           podman run --rm --volume "$GITHUB_WORKSPACE:/double" --volume "$RUNNER_TEMP:/runner-temp" \
-            --workdir /double --env PORTAL=false --env COMMIT "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
+            --workdir /double --env PORTAL=false "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
               bash xtask/ci/prepare.sh system tools musl
               export PATH="$HOME/.cargo/bin:$PATH"
-              cargo xtask package --target x86_64-unknown-linux-musl --include /runner-temp/linux-arm64 \
-                --built-from "$COMMIT" --out-dir /runner-temp/release-files'
+              cargo xtask package --target x86_64-unknown-linux-musl --out-dir /runner-temp/linux-x86-64'
 
       # The runner image includes Podman and rustup. The image task builds the x86-64 container
       # image around the executable of the checked x86-64 archive, with no network, and adds it
       # to SHA256SUMS.
       - name: Build the Linux x86-64 container image
-        run: cargo xtask image --dir "$RUNNER_TEMP/release-files"
+        run: cargo xtask image --dir "$RUNNER_TEMP/linux-x86-64"
 
       # artifact-check installs and runs the Linux x86-64 files with no network, in the pinned
       # image and in the images that xtask/ci/distribution-images pins, and loads and runs the
-      # x86-64 container image. It checks the contents of the arm64 files and image, which their
-      # own job built and checked.
+      # x86-64 container image.
       - name: Run cargo xtask artifact-check
-        run: cargo xtask artifact-check --dir "$RUNNER_TEMP/release-files"
+        run: cargo xtask artifact-check --dir "$RUNNER_TEMP/linux-x86-64"
 
       # artifact-check runs the installed CLI, so this step also runs the one in the Linux archive.
       - name: Check that the archived Linux x86-64 azure-double prints the release version
         run: |
           version=$(cargo metadata --format-version 1 --no-deps | jq --raw-output '.packages[] | select(.name == "azure-double") | .version')
           mkdir "$RUNNER_TEMP/extracted"
-          tar -xzf "$RUNNER_TEMP/release-files/azure-double-$version-x86_64-unknown-linux-musl.tar.gz" -C "$RUNNER_TEMP/extracted" --strip-components=1
+          tar -xzf "$RUNNER_TEMP/linux-x86-64/azure-double-$version-x86_64-unknown-linux-musl.tar.gz" -C "$RUNNER_TEMP/extracted" --strip-components=1
           printed=$(podman run --rm --network none --volume "$RUNNER_TEMP/extracted:/extracted:ro" "$(cat "$IMAGE_FILE")" /extracted/bin/azure-double --version)
           echo "$printed"
           test "$printed" = "azure-double $version"
-          (cd "$RUNNER_TEMP/release-files" && sha256sum --check --strict SHA256SUMS)
+          (cd "$RUNNER_TEMP/linux-x86-64" && sha256sum --check --strict SHA256SUMS)
+
+      # The release-files job merges these files with the arm64 files, and checks them against
+      # this SHA256SUMS first.
+      - name: Upload the checked files for the release-files job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x86-64-files
+          path: ${{ runner.temp }}/linux-x86-64/*
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+
+  release-files:
+    name: Merge the release files
+    needs: [source, linux-arm64-files, linux-x86-64-files]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      COMMIT: ${{ needs.source.outputs.commit }}
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.tested }}
+          persist-credentials: false
+
+      - name: Download the build commit
+        if: needs.source.outputs.version != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-source
+          path: ${{ runner.temp }}/build-source
+
+      # The merge reads the version of the commit that both build jobs built.
+      - name: Check out the build commit
+        if: needs.source.outputs.version != ''
+        run: |
+          git fetch --quiet --no-tags "$RUNNER_TEMP/build-source/source.bundle" HEAD
+          git checkout --quiet --detach "$COMMIT"
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+
+      - name: Download the Linux x86-64 files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x86-64-files
+          path: ${{ runner.temp }}/linux-x86-64
+
+      - name: Download the Linux arm64 files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-arm64-files
+          path: ${{ runner.temp }}/linux-arm64
+
+      # The runner image includes rustup. The merge doesn't rebuild Azure Double or run Podman. It
+      # checks each directory's files against the SHA256SUMS that its job checked, then runs the
+      # file checks that artifact-check runs before it starts a container on the whole set, and
+      # writes the files with one SHA256SUMS.
+      - name: Merge the checked files of both builds
+        run: |
+          cargo xtask package --merge "$RUNNER_TEMP/linux-x86-64" --merge "$RUNNER_TEMP/linux-arm64" \
+            --out-dir "$RUNNER_TEMP/release-files"
 
       # The release job's package command downloads these files by name and attaches them
       # unchanged, after it checks them against SHA256SUMS.
