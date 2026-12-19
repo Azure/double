@@ -8,7 +8,7 @@ use super::Finding;
 pub(super) const LIST: &str = "xtask/src/content/scripts.rs";
 
 /// Each script the repository keeps, and why it has to be a script.
-pub(super) const ALLOWED: [(&str, &str); 8] = [
+pub(super) const ALLOWED: &[(&str, &str)] = &[
     (
         ".githooks/pre-commit",
         "Git runs a pre-commit hook as an executable file.",
