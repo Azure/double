@@ -926,10 +926,34 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     );
     assert_eq!(fs::read(&database).expect("kept"), contents);
 
+    let load = |state: &Path| {
+        azure_double_tls::InstallationRoot::load(&state.join("azure-double"))
+            .expect("a readable root")
+            .expect("trust creates the root")
+            .fingerprint()
+    };
+    let old = load(&home);
+    let undo = |output: &Output| {
+        text(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("Undo: "))
+            .expect("an Undo line")
+            .to_owned()
+    };
+
+    // `trust` writes the root trusted, so it can't restore the block `untrust` removes.
     let untrust = ["certificate", "untrust", "--browser-profile", profile_arg];
     let removed = certificate(&untrust, &home, &[]);
     assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
     assert!(!database.exists());
+    assert_eq!(
+        undo(&removed),
+        format!(
+            "Azure Double can't restore the removed entry, whose trust setting for the root \
+             {old} changed after Azure Double wrote it, as when a person blocks it in the \
+             browser: trust would add the root trusted."
+        )
+    );
     let restored = certificate(&trust, &home, &[]);
     assert_eq!(
         restored.status.code(),
@@ -940,6 +964,53 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     let mut trusted = contents;
     trusted[trust_type] = 0x03;
     assert_eq!(fs::read(&database).expect("written"), trusted);
+
+    // After the installation root rotates, here to the root of another state directory, `trust`
+    // would add the new root, so it can't restore the old one either.
+    let newer = home.join("newer");
+    fs::create_dir(&newer).expect("created");
+    let other = home.join("other");
+    let other_arg = other.to_str().expect("a UTF-8 path");
+    let created = certificate(
+        &["certificate", "trust", "--browser-profile", other_arg],
+        &newer,
+        &[],
+    );
+    assert_eq!(created.status.code(), Some(0), "{}", text(&created.stderr));
+    let new = load(&newer);
+    assert_ne!(new, old);
+    let rotated = certificate(&untrust, &newer, &[]);
+    assert_eq!(rotated.status.code(), Some(0), "{}", text(&rotated.stderr));
+    assert!(!database.exists());
+    assert_eq!(
+        undo(&rotated),
+        format!(
+            "Azure Double can't restore the removed entry, which held the root {old}: trust \
+             would add the installation root {new} instead."
+        )
+    );
+
+    // Without an installation root, `trust` would create a new one.
+    let restored = certificate(&trust, &home, &[]);
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        text(&restored.stderr)
+    );
+    let empty = home.join("empty");
+    fs::create_dir(&empty).expect("created");
+    let missing = certificate(&untrust, &empty, &[]);
+    assert_eq!(missing.status.code(), Some(0), "{}", text(&missing.stderr));
+    assert!(!database.exists());
+    assert_eq!(
+        undo(&missing),
+        format!(
+            "Azure Double can't restore the removed entry, which held the root {old}: the \
+             installation state doesn't hold that root, so trust would add another."
+        )
+    );
+    assert_eq!(tree(&empty), []);
 }
 
 /// The output of `command`, or a failure once it runs for more than about ten seconds: 200
