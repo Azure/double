@@ -98,6 +98,7 @@ impl Graph {
                     tenant,
                     oid: principal.object_id,
                     delegated: false,
+                    self_only: false,
                 },
                 None => return failure.render(self.clock.now()),
             },
