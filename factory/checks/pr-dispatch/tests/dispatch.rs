@@ -78,6 +78,10 @@ impl Drop for GitHub {
 }
 
 /// Creates a directory that didn't exist before, so the test removes only what it created.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn fresh_dir(name: &str) -> PathBuf {
     let base = format!("pr-dispatch-{}-{name}", std::process::id());
     for attempt in 0.. {
@@ -92,6 +96,10 @@ fn fresh_dir(name: &str) -> PathBuf {
 }
 
 /// The folder that holds the copies of the dispatcher and the stand-in `gh` for this run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn programs() -> PathBuf {
     env::temp_dir().join(format!("pr-dispatch-{}-programs", std::process::id()))
 }
@@ -372,6 +380,10 @@ const TESTS: &[harness::Test] = &[
     ),
 ];
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     if started_as_gh() {
         return gh();
@@ -400,6 +412,10 @@ fn started_as_gh() -> bool {
 /// Plays GitHub CLI: appends the call and the values of `GH_PROMPT_DISABLED` and `GH_TELEMETRY`
 /// to `calls` in the folder that [`ANSWERS`] names, prints `<command>.json`, and exits with the code in `<command>.exit`,
 /// or 0. When `<command>.hold` exists, it waits for `<command>.release` before it answers.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn gh() -> ExitCode {
     let dir = PathBuf::from(env::var_os(ANSWERS).unwrap());
     let dir = dir.as_path();
