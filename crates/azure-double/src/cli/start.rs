@@ -2,7 +2,6 @@
 //! its own listener unless HTTPS services share a port, and the managed identity listener when
 //! asked to, and prints what a client needs to reach them.
 
-use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
@@ -21,7 +20,7 @@ use azure_double_tls::{
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::assembly::Assembly;
-use crate::environment::Environment;
+use crate::environment::{Environment, Variable};
 use crate::requests;
 use crate::server::{self, Failure, Listener, Transport};
 
@@ -196,10 +195,14 @@ struct Arguments {
 
 /// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
 /// before any listener binds, so a plan that can't run fails with its reason and no port taken.
-fn assemble(registry: Registry, plan: &Plan) -> Result<(Assembly, seed::Seeding), String> {
+fn assemble(
+    registry: Registry,
+    plan: &Plan,
+    environment: &Environment,
+) -> Result<(Assembly, seed::Seeding), String> {
     let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
     let assembly = Assembly::new(registry, &selection)?;
-    let seeds = seed::Seeds::choose(&plan.seeds, env::var_os(seed::VARIABLE).as_deref());
+    let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
     let seeding = seed::Seeding {
         tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
         sign_in: sign_in(assembly.catalog.roster()),
@@ -282,7 +285,7 @@ pub(super) fn run(
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
-    let (assembly, seeding) = match assemble(registry, &plan) {
+    let (assembly, seeding) = match assemble(registry, &plan, environment) {
         Ok(assembled) => assembled,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;

@@ -22,10 +22,12 @@ pub(crate) enum Variable {
     SslCertDir,
     /// The extra trusted certificate file that Node.js reads.
     NodeExtraCaCerts,
+    /// The tenant documents to import when no `--seed` names any.
+    Seed,
 }
 
 impl Variable {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::NoColor,
         Self::SudoUid,
         Self::XdgStateHome,
@@ -34,6 +36,7 @@ impl Variable {
         Self::LocalAppData,
         Self::SslCertDir,
         Self::NodeExtraCaCerts,
+        Self::Seed,
     ];
 
     const fn name(self) -> &'static str {
@@ -46,6 +49,7 @@ impl Variable {
             Self::LocalAppData => "LOCALAPPDATA",
             Self::SslCertDir => "SSL_CERT_DIR",
             Self::NodeExtraCaCerts => "NODE_EXTRA_CA_CERTS",
+            Self::Seed => "AZURE_DOUBLE_SEED",
         }
     }
 }
