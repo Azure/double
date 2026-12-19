@@ -27,9 +27,18 @@ const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-p
 export async function startInstance(t, options = [], executable = binary) {
   assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable.");
   const { ready, stop } = await supervise(executable,
-    ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"]);
+    ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"],
+    { env: unseeded() });
   t.after(stop);
   return { portal: ready.endpoints.portal, graph: ready.endpoints.graph, endpoints: ready.endpoints };
+}
+
+// This process's environment without AZURE_DOUBLE_SEED, which a developer's shell may set so that
+// each `start` imports tenant documents; a seed there would change what the tests see.
+function unseeded() {
+  const env = { ...process.env };
+  delete env.AZURE_DOUBLE_SEED;
+  return env;
 }
 
 // The words of a command line a page shows, as a POSIX shell splits it: the page quotes a word in

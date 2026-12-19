@@ -1,6 +1,9 @@
 //! Runs `start` in an executable that adds the example provider, and checks that each listener
 //! serves the routes declared on its host, and that a provider receives the origin of every host.
 
+#[path = "../../azure-double/tests/support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -439,7 +442,7 @@ struct Server {
 
 impl Server {
     fn start(args: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

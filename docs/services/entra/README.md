@@ -6,7 +6,7 @@ Use the local [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/funda
 
 1. Start `azure-double start --authority-origin https://localhost:18443 --output json`. Read `endpoints.authority` and `endpoints.portal` from its output.
 2. Export the installation root with `azure-double certificate export`. Configure certificate acceptance for the client process as described in [Manage the installation root](../../cli.md#manage-the-installation-root). Keep certificate, token signature, issuer, audience, lifetime, state, and nonce validation enabled.
-3. [Import a tenant](../../management.md#tenants) with Graph-shaped organization, user, application, service principal, assignment, and delegated-grant objects. Use synthetic IDs and generate test passwords and secrets inside the harness.
+3. [Import a tenant](../../management.md#tenants) with Graph-shaped organization, user, application, service principal, assignment, and delegated-grant objects, or pass its document with `--seed` or in `AZURE_DOUBLE_SEED` so that `start` [imports it before any listener starts](../../start-azure-double.md#load-tenants-at-start). Use synthetic IDs and generate test passwords and secrets inside the harness.
 4. Register the callback under `web.redirectUris` for a confidential client or `publicClient.redirectUris` for a public client. Import delegated consent for the client and API service principal object IDs. For application access, import the resource's `appRoles` and corresponding `appRoleAssignments`.
 
 For a configurable client, set its instance or authority to the explicit local HTTPS origin; setting only `Authority` may not override `Instance` and `TenantId`. This is not a recipe for a client that requires a public discovery endpoint.

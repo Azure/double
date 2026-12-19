@@ -67,3 +67,11 @@ test("rejects with the exit code when the server exits before it is ready", asyn
 test("rejects when the executable can't start", async () => {
   await assert.rejects(supervise(join(tmpdir(), "no-such-azure-double"), []), { code: "ENOENT" });
 });
+
+test("starts the server with the environment it is given", async (t) => {
+  const { args } = await server(t,
+    `console.log(JSON.stringify({ ready: true, seed: process.env.AZURE_DOUBLE_SEED ?? null, kept: process.env.SUPERVISOR_KEPT }));`);
+  const { ready, stop } = await supervise(process.execPath, args, { env: { SUPERVISOR_KEPT: "yes" } });
+  t.after(stop);
+  assert.deepEqual(ready, { ready: true, seed: null, kept: "yes" });
+});

@@ -123,15 +123,21 @@ fn item_text(fields: &[Field], item: &Map<String, Value>) -> Vec<u8> {
             continue;
         };
         text.push('\n');
-        text.push_str(field.name);
-        text.push_str(":\n");
-        for line in format!("{value:#}").lines() {
-            text.push_str("  ");
-            text.push_str(&printable(line));
-            text.push('\n');
-        }
+        text.push_str(&document_text(field.name, value));
     }
     text.into_bytes()
+}
+
+/// A JSON document field as text for a person: its name, then the document as indented JSON, two
+/// spaces in.
+pub(in crate::cli) fn document_text(name: &str, value: &Value) -> String {
+    let mut text = format!("{name}:\n");
+    for line in format!("{value:#}").lines() {
+        text.push_str("  ");
+        text.push_str(&printable(line));
+        text.push('\n');
+    }
+    text
 }
 
 /// A table with a column for each of the operation's declared fields, except JSON documents, and
@@ -218,7 +224,7 @@ fn cell(value: &Value) -> String {
 
 /// Text that is safe to print to a terminal: control characters, such as a newline or the escape
 /// that starts a terminal command, are shown escaped instead of acting.
-fn printable(text: &str) -> String {
+pub(in crate::cli) fn printable(text: &str) -> String {
     let mut shown = String::new();
     for character in text.chars() {
         if character.is_control() {

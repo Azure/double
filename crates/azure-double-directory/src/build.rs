@@ -113,10 +113,12 @@ pub(crate) fn build(
     Ok(parts.finish(previous, versions))
 }
 
-/// Each field that `tenant` holds in another form than `document`, the document it was built from:
-/// its path, such as `users[0].id`, with `changed`, or with `added` for a field the document left
-/// out.
-pub(crate) fn changes(document: &Object, tenant: &Tenant) -> Object {
+/// The fields that `tenant` holds in another form than `document`, the document it was built from.
+///
+/// Each is a path, such as `users[0].id`, with `changed`, or with `added` for a field the document
+/// left out. A tenant import through the management API reports them as `changes`.
+#[must_use]
+pub fn changes(document: &Map<String, Value>, tenant: &Tenant) -> Map<String, Value> {
     let mut changes = Object::new();
     for collection in Collection::ALL {
         let sent: Vec<(String, &Value)> = match document.get(collection.name()) {

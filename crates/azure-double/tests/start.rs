@@ -5,6 +5,9 @@
 //! Every test sets each port option to 0, so the operating system picks free ports and the tests
 //! never collide with each other or with an Azure Double someone is running.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -321,7 +324,7 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
         .expect("a bound address")
         .port()
         .to_string();
-    let child = Command::new(BIN)
+    let child = unseeded::command(BIN)
         .args([
             "start",
             "--portal-port",
@@ -728,7 +731,7 @@ fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, 
 }
 
 fn start_command(args: &[&str]) -> Command {
-    let mut command = Command::new(BIN);
+    let mut command = unseeded::command(BIN);
     command.arg("start");
     if !args.contains(&"--portal-port") {
         command.args(["--portal-port", "0"]);
@@ -792,7 +795,7 @@ struct Server {
 
 impl Server {
     fn start(output: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args([
                 "start",
                 "--portal-port",

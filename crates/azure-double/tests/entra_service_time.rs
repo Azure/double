@@ -24,6 +24,8 @@ mod graph;
     reason = "these tests need only the process and its commands"
 )]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use authority::{decode, no_tokens, send};
 use graph::{CLIENT, Graph, USER};

@@ -452,6 +452,12 @@ impl Roster {
         &self.integrations
     }
 
+    /// The services the build declares that didn't start.
+    #[must_use]
+    pub fn not_started(&self) -> &[NotStarted] {
+        &self.not_started
+    }
+
     /// The service to name when a request reaches `host`, whose listener no running service
     /// serves, and a service that isn't running declares.
     #[must_use]

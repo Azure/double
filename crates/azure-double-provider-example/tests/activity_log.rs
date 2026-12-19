@@ -13,6 +13,8 @@
     reason = "these tests use only part of the shared instance helper"
 )]
 mod instance;
+#[path = "../../azure-double/tests/support/unseeded.rs"]
+mod unseeded;
 
 use instance::{Instance, send};
 use serde_json::Value;

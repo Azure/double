@@ -396,6 +396,7 @@ sealed class Product : IDisposable
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;
     start.Environment.Remove("AZURE_DOUBLE_AUTHORITY_ROOT");
+    start.Environment.Remove("AZURE_DOUBLE_SEED");
     process = Process.Start(start)!;
     var line = process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
     if (line is null) throw new InvalidOperationException(process.StandardError.ReadToEnd());

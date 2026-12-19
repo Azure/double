@@ -11,6 +11,8 @@
 
 #[path = "../../azure-double/tests/support/instance.rs"]
 mod instance;
+#[path = "../../azure-double/tests/support/unseeded.rs"]
+mod unseeded;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

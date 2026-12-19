@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
+use super::seed::{self, Seeding};
 use super::{SERVICES, managed_identity};
 
 /// The name the printed Azure CLI commands register the endpoints under.
@@ -22,6 +23,7 @@ const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
                           [--trust-root <certificate>]... [--request-log <path>] [--service <name>]...
+                          [--seed <document>]...
                           [--managed-identity-origin <origin> [--managed-identity-header <secret>]]
                           [--output json]
 
@@ -44,6 +46,17 @@ Without --service, every service starts. --service starts only the services it n
 those need, and the platform's own, and a request for a service that isn't running gets an error
 that names the option to start it. A name that isn't a service, a need that nothing offers, and
 services that conflict fail before any listener binds. 'azure-double service show' lists what runs.
+
+Before any listener starts, start imports each tenant document that --seed names, in order, as
+'azure-double tenant import' does. A later document with the same organization id replaces an
+earlier one. Without --seed, start imports the documents that AZURE_DOUBLE_SEED lists, separated
+as PATH separates them: with ':' on Linux and macOS, and ';' on Windows. Any --seed replaces the
+variable. A seed that can't be read or imported, or a start without the directory service, stops
+start with status 1, and no listener starts. Tenants live only in memory, so give the same seeds
+each time start runs, or set AZURE_DOUBLE_SEED once. The banner lists each seeded tenant, its
+authority address, and the users who can sign in to it, and --output json lists them as
+\"tenants\". Without the authority service, no one can sign in, so the banner gives no authority
+address and --output json gives it as null.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
@@ -75,6 +88,25 @@ address. Any address beyond loopback lets other machines reach the emulated serv
 have no authentication, so start warns about each one.
 ";
 
+/// The help rows of the options that name a file, two rows each.
+const FILE_OPTIONS: [(&str, &str); 6] = [
+    (
+        "--host-certificate <name>=<certificate>,<key>",
+        "Present this PEM certificate and key to HTTPS",
+    ),
+    ("", "clients that ask for <name>. Repeatable."),
+    (
+        "--trust-root <certificate>",
+        "Trust each root in this PEM file when a",
+    ),
+    ("", "provider calls an HTTPS server. Repeatable."),
+    (
+        "--seed <document>",
+        "Import this tenant document before any",
+    ),
+    ("", "listener starts. Repeatable."),
+];
+
 /// The help, with lines for each listener's port and origin options.
 pub(super) fn help() -> String {
     let options: Vec<(String, String)> = SERVICES
@@ -103,23 +135,12 @@ pub(super) fn help() -> String {
             });
             [Some(port), origin].into_iter().flatten()
         })
+        .chain(
+            FILE_OPTIONS
+                .iter()
+                .map(|(option, summary)| ((*option).to_owned(), (*summary).to_owned())),
+        )
         .chain([
-            (
-                "--host-certificate <name>=<certificate>,<key>".to_owned(),
-                "Present this PEM certificate and key to HTTPS".to_owned(),
-            ),
-            (
-                String::new(),
-                "clients that ask for <name>. Repeatable.".to_owned(),
-            ),
-            (
-                "--trust-root <certificate>".to_owned(),
-                "Trust each root in this PEM file when a".to_owned(),
-            ),
-            (
-                String::new(),
-                "provider calls an HTTPS server. Repeatable.".to_owned(),
-            ),
             (
                 format!("{} <origin>", managed_identity::ORIGIN_OPTION),
                 format!(
@@ -227,10 +248,13 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
 /// With the managed identity listener, `endpoints` and `hosts` list it as `managedIdentity`,
 /// and `managedIdentity` gives the App Service settings:
 /// `{"appService":{"IDENTITY_ENDPOINT":"<origin>MSI/token","IDENTITY_HEADER":"<secret>"}}`.
+/// With seeded tenants, `tenants` lists each one, its authority address, and the users who sign in
+/// to it.
 pub(super) fn ready_json(
     origins: &Origins,
     reach: &[Option<Reach>],
     managed_identity: Option<&ManagedIdentity<'_>>,
+    seeding: &Seeding,
 ) -> String {
     let mut endpoints: Map<String, Value> = SERVICES
         .iter()
@@ -263,6 +287,9 @@ pub(super) fn ready_json(
     }
     ready["endpoints"] = Value::Object(endpoints);
     ready["hosts"] = Value::from(hosts);
+    if !seeding.tenants.is_empty() {
+        ready["tenants"] = seed::json_tenants(seeding, endpoint(origins, Host::Authority));
+    }
     format!("{ready}\n")
 }
 
@@ -278,7 +305,8 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
     })
 }
 
-/// The startup banner: each endpoint, then the Azure CLI commands that register and select them.
+/// The startup banner: each endpoint, each seeded tenant with the users who sign in to it, then
+/// the Azure CLI commands that register and select the endpoints.
 ///
 /// The option names, and the endpoints the Azure CLI reads, come from azure-cli 2.94.1:
 /// `azure/cli/core/cloud.py` and `azure/cli/command_modules/cloud/custom.py`. `az cloud register`
@@ -295,7 +323,11 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 /// Python 1.40.0 (`msal/managed_identity.py`) send requests to the address in
 /// `AZURE_POD_IDENTITY_AUTHORITY_HOST` instead of `http://169.254.169.254`, so the banner says to
 /// leave that unset too.
-pub(super) fn banner(origins: &Origins, managed_identity: Option<&ManagedIdentity<'_>>) -> String {
+pub(super) fn banner(
+    origins: &Origins,
+    managed_identity: Option<&ManagedIdentity<'_>>,
+    seeding: &Seeding,
+) -> String {
     let mut rows: Vec<(&str, &str)> = SERVICES
         .iter()
         .filter_map(|service| {
@@ -341,10 +373,12 @@ pub(super) fn banner(origins: &Origins, managed_identity: Option<&ManagedIdentit
     // its other endpoints with one, so the commands do the same.
     let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
     let graph = endpoint(origins, Host::Graph);
+    let tenants = seed::banner_section(seeding, authority);
     format!(
         "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
-         {endpoints}\nTo use the Azure CLI with Azure Double, register it as a cloud and select \
-         it:\n\n  az cloud register --name {CLOUD} --endpoint-resource-manager {resource_manager} \
+         {endpoints}\n{tenants}To use the Azure CLI with Azure Double, register it as a cloud and \
+         select it:\n\n  az cloud register --name {CLOUD} --endpoint-resource-manager \
+         {resource_manager} \
          --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
          {ARM_AUDIENCE} --endpoint-microsoft-graph-resource-id {graph} \
          --skip-endpoint-discovery\n  \
@@ -356,10 +390,14 @@ pub(super) fn banner(origins: &Origins, managed_identity: Option<&ManagedIdentit
 mod tests {
     use azure_double_provider::{Host, Origins};
 
-    use super::banner;
+    use super::{Seeding, banner, seed};
 
     fn banner_of(origins: &Origins) -> String {
-        banner(origins, None)
+        let unseeded = Seeding {
+            tenants: Vec::new(),
+            sign_in: seed::SignIn::Running,
+        };
+        banner(origins, None, &unseeded)
     }
 
     fn origins(key_vault: &str) -> Origins {

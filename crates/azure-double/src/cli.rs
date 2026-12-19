@@ -78,6 +78,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>, registry: Registry) -> io:
         providers,
         catalog,
         services,
+        ..
     } = match Assembly::new(registry, &[]) {
         Ok(assembly) => assembly,
         Err(message) => {

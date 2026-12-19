@@ -10,6 +10,9 @@
 //! whether this machine has it, and the ones that can check the other outcome when it doesn't,
 //! so a run in a container without IPv6 covers it.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::cell::RefCell;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -155,7 +158,7 @@ fn stop(child: &mut Child) -> String {
 
 /// Let the child bind ephemeral ports directly, without a gap between allocation and bind.
 fn start_command(args: &[&str]) -> Command {
-    let mut command = Command::new(BIN);
+    let mut command = unseeded::command(BIN);
     command.arg("start");
     for (port, origin) in [
         ("--portal-port", None),
