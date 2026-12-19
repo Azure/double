@@ -188,6 +188,23 @@ The command checks the current `HEAD` commit; commit the desired changes before 
 
 To fetch crates from a registry mirror instead of crates.io, set `DOUBLE_CARGO_CONFIG` to the path of a Cargo configuration file on the host. Provisioning copies that file into its container as the `dev` user's Cargo configuration after it installs the system packages and before it installs the Rust toolchain and fetches the crates. After the fetch, provisioning deletes the file and links the fetched registry index, cache, and source directories under the crates.io registry name, so the checks can resolve the locked crates without network access. The acceptance container starts from that provisioned image and doesn't have the file.
 
+### Input cache
+
+An input cache lets provisioning install the locked crates, the portal's npm packages, and the system packages without a registry. Fill it on a machine with network access:
+
+```sh
+cargo xtask input-cache "$HOME/.cache/double-inputs"
+```
+
+The task downloads each crate in `Cargo.lock` with `cargo fetch`, each package in `portal/package-lock.json` that installs on Linux on the machine's architecture with `npm pack`, and the system packages from the pinned image's own repositories in a container of that image. Cargo and npm use the account's own settings, so a `[source.crates-io] replace-with` entry in `~/.cargo/config.toml`, or `registry` and `replace-registry-host` in `~/.npmrc`, makes every download come from that source. The task asks no other registry. It stores each file under `<algorithm>/<hex digest>` after it checks the digest that the lockfile records, and keeps the downloaded system packages in a list under `system/`, keyed by the image, the machine, and the package list. Name the kinds to fill only some: `crates`, `npm`, or `system`. When the configured source can't supply a locked package, for example because a mirror doesn't have a new release or refuses the package, the task fails and names it.
+
+To use the cache, set `DOUBLE_INPUT_CACHE` to the directory's full path on the engine's host:
+
+```sh
+DOUBLE_INPUT_CACHE="$HOME/.cache/double-inputs" cargo xtask ci --runtime podman
+```
+
+Provisioning mounts the directory read-only at `/input-cache`. [`xtask/ci/provision.sh`](../xtask/ci/provision.sh) installs the system packages from it with every package repository off, unpacks the crates into a Cargo directory source that replaces crates.io, and points each npm package at its cached tarball before `npm ci` runs offline. Cargo and npm check each file against its lockfile. When the cache lacks a package, provisioning fails and names it, for example `The input cache lacks crate serde 1.0.228.` Provisioning still downloads the toolchain, cargo-deny, and the advisory database. The acceptance container doesn't mount the cache, and keeps no network. `DOUBLE_INPUT_CACHE` replaces `DOUBLE_CARGO_CONFIG`, so a run refuses both. CI sets neither and downloads from the public registries.
 A test that checks the run's containers, exit status, and cleanup sets [`DOUBLE_TEST_CI_STEPS`](xtask.md#cargo-xtask-ci) to the steps it needs. The command checks the names before it starts the run and passes them to the acceptance container as `cargo xtask ci --steps`. Plain `cargo xtask ci` ignores the variable. The tests of a failed check and a failed cleanup run only `fmt`. The `single_runtime_acceptance` test, which the acceptance run job runs, unsets the variable and runs the whole suite.
 
 Cargo runs one compiler job at a time in the acceptance container, which uses the least memory. No memory threshold is measured. To run more jobs at once on a host with memory to spare, set `DOUBLE_CI_BUILD_JOBS`. The CI workflow sets it to 4 for a job that runs one check and to 2 for the job that runs two at once, on runners with 16 GB of memory.
@@ -240,7 +257,7 @@ podman image exists "$DOUBLE_TEST_IMAGE" || podman pull "$DOUBLE_TEST_IMAGE"
 cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture
 ```
 
-The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. Each check runs only the `fmt` and `doc` steps, because the test checks that the runs stay apart, and the `doc` step runs long enough for both containers to overlap.
+The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. Each check runs only the `fmt` and `doc` steps, because the test checks that the runs stay apart, and the `doc` step runs long enough for both containers to overlap. Both checks inherit `DOUBLE_INPUT_CACHE`, so a host with an [input cache](#input-cache) provisions both from it.
 
 Each side runs with a Podman stand-in first on `PATH`. The test compiles it from [`concurrent_engine.rs`](../xtask/tests/support/concurrent_engine.rs). The stand-in records each container the side inspects. It pauses the command that starts the acceptance container until both runs are ready to start theirs. Then it runs Podman with the same arguments. The [`concurrent_check`](../xtask/tests/concurrent_check.rs) test checks the stand-in and how the test reads logs, manifests, and host files, with no engine. The engine-free tests run in [`cargo xtask ci`](xtask.md#cargo-xtask-ci).
 
