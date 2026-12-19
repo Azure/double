@@ -51,11 +51,15 @@ sealed class Authority : IDisposable
         HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
     rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+    rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
     using var root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1),
         DateTimeOffset.UtcNow.AddDays(2));
     var request = new CertificateRequest("CN=localhost", tlsKey,
         HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+    // Python 3.13 and later verify TLS with X509 strict checks, which require the leaf to
+    // name its issuer's key.
+    request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(root, true, false));
     request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
     var names = new SubjectAlternativeNameBuilder();
     names.AddDnsName("localhost");

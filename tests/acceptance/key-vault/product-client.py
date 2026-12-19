@@ -2,6 +2,7 @@
 """Connect test launch commands to the separately packaged product."""
 
 import json
+from pathlib import Path
 import sys
 import time
 from urllib.request import ProxyHandler, Request, build_opener
@@ -11,7 +12,19 @@ if sys.argv[1:3] == ["certificate", "export"]:
   with opener.open("http://localhost:18445/", timeout=30) as response:
     print(json.load(response)["root"])
 elif sys.argv[1:2] == ["start"]:
-  with opener.open(Request("http://localhost:18445/start", data=b""), timeout=30) as response:
+  args = sys.argv[1:]
+  certificates = {}
+  for index, arg in enumerate(args[:-1]):
+    if arg == "--host-certificate":
+      name, paths = args[index + 1].split("=", 1)
+      certificate, key = paths.split(",", 1)
+      certificates[name] = {"certificate": Path(certificate).read_text(encoding="ascii"),
+                            "key": Path(key).read_text(encoding="ascii")}
+      args[index + 1] = name
+  body = json.dumps({"args": args, "hostCertificates": certificates}).encode()
+  request = Request("http://localhost:18445/start", data=body,
+                    headers={"Content-Type": "application/json"})
+  with opener.open(request, timeout=30) as response:
     print(json.dumps({"endpoints": json.load(response)["endpoints"]}), flush=True)
   while True:
     time.sleep(3600)
