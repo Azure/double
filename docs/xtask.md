@@ -33,6 +33,10 @@ Tasks:
                  --pip-index-url <url>, --nuget-source <source>,
                  --build-option <option> (repeatable),
                  --output-directory <directory>
+  consistency-scan [--file-issues]
+                 Find code that does a job from the building blocks catalog in
+                 more than one way. --file-issues opens a decision issue for
+                 each finding that no audit issue covers
   contoso-sample Sign both users in to the Contoso Expenses sample in
                  Microsoft Edge and check Adele's sign-out, then check that
                  startup stops on a busy port or a missing package, with
@@ -362,6 +366,18 @@ The stand-in has 30 seconds to report that it is ready. The task reads the stand
 The boundary check tries Azure Resource Manager by name and by the IPv4 address the host's lookup gives. The task passes the port and the address to the check's script as arguments. `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS` sets that address in place of the lookup. Its value must be an IPv4 address or empty. An empty value skips the check by address. Any other value stops the task with an error before it builds an image. The tests set the variable, so they make no DNS query.
 
 The tests in [xtask/tests/client_endpoints.rs](../xtask/tests/client_endpoints.rs) run the task against a stand-in `podman` that each test writes to a temporary directory on `PATH`. They set `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS`. The stand-in `podman` keeps a file for each pod it has, so the tests can check which pods are left. They check a run without Podman on `PATH`, a passing run, a run that reuses existing images, a boundary check with and without an address, a `FAIL` line, a failed boundary check, a pod name that another pod has, a stand-in log that can't be saved, a pod that can't be removed, and an interrupt to the task's process group after the pod starts. They check that the task asks to remove the pod by its ID after each failure and after the interrupt, that the stand-in then has no pod left, that a failed create leaves the other pod alone, and that the task reports a removal that fails. They don't run Podman, the images, or the clients, so they don't show that Podman removes a real pod.
+
+## cargo xtask consistency-scan
+
+This task finds code, build, or test infrastructure that does one job from the [building blocks catalog](architecture.md#building-blocks) in more than one way. Each rule in `RULES` in [xtask/src/consistency_scan.rs](../xtask/src/consistency_scan.rs) names a job, the literal code that does it, and the files it reads. A rule covers a job only when its ways behave differently or invite a bug, and choosing one way needs a maintainer. Documentation that repeats a fact, and wording or style, are never a rule, because the change that edits the fact updates its documentation in review. The scan reads only the files Git tracks, skips test code and comment lines, and reports a rule when its places span more than one file.
+
+Without an option, the task prints each finding and whether an issue covers it, and opens nothing. With `--file-issues`, it lists the issues labeled `audit` through the GitHub CLI, in any state, and opens one issue labeled `audit` and `needs human decision` for each finding that no issue covers. Each issue lists the places with links pinned to the scanned commit, explains how the ways differ, and gives options with pros and cons and a recommendation. A guard that an option proposes is a behavior test or a code-analysis lint, never a check that compares file text. Each issue holds a hidden marker with its rule's name, so the scan never opens a second issue for a finding, and an issue a maintainer closes stays closed. It names the repository in `GITHUB_REPOSITORY`, or `Azure/double` when that is unset.
+
+The [weekly consistency scan workflow](../.github/workflows/consistency-scan.yml) runs `cargo xtask consistency-scan --file-issues` every Monday and on demand, with the workflow's own token. The scan is deterministic: it uses no model, because the repository has no approved secret for one.
+
+```shell
+cargo xtask consistency-scan
+```
 
 ## cargo xtask contoso-sample
 

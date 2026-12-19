@@ -5,6 +5,7 @@ mod artifact_check;
 mod bench;
 mod ci;
 mod client_endpoints;
+mod consistency_scan;
 mod content;
 mod contoso_sample;
 mod deny;
@@ -55,6 +56,10 @@ Tasks:
                  --pip-index-url <url>, --nuget-source <source>,
                  --build-option <option> (repeatable),
                  --output-directory <directory>
+  consistency-scan [--file-issues]
+                 Find code that does a job from the building blocks catalog in
+                 more than one way. --file-issues opens a decision issue for
+                 each finding that no audit issue covers
   contoso-sample Sign both users in to the Contoso Expenses sample in
                  Microsoft Edge and check Adele's sign-out, then check that
                  startup stops on a busy port or a missing package, with
@@ -122,6 +127,7 @@ fn main() -> ExitCode {
         Some("client-endpoints") => {
             return client_endpoints::run(args).unwrap_or_else(|error| fail(&*error));
         }
+        Some("consistency-scan") => consistency_scan::run(args),
         Some("contoso-sample") => return contoso_sample::run(args),
         Some("deny") => deny::run(args),
         Some("image") => image::run(args),

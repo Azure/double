@@ -1,0 +1,35 @@
+name: Consistency scan
+
+# Finds code that does a job from the building blocks catalog in more than one way, and opens one
+# decision issue for each finding that no audit issue covers. docs/xtask.md describes the scan.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: cargo xtask consistency-scan
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner image includes rustup, which installs the toolchain that rust-toolchain.toml pins.
+      - name: Scan and file issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo xtask consistency-scan --file-issues
