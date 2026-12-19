@@ -282,6 +282,15 @@ jobs:
       # the rest from xtask/ci/prepare.sh.
       system-setup-command: '["tdnf", "install", "-y", "ca-certificates", "gcc", "git", "glibc-devel", "gzip", "jq", "tar", "unzip"]'
       setup-command: '["bash", "xtask/ci/prepare.sh", "system", "tools"]'
+      # A channel build starts only after CI passed on the tested commit, the build jobs built and
+      # checked the build commit, and the package command checks that the release commit has the
+      # build commit's tree. So in place of rcr.toml's validation command, cargo xtask ci, it runs
+      # an early, cheap check that the manifests and Cargo.lock agree after the version change.
+      # The locked build and the tree check would catch a mismatch too, later. A dispatch, which
+      # no CI run gates, passes an empty value, so the release tool runs the whole suite.
+      validate-command: >-
+        ${{ github.event_name == 'workflow_run'
+        && '["cargo", "metadata", "--locked", "--format-version", "1"]' || '' }}
       # Empty for a dispatch. For a channel build, the version of the build commit, which the
       # release tool requires to be the channel's next build.
       version: ${{ needs.source.outputs.version }}
