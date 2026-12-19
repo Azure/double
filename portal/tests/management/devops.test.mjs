@@ -45,7 +45,9 @@ async function rejectConditionThenRetry(portal, path, input, readBack, initial) 
   const post = (headers) => fetch(url, { method: "POST", headers, body });
   const rejected = await post({ ...json, "If-Match": "*" });
   assert.equal(rejected.status, 400, path);
-  assert.equal((await rejected.json()).error.code, "InvalidInput", path);
+  const { error } = await rejected.json();
+  assert.equal(error.code, "InvalidInput", path);
+  assert.match(error.message, /keeps no versions, so it takes no If-Match\. Send the request without it\./, path);
   assert.deepEqual(await readBack(), initial, `${path}: rejection changed state`);
 
   const retried = await post(json);
