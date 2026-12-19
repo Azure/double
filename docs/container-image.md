@@ -35,15 +35,16 @@ The image needs no network when it runs: the services are in the executable, and
 
 Each GitHub Release of Azure Double holds the image for each Linux architecture: `azure-double-<version>-linux-amd64.tar.gz` for x86-64 and `azure-double-<version>-linux-arm64.tar.gz` for arm64. Each file is the image that the Containerfile above builds around the release's static executable for that architecture, saved with `podman save --format docker-archive` and compressed with gzip. Inside, the image is named `localhost/azure-double:<version>`. The release doesn't push the image to a registry. A [next pre-release](releases.md#next-pre-releases) holds the same files with its build version, such as `0.1.0-next.3`.
 
-Download the file for your machine's architecture and `SHA256SUMS` from the release. On a Mac, start your container engine before you load the image. For Podman, run `podman machine init` once, then `podman machine start`, as [Podman's macOS guide](https://podman.io/docs/installation#macos) describes. For Docker, start Docker Desktop. A Mac with Apple silicon runs arm64 Linux containers, so it uses the arm64 file, and an Intel Mac uses the amd64 file. Set the version you downloaded and your architecture once, then check the file before you load it:
+On a Mac or Windows, start your container engine first. For Podman, run `podman machine init` once, then `podman machine start`, as [Podman's installation guide](https://podman.io/docs/installation) describes. For Docker, follow [Run Azure Double with Docker](docker.md). The image to download is for the CPU of the machine that runs your containers, which the engine reports. A Mac with Apple silicon runs arm64 Linux containers, and an Intel Mac runs amd64 ones. In Bash, set the version and the architecture, download the image file and `SHA256SUMS`, then check the file before you load it:
 
 ```shell
 version=1.2.3
-arch=amd64
+arch=$(podman info --format '{{.Host.Arch}}')
+gh release download "v$version" --repo Azure/double --pattern "*-$version-linux-$arch.tar.gz" --pattern SHA256SUMS
 grep -- "-$version-linux-$arch.tar.gz" SHA256SUMS | sha256sum -c
 ```
 
-Replace `1.2.3` with the release's version, and use `arch=arm64` on an arm64 machine. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`. Either command must print the file name and `OK`. Then load the image and run it with a read-only root file system, with the portal and the four service ports published on the loopback address of the host:
+Replace `1.2.3` with the release's version. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`. Either command must print the file name and `OK`. In PowerShell, set `$version = '1.2.3'` and `$arch = podman info --format '{{.Host.Arch}}'`, run the same `gh release download` line, then compare `(Get-FileHash "azure-double-$version-linux-$arch.tar.gz").Hash` with the file's line in `SHA256SUMS`, ignoring letter case. Then load the image and run it with a read-only root file system, with the portal and the four service ports published on the loopback address of the host:
 
 ```shell
 podman load -i "azure-double-$version-linux-$arch.tar.gz"
@@ -52,12 +53,7 @@ podman run -d --name double --read-only --pull=never -p 127.0.0.1:7400-7404:7400
 
 `podman load` prints `Loaded image: localhost/azure-double:<version>`. The rest of this page applies to the release image as well as to one you build.
 
-`--pull=never` makes the command fail rather than contact a registry if the image isn't loaded. Docker loads the same file. With Docker, add `--tmpfs /tmp`, where Azure Double keeps its state, since the root file system is read-only:
-
-```shell
-docker load -i "azure-double-$version-linux-$arch.tar.gz"
-docker run -d --name double --read-only --tmpfs /tmp --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:$version"
-```
+`--pull=never` makes the command fail rather than contact a registry if the image isn't loaded.
 
 ## Build the image
 
