@@ -53,7 +53,7 @@ The compatibility goals are unmodified published [Azure SDKs](https://azure.gith
 
 The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
 
-When Microsoft provides an emulator or local runtime, the factory is designed to integrate it. Examples include [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage and the local host for Azure Functions.
+When Microsoft provides a local runtime, the factory is designed to integrate it, such as the local host for Azure Functions. When Microsoft provides an official emulator, such as [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage, the person running the factory picks whether the factory integrates it, builds a double, or does both.
 
 ## The factory
 

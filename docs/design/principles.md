@@ -84,13 +84,13 @@ A test controls every input that can change its outcome: its requests, the servi
 
 ## P8: Fake only what tests need
 
-The scope comes from real test scenarios, starting with the customers who use Azure Double. When Microsoft provides an emulator or local runtime, Azure Double integrates it through its documented controls. For example, it uses Azurite for Storage and the [local runtimes for workflows and functions](../factory/workflows/official-integration.md) rather than reimplementing them. A feature request that conflicts with these principles gets a thank-you, the principle it conflicts with, and an invitation to fork.
+The scope comes from real test scenarios, starting with the customers who use Azure Double. When Microsoft provides a local runtime, Azure Double integrates it through its documented controls. For example, it uses the [local runtimes for workflows and functions](../factory/workflows/official-integration.md) rather than reimplementing them. When Microsoft provides an official emulator, the person running the factory picks one of [three outcomes](official-emulators.md#three-outcomes): integrate the emulator through its documented controls, as Azure Double does with Azurite for Storage; build a double with full parity with the service's released client SDKs and REST surface; or both, so the person starting Azure Double picks which one serves the service. A feature request that conflicts with these principles gets a thank-you, the principle it conflicts with, and an invitation to fork.
 
 **Why:** Azure is enormous. Trying to copy all of it produces a large, slow, partly accurate clone, and saying no consistently keeps the project coherent.
 
 **When it may bend:** Request volume doesn't change scope. A maintainer changes scope by changing this file through a reviewed pull request.
 
-**Test:** Which real test scenario needs this? If an official emulator or local runtime exists, which of its documented controls does each command use?
+**Test:** Which real test scenario needs this? If a local runtime exists, which of its documented controls does each command use? If an official emulator exists, which outcome did the person running the factory pick, and does each integrated command use one of the emulator's documented controls?
 
 ## P9: No locks
 
