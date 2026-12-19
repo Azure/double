@@ -909,10 +909,8 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     // CERTIFICATE_TRUST_TYPE_TRUSTED (3). Mark it CERTIFICATE_TRUST_TYPE_DISTRUSTED (2), as a
     // person who blocks the certificate in the browser does.
     let trust_type = 4 * 4096 - 1;
-    assert_eq!(
-        contents[trust_type - 3..=trust_type],
-        [0x0a, 0x02, 0x08, 0x03]
-    );
+    let marked = &contents[trust_type - 3..=trust_type];
+    assert_eq!(marked, [0x0a, 0x02, 0x08, 0x03]);
     contents[trust_type] = 0x02;
     fs::write(&database, &contents).expect("written");
 
