@@ -31,9 +31,6 @@ pub const FETCH_LIMIT: usize = 1024 * 1024;
 /// How long [`Origins::fetch`] waits to connect, and for each read and write, before it gives up.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The most response header lines [`Origins::fetch`] reads.
-const MAX_HEADERS: usize = 64;
-
 /// The most bytes the response's status line and headers may take.
 const HEAD_LIMIT: usize = 64 * 1024;
 
@@ -372,11 +369,13 @@ fn read_failed(error: io::Error, ended: &'static str) -> Problem {
     }
 }
 
-/// Reads an HTTP/1.1 response: its head, of at most [`HEAD_LIMIT`] bytes, then a body framed by
-/// `Content-Length`, by chunks, or by the end of the connection. The body is read as its framing
-/// says, and only the body itself counts against [`FETCH_LIMIT`].
+/// Reads an HTTP/1.1 response: its head, of at most [`HEAD_LIMIT`] bytes with any number of fields,
+/// then a body framed by `Content-Length`, by chunks, or by the end of the connection. The body is
+/// read as its framing says, and only the body itself counts against [`FETCH_LIMIT`]. A
+/// `Transfer-Encoding` other than `chunked` alone is refused, because the reader can't decode it.
 fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
     let mut received = Vec::new();
+    let mut lines = 0;
     loop {
         let room = HEAD_LIMIT + 1 - received.len();
         let start = received.len();
@@ -395,8 +394,10 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
         if line == b"\r\n" || line == b"\n" {
             break;
         }
+        lines += 1;
     }
-    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    // Only the head's bytes are limited, so there is room for as many fields as it has lines.
+    let mut headers = vec![httparse::EMPTY_HEADER; lines];
     let mut parsed = httparse::Response::new(&mut headers);
     match parsed.parse(&received) {
         Ok(httparse::Status::Complete(_)) => {}
@@ -412,7 +413,7 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
     let mut response = Response::new(Bytes::new());
     *response.status_mut() = status;
     let mut length = None;
-    let mut chunked = false;
+    let mut codings = Vec::new();
     for header in parsed.headers.iter() {
         let (Ok(name), Ok(value)) = (
             HeaderName::from_bytes(header.name.as_bytes()),
@@ -429,9 +430,23 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
             );
         }
         if name == http::header::TRANSFER_ENCODING {
-            chunked = header.value.eq_ignore_ascii_case(b"chunked");
+            codings.extend(
+                header
+                    .value
+                    .split(|byte| *byte == b',')
+                    .map(<[u8]>::trim_ascii)
+                    .filter(|coding| !coding.is_empty()),
+            );
         }
         response.headers_mut().append(name, value);
+    }
+    // A body is read only as it was sent: chunked alone is the one coding this reader decodes, so
+    // any other list is refused rather than read by its length or to the end.
+    let chunked = !codings.is_empty();
+    if chunked && !(codings.len() == 1 && codings[0].eq_ignore_ascii_case(b"chunked")) {
+        return Err(Problem::Response(
+            "has a transfer encoding other than chunked",
+        ));
     }
     let body = if chunked {
         dechunk(&mut reader)?

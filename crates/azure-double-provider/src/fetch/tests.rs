@@ -373,3 +373,48 @@ fn metadata_at_a_listener_is_fetched_from_its_recorded_address() {
         "{error}"
     );
 }
+
+/// Metadata framed by a transfer encoding other than `chunked` alone is refused, whatever else
+/// the response says about its length: the reader never returns a body it hasn't decoded.
+#[test]
+fn metadata_with_a_transfer_encoding_it_cant_decode_is_refused() {
+    let answers: [&[u8]; 3] = [
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+    ];
+    for answer in answers {
+        let (port, request) = answer_once(answer);
+        let error = Origins::default()
+            .fetch_metadata(&format!("http://localhost:{port}/keys"))
+            .expect_err("an encoding the reader can't decode isn't metadata");
+        request.join().expect("the issuer answers");
+        assert!(
+            matches!(
+                error.problem,
+                Problem::Response("has a transfer encoding other than chunked")
+            ),
+            "{error}"
+        );
+    }
+}
+
+/// The head has a byte limit and no field limit of its own: a key set whose head carries more
+/// than 64 short fields, well within 16 KiB, is read.
+#[test]
+fn metadata_with_many_short_header_fields_is_read() {
+    let fields = (0..200)
+        .map(|n| format!("X-Field-{n}: {n}\r\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{fields}Content-Length: 11\r\n\r\n{{\"keys\":[]}}"
+    );
+    assert!(answer.len() < 16 * 1024);
+    let (port, request) = answer_once(answer.into_bytes());
+    let metadata = Origins::default()
+        .fetch_metadata(&format!("http://localhost:{port}/keys"))
+        .expect("a head of many short fields within the byte limit is read");
+    request.join().expect("the issuer answers");
+    assert_eq!(metadata["keys"], serde_json::json!([]));
+}
