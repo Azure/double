@@ -1415,6 +1415,110 @@ fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
     );
 }
 
+/// After `untrust` removes a root that the installation state doesn't hold, a file import is the
+/// only way back, and a file import refuses an expired root. So for an expired root the `Undo:`
+/// line says why the entry can't be restored rather than naming a command that fails. The root's
+/// validity is fixed in the past, so the test doesn't depend on when it runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn untrust_with_a_browser_profile_says_an_expired_root_cant_be_restored() {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use root_certificate::{Key, pem, root_params};
+
+    let home = test_directory("browser-profile-expired");
+    // A stored root shaped as `generate` makes one, which expired at 2024-01-01T00:00:00Z.
+    let expired = UNIX_EPOCH + Duration::from_hours(19_723 * 24);
+    let key = Key::new();
+    let stored = root_params(&key, expired - Duration::from_hours(3650 * 24 + 1), expired)
+        .self_signed(&key)
+        .expect("a certificate");
+    let exported = pem("CERTIFICATE", stored.der());
+    let host = home.join("host");
+    let state = host.join("azure-double");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)
+        .expect("created");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(state.join("installation-root.pem"))
+        .expect("created")
+        .write_all(format!("{}{exported}", pem("PRIVATE KEY", key.pkcs8())).as_bytes())
+        .expect("written");
+    let fingerprint = azure_double_tls::InstallationRoot::load(&state)
+        .expect("a readable root")
+        .expect("the stored root")
+        .fingerprint();
+    let profile = home.join("profile");
+    let profile_arg = profile.to_str().expect("a UTF-8 path");
+    let trusted = certificate(
+        &["certificate", "trust", "--browser-profile", profile_arg],
+        &host,
+        &[],
+    );
+    assert_eq!(trusted.status.code(), Some(0), "{}", text(&trusted.stderr));
+    let host_before = tree(&host);
+
+    // Without the state, untrust removes the root and says why it can't come back.
+    let no_state = home.join("no-state");
+    let without_state = [("HOME", no_state.to_str().expect("a UTF-8 path"))];
+    let removed = certificate(
+        &["certificate", "untrust", "--browser-profile", profile_arg],
+        &no_state,
+        &without_state,
+    );
+    assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
+    let undo = text(&removed.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("Undo: "))
+        .expect("an Undo line");
+    assert_eq!(
+        undo,
+        format!(
+            "Azure Double can't restore the removed entry: the installation state doesn't hold \
+             the root {fingerprint}, and trust --certificate refuses a file that holds it, \
+             because it expired on 2024-01-01."
+        )
+    );
+    assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
+    assert_eq!(tree(&host), host_before);
+    assert!(
+        fs::symlink_metadata(&no_state).is_err(),
+        "no state is created"
+    );
+
+    // The file import gives the same reason, and leaves the profile unchanged.
+    let file = home.join("expired.pem");
+    fs::write(&file, &exported).expect("written");
+    let file_arg = file.to_str().expect("a UTF-8 path");
+    let restore = [
+        "certificate",
+        "trust",
+        "--browser-profile",
+        profile_arg,
+        "--certificate",
+    ];
+    let refused = certificate(
+        &[&restore[..], &[file_arg]].concat(),
+        &no_state,
+        &without_state,
+    );
+    let stderr = text(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("it expired on 2024-01-01"), "{stderr}");
+    assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
+    assert!(
+        fs::symlink_metadata(&no_state).is_err(),
+        "no state is created"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn trust_with_a_browser_profile_never_takes_an_option_as_its_certificate_file() {
