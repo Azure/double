@@ -254,7 +254,6 @@ jobs:
           echo "PORTAL_CHECK_IMAGE=$image" >> "$GITHUB_ENV"
           podman build --pull=never --ignorefile portal/test.containerignore \
             -f portal/Containerfile.test \
-            --build-arg "NPM_REGISTRY=https://registry.npmjs.org/" \
             -t "$image" .
 
       - name: Check the built portal pages and management browser tests
