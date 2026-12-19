@@ -272,6 +272,8 @@ This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `npm ci --prefix portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
 
+The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md#concurrent-engine-host-check), which need `rustc`, `sh`, `git`, `mkfifo`, `sleep`, and GNU `timeout` with `--kill-after` on `PATH`, and `ps` on hosts other than Linux. On macOS, install GNU `timeout` with Homebrew's `coreutils` package.
+
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
 The suite includes both `portal-assets` and `notices`. When all eleven steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
