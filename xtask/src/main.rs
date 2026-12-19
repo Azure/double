@@ -36,7 +36,7 @@ Usage: cargo xtask <task>
 
 Tasks:
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
-                 the portal's npm packages, and PORTAL_BROWSER
+                 the portal's npm packages, and Microsoft Edge
   artifact-check Install the release in a clean Azure Linux 4 container with
                  Podman and check the CLI and each listener, and check
                  every file against SHA256SUMS. It runs the Linux build

@@ -45,15 +45,17 @@ The `azure-double portal start` command serves these same files from the executa
 
 The portal uses `@fluentui/web-components` for link and switch behavior and styling instead of maintaining its own implementation of the Fluent components. At build time, `esbuild` bundles the link, the switch, and their imports into one local script, `navigation.js`, without shipping the whole component library. The test driver, `playwright-core`, sends real keystrokes and reads the browser's accessibility tree without installing another browser. Neither build tool ships in the portal.
 
+Every browser check and screenshot script starts its browser through [`browser.mjs`](browser.mjs). It starts the executable that `PORTAL_BROWSER` names, or, when `PORTAL_BROWSER` is unset, Microsoft Edge from its standard install location. The portal check image sets `PORTAL_BROWSER` to the Edge build that [`Containerfile.test`](Containerfile.test) pins.
+
 What installed providers add to the portal lives in [`extensions`](extensions), apart from the pages. `cargo xtask portal-assets` builds only `portal/dist` and leaves extension files untouched. `npm run build` also builds the host into `extensions/dist` and provider modules into `extensions/modules`. `npm run check:extensions-dist` checks both sets of extension files and `npm run test:extensions` runs the extension tests in a real browser. The [portal extension host design](../docs/design/portal-extension-host.md) describes the contract.
 
 Each page that manages a service has its script in [`pages`](pages), such as `pages/directory.js`. The build bundles each one, with the shared request code in `pages/api.js`, into a single file of the same name in `dist`. `pages/api.js` sends every request with the method, path, headers, and body that the matching `azure-double` command sends, which [Portal actions and their commands](../docs/portal.md#portal-actions-and-their-commands) lists.
 
 ## Check accessibility
 
-The [development tasks page](../docs/xtask.md#cargo-xtask-ai-scan) describes `cargo xtask ai-scan`, its prerequisites, and its exit status. To scan a portal executable you already built, run `node ai-scan.mjs` from `portal` with `AZURE_DOUBLE` set to that executable and `PORTAL_BROWSER` set to a Chromium-based browser.
+The [development tasks page](../docs/xtask.md#cargo-xtask-ai-scan) describes `cargo xtask ai-scan`, its prerequisites, and its exit status. To scan a portal executable you already built, run `node ai-scan.mjs` from `portal` with `AZURE_DOUBLE` set to that executable.
 
-The check uses Playwright to open the portal root and every built HTML page in Chromium at 1920 × 1080 in each operating system theme. It follows same-origin links to these pages, including query URLs that open Directory editors. It passes the [Accessibility Insights for Web automated rule IDs](axe-config.mjs) to axe-core and includes same-origin frames.
+The check uses Playwright to open the portal root and every built HTML page in Microsoft Edge at 1920 × 1080 in each operating system theme. It follows same-origin links to these pages, including query URLs that open Directory editors. It passes the [Accessibility Insights for Web automated rule IDs](axe-config.mjs) to axe-core and includes same-origin frames.
 
 The check writes `portal/ai-scan-report`, which Git ignores. `summary.json` records the axe-core version, scanner errors, and each page's violations and items needing manual review. The per-theme JSON files, such as `dark.json`, hold the full axe results or load errors for each page.
 
@@ -61,7 +63,7 @@ axe-core reports a rule as needing review when it can't decide the result automa
 
 ## Check the management pages
 
-The management pages have their own browser tests in [`tests/management`](tests/management). Run them from `portal` with `PORTAL_BROWSER` set to a Chromium-based browser, `AZURE_DOUBLE` set to the `azure-double` executable, and `AZURE_DOUBLE_EXAMPLE` set to the `azure-double-example-with-faults` executable, both built from the same commit. The Management checks use the example's item, monitor, and fault operations. The Faults page checks use the full executable and its service listeners:
+The management pages have their own browser tests in [`tests/management`](tests/management). Run them from `portal` with `AZURE_DOUBLE` set to the `azure-double` executable, and `AZURE_DOUBLE_EXAMPLE` set to the `azure-double-example-with-faults` executable, both built from the same commit. The Management checks use the example's item, monitor, and fault operations. The Faults page checks use the full executable and its service listeners:
 
 ```shell
 npm run build

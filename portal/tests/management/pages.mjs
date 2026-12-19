@@ -1,14 +1,15 @@
 // Opens portal pages in a headless browser and reads what they show, for the tests of the pages that
-// manage directory and fault state. Set PORTAL_BROWSER to a Chromium-based browser.
+// manage directory and fault state. portal/browser.mjs chooses the browser.
 
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../../browser.mjs";
 import { themes } from "../../launch.mjs";
 import { PREFIX, WAIT, browserRequest, requestShape } from "./harness.mjs";
 
 // A browser context in the named operating system theme. It closes when the test ends.
 export async function browserIn(t, theme = "light") {
-  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER, args: themes[theme] });
+  const browser = await launchBrowser(chromium, { args: themes[theme] });
   t.after(() => browser.close());
   return browser.newContext({
     serviceWorkers: "block", colorScheme: "no-override", forcedColors: "no-override", contrast: "no-override",

@@ -3,7 +3,7 @@
 // whole file is wrong. Each test opens the built portal from the fixture server with the catalog
 // provider installed and drives it with the keyboard and pointer.
 //
-//   node --test --test-concurrency=1 extensions/tests/catalog.test.mjs   (PORTAL_BROWSER set)
+//   node --test --test-concurrency=1 extensions/tests/catalog.test.mjs
 
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
