@@ -967,7 +967,7 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     assert_eq!(fs::read(&database).expect("written"), trusted);
 
     // After the installation root rotates, here to the root of another state directory, `trust`
-    // would add the new root, so it can't restore the old one either.
+    // would add the new root, so only a file that holds the old one restores it.
     let newer = home.join("newer");
     fs::create_dir(&newer).expect("created");
     let other = home.join("other");
@@ -986,12 +986,12 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     assert_eq!(
         undo(&rotated),
         format!(
-            "Azure Double can't restore the removed entry, which held the root {old}: trust \
-             would add the installation root {new} instead."
+            "azure-double certificate trust --browser-profile {profile_arg} --certificate \
+             <file>, where <file> holds the root {old}"
         )
     );
 
-    // Without an installation root, `trust` would create a new one.
+    // Without an installation root, too, only a file that holds the old root restores it.
     let restored = certificate(&trust, &home, &[]);
     assert_eq!(
         restored.status.code(),
@@ -1007,8 +1007,8 @@ fn trust_with_a_browser_profile_refuses_its_root_with_a_changed_trust_setting() 
     assert_eq!(
         undo(&missing),
         format!(
-            "Azure Double can't restore the removed entry, which held the root {old}: the \
-             installation state doesn't hold that root, so trust would add another."
+            "azure-double certificate trust --browser-profile {profile_arg} --certificate \
+             <file>, where <file> holds the root {old}"
         )
     );
     assert_eq!(tree(&empty), []);
@@ -1240,13 +1240,12 @@ fn trust_with_a_browser_profile_prints_commands_a_shell_runs_as_printed() {
     assert_eq!(removed.status.code(), Some(0), "{}", text(&removed.stderr));
     assert!(!database.exists());
 
-    // Repeating the trust command, as untrust says, puts it back.
+    // The command untrust prints puts it back.
+    let restore = undo(&removed);
     assert_eq!(
-        undo(&removed),
-        "Repeat the original trust command, including --certificate <file> if you used a \
-         certificate file."
+        restore,
+        format!("azure-double certificate trust --browser-profile {quoted}")
     );
-    let restore = format!("azure-double certificate trust --browser-profile {quoted}");
     let restored = in_shell(&restore, &home);
     assert_eq!(
         restored.status.code(),
@@ -1390,14 +1389,27 @@ fn trust_with_a_browser_profile_and_a_certificate_file_needs_no_state() {
         "{}",
         text(&removed.stdout)
     );
-    assert!(
-        text(&removed.stdout).lines().any(|line| line
-            == "Undo: Repeat the original trust command, including --certificate <file> if you used a certificate file."),
-        "{}",
-        text(&removed.stdout)
+    // Without the installation state, the printed command names the file that restores the root.
+    let undo = text(&removed.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("Undo: "))
+        .expect("an Undo line");
+    let (command, holds) = undo.split_once(", where ").expect("a command and its file");
+    assert_eq!(
+        (command, holds),
+        (
+            format!("azure-double certificate trust --browser-profile {profile_arg} --certificate <file>")
+                .as_str(),
+            format!("<file> holds the root {fingerprint}").as_str()
+        )
     );
     assert_eq!(tree(&profile), [(PathBuf::from("Default"), 0o700)]);
-    let restored = certificate(&trust, &no_state, &without_state);
+    let restore: Vec<_> = command
+        .split(' ')
+        .skip(1)
+        .map(|word| if word == "<file>" { file_arg } else { word })
+        .collect();
+    let restored = certificate(&restore, &no_state, &without_state);
     assert_eq!(
         restored.status.code(),
         Some(0),
