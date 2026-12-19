@@ -2,7 +2,7 @@
 //! programs its tests start, so it keeps its own entry point and hands its tests to [`main`].
 //!
 //! The harness reads the libtest options that `cargo test` passes on: name filters, `--exact`,
-//! `--skip`, `--list`, and the worker count from `--test-threads` or `RUST_TEST_THREADS`. It
+//! `--skip`, `--list`, `--ignored`, and the worker count from `--test-threads` or `RUST_TEST_THREADS`. It
 //! accepts other libtest options and ignores them. It also ignores an option that libtest doesn't
 //! have, where libtest fails. Every argument after `--` is a name filter.
 
@@ -24,6 +24,8 @@ pub(crate) struct Options {
     pub(crate) list: bool,
     /// A filter or skip matches only a test with exactly that name.
     pub(crate) exact: bool,
+    /// Select only ignored tests. This harness registers no tests as ignored.
+    ignored_only: bool,
     /// Run only tests whose names contain one of these.
     pub(crate) filters: Vec<String>,
     /// Leave out tests whose names contain one of these.
@@ -64,6 +66,7 @@ impl Options {
                 }
                 "--list" => options.list = true,
                 "--exact" => options.exact = true,
+                "--ignored" => options.ignored_only = true,
                 _ if name.starts_with('-') => {}
                 _ => options.filters.push(arg.clone()),
             }
@@ -85,7 +88,8 @@ impl Options {
                 name.contains(pattern.as_str())
             }
         };
-        (self.filters.is_empty() || self.filters.iter().any(matches))
+        !self.ignored_only
+            && (self.filters.is_empty() || self.filters.iter().any(matches))
             && !self.skip.iter().any(matches)
     }
 }

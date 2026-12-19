@@ -105,10 +105,14 @@ dependencies = [
  "arc-swap",
  "aws-lc-rs",
  "azure-double-ambient",
+ "azure-double-arm",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
+ "azure-double-flags",
  "azure-double-keyvault",
+ "azure-double-mail",
+ "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
  "azure-double-tls",
@@ -116,6 +120,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rcgen",
  "ring",
  "rustix",
  "rustls",
@@ -124,6 +129,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "toml",
 ]
 
 [[package]]
@@ -131,6 +137,14 @@ name = "azure-double-ambient"
 version = "0.1.0"
 dependencies = [
  "azure-double-state",
+]
+
+[[package]]
+name = "azure-double-arm"
+version = "0.1.0"
+dependencies = [
+ "azure-double-provider",
+ "serde_json",
 ]
 
 [[package]]
@@ -178,6 +192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-flags"
+version = "0.1.0"
+dependencies = [
+ "azure-double-provider",
+ "azure-double-state",
+]
+
+[[package]]
 name = "azure-double-keyvault"
 version = "0.1.0"
 dependencies = [
@@ -192,9 +214,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-mail"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-provider",
+ "azure-double-state",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "azure-double-monitor"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "azure-double-provider",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "azure-double-portal-extension"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "azure-double-provider"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
  "azure-double-tls",
  "bytes",
  "http",
@@ -211,6 +262,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double",
  "azure-double-ambient",
+ "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
  "base64 0.23.1",
@@ -458,6 +510,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "contoso-expenses-sample"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tokio",
 ]
 
 [[package]]
@@ -2237,10 +2297,14 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "azure-double-flags",
  "flate2",
+ "proc-macro2",
  "serde_json",
  "sha2",
+ "syn 3.0.10",
  "toml",
+ "yaml-rust2",
 ]
 
 [[package]]

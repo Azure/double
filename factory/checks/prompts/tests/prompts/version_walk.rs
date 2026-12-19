@@ -4,7 +4,7 @@ use crate::{
     stand_in,
     support::{Tree, checked},
     version::{RESOLVED_COMMIT, WORKFLOW, changed, fixture, tree},
-    walk::install_runner,
+    walk::build_runner,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -32,6 +32,7 @@ const RESOLVED_IMAGE: &str =
 /// A run of the version-update workflow in a private tree.
 struct Walk {
     tree: Tree,
+    runner: PathBuf,
     script: PathBuf,
     inputs: Vec<String>,
 }
@@ -40,8 +41,8 @@ impl Walk {
     /// Agents answer with each step's fixture unless `answers` lists other outputs for it.
     fn new(test: &str, answers: &[(&str, Vec<Value>)]) -> Self {
         let tree = tree(test);
-        install_runner(&tree.root.join("bin"));
-        stand_in::install_acceptance(&tree.root.join("bin"));
+        let runner = build_runner();
+        stand_in::install_acceptance(&tree);
         let mut script = Map::new();
         for step in DISPATCHED {
             let given = answers.iter().find(|(name, _)| name == step);
@@ -64,6 +65,7 @@ impl Walk {
         }
         Self {
             tree,
+            runner,
             script,
             inputs,
         }
@@ -88,7 +90,7 @@ impl Walk {
 
     fn run(&self, run: &str) -> Output {
         let state = self.tree.root.join("state");
-        let mut command = Command::new("runner");
+        let mut command = Command::new(&self.runner);
         command
             .env("PATH", self.tree.path())
             .env("HOME", &self.tree.root)

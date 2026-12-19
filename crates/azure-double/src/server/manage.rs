@@ -86,7 +86,7 @@ async fn answer(
     let (entry, captured) = match catalog.find(&parts.method, path) {
         Lookup::Operation { entry, captured } => (entry, captured),
         Lookup::OtherMethods(methods) => return Ok(method_not_allowed(&methods)),
-        Lookup::Nothing => return Err(unknown_operation(&parts.method, parts.uri.path())),
+        Lookup::Nothing => return Err(unknown_operation(catalog, &parts.method, parts.uri.path())),
     };
     let operation = &entry.operation;
 
@@ -105,6 +105,7 @@ async fn answer(
     }
     if operation.changes_state() {
         check_content_type(&parts.headers)?;
+        refuse_unversioned_if_match(operation, entry.versioned, &parts.headers)?;
         let body = read(&parts.headers, body).await?;
         add_body(operation, &body, &mut input)?;
         if_match = version(&parts.headers)?;
@@ -312,6 +313,23 @@ fn check_required(
     }
 }
 
+/// Refuses a request that sends `If-Match`, whatever it holds, to an operation that keeps no
+/// versions, so the sender never believes a check protects a change that it doesn't. The request
+/// changes nothing, and the answer carries no `ETag`.
+fn refuse_unversioned_if_match(
+    operation: &Operation,
+    versioned: bool,
+    headers: &HeaderMap,
+) -> Result<(), ManagementError> {
+    if operation.takes_if_match(versioned) || !headers.contains_key(IF_MATCH) {
+        return Ok(());
+    }
+    Err(ManagementError::invalid_input(format!(
+        "'{}' keeps no versions, so it takes no If-Match. Send the request without it.",
+        operation.command()
+    )))
+}
+
 /// Reads the version in `If-Match`, sent as an entity tag such as `"3"`, or as a bare number.
 fn version(headers: &HeaderMap) -> Result<Option<u64>, ManagementError> {
     let Some(value) = headers.get(IF_MATCH) else {
@@ -382,7 +400,22 @@ fn item(record: Record) -> Value {
     Value::Object(fields)
 }
 
-fn unknown_operation(method: &Method, path: &str) -> ManagementError {
+fn unknown_operation(catalog: &Catalog, method: &Method, path: &str) -> ManagementError {
+    // The first segment after the prefix names the service a request is for.
+    let root = path
+        .strip_prefix(MANAGEMENT_PREFIX)
+        .unwrap_or_default()
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if let Some(service) = catalog.roster().not_started_managing(root) {
+        return ManagementError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ServiceNotStarted",
+            service.message(),
+        );
+    }
     ManagementError::new(
         StatusCode::NOT_FOUND,
         "UnknownOperation",
@@ -471,6 +504,7 @@ fn example_body(operation: &Operation) -> String {
                 Kind::Integer => Value::from(1),
                 Kind::Boolean => Value::from(true),
                 Kind::Document | Kind::Pairs => Value::Object(Map::new()),
+                Kind::List => Value::Array(Vec::new()),
             };
             (field.name.to_owned(), sample)
         })
@@ -486,6 +520,7 @@ pub(super) fn expected(kind: Kind) -> &'static str {
         Kind::Boolean => "a boolean",
         Kind::Document => "an object",
         Kind::Pairs => "an object whose values are strings",
+        Kind::List => "an array",
     }
 }
 

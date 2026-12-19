@@ -1,6 +1,6 @@
 # Providers
 
-A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes, an optional command group for the `azure-double` command line, and the management operations that read or change its data. The `azure-double` executable lists its providers in one function, and the server and the command line serve every provider in that list the same way. Adding a provider changes neither the server nor the command line.
+A *provider* is a crate that emulates one Azure service. It implements the `Provider` trait from the [`azure-double-provider`](../crates/azure-double-provider/src/lib.rs) crate, which declares the provider's versioned HTTP routes, an optional command group for the `azure-double` command line, and the management operations that read or change its data. A provider crate registers itself with a [declaration](registry.md), and the server and the command line serve every declared provider the same way. Adding a provider changes neither the server, the command line, nor a list of providers.
 
 ## Providers in the executable
 
@@ -13,7 +13,7 @@ Each provider's pages for test authors are its [service guide](overview.md#servi
 | [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
 | [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |
 | Managed identity listener | None | Listener only | Refuses requests without the App Service secret or the IMDS `Metadata` header; otherwise answers `501`, because no provider serves its token routes |
-| [Azure Resource Manager](services/arm/README.md) | [azure-double arm](../crates/azure-double/src/arm.rs) | Yes | Returns cloud metadata for Azure CLI registration |
+| [Azure Resource Manager](services/arm/README.md) | [azure-double-arm](../crates/azure-double-arm/src/lib.rs) | Yes | Returns cloud metadata for Azure CLI registration |
 
 ## Add a provider
 
@@ -22,7 +22,7 @@ The steps for adding a provider to the `azure-double` executable are:
 1. Create a crate under `crates/` that depends on `azure-double-provider`, and give it the workspace lints with `[lints] workspace = true`.
 2. In the new crate, implement `Provider` for a type: `routes` returns the provider's routes, `handle` answers a request that matched one of them, and `command_group` returns the provider's command group, if it has one. If people or agents manage the provider's data, `management` declares those operations and `manage` runs them, as [management operations](#management-operations) describes. `serving` is a startup notification. The server calls it once with the hosts it is about to serve, after it reports that it's ready and before it accepts a connection. It must return promptly, so a provider that needs longer work, such as a background thread, starts that work there and returns. The server doesn't wait for work that a provider detaches when it shuts down, so that work must be safe to stop at any point. Commands that serve nothing create every provider too, so creating a provider starts no such work.
 3. In `crates/azure-double/Cargo.toml`, add the new crate as a dependency.
-4. In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), add `Box::new(<provider type>)` to the list that `providers()` returns.
+4. In the new crate, write a `declaration()` function that returns a [declaration](registry.md#declare-a-service): the service's name, what it needs, what it offers, the hosts it serves, and how to build it. In the crate's `Cargo.toml`, add `[package.metadata.azure-double]` with `provider = true`, and in `crates/azure-double/Cargo.toml` add a path dependency on the crate. The `azure-double` build reads that key from each path dependency and calls `declaration()`, so no source file lists the provider.
 5. Run `cargo run --locked -p azure-double -- --help`. If the provider has a command group, the help lists it after `portal`, and it lists the provider's management commands under `Management commands`.
 6. Run `cargo run --locked -p azure-double -- start` and send a request to one of the provider's routes at the endpoint that the startup banner lists for the route's host. The provider's response comes back.
 
@@ -118,14 +118,37 @@ The following table lists what a `Call` holds.
 | `param(name)` | The segment that `{name}` captured, still percent-encoded as the client sent it, or `None` if the route has no such segment |
 | `request` | The request as an `http::Request<Bytes>`, with its body read in full |
 | `origins` | The origin of every running host, as an `&Origins`, which the [hosts](#hosts) section describes. `origins.fetch(url)` calls another host, as [call another host](#call-another-host) describes. |
+| `gate` | The one authorization point, as a `&Gate`. A provider that decides who may call it asks the gate, as [ask the authorization point](#ask-the-authorization-point) describes. |
+
+`Call` is `#[non_exhaustive]`, so a field added later doesn't break a provider. A test that calls a provider without the server builds the call with `Call::new(route, params, request, origins, gate)` and passes `&Gate::standard()` for the gate.
 
 `handle` is synchronous and runs on a thread of its own, so the server keeps answering other requests while it runs. A provider can therefore wait on another host, even its own listener, with `call.origins.fetch`. Calls on separate connections run at the same time, and a management operation can run while they do. `Provider` requires `Send + Sync`, so the compiler refuses a provider whose data two calls could change without synchronization. That rules out data races. Two calls can still both read an item and both write it, so a provider keeps its data in a store that checks each change against the version it read, such as the state engine's `Store`. The example provider's [concurrent test](../crates/azure-double-provider-example/tests/concurrent.rs) sends creates and reads from eight clients at once, with a management list running, and checks that every item is kept and that exactly one client creates an item they all race to create. Another test holds a call in `handle` on the example's `POST /example/v1.0/stored/{name}/wait` route, which waits until the item exists, and checks that management operations finish while the call is held and that the call answers only once a management operation creates the item.
+
+### Ask the authorization point
+
+A provider that decides who may call it keeps its own checks, because each service has its own tokens, challenges, and error bodies, and a released client depends on each. The provider no longer makes the final decision alone. It hands what its checks found to the core's one authorization point, and answers as the point's decision says.
+
+1. Build a `Verdict` from what the checks found. `Verdict::Accepted(principal)` means they accepted the request and found the caller. Build the principal with `Principal::verified`. `Verdict::Refused(Refusal { response, stage, accept_all })` means they refused it. The `response` is the `401` or `403` that the service's released clients expect, the `stage` is `Stage::Authentication` or `Stage::Authorization`, and `accept_all` is the identity the request runs as if the authorizer overrides the refusal, or `None` when the provider can't serve a request without a caller it found.
+2. Call `call.gate.decide(Ask { .. })`. The `Ask` also holds the `Plane`, which is `Plane::Control` or `Plane::Data`, the `Host`, the request, the action, and the scope. Until an authorizer defines a vocabulary of actions, the action is the provider's own name for the operation: Key Vault passes the permission's name, and Microsoft Graph passes the route's `id`.
+3. Answer as the `Decision` says. `Decision::Allow { principal, reason }` means the request goes on as `principal`, and `Decision::Deny { response, reason }` means the provider sends `response`. `Decision` is `#[must_use]`, so the compiler warns about a provider that ignores one.
+
+The authorizer an instance starts with, `Standard`, returns the provider's verdict unchanged. A request that the provider accepted goes on as the caller it found, and a request that it refused gets the provider's own response, with the status, headers, and body it wrote. A provider answers exactly as it did before it asked. Key Vault and Microsoft Graph ask the gate this way.
 
 ### Read the service time
 
 A provider that issues or checks anything with a lifetime, such as a token, an authorization code, a session, or a secret's expiry, reads the time from the instance's one [service clock](management.md#service-time), so `azure-double time` moves it with every other provider. The provider takes an `azure_double_ambient::ServiceClock` when it's created, keeps it, and calls `clock.now()` for the current service instant wherever it would read the time. A `ServiceClock` is a cheap handle: each clone reads and changes the same clock, without a lock.
 
-In [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs), `main` creates the clock, `providers(&clock)` gives each provider that takes one a clone, such as `Box::new(Issuer::with_clock(clock.clone()))`, and `azure_double::run(clock, providers)` gives that clock to the `azure-double time` commands; the main binary also passes it to its fault provider. The example provider's [`Example::with_clock`](../crates/azure-double-provider-example/src/lib.rs) and its [token module](../crates/azure-double-provider-example/src/token.rs) show the pattern: its managed identity tokens carry `iat`, `nbf`, and `exp` in service time, and a route refuses a token whose lifetime the service time is outside, and a token whose `nbf` or `exp` is missing or later than the service clock can hold, with `401` and an `invalid_token` challenge. A provider created without a clock, such as with `Default`, gets its own, which follows the host.
+The platform offers the clock as `CLOCK`. A provider's declaration calls `.needs(&CLOCK)` and passes the handle from `handles.require(&CLOCK)?` to its provider, as [`Example::declaration`](../crates/azure-double-provider-example/src/lib.rs) does. The fault rules, Activity Log, and `azure-double time` commands share that clock. The example's [managed identity tokens](../crates/azure-double-provider-example/src/token.rs) carry `iat`, `nbf`, and `exp` in service time. The example refuses a token outside its lifetime, or with an absent or unrepresentable `nbf` or `exp`, with `401` and an `invalid_token` challenge.
+
+### Read feature flags
+
+Add `azure-double-flags` as a dependency and declare `.needs(&FEATURE_FLAGS)` using `azure_double_flags::FEATURE_FLAGS`. In the declaration's builder, pass `handles.require(&FEATURE_FLAGS)?` to the provider. This handle shares the instance's store with the [management API and commands](management.md#feature-flags). Each instance starts with its own store.
+
+Keep the handle and call `Flags::is_on` when the provider needs the flag's current value. A Boolean saved at startup doesn't reflect later management changes.
+
+### Send mail
+
+A provider that tells a person something, such as an alert that fired, can send it to a [mailbox](mail.md) instead of to a real mail system. The provider takes an `azure_double_mail::Mailbox` in its constructor, keeps it, and calls `mailbox.deliver(draft)` where it has the message to send. A `Mailbox` is a cheap handle: each clone delivers to the same inboxes. The contract needs no change for a provider to send mail, and [Send mail from an emulator](mail.md#send-mail-from-an-emulator) shows the code. No provider sends mail.
 
 ## Command groups
 

@@ -13,11 +13,13 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | Page | What it covers |
 |---|---|
 | [Get started](getting-started.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
+| [Run in a container](container-image.md) | Build and run the local container image, export its root certificate, and import a tenant |
 | [CLI guide](cli.md) | Find the task you need: [install or build the CLI](install-cli.md), [check a tenant document](check-tenant-document.md), [manage the installation root](manage-installation-root.md), or [read CLI output](cli-output.md) |
 | [Start Azure Double](start-azure-double.md) | The listeners that `azure-double start` runs, their default ports, and the options that change them |
 | [Manage Azure Double](management.md) | The management API and the commands it generates: how a person, a script, or an agent reads and changes tenants, fault rules, and the service time and reads the request log, how a provider declares its operations, and who may call them |
 | [Management reference](management-reference.md) | Every management command with its HTTP request, options, and output, generated from the declarations |
-| [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, each action paired with its matching command |
+| [Mail](mail.md) | The fake email system: why it speaks no mail protocol, how a provider sends a message to per-address inboxes through the Rust `Mailbox`, and what the mailbox covers on the five surfaces |
+| [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, and the Feature flags page that turns functionality in preview on or off, each action paired with its matching command |
 
 ### Services
 
@@ -30,6 +32,14 @@ Each emulated service has a page for test authors. It lists the operations the e
 | [Microsoft Graph](services/graph/README.md) | Directory reads, membership checks, and released-client coverage |
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 | [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
+
+### Samples
+
+Each sample is a small app that runs against Azure Double with released Azure clients. Its page walks through its dev container from a clean clone to a working app.
+
+| Page | What it covers |
+|---|---|
+| [Contoso Expenses](samples/contoso-dotnet.md) | An [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/) app that signs a user in and out with [Microsoft.Identity.Web](https://learn.microsoft.com/en-us/entra/msal/dotnet/microsoft-identity-web/) and shows the signed-in account, started with one command in its dev container |
 
 ## Project scope
 

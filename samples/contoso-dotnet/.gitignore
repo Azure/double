@@ -1,0 +1,8 @@
+# The app's build output.
+bin/
+obj/
+# A developer's local settings, which can hold a client secret.
+appsettings.Development.json
+*.user
+# The installation root that the walkthrough exports for the host browser.
+azure-double-root.pem

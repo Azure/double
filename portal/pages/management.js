@@ -56,10 +56,10 @@ function form(operation) {
   const version = () => element.elements["if-match"]?.value ?? "";
   const changed = () => { line.textContent = commandLine(operation, values(), version(), files); };
   for (const input of operation.input) element.append(...control(input, changed, files));
-  if (operation.changesState) {
+  if (operation.versioned) {
     const match = h("input", { type: "text", name: "if-match", autocomplete: "off", spellcheck: "false" });
     match.addEventListener("input", changed);
-    element.append(field("Version (if-match)", match, "The etag that list or show returned, such as 3. Leave it empty to create something new."));
+    element.append(field("Version (if-match)", match, "Use the ETag returned by List or Show to require a matching version. Leave it blank to send the request without a version."));
   }
   element.append(h("p", { className: "label" }, "Command"), line,
     h("div", { className: "actions" }, h("button", { type: "submit", className: "primary" }, "Run")), result);

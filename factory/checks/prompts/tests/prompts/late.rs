@@ -284,16 +284,49 @@ pub(crate) fn every_scenario_is_reported() {
         .names("publish-results: scenario-unreported: rg-created-vs-existing");
 }
 
-/// `azure_validated_open` lists every scenario Azure hasn't validated.
+/// The check identifies excluded scenarios still open against Azure, as well as extra IDs.
 pub(crate) fn open_azure_validation_is_listed() {
     let tree = Tree::new("azure-validation-unreported");
     let mut result = fixture("publish-results");
-    result["azure_validated_open"]
+    result["outcomes"]
         .as_array_mut()
         .unwrap()
-        .retain(|id| id != "rg-delete");
+        .retain(|entry| entry["id"] != "rg-delete");
+    result["excluded"] = json!([{"id": "rg-delete", "reason": "Not in the offline suite."}]);
     tree.check("publish-results", &result)
-        .names("publish-results: azure-validation-unreported: ");
+        .passes("publish-results");
+
+    let open = result["azure_validated_open"].as_array_mut().unwrap();
+    open.retain(|id| id != "rg-delete");
+    open.push(json!("not-a-scenario"));
+    let checked = tree.check("publish-results", &result);
+    checked.names(
+        r#"publish-results: azure-validation-unreported: missing from azure_validated_open: "rg-delete""#,
+    );
+    checked.names(
+        r#"publish-results: azure-validation-unreported: remove from azure_validated_open: "not-a-scenario""#,
+    );
+}
+
+/// An invalid open ID is quoted on one line even when schema validation also rejects it.
+pub(crate) fn malformed_open_azure_validation_id_is_escaped() {
+    let tree = Tree::new("malformed-open-azure-validation-id");
+    let mut result = fixture("publish-results");
+    let open = result["azure_validated_open"].as_array_mut().unwrap();
+    open.retain(|id| id != "rg-delete");
+    open.push(json!("extra\nscenario"));
+
+    let checked = tree.check("publish-results", &result);
+    checked.names("publish-results: schema-invalid: ");
+    let removal = r#"publish-results: azure-validation-unreported: remove from azure_validated_open: "extra\nscenario""#;
+    assert!(
+        checked.stderr.lines().any(|line| line == removal),
+        "expected one escaped removal line in:\n{}",
+        checked.stderr
+    );
+    checked.names(
+        r#"publish-results: azure-validation-unreported: missing from azure_validated_open: "rg-delete""#,
+    );
 }
 
 /// A scenario a recorded Azure run validated is published as Azure-validated.

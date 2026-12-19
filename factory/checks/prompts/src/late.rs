@@ -319,11 +319,17 @@ fn publish_coverage(
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    if open != listed {
-        defects.push(defect(
-            "azure-validation-unreported",
-            "azure_validated_open must list exactly the scenarios Azure hasn't validated",
-        ));
+    for (ids, correction) in [
+        (open.difference(&listed), "missing from"),
+        (listed.difference(&open), "remove from"),
+    ] {
+        let ids = ids.map(|id| format!("{id:?}")).collect::<Vec<_>>();
+        if !ids.is_empty() {
+            defects.push(defect(
+                "azure-validation-unreported",
+                format!("{correction} azure_validated_open: {}", ids.join(", ")),
+            ));
+        }
     }
 }
 

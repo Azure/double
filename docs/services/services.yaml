@@ -32,7 +32,7 @@ services:
     source: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview
     aliases: []
     paths:
-      - crates/azure-double/src/arm.rs
+      - crates/azure-double-arm/src/lib.rs
       - crates/azure-double/src/arm/**
       - docs/services/arm/**
       - tests/acceptance/arm/**

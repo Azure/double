@@ -28,7 +28,11 @@ export function readRing() {
   const box = focused.getBoundingClientRect();
   const out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
   const [left, right, top, bottom] = [box.left - out, box.right + out, box.top - out, box.bottom + out];
-  const visible = (start, end, size) => (Math.max(start, 0) + Math.min(end, size)) / 2;
+  const visible = (start, end, size) => {
+    const first = Math.max(start, 0);
+    const last = Math.min(end, size);
+    return first < last ? (first + last) / 2 : -1;
+  };
   const [midX, midY] = [visible(left, right, innerWidth), visible(top, bottom, innerHeight)];
   const points = { top: [midX, top], right: [right, midY], bottom: [midX, bottom], left: [left, midY] };
   const painted = (element) => {

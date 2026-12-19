@@ -1,0 +1,16 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@{
+    ViewData["Title"] = "Your account";
+}
+<p class="eyebrow">Signed in</p>
+<h1>Welcome, @User.FindFirst("name")?.Value</h1>
+<p class="lead">Contoso Expenses shows these details from the ID token that the sign-in authority issued.</p>
+<dl class="card">
+    <dt>Name</dt>
+    <dd data-testid="account-name">@User.FindFirst("name")?.Value</dd>
+    <dt>User name</dt>
+    <dd data-testid="account-username">@User.Identity?.Name</dd>
+    <dt>Tenant</dt>
+    <dd data-testid="account-tenant">@User.GetTenantId()</dd>
+</dl>

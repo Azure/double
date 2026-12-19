@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the staged Rust workspace with rustfmt and with Clippy at the workspace
-# lint levels, and stops the commit when either reports a problem.
+# lint levels, then checks the staged files with the content rules of
+# `cargo xtask lint --staged`, and stops the commit when any reports a problem.
 #
 # The checks run on a copy of the index, so unstaged edits and untracked files
 # don't change the result. They build in this worktree's target/pre-commit and
@@ -19,4 +20,15 @@ cd "$staged"
 
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked --target-dir "$target" -- -D warnings
-echo "pre-commit: rustfmt and Clippy passed" >&2
+# The content rules read the index, so the task built from the staged copy runs
+# from the repository's root. Cargo reports where it put the task, which depends
+# on settings such as CARGO_BUILD_TARGET.
+xtask=$(cargo build --quiet --locked --package xtask --bin xtask --target-dir "$target" \
+  --message-format=json-render-diagnostics |
+  sed -n 's/.*"kind":\["bin"\].*"executable":"\([^"]*\)".*/\1/p')
+if [ -z "$xtask" ]; then
+  echo "pre-commit: the xtask build failed, or Cargo didn't report where it put xtask" >&2
+  exit 1
+fi
+(cd "$root" && "$xtask" lint --staged)
+echo "pre-commit: rustfmt, Clippy, and the content rules passed" >&2

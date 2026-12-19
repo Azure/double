@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use azure_double_provider::{Host, Origins, Provider};
+use azure_double_ambient::ServiceClock;
+use azure_double_provider::{Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::rt::{Read, Write};
@@ -38,7 +39,8 @@ mod respond;
 mod routes;
 mod stop;
 
-use hosts::{choose, normalize, refused_by, target_name};
+use azure_double_provider::authority::{normalize_name, target_name};
+use hosts::{choose, refused_by};
 pub(crate) use respond::BODY_LIMIT;
 use respond::Served;
 use routes::Routes;
@@ -69,6 +71,16 @@ const PORT_ATTEMPTS: usize = 8;
 
 /// The hosts a listener serves, each with the name clients reach it at.
 type Hosts = Arc<[(Host, String)]>;
+
+/// The core services every request reaches, whichever listener it arrives on.
+pub(crate) struct Services {
+    /// The shared service clock used to date Activity Log events.
+    pub(crate) service_clock: ServiceClock,
+    /// The request log, which records each answered request.
+    pub(crate) requests: Arc<Requests>,
+    /// The one authorization point. Each provider call receives a gate over it.
+    pub(crate) authorizer: Arc<dyn Authorizer>,
+}
 
 /// One listener the server runs.
 pub(crate) struct Listener {
@@ -137,7 +149,8 @@ impl From<io::Error> for Failure {
 /// [`Host::Portal`], on each of `listeners`, until a stop request arrives. Port 0 lets
 /// the operating system pick a free port. Before any provider's route is tried, each provider's
 /// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
-/// answers with `429 Too Many Requests`. Each answered request is recorded in `requests`. `identity_header` is the App Service secret, if enabled.
+/// answers with `429 Too Many Requests`. `services` supplies the request log and the authorizer
+/// used by each provider call. `identity_header` is the App Service secret, if enabled.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host and, for each listener in the
@@ -148,7 +161,7 @@ pub(crate) fn run(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    requests: Arc<Requests>,
+    services: Services,
     identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
@@ -160,7 +173,7 @@ pub(crate) fn run(
         listeners,
         providers,
         catalog,
-        requests,
+        services,
         identity_header,
         ready,
     ));
@@ -234,7 +247,7 @@ async fn serve(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    requests: Arc<Requests>,
+    services: Services,
     identity_header: Option<String>,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
@@ -290,7 +303,7 @@ async fn serve(
             .with_roots(roots)
             .with_certificates(certificates),
         providers.to_vec(),
-        requests,
+        services,
         identity_header,
     ));
     ready(served.origins(), &addresses)?;
@@ -502,7 +515,7 @@ async fn serve_tls(
     let Ok(Ok(stream)) = time::timeout(HANDSHAKE_LIMIT, tls.accept(stream)).await else {
         return;
     };
-    let server_name = stream.get_ref().1.server_name().map(normalize);
+    let server_name = stream.get_ref().1.server_name().map(normalize_name);
     serve_connection(TokioIo::new(stream), hosts, server_name, served, watcher).await;
 }
 

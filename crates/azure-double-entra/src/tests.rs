@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use azure_double_provider::{
-    Bytes, Origins,
+    Bytes, Gate, Origins,
     http::{
         Request,
         header::{CONTENT_TYPE, LOCATION},
@@ -25,12 +25,13 @@ fn post(entra: &Entra, route: &'static str, uri: &str, body: String) -> Response
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Bytes::from(body))
         .expect("request");
-    entra.handle(&Call {
+    entra.handle(&Call::new(
         route,
-        params: &[("tenant", TENANT.to_owned())],
-        request: &request,
-        origins: &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
-    })
+        &[("tenant", TENANT.to_owned())],
+        &request,
+        &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
+        &Gate::standard(),
+    ))
 }
 
 fn scenario(enabled: bool) -> (Entra, ServiceClock, String, String) {
@@ -69,12 +70,10 @@ fn scenario(enabled: bool) -> (Entra, ServiceClock, String, String) {
 
 fn page(entra: &Entra, uri: &str) -> String {
     let request = Request::builder().uri(uri).body(Bytes::new()).expect("get");
-    let response = entra.handle(&Call {
-        route: "authorize",
-        params: &[("tenant", TENANT.to_owned())],
-        request: &request,
-        origins: &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
-    });
+    let params = [("tenant", TENANT.to_owned())];
+    let origins = Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]);
+    let gate = Gate::standard();
+    let response = entra.handle(&Call::new("authorize", &params, &request, &origins, &gate));
     assert_eq!(response.status(), StatusCode::OK);
     String::from_utf8(response.body().to_vec()).expect("page")
 }
@@ -154,13 +153,8 @@ fn authorization_code_expires_after_one_minute() {
 
 #[test]
 fn a_tenant_takes_the_waiting_spare_key_and_keeps_it() {
-    let entra = Entra::new(Arc::new(Directory::new()));
-    entra
-        .spare
-        .fill()
-        .expect("an empty spare starts a fill")
-        .join()
-        .expect("the fill finishes");
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    spare::tests::fill(&mut entra.spare);
     let waiting = entra.spare.kid().expect("a spare key waits");
 
     let first = entra.key("tenant-a").expect("a signing key");
@@ -193,14 +187,14 @@ fn creating_the_authority_or_serving_other_hosts_starts_no_spare_key() {
 
 #[test]
 fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once() {
-    let entra = Entra::new(Arc::new(Directory::new()));
-    let (release, fill) = spare::tests::held(&entra.spare);
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    let release = spare::tests::held(&entra.spare);
 
     // The fill can't finish until the release, so the request finishes first only if it doesn't
     // wait. It runs on its own thread, and the release always comes, so a regression fails the
     // test instead of hanging it. Both threads are joined before anything is checked, so a
     // failed check never leaves either one running.
-    let (finished, released, own, filled) = std::thread::scope(|scope| {
+    let (finished, released, own) = std::thread::scope(|scope| {
         let (done, request_done) = std::sync::mpsc::channel();
         let entra = &entra;
         let request = scope.spawn(move || {
@@ -210,13 +204,14 @@ fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once
         });
         let finished = request_done.recv_timeout(Duration::from_secs(30)).is_ok();
         let released = release.send(());
-        (finished, released, request.join(), fill.join())
+        let own = request.join();
+        (finished, released, own)
     });
+    spare::tests::finish(&mut entra.spare);
     released.expect("the fill waits for the release");
     let own = own
         .expect("the request thread finishes")
         .expect("a signing key");
-    filled.expect("the fill finishes");
     assert!(finished, "the request waited for the spare key's fill");
     let waiting = entra.spare.kid().expect("the fill left a spare key");
     assert_ne!(own.jwk()["kid"], waiting);
@@ -228,13 +223,8 @@ fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once
 
 #[test]
 fn a_tenant_that_takes_the_spare_key_starts_the_next_one() {
-    let entra = Entra::new(Arc::new(Directory::new()));
-    entra
-        .spare
-        .fill()
-        .expect("an empty spare starts a fill")
-        .join()
-        .expect("the fill finishes");
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    spare::tests::fill(&mut entra.spare);
 
     entra.key("tenant-a").expect("a signing key");
 

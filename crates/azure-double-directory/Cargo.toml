@@ -15,6 +15,10 @@ base64 = "0.23.1"
 ring = "0.17.14"
 serde_json = "1.0.157"
 
+[package.metadata.azure-double]
+# This crate declares a provider with `declaration()`. The azure-double build calls it.
+provider = true
+
 [lints]
 workspace = true
 

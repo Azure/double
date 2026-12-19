@@ -577,12 +577,13 @@ mod tests {
         )]);
         let response = azure_double_provider::Provider::handle(
             &provider,
-            &azure_double_provider::Call {
+            &azure_double_provider::Call::new(
                 route,
-                params: &[("tenant", TENANT.to_owned())],
-                request: &request,
-                origins: &origins,
-            },
+                &[("tenant", TENANT.to_owned())],
+                &request,
+                &origins,
+                &azure_double_provider::Gate::standard(),
+            ),
         );
         let document: Value = serde_json::from_slice(response.body()).expect("JSON");
         document["issuer"].clone()

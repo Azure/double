@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[package.metadata.azure-double]
+provider = true
+
 [dependencies]
 base64 = "0.23.1"
 azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }

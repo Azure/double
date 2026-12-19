@@ -43,7 +43,7 @@ exit 1
 
 ## Pages, navigation, and status
 
-The portal has six pages: **Overview**, **Management**, **Directory**, **Faults**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
+The portal has seven pages: **Overview**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -75,7 +75,7 @@ Select **About** to open the About page. The navigation marks **About** as the c
 
 ## Manage the emulated services
 
-Three pages work with what the emulated services hold: **Management**, **Directory**, and **Faults**. Every action on them sends the same management request as an `azure-double` command, and the page shows that command as you fill in the form, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
+Four pages change a running instance: **Management**, **Directory**, and **Faults** work with what the emulated services hold, and **Feature flags** turns functionality in preview on or off. Every action on them sends the same management request as an `azure-double` command, and the page shows that command, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
 
 Changes are conditional. An edit sends the version it opened, the `etag` that a list or show returned, as `If-Match`. If something else changed the resource since then, Azure Double refuses the change with 412 Precondition Failed, and the page shows the message, which names the current version. Open the resource again and repeat the edit.
 
@@ -84,7 +84,7 @@ Changes are conditional. An edit sends the version it opened, the `etag` that a 
 The **Management** page lists every management operation the running instance declares. The **Management operations** table shows each operation's command, its request, and whether it changes state. Below the table, each service has a heading with one form per operation:
 
 - Each input has a field named after it. A JSON document input has a text area and a file picker.
-- An operation that changes state also has **Version (if-match)**. Leave it empty to create something new.
+- An operation that keeps versions also has **Version (if-match)**. Leave it empty to create something new. An operation that keeps no versions, such as `azure-double example item import`, has no such box and its **Command** line never has `--if-match`.
 - **Command** shows the command line that sends the same request, and updates as you type.
 - **Run** sends the request and shows the answer: a table for a list, and names and values for one item. An operation that only reads sends the fields you fill in as query parameters, in the order the operation declares them, as its command does. For example, **Run** on `azure-double request list` with **status** `404` and **limit** `5` sends `GET /api/management/requests?status=404&limit=5`.
 
@@ -175,6 +175,15 @@ Each refused request lowers **Requests left**. When it reaches 0, matching reque
 
 **Command** shows each answer header as its own `--header name=value`, which is what `azure-double fault set` takes.
 
+### Feature flags
+
+The **Feature flags** page lists the flags that keep functionality in preview off until a test turns it on. Functionality in preview is experimental: it can change or go away in any release. Each row shows the flag's name, what it guards, the version that added it, **Since** and the version that turned it on by default or **No** when it's off by default, the version by which it's removed, and a switch that shows whether it's on. [Feature flags](design/feature-flags.md) explains how long a flag lives.
+
+1. Under **Flags**, find the flag. The hint under its switch in the **On** column says what selecting the switch does, and a screen reader reads that hint when the switch has focus.
+2. Select the switch, or Tab to it and press Space. The switch changes the flag in this running instance until the instance stops. The row describes what the flag guards, if anything, and **Command** shows the `azure-double flag set` command that makes the same change.
+
+Each switch sends the version of the flag that the page read. The page reads every flag after a change attempt, even if Azure Double refuses the change because the version no longer matches. The switches and **Refresh** do not start another action while that request is in progress. If the read fails, the page keeps the last values it read and marks them as unconfirmed. If Azure Double refused the change, **Command** still shows the rejected `azure-double flag set` command alongside its refusal. A failed **Refresh** reports its own error separately as a failure of `azure-double flag list`. Only a successful **Refresh** confirms the values, replaces the rejected command and refusal with the list command and result, and enables editing again.
+
 ### Portal actions and their commands
 
 Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, and `<count>` stand for the values the page fills in; the page shows the exact command.
@@ -197,8 +206,14 @@ Each portal action sends the request in the **Request** column, which is the req
 | Faults | **Save rule** | `PUT /api/management/faults/{name}`, with `If-Match` when **Version (if-match)** is filled in | `azure-double fault set --name <name> --path '/v1.0/users/*' --count 3 --retry-after 2`, with `--header <header>=<value>` for each answer header and `--if-match <version>` to replace a rule |
 | Faults | **Edit** | `GET /api/management/faults/{name}` | `azure-double fault show --name <name>` |
 | Faults | **Delete** | `GET /api/management/faults/{name}`, then `DELETE /api/management/faults/{name}` with `If-Match` | `azure-double fault show --name <name>`, then `azure-double fault delete --name <name> --if-match <version>` |
+| Feature flags | Open the page, or **Refresh** | `GET /api/management/flags` | `azure-double flag list` |
+| Feature flags | A flag's switch | `PUT /api/management/flags/{name}` with `If-Match` | `azure-double flag set --name <name> --on <true\|false> --if-match <version>` |
 
 The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Services**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
+
+## Service catalog
+
+The running portal does not offer a service catalog. The [service catalog design](design/portal-service-catalog.md) describes the extension, its coverage labels, and the version selector that the browser tests exercise with sample data.
 
 ## Use the keyboard
 
@@ -247,4 +262,4 @@ Focus outlines are 2 pixels wide in every theme. In a contrast theme, the browse
 
 When the window is narrower than 38rem, 608 pixels at the browser's default text size, the Workspace links sit in a row above the page content.
 
-The Workspace links use the [Fluent UI](https://github.com/microsoft/fluentui) link component, which `navigation.js` defines before the page draws. The local `portal.js` shows the runtime status. If `navigation.js` is missing, rebuild the portal as the [portal README](../portal/README.md) describes and check that `dist/navigation.js` exists.
+`navigation.js` defines the [Fluent UI](https://github.com/microsoft/fluentui) link and switch components before the page draws: the Workspace links use the link, and the **Feature flags** page uses the switch. The local `portal.js` shows the runtime status. If `navigation.js` is missing, rebuild the portal as the [portal README](../portal/README.md) describes and check that `dist/navigation.js` exists.

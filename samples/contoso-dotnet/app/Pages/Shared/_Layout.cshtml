@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] · Contoso Expenses</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+    <div class="banner" data-testid="banner" role="note">
+        Contoso Expenses is a sample app for Azure Double, which is experimental and not for production use. Contoso, its people and its data are fictional.
+    </div>
+    <header class="topbar">
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">C</span>Contoso Expenses</a>
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            <form class="sign-out" method="post" action="/signout" asp-antiforgery="true">
+                <button class="button" type="submit" data-testid="sign-out">Sign out</button>
+            </form>
+        }
+    </header>
+    <main class="page">
+        @RenderBody()
+    </main>
+</body>
+</html>

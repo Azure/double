@@ -34,6 +34,8 @@ See [Check a tenant document](check-tenant-document.md) for a sample document an
 
 See [Start Azure Double](start-azure-double.md) for listeners and startup options, or [Request log](management.md#request-log) to record the requests they answer.
 
+By default every service starts. Repeat `--service <name>` to start selected services, their dependencies, and the platform services. `azure-double service show` lists what runs, why, and the listeners each service serves. See [Services](registry.md) for startup errors and responses for services that do not run.
+
 ### Serve a listener over HTTPS
 
 See [Serve a listener over HTTPS](start-azure-double.md#serve-a-listener-over-https) to set an HTTPS origin.
@@ -54,6 +56,10 @@ See [Use the management API](management.md#use-the-management-api) for the CLI a
 
 See [Service time](management.md#service-time) to set, stop, or resume the instance's clock.
 
+### Turn a feature flag on or off
+
+See [Feature flags](management.md#feature-flags) to list the flags and turn one on or off.
+
 ## Manage the installation root
 
 See [Manage the installation root](manage-installation-root.md) for the certificate commands, state directory, and trust options.
@@ -61,6 +67,10 @@ See [Manage the installation root](manage-installation-root.md) for the certific
 ### Trust the root in one shell
 
 See [Trust the root in one shell](manage-installation-root.md#trust-the-root-in-one-shell) to configure client processes without changing a system trust store.
+
+### Trust the root in one browser profile
+
+See [Trust the root in one browser profile](manage-installation-root.md#trust-the-root-in-one-browser-profile) to make one disposable Microsoft Edge profile trust the root on Linux, without root and without a system-wide change.
 
 ### Trust the root on the system
 

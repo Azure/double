@@ -3,14 +3,18 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PREFIX, cli, documentFiles, getJson, recordingProxy, requestShape, runShown, startInstance } from "./harness.mjs";
+import { PREFIX, cli as run, documentFiles, getJson, recordingProxy, requestShape, runShown, startInstance } from "./harness.mjs";
 import { browserIn, openPage, press, readTable } from "./pages.mjs";
 
 const RULE = "graph-users";
 const CALLER = "95e7707b-531a-48ac-a141-60a70f92a794";
+const executable = process.env.AZURE_DOUBLE;
+assert.ok(executable, "Set AZURE_DOUBLE to the azure-double executable.");
+const start = (t, options = []) => startInstance(t, options, executable);
+const cli = (args, portal) => run(args, portal, executable);
 
 test("throttle_rule_set_change_and_delete", async (t) => {
-  const instance = await startInstance(t);
+  const instance = await start(t);
   const { page, sent } = await openPage(t, instance.portal, "faults.html");
   assert.ok(await page.getByText("No fault rules", { exact: true }).isVisible());
   const form = page.locator('form[data-command="azure-double fault set"]');
@@ -72,8 +76,8 @@ test("throttle_rule_set_change_and_delete", async (t) => {
 // the same rule. The rule is the guide's Resource Manager example, with a second header whose
 // value needs quoting.
 test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
-  const instance = await startInstance(t);
-  const viaCli = await startInstance(t);
+  const instance = await start(t);
+  const viaCli = await start(t);
   const proxy = await recordingProxy(t, viaCli.portal);
   const files = await documentFiles(t);
   const { page, sent } = await openPage(t, instance.portal, "faults.html");
@@ -97,7 +101,7 @@ test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
     `--header 'x-test-note=it'"'"'s busy' --count 2 --retry-after 5`);
   await press(page, form.getByRole("button", { name: "Save rule" }));
   assert.equal(await form.getByRole("status").innerText(), "Saved arm-busy.");
-  const ran = await runShown(line, proxy.url, undefined, { "body.json": files("body", JSON.stringify(body)) });
+  const ran = await runShown(line, proxy.url, executable, { "body.json": files("body", JSON.stringify(body)) });
   assert.equal(ran.code, 0, ran.stderr);
 
   const changes = (requests) => requests.filter((request) => request.method !== "GET");
@@ -119,7 +123,7 @@ test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
 // The Service list offers every listener a rule can answer, by the names azure-double start gives
 // its endpoints, so a listener the server adds can't be left out of the page unnoticed.
 test("service_offers_every_listener", async (t) => {
-  const instance = await startInstance(t, ["--managed-identity-origin", "http://127.0.0.1:0", "--devops-port", "0"]);
+  const instance = await start(t, ["--managed-identity-origin", "http://127.0.0.1:0", "--devops-port", "0"]);
   const { page } = await openPage(t, instance.portal, "faults.html");
   const service = page.locator('form[data-command="azure-double fault set"]').getByLabel("Service", { exact: true });
   const offered = await service.locator("option").evaluateAll((options) => options.map((option) => option.value));
@@ -127,7 +131,7 @@ test("service_offers_every_listener", async (t) => {
 });
 
 test("service_labels_come_from_discovery_and_optional_listeners_can_be_saved", async (t) => {
-  const instance = await startInstance(t);
+  const instance = await start(t);
   const context = await browserIn(t);
   await context.route(`**${PREFIX}`, async (route) => {
     const response = await route.fetch();
@@ -153,7 +157,7 @@ test("service_labels_come_from_discovery_and_optional_listeners_can_be_saved", a
 });
 
 test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {
-  const instance = await startInstance(t);
+  const instance = await start(t);
   const files = await documentFiles(t);
   const body = { error: { code: "ServiceUnavailable", message: "Try again later." } };
   const made = await cli(["fault", "set", "--name", "vault-busy", "--host", "keyVault", "--path", "/secrets/*", "--count", "3",
@@ -190,7 +194,7 @@ test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {
 });
 
 test("a_rule_for_any_listener_keeps_its_listener", async (t) => {
-  const instance = await startInstance(t);
+  const instance = await start(t);
   const files = await documentFiles(t);
   // Only Microsoft Graph's 429 has a documented body, so a rule for another listener gives its own.
   const body = { error: "busy", error_description: "Try again later." };
@@ -235,7 +239,7 @@ test("a_rule_for_any_listener_keeps_its_listener", async (t) => {
 });
 
 test("a_refused_rule_says_why", async (t) => {
-  const instance = await startInstance(t);
+  const instance = await start(t);
   const { page } = await openPage(t, instance.portal, "faults.html");
   const form = page.locator('form[data-command="azure-double fault set"]');
   await form.getByLabel("Name", { exact: true }).fill(RULE);

@@ -17,7 +17,7 @@ The change or design to review and the checks that cover it.
 
 ## Outputs
 
-Findings with the file and line, the reason each matters, and the change that resolves it. State what was checked and how, and say what could not be checked.
+Findings with the file and line, the reason each matters, and the change that resolves it. When the [code instructions](../../../.github/instructions/code.instructions.md) require a `cargo xtask bench` comparison of the base and the change, assess it as they describe. A missing or incomplete comparison is always a finding. A flagged slowdown and a time over its budget are each a finding, unless the change meets the one exception those instructions give. State what was checked and how, and say what could not be checked.
 
 ## Tools
 

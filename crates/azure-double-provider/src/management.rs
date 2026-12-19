@@ -12,7 +12,9 @@
 //!
 //! Writes are conditional. A response carries each item's version as an `ETag`, such as `"3"`, and
 //! a change to an existing item must send that version back in `If-Match`. A change made from a
-//! stale version fails instead of overwriting someone else's change.
+//! stale version fails instead of overwriting someone else's change. A provider names an
+//! operation that keeps no versions in [`Provider::unversioned_operations`](crate::Provider::unversioned_operations),
+//! and that operation refuses `If-Match` instead.
 
 use std::fmt;
 
@@ -57,6 +59,19 @@ impl Operation {
     #[must_use]
     pub fn changes_state(&self) -> bool {
         self.method != Method::GET
+    }
+
+    /// Reports whether a request to the operation can send `If-Match`: it changes state and keeps
+    /// versions. `versioned` is `false` when the provider names [`Operation::id`] in its
+    /// [`Provider::unversioned_operations`](crate::Provider::unversioned_operations); a read's
+    /// value here is never used (its request never carries `If-Match`, whatever it is), so a
+    /// caller asking for a read passes `true` or `false`, either way. The server, the command
+    /// line, and the portal all ask this one question, with the one `versioned` the catalog
+    /// looked up for the operation, so the three never disagree about which operations keep no
+    /// versions.
+    #[must_use]
+    pub fn takes_if_match(&self, versioned: bool) -> bool {
+        self.changes_state() && versioned
     }
 
     /// Reports whether the input field `name` is captured by the path rather than sent in the
@@ -141,12 +156,17 @@ pub enum Kind {
     /// option takes one `name=value` pair and repeats, once for each pair. It can't be a path
     /// field.
     Pairs,
+    /// A JSON array, such as the recipients of a message. A list is for output fields only: the
+    /// command line and the Portal have no way to write one, so the catalog refuses an input
+    /// field of this kind. A table leaves a list out, and an item view prints it as indented
+    /// JSON, as it does a [`Kind::Document`].
+    List,
 }
 
 impl Kind {
-    /// The type's name in the listing and the reference: `string`, `integer`, `boolean`, or
-    /// `object`, as JSON Schema names them. [`Kind::Document`] and [`Kind::Pairs`] are both
-    /// `object`.
+    /// The type's name in the listing and the reference: `string`, `integer`, `boolean`,
+    /// `object`, or `array`, as JSON Schema names them. [`Kind::Document`] and [`Kind::Pairs`]
+    /// are both `object`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -154,6 +174,7 @@ impl Kind {
             Self::Integer => "integer",
             Self::Boolean => "boolean",
             Self::Document | Self::Pairs => "object",
+            Self::List => "array",
         }
     }
 
@@ -168,6 +189,7 @@ impl Kind {
             Self::Pairs => value
                 .as_object()
                 .is_some_and(|pairs| pairs.values().all(Value::is_string)),
+            Self::List => value.is_array(),
         }
     }
 
@@ -203,7 +225,10 @@ pub struct Manage<'a> {
     /// percent-decoded.
     pub input: &'a Map<String, Value>,
     /// The version in the request's `If-Match` header, or `None` when it sent none. A change to an
-    /// existing item without it fails with [`ManagementError::stale`].
+    /// existing item without it fails with [`ManagementError::stale`]. It is always `None` for an
+    /// operation the provider names in
+    /// [`Provider::unversioned_operations`](crate::Provider::unversioned_operations), because the
+    /// server answers `400 InvalidInput` to a request that sends the header to one.
     pub if_match: Option<u64>,
     /// The advertised origin of each running host, from the listener plan.
     pub origins: &'a Origins,
@@ -381,6 +406,37 @@ mod tests {
         }
     }
 
+    /// Only a write that keeps versions takes `If-Match`: a read ignores the header, and a write
+    /// that keeps no versions refuses it.
+    #[test]
+    fn only_a_write_that_keeps_versions_takes_if_match() {
+        assert!(operation(Method::PUT).takes_if_match(true));
+        assert!(operation(Method::DELETE).takes_if_match(true));
+        assert!(!operation(Method::PUT).takes_if_match(false));
+        assert!(!operation(Method::POST).takes_if_match(false));
+        assert!(!operation(Method::GET).takes_if_match(false));
+        assert!(!operation(Method::GET).takes_if_match(true));
+    }
+
+    /// A declaration names every field of `Operation`, in order, with no `..Default::default()`
+    /// spread, because `Operation` has no field for versions. Such a declaration compiles as it
+    /// is, and the catalog treats it as keeping versions until its provider names its `id` in
+    /// `unversioned_operations`.
+    #[test]
+    fn a_pre_existing_operation_literal_still_compiles_and_still_keeps_versions() {
+        let import = Operation {
+            id: "thing-import",
+            summary: "Import things.",
+            noun: "example thing",
+            verb: "import",
+            method: Method::POST,
+            path: "/example/things/import",
+            input: &[NAME],
+            output: Output::Nothing,
+        };
+        assert!(import.takes_if_match(true));
+    }
+
     #[test]
     fn options_are_kebab_case_field_names() {
         assert_eq!(NAME.option(), "--name");
@@ -425,8 +481,46 @@ mod tests {
     }
 
     #[test]
+    fn a_list_accepts_an_array_of_any_values_and_nothing_else() {
+        assert!(Kind::List.accepts(&serde_json::json!([
+            "a@contoso.example",
+            "b@contoso.example"
+        ])));
+        assert!(Kind::List.accepts(&serde_json::json!([])));
+        assert!(Kind::List.accepts(&serde_json::json!([{ "address": "a@contoso.example" }])));
+        assert!(!Kind::List.accepts(&serde_json::json!({ "0": "a" })));
+        assert!(!Kind::List.accepts(&Value::from("[]")));
+        assert!(!Kind::List.accepts(&Value::Null));
+        assert!(
+            !Kind::Document.accepts(&serde_json::json!([])),
+            "a document is still only an object"
+        );
+    }
+
+    #[test]
+    fn each_kind_is_named_by_the_json_type_it_accepts() {
+        let names = [
+            (Kind::Text, "string"),
+            (Kind::Integer, "integer"),
+            (Kind::Boolean, "boolean"),
+            (Kind::Document, "object"),
+            (Kind::Pairs, "object"),
+            (Kind::List, "array"),
+        ];
+        for (kind, name) in names {
+            assert_eq!(kind.name(), name, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn only_pairs_repeat() {
-        for kind in [Kind::Text, Kind::Integer, Kind::Boolean, Kind::Document] {
+        for kind in [
+            Kind::Text,
+            Kind::Integer,
+            Kind::Boolean,
+            Kind::Document,
+            Kind::List,
+        ] {
             assert!(!kind.repeats(), "{kind:?}");
         }
         assert!(Kind::Pairs.repeats());

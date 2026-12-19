@@ -5,9 +5,13 @@
 //! The portal serves the management API, which has no authentication, so it stays on
 //! `127.0.0.1` whatever `--bind` says (CWE-306, missing authentication for a critical function).
 //! The tests that connect to another address run on Linux, where all of 127.0.0.0/8 reaches this
-//! machine. The tests that need `::1` first check whether this machine has it, and the ones that
-//! can check the other outcome when it doesn't, so a run in a container without IPv6 covers it.
+//! machine. Linux probes also check who owns the listening socket: a successful connection can
+//! reach a different process on the same numerical port. The tests that need `::1` first check
+//! whether this machine has it, and the ones that can check the other outcome when it doesn't,
+//! so a run in a container without IPv6 covers it.
 
+use std::cell::RefCell;
+use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
 #[cfg(unix)]
@@ -17,8 +21,14 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::{collections::HashSet, io, io::ErrorKind, net::IpAddr, path::Path};
 
+#[cfg(target_os = "linux")]
+use rustix::io::Errno;
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
+use socket2::{Domain, Protocol, Socket, Type};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
@@ -43,7 +53,7 @@ fn warning(address: &str) -> String {
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and
 /// reaps the process.
 struct Server {
-    child: Child,
+    child: RefCell<Child>,
     ready: Value,
 }
 
@@ -80,13 +90,16 @@ impl Server {
             }
         };
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { child, ready }
+        Self {
+            child: RefCell::new(child),
+            ready,
+        }
     }
 
     /// Stops the server and returns what it wrote to standard error.
     #[cfg(target_os = "linux")]
     fn stop(mut self) -> String {
-        stop(&mut self.child)
+        stop(self.child.get_mut())
     }
 
     /// Each service's `hosts` entry, in [`SERVICES`] order.
@@ -101,12 +114,31 @@ impl Server {
             })
             .collect()
     }
+
+    fn accepts(&self, address: &str, entry: &Value) -> bool {
+        let mut child = self.child.borrow_mut();
+        let target_port = port(entry);
+        assert_child_running(&mut child, address, target_port);
+        let accepted = probe_child(child.id(), address, target_port);
+        assert_child_running(&mut child, address, target_port);
+        accepted
+    }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child.get_mut();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn assert_child_running(child: &mut Child, address: &str, port: u16) {
+    let pid = child.id();
+    match child.try_wait() {
+        Ok(None) => {}
+        Ok(Some(status)) => panic!("child {pid} exited ({status}) while probing {address}:{port}"),
+        Err(error) => panic!("cannot check child {pid} while probing {address}:{port}: {error}"),
     }
 }
 
@@ -166,8 +198,6 @@ fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
 
 /// An empty state home for one test, openable only by its owner.
 fn state_home(test: &str) -> PathBuf {
-    use std::fs;
-
     let state_home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bind-{test}"));
     if state_home.exists() {
         fs::remove_dir_all(&state_home).expect("the old state is removable");
@@ -185,9 +215,169 @@ fn port(entry: &Value) -> u16 {
         .unwrap_or_else(|| panic!("{entry} has a port"))
 }
 
-/// Whether a connection to `address` on the entry's port succeeds.
-fn accepts(address: &str, entry: &Value) -> bool {
-    TcpStream::connect((address, port(entry))).is_ok()
+#[cfg(not(target_os = "linux"))]
+fn probe_child(_pid: u32, address: &str, port: u16) -> bool {
+    TcpStream::connect((address, port)).is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn probe_child(pid: u32, address: &str, port: u16) -> bool {
+    let ip = address.parse::<IpAddr>().expect("a numeric probe address");
+    let target = std::net::SocketAddr::new(ip, port);
+    match TcpStream::connect_timeout(&target, HANG_LIMIT) {
+        Ok(_stream) => listener_is_owned(pid, ip, port, read_tcp_table),
+        Err(error)
+            if error.kind() == ErrorKind::ConnectionRefused
+                || (ip == Ipv6Addr::LOCALHOST
+                    && (ipv6_family_unavailable(&error)
+                        || matches!(
+                            error.kind(),
+                            ErrorKind::AddrNotAvailable | ErrorKind::NetworkUnreachable
+                        ))) =>
+        {
+            false
+        }
+        Err(error) => panic!("cannot probe {target} for child {pid}: {error}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ipv6_family_unavailable(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(Errno::AFNOSUPPORT.raw_os_error())
+}
+
+/// A missing `tcp6` table is expected only if the kernel also rejects creating an IPv6 socket.
+#[cfg(target_os = "linux")]
+fn tcp6_table(
+    table: io::Result<String>,
+    ipv6_socket: impl FnOnce() -> io::Result<()>,
+) -> io::Result<Option<String>> {
+    match table {
+        Err(missing) if missing.kind() == ErrorKind::NotFound => match ipv6_socket() {
+            Err(error) if ipv6_family_unavailable(&error) => Ok(None),
+            Ok(()) => Err(missing),
+            Err(error) => Err(error),
+        },
+        other => other.map(Some),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_tcp_table(path: &Path, ipv6: bool) -> io::Result<Option<String>> {
+    let table = fs::read_to_string(path);
+    if !ipv6 {
+        return table.map(Some);
+    }
+    tcp6_table(table, || {
+        Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP)).map(drop)
+    })
+}
+
+/// Attribute a successful connection to a listening inode, not just a numerical port.
+#[cfg(target_os = "linux")]
+fn listener_is_owned(
+    pid: u32,
+    ip: IpAddr,
+    port: u16,
+    read_table: impl Fn(&Path, bool) -> io::Result<Option<String>>,
+) -> bool {
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let sockets = child_sockets(&process);
+    let net = process.join("net");
+    let mut matching = HashSet::new();
+    let mut matching_owned = false;
+    let mut child_listens_on_port = false;
+    let mut child_v6_wildcard = false;
+    for (file, ipv6) in [("tcp", false), ("tcp6", true)] {
+        let path = net.join(file);
+        let table = read_table(&path, ipv6)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let Some(table) = table else { continue };
+        for line in table.lines().skip(1) {
+            let mut columns = line.split_ascii_whitespace();
+            let local = columns.nth(1).expect("a local address in the TCP table");
+            if columns.nth(1).expect("a TCP socket state") != "0A" {
+                continue; // Only LISTEN sockets, not connections or TIME_WAIT entries.
+            }
+            let (address, hex_port) = local.split_once(':').expect("a TCP address and port");
+            if u16::from_str_radix(hex_port, 16).expect("a hexadecimal TCP port") != port {
+                continue;
+            }
+            let inode = columns.nth(5).expect("a listening socket inode");
+            let owned = sockets.contains(inode);
+            child_listens_on_port |= owned;
+            let address = proc_ip(address, ipv6);
+            if address == ip || (address.is_unspecified() && address.is_ipv4() == ip.is_ipv4()) {
+                // A paginated procfs read can repeat a row when other listeners change.
+                // Count distinct sockets, not rows or ownership flags.
+                matching.insert(
+                    inode
+                        .parse::<std::num::NonZeroU64>()
+                        .expect("a matching listener has a nonzero inode"),
+                );
+                matching_owned |= owned;
+            } else if ip.is_ipv4() && address == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
+                child_v6_wildcard |= owned;
+            }
+        }
+    }
+    assert!(
+        child_listens_on_port,
+        "no TCP listener observed on port {port} for child {pid} while probing {ip}"
+    );
+
+    // An IPv4 listener takes precedence. Without one, procfs cannot tell us whether the child's
+    // `::` socket accepted the IPv4 connection or is IPv6-only. Don't turn that ambiguity into
+    // a passing negative check.
+    match matching.len() {
+        1 => matching_owned,
+        0 if !child_v6_wildcard => false,
+        _ => panic!("ambiguous TCP listener for {ip}:{port} probing child {pid}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn child_sockets(process: &Path) -> HashSet<String> {
+    let fd = process.join("fd");
+    fs::read_dir(&fd)
+        .unwrap_or_else(|error| panic!("cannot list {}: {error}", fd.display()))
+        .filter_map(|entry| {
+            let path = entry.expect("read a child descriptor entry").path();
+            match fs::read_link(&path) {
+                Ok(target) => target
+                    .to_str()
+                    .and_then(|target| target.strip_prefix("socket:[")?.strip_suffix(']'))
+                    .map(str::to_owned),
+                // A short-lived accepted connection may close during enumeration. The child's
+                // listening sockets stay open for the lifetime of the fixture.
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => panic!("cannot inspect {}: {error}", path.display()),
+            }
+        })
+        .collect()
+}
+
+/// Procfs prints TCP addresses as one or four native-endian 32-bit words.
+#[cfg(target_os = "linux")]
+fn proc_ip(address: &str, ipv6: bool) -> IpAddr {
+    let word = |hex| {
+        u32::from_str_radix(hex, 16)
+            .expect("a hexadecimal TCP address word")
+            .to_ne_bytes()
+    };
+    if ipv6 {
+        assert_eq!(address.len(), 32, "invalid TCPv6 address {address}");
+        let mut octets = [0; 16];
+        for (index, octets) in octets.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let start = 8 * index;
+            *octets = word(&address[start..start + 8]);
+        }
+        let ip = Ipv6Addr::from(octets);
+        ip.to_ipv4_mapped().map_or(IpAddr::V6(ip), IpAddr::V4)
+    } else {
+        assert_eq!(address.len(), 8, "invalid TCPv4 address {address}");
+        word(address).into()
+    }
 }
 
 /// Whether this machine has the IPv6 loopback address `::1`.
@@ -221,9 +411,9 @@ fn readiness_lists_each_host_with_its_port_and_address() {
 fn every_listener_stays_on_127_0_0_1_by_default() {
     let server = Server::start(&[]);
     for entry in server.hosts() {
-        assert!(accepts("127.0.0.1", entry), "{entry}");
-        assert!(!accepts("127.0.0.2", entry), "{entry}");
-        assert!(!accepts("::1", entry), "{entry}");
+        assert!(server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!server.accepts("127.0.0.2", entry), "{entry}");
+        assert!(!server.accepts("::1", entry), "{entry}");
     }
 }
 
@@ -234,8 +424,8 @@ fn bind_moves_every_service_but_the_portal() {
     let hosts = server.hosts();
     let (portal, services) = hosts.split_first().expect("the portal comes first");
     assert_eq!(portal["bind"], json!(["127.0.0.1"]), "{portal}");
-    assert!(accepts("127.0.0.1", portal), "{portal}");
-    assert!(!accepts("127.0.0.2", portal), "{portal}");
+    assert!(server.accepts("127.0.0.1", portal), "{portal}");
+    assert!(!server.accepts("127.0.0.2", portal), "{portal}");
     for (service, entry) in SERVICES[1..].iter().zip(services) {
         assert_eq!(entry["bind"], json!(["127.0.0.2"]), "{entry}");
         assert_eq!(entry["host"], "127.0.0.2", "{entry}");
@@ -245,8 +435,8 @@ fn bind_moves_every_service_but_the_portal() {
             "{}",
             server.ready
         );
-        assert!(accepts("127.0.0.2", entry), "{entry}");
-        assert!(!accepts("127.0.0.1", entry), "{entry}");
+        assert!(server.accepts("127.0.0.2", entry), "{entry}");
+        assert!(!server.accepts("127.0.0.1", entry), "{entry}");
     }
     let stderr = server.stop();
     assert_eq!(stderr, "", "a loopback address needs no warning");
@@ -260,9 +450,9 @@ fn bind_is_repeatable() {
     for entry in &server.hosts()[1..] {
         assert_eq!(entry["bind"], json!(["127.0.0.2", "127.0.0.3"]), "{entry}");
         assert_eq!(entry["host"], "127.0.0.2", "{entry}");
-        assert!(accepts("127.0.0.2", entry), "{entry}");
-        assert!(accepts("127.0.0.3", entry), "{entry}");
-        assert!(!accepts("127.0.0.1", entry), "{entry}");
+        assert!(server.accepts("127.0.0.2", entry), "{entry}");
+        assert!(server.accepts("127.0.0.3", entry), "{entry}");
+        assert!(!server.accepts("127.0.0.1", entry), "{entry}");
     }
 }
 
@@ -287,8 +477,8 @@ fn bind_leaves_the_managed_identity_listener_at_its_origin() {
         .unwrap_or_else(|| panic!("no managedIdentity entry in {}", server.ready));
     assert_eq!(entry["host"], "127.0.0.3", "{entry}");
     assert_eq!(entry["bind"], json!(["127.0.0.3"]), "{entry}");
-    assert!(accepts("127.0.0.3", entry), "{entry}");
-    assert!(!accepts("127.0.0.2", entry), "{entry}");
+    assert!(server.accepts("127.0.0.3", entry), "{entry}");
+    assert!(!server.accepts("127.0.0.2", entry), "{entry}");
     for entry in &server.hosts()[1..] {
         assert_eq!(entry["bind"], json!(["127.0.0.2"]), "{entry}");
     }
@@ -305,8 +495,8 @@ fn binding_beyond_loopback_warns() {
         assert_eq!(entry["bind"], json!(["0.0.0.0"]), "{entry}");
         // Clients on this machine reach every address through loopback.
         assert_eq!(entry["host"], "127.0.0.1", "{entry}");
-        assert!(accepts("127.0.0.1", entry), "{entry}");
-        assert!(accepts("127.0.0.2", entry), "{entry}");
+        assert!(server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(server.accepts("127.0.0.2", entry), "{entry}");
     }
     let stderr = server.stop();
     assert_eq!(stderr, warning("0.0.0.0"));
@@ -323,8 +513,8 @@ fn every_ipv4_and_every_ipv6_address_share_a_port() {
     for entry in &server.hosts()[1..] {
         assert_eq!(entry["bind"], json!(["0.0.0.0", "::"]), "{entry}");
         assert_eq!(entry["host"], "127.0.0.1", "{entry}");
-        assert!(accepts("127.0.0.1", entry), "{entry}");
-        assert_eq!(accepts("::1", entry), ipv6, "{entry}");
+        assert!(server.accepts("127.0.0.1", entry), "{entry}");
+        assert_eq!(server.accepts("::1", entry), ipv6, "{entry}");
     }
     let stderr = server.stop();
     assert_eq!(stderr, warning("0.0.0.0") + &warning("::"));
@@ -339,10 +529,10 @@ fn a_localhost_origin_also_listens_on_ipv6_loopback() {
     let hosts = server.hosts();
     let graph = hosts[3];
     assert_eq!(graph["host"], "localhost", "{graph}");
-    assert!(accepts("127.0.0.1", graph), "{graph}");
+    assert!(server.accepts("127.0.0.1", graph), "{graph}");
     if ipv6 {
         assert_eq!(graph["bind"], json!(["127.0.0.1", "::1"]), "{graph}");
-        assert!(accepts("::1", graph), "{graph}");
+        assert!(server.accepts("::1", graph), "{graph}");
     } else {
         assert_eq!(graph["bind"], json!(["127.0.0.1"]), "{graph}");
     }
@@ -365,8 +555,8 @@ fn bind_replaces_the_ipv6_loopback_of_a_localhost_origin() {
     );
     let graph = server.hosts()[3];
     assert_eq!(graph["bind"], json!([address]), "{graph}");
-    assert!(accepts(address, graph), "{graph}");
-    assert!(!accepts("::1", graph), "{graph}");
+    assert!(server.accepts(address, graph), "{graph}");
+    assert!(!server.accepts("::1", graph), "{graph}");
 }
 
 #[test]
@@ -390,9 +580,9 @@ fn concrete_local_dns_origins_but_not_numeric_origins_add_ipv6_loopback() {
         json!(["127.0.0.1"])
     };
     assert_eq!(vault["bind"], vault_bind, "{vault}");
-    assert_eq!(accepts("::1", vault), ipv6, "{vault}");
+    assert_eq!(server.accepts("::1", vault), ipv6, "{vault}");
     assert_eq!(graph["bind"], json!(["127.0.0.1"]), "{graph}");
-    assert!(!accepts("::1", graph), "{graph}");
+    assert!(!server.accepts("::1", graph), "{graph}");
 }
 
 /// An address that `--bind` names must exist. Without IPv6, `::1` doesn't.
@@ -410,7 +600,7 @@ fn binding_ipv6_loopback_needs_it() {
                 "{}",
                 server.ready
             );
-            assert!(accepts("::1", entry), "{entry}");
+            assert!(server.accepts("::1", entry), "{entry}");
         }
         assert_eq!(server.stop(), "", "a loopback address needs no warning");
     } else {
@@ -489,7 +679,7 @@ fn bind_addresses_must_not_overlap() {
     }
 }
 
-/// Another test's listener must not answer a connection this server is expected to refuse.
+/// Check which child accepts connections when both servers are running.
 #[cfg(target_os = "linux")]
 #[test]
 fn parallel_servers_keep_connections_on_their_own_addresses() {
@@ -502,12 +692,170 @@ fn parallel_servers_keep_connections_on_their_own_addresses() {
         )
     });
     for entry in default.hosts() {
-        assert!(accepts("127.0.0.1", entry), "{entry}");
-        assert!(!accepts("127.0.0.2", entry), "{entry}");
+        assert!(default.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!default.accepts("127.0.0.2", entry), "{entry}");
     }
     for entry in &other.hosts()[1..] {
-        assert!(accepts("127.0.0.2", entry), "{entry}");
-        assert!(accepts("127.0.0.3", entry), "{entry}");
-        assert!(!accepts("127.0.0.1", entry), "{entry}");
+        assert!(other.accepts("127.0.0.2", entry), "{entry}");
+        assert!(other.accepts("127.0.0.3", entry), "{entry}");
+        assert!(!other.accepts("127.0.0.1", entry), "{entry}");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_same_port_listener_is_not_reachable_through_the_wrong_process() {
+    let server = Server::start(&["--bind", "127.0.10.1", "--bind", "127.0.10.3"]);
+    let entry = server.hosts()[1];
+    // Keep the foreign listener open on the child's port, without reserving or releasing the
+    // child's socket. These addresses are distinct from those used by the other bind cases.
+    let foreign =
+        TcpListener::bind(("127.0.10.2", port(entry))).expect("same-port foreign listener");
+    let foreign_addr = foreign.local_addr().expect("foreign listener address");
+    let _foreign_connection = TcpStream::connect(foreign_addr).expect("foreign listener answers");
+    assert!(
+        server.accepts("127.0.10.1", entry),
+        "intended listener: {entry}"
+    );
+    assert!(
+        server.accepts("127.0.10.3", entry),
+        "second child listener: {entry}"
+    );
+    assert!(
+        !server.accepts("127.0.10.2", entry),
+        "unexpected child listener: {entry}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_negative_probe_rejects_an_exited_child() {
+    let mut server = Server::start(&[]);
+    let target_port = port(server.hosts()[0]);
+    // Keep the forbidden endpoint bound but not listening, so no peer can answer it once the
+    // child exits. The child still selected its own port at startup.
+    let address = "127.0.10.4";
+    let target =
+        std::net::SocketAddr::new(address.parse().expect("a numeric address"), target_port);
+    let quiet_socket =
+        Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).expect("an IPv4 socket");
+    quiet_socket
+        .bind(&target.into())
+        .expect("bind without listening");
+
+    let child = server.child.get_mut();
+    child.kill().expect("stop the ready child");
+    child.wait().expect("reap the ready child");
+    let refusal =
+        TcpStream::connect(target).expect_err("the negative endpoint refuses a connection");
+    assert_eq!(refusal.kind(), ErrorKind::ConnectionRefused);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(!server.accepts(address, server.hosts()[0]));
+    }));
+    let failure = result.expect_err("the negative probe passed after the child exited");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .is_some_and(|message| message.contains("exited") && message.contains("while probing")),
+        "expected the probe to report the child's exit, got {failure:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn repeated_procfs_rows_do_not_add_listeners() {
+    let address = std::net::Ipv4Addr::new(127, 0, 11, 1);
+    let peer = std::net::Ipv4Addr::new(127, 0, 11, 2);
+    let server = Server::start(&["--bind", "127.0.11.1"]);
+    let pid = server.child.borrow().id();
+    let target_port = port(server.hosts()[1]);
+    let foreign = TcpListener::bind((peer, target_port)).expect("same-port foreign listener");
+    let _intended = TcpStream::connect((address, target_port)).expect("the child answers");
+    let _foreign = TcpStream::connect(foreign.local_addr().unwrap()).expect("the peer answers");
+    let tcp = fs::read_to_string(format!("/proc/{pid}/net/tcp")).expect("the kernel TCP table");
+    let endpoint = |ip: std::net::Ipv4Addr| {
+        format!("{:08X}:{target_port:04X}", u32::from_ne_bytes(ip.octets()))
+    };
+    let row = |ip| {
+        let local = endpoint(ip);
+        tcp.lines()
+            .find(|row| {
+                let mut fields = row.split_ascii_whitespace();
+                fields.nth(1) == Some(local.as_str()) && fields.nth(1) == Some("0A")
+            })
+            .expect("a real listener row")
+    };
+    let owned_row = row(address);
+    let foreign_row = row(peer);
+    let sockets = child_sockets(&PathBuf::from(format!("/proc/{pid}")));
+    assert!(sockets.contains(owned_row.split_ascii_whitespace().nth(9).unwrap()));
+    assert!(!sockets.contains(foreign_row.split_ascii_whitespace().nth(9).unwrap()));
+    let probe = |ip, extra| {
+        listener_is_owned(pid, IpAddr::V4(ip), target_port, |path, ipv6| {
+            if ipv6 {
+                read_tcp_table(path, ipv6)
+            } else {
+                Ok(Some(format!("{}\n{extra}\n", tcp.trim_end())))
+            }
+        })
+    };
+    // Reproduce a repeated row without depending on where a kernel read splits its output.
+    assert!(probe(address, owned_row));
+    assert!(!probe(peer, foreign_row));
+    // Distinct inodes for the same endpoint remain ambiguous, regardless of ownership.
+    let competing = foreign_row.replace(&endpoint(peer), &endpoint(address));
+    let failure = std::panic::catch_unwind(|| probe(address, &competing))
+        .expect_err("distinct listeners must remain ambiguous");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .is_some_and(|message| message.contains("ambiguous TCP listener"))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_confirmed_unavailable_ipv6_family_allows_a_missing_tcp6_table() {
+    let missing = || Err(io::Error::from(ErrorKind::NotFound));
+    let unsupported = || {
+        Err(io::Error::from_raw_os_error(
+            Errno::AFNOSUPPORT.raw_os_error(),
+        ))
+    };
+    // Keep the child, TCP connection, IPv4 table and descriptor scan real. Simulate only
+    // the absent TCPv6 proc entry and the kernel's address-family error.
+    let server = Server::start(&[]);
+    let port = port(server.hosts()[0]);
+    let address = std::net::Ipv4Addr::LOCALHOST;
+    let _stream = TcpStream::connect((address, port)).expect("the IPv4 endpoint answers");
+    assert!(listener_is_owned(
+        server.child.borrow().id(),
+        IpAddr::V4(address),
+        port,
+        |path, ipv6| if ipv6 {
+            tcp6_table(missing(), unsupported)
+        } else {
+            read_tcp_table(path, ipv6)
+        }
+    ));
+    assert_eq!(
+        tcp6_table(missing(), || Ok(()))
+            .expect_err("IPv6 exists")
+            .kind(),
+        ErrorKind::NotFound
+    );
+    let denied = || io::Error::from(ErrorKind::PermissionDenied);
+    assert_eq!(
+        tcp6_table(Err(denied()), unsupported)
+            .expect_err("unreadable procfs")
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        tcp6_table(missing(), || Err(denied()))
+            .expect_err("unconfirmed IPv6 absence")
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
 }

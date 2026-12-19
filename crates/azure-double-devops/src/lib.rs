@@ -11,6 +11,7 @@ use azure_double_provider::{
 use serde_json::json;
 
 mod commits;
+mod declaration;
 mod extensions;
 mod git;
 mod projects;
@@ -18,6 +19,7 @@ mod protocol;
 mod pull_requests;
 mod scenarios;
 
+pub use declaration::declaration;
 use projects::Projects;
 use protocol::{error, json_response, organization_url};
 
@@ -173,10 +175,13 @@ impl Provider for DevOps {
             return response;
         }
         let params = self.projects.named_project_params(call);
-        let call = &Call {
-            params: params.as_deref().unwrap_or(call.params),
-            ..*call
-        };
+        let call = &Call::new(
+            call.route,
+            params.as_deref().unwrap_or(call.params),
+            call.request,
+            call.origins,
+            call.gate,
+        );
         match call.route {
             "devops.locations" => protocol::locations(false),
             "devops.coreLocations" => protocol::locations(true),

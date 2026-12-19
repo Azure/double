@@ -208,7 +208,7 @@ fn generate(manifest: &Path) -> Result<Notices, Box<dyn Error>> {
          crate, its version, the license it declares, and its repository, followed by \
          the license and notice files from the crate's published source.",
         release::PACKAGES.join(", "),
-        release::TARGETS.join(", "),
+        release::TARGETS.join(" and "),
     )?;
     for (krate, texts) in entries {
         let declared =

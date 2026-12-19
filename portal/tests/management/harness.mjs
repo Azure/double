@@ -144,11 +144,16 @@ export async function openManagement(t, portal, context) {
 
 // Fills the form for `command` with `inputs`, keyed by input name, runs it, and returns what the
 // page shows: the outcome, the result text, and the result read back as JSON. A document field is
-// a text area that holds the JSON; its file picker only fills the text area.
+// a text area that holds the JSON; its file picker only fills the text area. A boolean field is a
+// list, and its value picks the option.
 export async function portalRun(page, command, inputs) {
   const form = page.locator(`form[data-command="${command}"]`);
   for (const field of await form.locator("input:not([type=file]), textarea").all()) await field.fill("");
-  for (const [name, value] of Object.entries(inputs)) await form.locator(`[name="${name}"]`).fill(value);
+  for (const [name, value] of Object.entries(inputs)) {
+    const field = form.locator(`[name="${name}"]`);
+    if (await field.evaluate((element) => element.tagName === "SELECT")) await field.selectOption(value);
+    else await field.fill(value);
+  }
   const result = form.locator("[role=status]");
   await form.locator("button[type=submit]").click();
   await page.waitForFunction((region) => region.getAttribute("aria-busy") === "false" && region.dataset.outcome,

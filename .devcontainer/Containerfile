@@ -7,7 +7,7 @@
 FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
 
 # cargo xtask dev-container-pins checks that the FROM image and these pins match
-# xtask/ci/azure-linux-image, rust-toolchain.toml, and .github/workflows/ci.yml.
+# xtask/ci/azure-linux-image, rust-toolchain.toml, and xtask/ci/prepare.sh.
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 # Matches the channel in rust-toolchain.toml. When they differ, the offline checks
