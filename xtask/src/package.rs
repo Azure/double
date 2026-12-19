@@ -8,14 +8,11 @@
 //!
 //! Without `--target`, the task builds for [`release::LOCAL_TARGET`], linked against the build
 //! machine's C library. `--target` with one of [`release::STATIC_TARGETS`] builds a static Linux
-//! executable on a machine of that architecture, and needs musl's C compiler. `--include` adds
-//! the files of the other release target to the build of the first one in
-//! [`release::STATIC_TARGETS`], after checking them. `--built-from <commit>` checks that the
-//! working tree matches `HEAD`, and that `HEAD` differs from the commit that the caller says
-//! built those files only in release version lines.
+//! executable on a machine of that architecture, and needs musl's C compiler. `--merge` builds
+//! nothing: it combines the checked files of each static build, which machines of their own
+//! architectures built, into one release with one `SHA256SUMS`, after checking them.
 
 mod archive;
-mod built_from;
 mod image;
 
 #[cfg(test)]
@@ -34,7 +31,7 @@ use flate2::{Compression, GzBuilder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{cargo, notices, release, workspace_root};
+use crate::{artifact_check, cargo, notices, release, workspace_root};
 
 /// The package whose executable a release ships.
 pub const PACKAGE: &str = release::PACKAGES[0];
@@ -43,23 +40,21 @@ pub const DEFAULT_TARGET: &str = release::LOCAL_TARGET;
 /// The checksum file beside the artifacts.
 pub const SUMS: &str = "SHA256SUMS";
 
-const USAGE: &str = "Usage: cargo xtask package [--out-dir <directory>] [--target <target>] \
-                     [--include <directory> --built-from <commit>]";
+const USAGE: &str = "Usage: cargo xtask package [--out-dir <directory>] [--target <target>]\n       \
+                     cargo xtask package [--out-dir <directory>] --merge <directory> \
+                     --merge <directory>";
 const LICENSE: &str = "share/doc/azure-double/LICENSE";
 const NOTICES: &str = "share/doc/azure-double/THIRD-PARTY-NOTICES.txt";
 const BLOCK: usize = 512;
 
-/// The product version, its manifest, and the directory Cargo builds into, as `cargo metadata`
-/// reports them.
+/// The product version and the directory Cargo builds into, as `cargo metadata` reports them.
 #[derive(Debug)]
 pub struct Metadata {
     pub version: String,
-    pub manifest: PathBuf,
     pub target_dir: PathBuf,
 }
 
-/// Reads the version and manifest of [`PACKAGE`] and the target directory from
-/// `cargo metadata`.
+/// Reads the version of [`PACKAGE`] and the target directory from `cargo metadata`.
 ///
 /// # Errors
 ///
@@ -79,18 +74,14 @@ pub fn metadata() -> Result<Metadata, Box<dyn Error>> {
         .as_array()
         .and_then(|packages| packages.iter().find(|package| package["name"] == PACKAGE))
         .ok_or_else(|| format!("cargo metadata does not list the {PACKAGE} package"))?;
-    let (Some(version), Some(manifest)) = (
-        package["version"].as_str(),
-        package["manifest_path"].as_str(),
-    ) else {
-        return Err(format!("cargo metadata lists no version or manifest of {PACKAGE}").into());
+    let Some(version) = package["version"].as_str() else {
+        return Err(format!("cargo metadata lists no version of {PACKAGE}").into());
     };
     let target_dir = metadata["target_directory"]
         .as_str()
         .ok_or("cargo metadata does not report a target directory")?;
     Ok(Metadata {
         version: version.to_owned(),
-        manifest: PathBuf::from(manifest),
         target_dir: PathBuf::from(target_dir),
     })
 }
@@ -253,9 +244,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         })
 }
 
-/// A file the task writes: its name and its bytes.
-type Artifact = (String, Vec<u8>);
-
 /// One installed file: its path under the prefix, its mode, and its bytes.
 struct File {
     path: &'static str,
@@ -284,38 +272,42 @@ fn files(executable: Vec<u8>, license: Vec<u8>, notices: Vec<u8>) -> [File; 3] {
     ]
 }
 
-/// What to build, where to write it, and the archives to add from another directory.
+/// What to build, or which checked builds to combine, and where to write the release.
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     out_dir: Option<PathBuf>,
     target: String,
-    /// The directory that holds the other targets' archives, and the commit they were built
-    /// from.
-    include: Option<(PathBuf, String)>,
+    /// The directories whose checked files `--merge` combines. Empty builds `target`.
+    merge: Vec<PathBuf>,
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
-    let (mut out_dir, mut target, mut include_dir, mut built_from) = (None, None, None, None);
+    let (mut out_dir, mut target, mut merge) = (None, None, Vec::new());
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(USAGE)?;
         match flag.to_str() {
             Some("--out-dir") if out_dir.is_none() => out_dir = Some(PathBuf::from(value)),
-            Some("--include") if include_dir.is_none() => include_dir = Some(PathBuf::from(value)),
-            Some(name @ ("--target" | "--built-from")) => {
-                let slot = if name == "--target" {
-                    &mut target
-                } else {
-                    &mut built_from
-                };
-                if slot.is_some() {
-                    return Err(USAGE.into());
-                }
-                *slot = Some(value.into_string().map_err(|value| {
-                    format!("{name} {} is not UTF-8. {USAGE}", value.display())
+            Some("--merge") => merge.push(PathBuf::from(value)),
+            Some("--target") if target.is_none() => {
+                target = Some(value.into_string().map_err(|value| {
+                    format!("--target {} is not UTF-8. {USAGE}", value.display())
                 })?);
             }
             _ => return Err(USAGE.into()),
+        }
+    }
+    if !merge.is_empty() {
+        if target.is_some() {
+            return Err(format!(
+                "--merge combines builds, so it takes no --target. {USAGE}"
+            ));
+        }
+        if merge.len() != release::STATIC_TARGETS.len() {
+            return Err(format!(
+                "--merge takes one directory for each static build, {}. {USAGE}",
+                release::STATIC_TARGETS.join(" and ")
+            ));
         }
     }
     let target = target.unwrap_or_else(|| DEFAULT_TARGET.to_owned());
@@ -325,21 +317,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
             release::BUILD_TARGETS.join(", ")
         ));
     }
-    let include = match (include_dir, built_from) {
-        (Some(dir), Some(commit)) if target == release::STATIC_TARGETS[0] => Some((dir, commit)),
-        (Some(_), Some(_)) => {
-            return Err(format!(
-                "--include works only for {}, the first release target.",
-                release::STATIC_TARGETS[0]
-            ));
-        }
-        (None, None) => None,
-        _ => return Err(format!("--include and --built-from go together. {USAGE}")),
-    };
     Ok(Options {
         out_dir,
         target,
-        include,
+        merge,
     })
 }
 
@@ -347,15 +328,20 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
 ///
 /// # Errors
 ///
-/// Returns an error when the arguments are invalid, the included archives were built from other
-/// source or don't match this build, the locked dependencies can't be fetched, the notices are
-/// stale or can't be generated, the build fails, or a file can't be written.
+/// Returns an error when the arguments are invalid, the merged files don't match their
+/// `SHA256SUMS` or fail a check, the locked dependencies can't be fetched, the notices are stale or
+/// can't be generated, the build fails, or a file can't be written.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let Options {
         out_dir,
         target,
-        include,
+        merge,
     } = parse(args)?;
+    if !merge.is_empty() {
+        let metadata = metadata()?;
+        let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&metadata));
+        return write_merged(&merge, &metadata.version, &out_dir);
+    }
     let compiler = if is_static(&target) {
         Some(musl_compiler(
             &target,
@@ -367,18 +353,6 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     };
     let metadata = metadata()?;
     let version = &metadata.version;
-    // Check the included archives' source first, so a release stops before the long build.
-    if let Some((_, commit)) = &include {
-        let manifest = metadata
-            .manifest
-            .strip_prefix(workspace_root())
-            .map_err(|error| format!("the {PACKAGE} manifest is outside the workspace: {error}"))?
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        built_from::check(workspace_root(), commit, &[&manifest, "Cargo.lock"])?;
-    }
     // The notices reader runs `cargo metadata` and `cargo tree` `--offline`, so a checkout
     // whose Cargo cache doesn't yet hold the workspace's dependencies needs them fetched first.
     // Fetching before the notices, rather than relying on the build to fetch them later, keeps
@@ -393,17 +367,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         .map_err(|error| format!("could not read LICENSE.TXT: {error}"))?
         .replace("\r\n", "\n")
         .into_bytes();
-    let included = match &include {
-        Some((dir, _)) => included(dir, version, &license, &notices)?,
-        None => Vec::new(),
-    };
     let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&metadata));
-    let mut names = vec![
+    let names = vec![
         archive_name(version, &target),
         SUMS.to_owned(),
         installer_name(version, &target),
     ];
-    names.extend(included.iter().map(|(name, _)| name.clone()));
     // Stop before the build, so a stale file never sits beside a SHA256SUMS that omits it.
     others_in(&out_dir, &names)?;
     let binary = run_build(
@@ -420,7 +389,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     others_in(&out_dir, &names)?;
 
     fs::create_dir_all(&out_dir)?;
-    let mut artifacts = vec![
+    let artifacts = vec![
         (
             installer_name(version, &target),
             installer(version, &target, &files)?,
@@ -430,19 +399,89 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
             archive(&stem(version, &target), &files)?,
         ),
     ];
-    artifacts.extend(included);
     let mut sums = String::new();
     for (name, bytes) in &artifacts {
-        fs::write(out_dir.join(name), bytes)
-            .map_err(|error| format!("could not write {name}: {error}"))?;
         writeln!(sums, "{}  {name}", sha256_hex(bytes))?;
     }
-    fs::write(out_dir.join(SUMS), &sums)?;
+    write_release(&out_dir, &artifacts, &sums)
+}
 
+/// Writes `files` and `sums` as `SHA256SUMS` into `out_dir`, then prints `sums` and the directory.
+fn write_release(
+    out_dir: &Path,
+    files: &[(String, Vec<u8>)],
+    sums: &str,
+) -> Result<(), Box<dyn Error>> {
+    for (name, bytes) in files {
+        fs::write(out_dir.join(name), bytes)
+            .map_err(|error| format!("could not write {name}: {error}"))?;
+    }
+    fs::write(out_dir.join(SUMS), sums)?;
     let mut stdout = io::stdout().lock();
     stdout.write_all(sums.as_bytes())?;
     writeln!(stdout, "{}", out_dir.display())?;
     Ok(())
+}
+
+/// Combines the checked files of each static build in `dirs` into `out_dir`, with one
+/// `SHA256SUMS`, as [`artifact_check::merge`] checks them, and prints that `SHA256SUMS` and the
+/// directory. The output directory must be new or empty, and outside `dirs`, so the merge never
+/// changes the files it reads, even through a hard link.
+fn write_merged(dirs: &[PathBuf], version: &str, out_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let out = resolved(out_dir).ok_or_else(|| {
+        format!(
+            "--out-dir {} can't be resolved. Pass a new or empty directory outside the --merge \
+             directories.",
+            out_dir.display()
+        )
+    })?;
+    for dir in dirs {
+        if let Ok(dir) = fs::canonicalize(dir)
+            && out.starts_with(&dir)
+        {
+            return Err(format!(
+                "--out-dir {} is in the --merge directory {}. Pass a new or empty directory \
+                 outside them.",
+                out_dir.display(),
+                dir.display()
+            )
+            .into());
+        }
+    }
+    if out_dir.exists() && fs::read_dir(out_dir)?.next().is_some() {
+        return Err(format!(
+            "--out-dir {} holds files. Pass a new or empty directory.",
+            out_dir.display()
+        )
+        .into());
+    }
+    let (files, sums) = artifact_check::merge(dirs, version)?;
+    fs::create_dir_all(out_dir)?;
+    write_release(out_dir, &files, &sums)
+}
+
+/// `path` with its deepest existing ancestor resolved by [`fs::canonicalize`], and the rest of its
+/// components after it, so a directory that doesn't exist yet compares with existing ones. `None`
+/// when a missing part of the path holds `..`, whose meaning depends on directories that don't
+/// exist yet.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut rest = Vec::new();
+    let mut existing = path.to_path_buf();
+    loop {
+        if let Ok(mut resolved) = fs::canonicalize(&existing) {
+            resolved.extend(rest.iter().rev());
+            return Some(resolved);
+        }
+        let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
+            return None;
+        };
+        rest.push(name.to_owned());
+        existing = if parent.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            parent.to_path_buf()
+        };
+    }
 }
 
 /// The C compilers that the `cc` crate looks for, in its order, when it builds the C code of ring
@@ -554,93 +593,6 @@ fn others_in(dir: &Path, names: &[String]) -> Result<(), Box<dyn Error>> {
         )
         .into())
     }
-}
-
-/// Reads the files of each release target after the first from `dir`: its installer, its archive,
-/// and its container image when `dir` holds it. Checks that each archive is this version's
-/// archive for its target and ships this build's `license` and `notices`, that each installer is
-/// the one this task writes for the files of its archive, and that each image is the image around
-/// the archive's executable. Any other `.tar.gz` or
-/// `-install.sh` file in `dir` fails, so a file of another version can't go unnoticed.
-fn included(
-    dir: &Path,
-    version: &str,
-    license: &[u8],
-    notices: &[u8],
-) -> Result<Vec<Artifact>, Box<dyn Error>> {
-    let others = &release::STATIC_TARGETS[1..];
-    let names: Vec<String> = others
-        .iter()
-        .flat_map(|target| {
-            [
-                installer_name(version, target),
-                archive_name(version, target),
-                image_name(version, target),
-            ]
-        })
-        .collect();
-    let listing =
-        fs::read_dir(dir).map_err(|error| format!("could not read {}: {error}", dir.display()))?;
-    for entry in listing {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        if (name.ends_with(".tar.gz") || name.ends_with("-install.sh")) && !names.contains(&name) {
-            return Err(format!(
-                "{} holds {name}, which is not a file of {PACKAGE} {version} for {}.",
-                dir.display(),
-                others.join(" or ")
-            )
-            .into());
-        }
-    }
-    let read = |name: &str| {
-        let path = dir.join(name);
-        fs::read(&path).map_err(|error| format!("could not read {}: {error}", path.display()))
-    };
-    let mut files = Vec::new();
-    for target in others {
-        let name = archive_name(version, target);
-        let bytes = read(&name)?;
-        let contents = check_archive(&name, &bytes, version, target)?;
-        if contents.license != license || contents.notices != notices {
-            return Err(format!(
-                "{name} ships another LICENSE or THIRD-PARTY-NOTICES.txt than this build."
-            )
-            .into());
-        }
-        let image = image_name(version, target);
-        // Only a missing entry means no image. A link, a directory, or another kind of file at
-        // the image's path is an error, so `--include` never skips an image it was given.
-        let present = match fs::symlink_metadata(dir.join(&image)) {
-            Ok(metadata) if metadata.is_file() => true,
-            Ok(_) => {
-                return Err(
-                    format!("{} is not a regular file.", dir.join(&image).display()).into(),
-                );
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => {
-                return Err(
-                    format!("could not read {}: {error}", dir.join(&image).display()).into(),
-                );
-            }
-        };
-        let image_bytes = if present {
-            let image_bytes = read(&image)?;
-            check_image(&image, &image_bytes, version, target, &contents.executable)?;
-            Some(image_bytes)
-        } else {
-            None
-        };
-        let installer = installer_name(version, target);
-        let installer_bytes = read(&installer)?;
-        check_installer(&installer, &installer_bytes, version, target, contents)?;
-        files.push((installer, installer_bytes));
-        files.push((name, bytes));
-        if let Some(image_bytes) = image_bytes {
-            files.push((image, image_bytes));
-        }
-    }
-    Ok(files)
 }
 
 /// The files an archive ships: its executable, license, and notices.
@@ -1481,7 +1433,7 @@ mod tests {
             Ok(Options {
                 out_dir: None,
                 target: DEFAULT_TARGET.to_owned(),
-                include: None
+                merge: Vec::new()
             })
         );
         assert_eq!(
@@ -1494,28 +1446,28 @@ mod tests {
             Ok(Options {
                 out_dir: Some(PathBuf::from("out")),
                 target: "aarch64-unknown-linux-musl".to_owned(),
-                include: None
+                merge: Vec::new()
             })
         );
         assert_eq!(
             parse(args(&[
-                "--target",
-                release::STATIC_TARGETS[0],
-                "--include",
-                "binaries",
-                "--built-from",
-                "abc123"
+                "--merge",
+                "x86-64",
+                "--merge",
+                "arm64",
+                "--out-dir",
+                "out"
             ])),
             Ok(Options {
-                out_dir: None,
-                target: release::STATIC_TARGETS[0].to_owned(),
-                include: Some((PathBuf::from("binaries"), "abc123".to_owned()))
+                out_dir: Some(PathBuf::from("out")),
+                target: DEFAULT_TARGET.to_owned(),
+                merge: vec![PathBuf::from("x86-64"), PathBuf::from("arm64")]
             })
         );
     }
 
     #[test]
-    fn rejects_an_unknown_target_a_half_include_and_a_repeated_option() {
+    fn rejects_an_unknown_target_a_target_to_merge_and_a_repeated_option() {
         assert_eq!(
             parse(args(&["--target", "riscv64gc-unknown-linux-gnu"])),
             Err(
@@ -1533,30 +1485,32 @@ mod tests {
             )
         );
         assert_eq!(
-            parse(args(&["--include", "binaries"])),
-            Err(format!("--include and --built-from go together. {USAGE}"))
+            parse(args(&[
+                "--merge",
+                "x86-64",
+                "--merge",
+                "arm64",
+                "--target",
+                DEFAULT_TARGET
+            ])),
+            Err(format!(
+                "--merge combines builds, so it takes no --target. {USAGE}"
+            ))
         );
-        for target in release::BUILD_TARGETS
-            .into_iter()
-            .filter(|target| *target != release::STATIC_TARGETS[0])
-        {
+        for dirs in [
+            &["--merge", "x86-64"][..],
+            &["--merge", "a", "--merge", "b", "--merge", "c"],
+        ] {
             assert_eq!(
-                parse(args(&[
-                    "--target",
-                    target,
-                    "--include",
-                    "binaries",
-                    "--built-from",
-                    "abc123"
-                ])),
+                parse(args(dirs)),
                 Err(format!(
-                    "--include works only for {}, the first release target.",
-                    release::STATIC_TARGETS[0]
+                    "--merge takes one directory for each static build, \
+                     x86_64-unknown-linux-musl and aarch64-unknown-linux-musl. {USAGE}"
                 ))
             );
         }
         assert_eq!(parse(args(&["--out-dir"])), Err(USAGE.to_owned()));
-        for flag in ["--out-dir", "--target", "--include", "--built-from"] {
+        for flag in ["--out-dir", "--target"] {
             assert_eq!(
                 parse(args(&[flag, DEFAULT_TARGET, flag, DEFAULT_TARGET])),
                 Err(USAGE.to_owned()),
@@ -1776,6 +1730,70 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_into_its_inputs_or_beside_other_files_is_refused_and_leaves_them_alone() {
+        let scratch = Scratch::new("merge-into-input");
+        let (input, other) = (scratch.0.join("x86-64"), scratch.0.join("arm64"));
+        fs::create_dir_all(&input).expect("the input");
+        fs::write(input.join(SUMS), "checked").expect("the input's sums");
+        let dirs = [input.clone(), other];
+        let canonical = fs::canonicalize(&input).expect("the input exists");
+        for out in [
+            input.clone(),
+            input.join("."),
+            input.join("new").join("deeper"),
+        ] {
+            assert_eq!(
+                write_merged(&dirs, "1.2.3", &out)
+                    .expect_err("the merge into its input is refused")
+                    .to_string(),
+                format!(
+                    "--out-dir {} is in the --merge directory {}. Pass a new or empty directory \
+                     outside them.",
+                    out.display(),
+                    canonical.display()
+                )
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(input.join(SUMS)).expect("kept"),
+            "checked"
+        );
+        assert_eq!(fs::read_dir(&input).expect("the input").count(), 1);
+
+        // A missing directory whose `..` could lead back into an input.
+        let out = input.join("missing").join("..").join("merged");
+        assert_eq!(
+            write_merged(&dirs, "1.2.3", &out)
+                .expect_err("the unresolved directory is refused")
+                .to_string(),
+            format!(
+                "--out-dir {} can't be resolved. Pass a new or empty directory outside the \
+                 --merge directories.",
+                out.display()
+            )
+        );
+        assert_eq!(fs::read_dir(&input).expect("the input").count(), 1);
+
+        // An output directory that holds a file, such as a hard link to an input's SHA256SUMS.
+        let out = scratch.0.join("out");
+        fs::create_dir_all(&out).expect("the output");
+        fs::hard_link(input.join(SUMS), out.join(SUMS)).expect("the hard link");
+        assert_eq!(
+            write_merged(&dirs, "1.2.3", &out)
+                .expect_err("an output directory with files is refused")
+                .to_string(),
+            format!(
+                "--out-dir {} holds files. Pass a new or empty directory.",
+                out.display()
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(input.join(SUMS)).expect("kept"),
+            "checked"
+        );
+    }
+
+    #[test]
     fn an_out_dir_with_other_files_is_refused_and_left_alone() {
         let scratch = Scratch::new("out-dir");
         let names = [archive_name("1.2.3", DEFAULT_TARGET), SUMS.to_owned()];
@@ -1827,170 +1845,6 @@ mod tests {
             )
         );
         assert_eq!(fs::read_to_string(&target).expect("kept"), "kept");
-    }
-
-    /// Writes the files that `cargo xtask package` writes for `target` and `version` into `dir`,
-    /// with a stand-in executable, and returns each file's name and bytes, the installer first.
-    fn write_target(dir: &Path, version: &str, target: &str, notices: &[u8]) -> Vec<Artifact> {
-        let files = files(test_executable(target), b"l".to_vec(), notices.to_vec());
-        let written = vec![
-            (
-                installer_name(version, target),
-                installer(version, target, &files).expect("the installer"),
-            ),
-            (
-                archive_name(version, target),
-                archive(&stem(version, target), &files).expect("the archive"),
-            ),
-        ];
-        for (name, bytes) in &written {
-            fs::write(dir.join(name), bytes).expect("the file is written");
-        }
-        written
-    }
-
-    #[test]
-    fn included_reads_the_files_of_each_other_target() {
-        let scratch = Scratch::new("included");
-        let error = |notices: &[u8]| {
-            included(&scratch.0, "1.2.3", b"l", notices)
-                .expect_err("the files are refused")
-                .to_string()
-        };
-        // With the installer and without the archive, the error names the archive.
-        let arm64 = write_target(&scratch.0, "1.2.3", release::STATIC_ARM64_TARGET, b"n");
-        let missing = scratch.0.join(&arm64[1].0);
-        fs::remove_file(&missing).expect("the archive is removed");
-        assert!(
-            error(b"n").starts_with(&format!("could not read {}: ", missing.display())),
-            "the arm64 archive is missing"
-        );
-
-        write_target(&scratch.0, "1.2.3", release::STATIC_ARM64_TARGET, b"n");
-        fs::write(scratch.0.join(SUMS), "not an archive").expect("another file is written");
-        assert_eq!(
-            included(&scratch.0, "1.2.3", b"l", b"n").expect("the files"),
-            arm64
-        );
-        assert_eq!(
-            error(b"other notices"),
-            "azure-double-1.2.3-aarch64-unknown-linux-musl.tar.gz ships another LICENSE or \
-             THIRD-PARTY-NOTICES.txt than this build."
-        );
-
-        // An installer that differs from the one for the archive's files, such as an installer
-        // whose last byte changed, is refused.
-        let (installer, mut bytes) = arm64[0].clone();
-        let last = bytes.len() - 1;
-        bytes[last] ^= 1;
-        fs::write(scratch.0.join(&installer), &bytes).expect("the installer is written");
-        assert_eq!(
-            error(b"n"),
-            "azure-double-1.2.3-aarch64-unknown-linux-musl-install.sh is not the installer \
-             that azure-double 1.2.3 for aarch64-unknown-linux-musl has for the files of \
-             azure-double-1.2.3-aarch64-unknown-linux-musl.tar.gz."
-        );
-        fs::remove_file(scratch.0.join(&installer)).expect("the installer is removed");
-        assert!(
-            error(b"n").starts_with("could not read "),
-            "the arm64 installer is missing"
-        );
-
-        // An arm64 archive that holds an x86-64 executable is refused.
-        let x86_64 = files(
-            test_executable(release::STATIC_TARGET),
-            b"l".to_vec(),
-            b"n".to_vec(),
-        );
-        let archive_name = archive_name("1.2.3", release::STATIC_ARM64_TARGET);
-        let bytes =
-            archive(&stem("1.2.3", release::STATIC_ARM64_TARGET), &x86_64).expect("the archive");
-        fs::write(scratch.0.join(&archive_name), bytes).expect("the archive is written");
-        assert_eq!(
-            error(b"n"),
-            format!("{archive_name} holds no executable for aarch64-unknown-linux-musl.")
-        );
-        write_target(&scratch.0, "1.2.3", release::STATIC_ARM64_TARGET, b"n");
-
-        // An archive of another version, or of this version for the macOS target that releases no
-        // longer ship, is refused.
-        for old in [
-            archive_name.replace("1.2.3", "1.2.2"),
-            installer.replace("1.2.3", "1.2.2"),
-            "azure-double-1.2.3-aarch64-apple-darwin.tar.gz".to_owned(),
-        ] {
-            fs::write(scratch.0.join(&old), "old").expect("the old file is written");
-            assert_eq!(
-                error(b"n"),
-                format!(
-                    "{} holds {old}, which is not a file of azure-double 1.2.3 for \
-                     aarch64-unknown-linux-musl.",
-                    scratch.0.display()
-                )
-            );
-            fs::remove_file(scratch.0.join(&old)).expect("the old file is removed");
-        }
-        included(&scratch.0, "1.2.3", b"l", b"n").expect("the files");
-    }
-
-    #[test]
-    fn included_reads_the_image_of_the_arm64_build_when_the_directory_holds_it() {
-        let scratch = Scratch::new("included-image");
-        let arm64 = write_target(&scratch.0, "1.2.3", release::STATIC_ARM64_TARGET, b"n");
-        let target = release::STATIC_ARM64_TARGET;
-        let name = image_name("1.2.3", target);
-        let (bytes, _) = test_image("1.2.3", target, &test_executable(target));
-        fs::write(scratch.0.join(&name), &bytes).expect("the image is written");
-        assert_eq!(
-            included(&scratch.0, "1.2.3", b"l", b"n").expect("the files"),
-            [arm64, vec![(name.clone(), bytes)]].concat()
-        );
-
-        // An image around another executable, such as the x86-64 one, is refused.
-        let (other, _) = test_image("1.2.3", target, &test_executable(release::STATIC_TARGET));
-        fs::write(scratch.0.join(&name), other).expect("the image is written");
-        let error = included(&scratch.0, "1.2.3", b"l", b"n")
-            .expect_err("the image is refused")
-            .to_string();
-        assert!(
-            error.starts_with(&format!(
-                "{name} is not the image of azure-double 1.2.3 for {target}: its last layer holds"
-            )),
-            "{error}"
-        );
-
-        // A directory or a dangling link where the image belongs is an error, not a missing image.
-        fs::remove_file(scratch.0.join(&name)).expect("the image is removed");
-        let not_regular = format!("{} is not a regular file.", scratch.0.join(&name).display());
-        fs::create_dir(scratch.0.join(&name)).expect("a directory takes its place");
-        assert_eq!(
-            included(&scratch.0, "1.2.3", b"l", b"n")
-                .expect_err("the directory is refused")
-                .to_string(),
-            not_regular
-        );
-        fs::remove_dir(scratch.0.join(&name)).expect("the directory is removed");
-        std::os::unix::fs::symlink(scratch.0.join("missing"), scratch.0.join(&name))
-            .expect("a dangling link takes its place");
-        assert_eq!(
-            included(&scratch.0, "1.2.3", b"l", b"n")
-                .expect_err("the link is refused")
-                .to_string(),
-            not_regular
-        );
-        fs::remove_file(scratch.0.join(&name)).expect("the link is removed");
-
-        // An image of another version is a file the task doesn't know.
-        let old = name.replace("1.2.3", "1.2.2");
-        fs::write(scratch.0.join(&old), "old").expect("the old image is written");
-        assert!(
-            included(&scratch.0, "1.2.3", b"l", b"n")
-                .expect_err("the old image is refused")
-                .to_string()
-                .contains(&format!(
-                    "holds {old}, which is not a file of azure-double 1.2.3"
-                ))
-        );
     }
 
     #[test]

@@ -101,9 +101,9 @@ Tasks:
                  --check fails when either committed file is stale
   package        Build the release installer, archive, and SHA256SUMS in
                  target/package, or in --out-dir <directory>.
-                 --include <directory> --built-from <commit> adds the
-                 aarch64-unknown-linux-musl files to the
-                 x86_64-unknown-linux-musl build
+                 --merge <directory> --merge <directory> combines the
+                 checked files of each static build into one release
+                 with one SHA256SUMS, without rebuilding
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way

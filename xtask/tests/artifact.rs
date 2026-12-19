@@ -4,10 +4,9 @@
 //! The tests need an x86-64 or arm64 Linux host with `tar` and `sha256sum`. The tests that build
 //! a static executable build the one for the host's architecture, and also need musl's C compiler
 //! and Rust's musl target for it, which `bash xtask/ci/prepare.sh musl` installs. The tests that
-//! build the local `x86_64-unknown-linux-gnu` target, or add files to the x86-64 release with
-//! `--include`, run only on x86-64. The tests that run `artifact-check` or a container also need
-//! Podman on `PATH`, and fail without it. `included_files_and_another_version_with_podman` also
-//! needs a working tree that matches `HEAD`, because `--built-from` refuses local changes.
+//! build the local `x86_64-unknown-linux-gnu` target, or merge the x86-64 release with arm64
+//! files through `--merge`, run only on x86-64. The tests that run `artifact-check` or a container
+//! also need Podman on `PATH`, and fail without it.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -518,6 +517,68 @@ fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
     }
 }
 
+/// Runs `cargo xtask package --out-dir <out>` with `--merge` for each of `dirs`, with stand-ins
+/// for Cargo and Podman that fail anything but `cargo metadata`, so the merge provably builds
+/// nothing and runs no container.
+#[cfg(target_arch = "x86_64")]
+fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Output {
+    // The stand-ins record each call, so the test sees a call whose failure the merge ignores.
+    // `CARGO` names the stand-in for Cargo, and so does `cargo` on `PATH`. It runs the Cargo that
+    // runs the test by its full path.
+    let real = env::var("CARGO").expect("cargo test sets CARGO to the Cargo that runs it");
+    let bin = scratch.path("merge-bin");
+    fs::create_dir_all(&bin).expect("the stand-in directory");
+    let calls = scratch.path("merge-calls");
+    let cargo = bin.join("cargo");
+    let podman = bin.join("podman");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\n\
+             echo \"cargo $1\" >> '{calls}'\n\
+             if [ \"$1\" = metadata ]; then\n\
+             \x20 exec '{real}' \"$@\"\n\
+             fi\n\
+             exit 1\n",
+            calls = utf8(&calls)
+        ),
+    )
+    .expect("the stand-in for Cargo is written");
+    fs::write(
+        &podman,
+        format!(
+            "#!/bin/sh\necho \"podman $1\" >> '{}'\nexit 1\n",
+            utf8(&calls)
+        ),
+    )
+    .expect("the stand-in for Podman is written");
+    succeeded(
+        &run("chmod", &["755", utf8(&cargo), utf8(&podman)], &scratch.0),
+        "chmod",
+    );
+    let mut args = vec!["package", "--out-dir", utf8(out)];
+    for dir in dirs {
+        args.extend(["--merge", utf8(dir)]);
+    }
+    let output = Command::new(XTASK)
+        .args(args)
+        .env("CARGO_TARGET_DIR", build_dir())
+        .env("CARGO", &cargo)
+        .env(
+            "PATH",
+            format!("{}:{}", utf8(&bin), env::var("PATH").expect("PATH")),
+        )
+        .current_dir(workspace())
+        .output()
+        .expect("xtask starts");
+    assert_eq!(
+        fs::read_to_string(&calls).expect("the merge reads the version"),
+        "cargo metadata\n",
+        "the merge runs only cargo metadata"
+    );
+    output
+}
+
 /// Writes a stand-in for Cargo that reports the version after `version` as the manifest's, as
 /// after a release, and runs the Cargo that runs the test for everything else. Returns its path
 /// and the next version.
@@ -548,9 +609,9 @@ fn next_version_cargo(scratch: &Scratch, version: &str) -> (PathBuf, String) {
     (cargo, next)
 }
 
-/// The files that other machines built join the x86-64 Linux release through `--include`, and
-/// `artifact-check --version` checks them after the manifest has moved to the next version. The
-/// check runs the x86-64 build and reads the arm64 files without running them.
+/// The x86-64 Linux release and the arm64 files that another machine built merge into one release
+/// through `--merge`, and `artifact-check --version` checks it after the manifest has moved to the
+/// next version. The check runs the x86-64 build and reads the arm64 files without running them.
 /// Checks that `artifact-check` refuses the files in `out` while a stand-in for Cargo reports the
 /// next version as the manifest's, and returns that stand-in.
 #[cfg(target_arch = "x86_64")]
@@ -576,34 +637,15 @@ fn refuses_the_next_version(scratch: &Scratch, release: &Release, out: &Path) ->
 
 #[cfg(target_arch = "x86_64")]
 #[test]
-fn included_files_and_another_version_with_podman() {
+fn merged_files_and_another_version_with_podman() {
     assert_podman();
-    let scratch = Scratch::new("included");
+    let scratch = Scratch::new("merged");
     let release = package_for(&scratch.path("linux"), RELEASE);
-    let foreign = scratch.path("foreign");
-    fs::create_dir(&foreign).expect("the foreign directory is created");
     let arm64 = arm64_files(&scratch, &scratch.path("arm64"));
-    for file in [arm64.installer(), arm64.archive()] {
-        fs::copy(arm64.dir.join(&file), foreign.join(&file)).expect("the arm64 file is copied");
-    }
-    let head = succeeded(
-        &run("git", &["rev-parse", "HEAD"], &workspace()),
-        "git rev-parse",
-    );
 
     let out = scratch.path("out");
-    let packaged = xtask(&[
-        "package",
-        "--target",
-        RELEASE,
-        "--out-dir",
-        utf8(&out),
-        "--include",
-        utf8(&foreign),
-        "--built-from",
-        head.trim(),
-    ]);
-    succeeded(&packaged, "package --include");
+    let merged = merge_without_building(&scratch, &out, &[&release.dir, &arm64.dir]);
+    succeeded(&merged, "package --merge");
     let included = [arm64.installer(), arm64.archive()];
     assert_eq!(
         names(&out),
@@ -617,11 +659,16 @@ fn included_files_and_another_version_with_podman() {
             .chain(included.clone())
         )
     );
-    for file in &included {
+    for (dir, file) in [
+        (&release.dir, release.installer()),
+        (&release.dir, release.archive()),
+        (&arm64.dir, arm64.installer()),
+        (&arm64.dir, arm64.archive()),
+    ] {
         assert!(
-            fs::read(out.join(file)).expect("the included file")
-                == fs::read(foreign.join(file)).expect("the foreign file"),
-            "package changed the included {file}"
+            fs::read(out.join(&file)).expect("the merged file")
+                == fs::read(dir.join(&file)).expect("the checked file"),
+            "package changed {file}"
         );
     }
     assert_eq!(
@@ -637,7 +684,6 @@ fn included_files_and_another_version_with_podman() {
             arm64.archive()
         )
     );
-
     let cargo = refuses_the_next_version(&scratch, &release, &out);
 
     let result = xtask_with_cargo(

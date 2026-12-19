@@ -96,7 +96,7 @@ jobs:
       matrix:
         entry:
           # Each runner builds and checks the static executable for its own architecture. The
-          # tests that build the x86-64 local target or use --include compile only on x86-64.
+          # tests that build the x86-64 local target or use --merge compile only on x86-64.
           - { name: release artifacts, runner: ubuntu-24.04 }
           - { name: 'release artifacts, arm64', runner: ubuntu-24.04-arm }
     env:
@@ -171,8 +171,7 @@ jobs:
               *) echo "Isolation check failed: $probe"; exit 1 ;;
             esac
             podman version
-            cargo +1.100.1 test --offline --locked -p xtask --features engine --test artifact included_files_and_another_version_with_podman -- --exact --nocapture --test-threads=1
-            cargo +1.100.1 test --offline --locked -p xtask --features engine --test artifact -- --nocapture --test-threads=1 --skip included_files_and_another_version_with_podman
+            cargo +1.100.1 test --offline --locked -p xtask --features engine --test artifact -- --nocapture --test-threads=1
         run: |
           # The container reaches the runner's rootless engine through a socket that this step
           # serves. The container's dev account maps to another host user, so the socket is

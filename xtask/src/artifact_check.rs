@@ -12,6 +12,7 @@
 use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::error::Error;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::io::{self, Write};
@@ -186,25 +187,43 @@ fn target_arch(engine_arch: &str) -> Result<&'static str, String> {
 /// Each file that `SHA256SUMS` lists, with its SHA-256.
 type Listed = Vec<(String, String)>;
 
+/// Fails unless `path` is a regular file. A link could point anywhere, so `SHA256SUMS` and each
+/// release file must be regular files.
+fn regular_file(path: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    if metadata.is_file() {
+        Ok(())
+    } else {
+        Err(format!("{} is not a regular file.", path.display()))
+    }
+}
+
+/// The files of the static build of `version` for `target`, in the order the build jobs write
+/// them: its installer, archive, and image.
+fn static_build_files(version: &str, target: &str) -> [String; 3] {
+    [
+        package::installer_name(version, target),
+        package::archive_name(version, target),
+        package::image_name(version, target),
+    ]
+}
+
 /// Reads `SHA256SUMS` in `dir`, and returns its text and each file it lists with its checksum.
 /// Fails when a line isn't a checksum and a file name, a file isn't one of a release of
 /// `version`, a file is listed twice, or `dir` holds a file that isn't listed.
 fn read_sums(dir: &Path, version: &str) -> Result<(String, Listed), Box<dyn Error>> {
+    regular_file(&dir.join(SUMS))?;
     let sums = fs::read_to_string(dir.join(SUMS))
         .map_err(|error| format!("could not read {}: {error}", dir.join(SUMS).display()))?;
-    let known: Vec<String> = release::BUILD_TARGETS
+    // Each static build's files, and the local build's installer and archive, which has no image.
+    let known: Vec<String> = release::STATIC_TARGETS
         .iter()
-        .map(|target| package::installer_name(version, target))
-        .chain(
-            release::BUILD_TARGETS
-                .iter()
-                .map(|target| package::archive_name(version, target)),
-        )
-        .chain(
-            release::STATIC_TARGETS
-                .iter()
-                .map(|target| package::image_name(version, target)),
-        )
+        .flat_map(|target| static_build_files(version, target))
+        .chain([
+            package::installer_name(version, release::LOCAL_TARGET),
+            package::archive_name(version, release::LOCAL_TARGET),
+        ])
         .collect();
     let mut listed: Listed = Vec::new();
     for line in sums.lines() {
@@ -337,6 +356,115 @@ fn read_release(listing: Listing, version: String, arch: &str) -> Result<Release
     })
 }
 
+/// The files of a merged release, each with its bytes, and its `SHA256SUMS`.
+pub(crate) type Merged = (Vec<(String, Vec<u8>)>, String);
+
+/// Reads the checked files of each of `dirs`, which each hold one static build of `version`, its
+/// optional image, and the `SHA256SUMS` that its job checked, and nothing else, and returns them as one release with one `SHA256SUMS`.
+/// Each directory's files must have the checksums its `SHA256SUMS` lists, so the release holds
+/// exactly the bytes that each build's own `artifact-check` checked. The release must hold every
+/// static build, and may hold each build's image, and the files must pass the file checks that
+/// this task runs before it starts a container: each archive holds its target's files, with the same license and
+/// notices as the others, each installer is the one for its archive's files, and each image is the
+/// image around its build's executable.
+///
+/// # Errors
+///
+/// Returns an error naming the problem when a directory's files don't match its `SHA256SUMS`, a
+/// directory doesn't hold exactly one build's files, two directories hold the same file, a static build is missing, or a check fails.
+pub(crate) fn merge(dirs: &[PathBuf], version: &str) -> Result<Merged, Box<dyn Error>> {
+    let mut files: Vec<(String, Vec<u8>, String)> = Vec::new();
+    for dir in dirs {
+        let listing = read_listing(dir, version)?;
+        let builds: Vec<&str> = release::STATIC_TARGETS
+            .into_iter()
+            .filter(|target| {
+                listing
+                    .listed
+                    .iter()
+                    .any(|(name, _)| *name == package::installer_name(version, target))
+            })
+            .collect();
+        let [target] = builds[..] else {
+            return Err(format!(
+                "{} must hold one static build, not {}.",
+                dir.display(),
+                if builds.is_empty() {
+                    "none".to_owned()
+                } else {
+                    builds.join(" and ")
+                }
+            )
+            .into());
+        };
+        let own = static_build_files(version, target);
+        for (name, _) in &listing.listed {
+            if !own.contains(name) {
+                return Err(format!(
+                    "{} holds the {target} build and {name}, which isn't one of its files.",
+                    dir.display()
+                )
+                .into());
+            }
+        }
+        for file in listing.files {
+            if files.iter().any(|(name, ..)| *name == file.0) {
+                return Err(format!(
+                    "{} holds {}, which another directory holds too.",
+                    dir.display(),
+                    file.0
+                )
+                .into());
+            }
+            files.push(file);
+        }
+    }
+    // The files in the order the package task writes them: each static build's installer,
+    // archive, and image.
+    let order: Vec<String> = release::STATIC_TARGETS
+        .iter()
+        .flat_map(|target| static_build_files(version, target))
+        .collect();
+    files.sort_by_key(|(name, ..)| order.iter().position(|known| known == name));
+    let mut sums = String::new();
+    for (name, _, hash) in &files {
+        writeln!(sums, "{hash}  {name}")?;
+    }
+    let listed = files
+        .iter()
+        .map(|(name, _, hash)| (name.clone(), hash.clone()))
+        .collect();
+    // The first static target's architecture, so the checks read every build.
+    let arch = release::STATIC_TARGETS[0]
+        .split('-')
+        .next()
+        .unwrap_or_default();
+    let release = read_release(
+        Listing {
+            sums: sums.clone(),
+            listed,
+            files,
+        },
+        version.to_owned(),
+        arch,
+    )?;
+    for target in release::STATIC_TARGETS {
+        if target != release.target && !release.others.contains(&target) {
+            return Err(format!(
+                "The directories hold no {} for {target}.",
+                package::installer_name(version, target)
+            )
+            .into());
+        }
+    }
+    let files = release
+        .files
+        .into_iter()
+        .map(|(name, bytes, _)| (name, bytes))
+        .collect();
+    Ok((files, sums))
+}
+
 /// The files that `SHA256SUMS` lists, read once and checked against their checksums, so every
 /// later check uses the bytes this check verified.
 struct Listing {
@@ -366,6 +494,7 @@ fn read_listing(dir: &Path, version: &str) -> Result<Listing, Box<dyn Error>> {
     let mut files = Vec::new();
     for (name, listed_hash) in &listed {
         let path = dir.join(name);
+        regular_file(&path)?;
         let bytes = fs::read(&path)
             .map_err(|error| format!("could not read {}: {error}", path.display()))?;
         let hash = package::sha256_hex(&bytes);
@@ -1896,5 +2025,165 @@ mod tests {
         scratch.sums(&(base.lines().next().expect("a line").to_owned() + "\n"));
         fs::remove_file(scratch.0.join(&linux)).expect("the archive is removed");
         assert_eq!(scratch.error(), format!("{SUMS} does not list {linux}."));
+    }
+
+    /// Writes one checked static build of version 1.2.3 for `target` into `scratch`, with its
+    /// image and its `SHA256SUMS`, as its job uploads it.
+    fn checked_build(scratch: &Scratch, target: &str, notices: &[u8]) {
+        let (image, _) = test_image("1.2.3", target, &test_executable(target));
+        scratch.sums(
+            &(scratch.build(target, notices)
+                + &scratch.write(&package::image_name("1.2.3", target), &image)),
+        );
+    }
+
+    fn merged(dirs: &[&Scratch]) -> Result<Merged, String> {
+        let dirs: Vec<PathBuf> = dirs.iter().map(|dir| dir.0.clone()).collect();
+        merge(&dirs, "1.2.3").map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn merges_the_checked_files_of_each_static_build_into_one_release() {
+        let (x86_64, arm64) = (Scratch::new("merge-x86-64"), Scratch::new("merge-arm64"));
+        checked_build(&x86_64, MUSL, b"n");
+        checked_build(&arm64, ARM64, b"n");
+        // The arm64 directory first, as a caller may give them, and the release in package order.
+        let (files, sums) = merged(&[&arm64, &x86_64]).expect("the merged release");
+        let order: Vec<&str> = sums
+            .lines()
+            .map(|line| line.split_once("  ").expect("a sums line").1)
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "azure-double-1.2.3-x86_64-unknown-linux-musl-install.sh",
+                "azure-double-1.2.3-x86_64-unknown-linux-musl.tar.gz",
+                "azure-double-1.2.3-linux-amd64.tar.gz",
+                "azure-double-1.2.3-aarch64-unknown-linux-musl-install.sh",
+                "azure-double-1.2.3-aarch64-unknown-linux-musl.tar.gz",
+                "azure-double-1.2.3-linux-arm64.tar.gz",
+            ]
+        );
+        // Each file keeps the bytes and the checksum that its own directory's SHA256SUMS lists.
+        let listed = [x86_64.0.join(SUMS), arm64.0.join(SUMS)]
+            .iter()
+            .map(|path| fs::read_to_string(path).expect("the sums"))
+            .collect::<String>();
+        for (name, bytes) in &files {
+            let line = format!("{}  {name}", package::sha256_hex(bytes));
+            assert!(listed.lines().any(|listed| listed == line), "{line}");
+            assert!(sums.lines().any(|merged| merged == line), "{line}");
+        }
+        assert_eq!(files.len(), 6);
+    }
+
+    #[test]
+    fn refuses_to_merge_changed_repeated_missing_or_unlike_builds_and_merges_one_without_its_image()
+    {
+        let (x86_64, arm64) = (Scratch::new("refuse-x86-64"), Scratch::new("refuse-arm64"));
+        checked_build(&x86_64, MUSL, b"n");
+        checked_build(&arm64, ARM64, b"n");
+
+        // A file that changed after its job checked it.
+        let archive = package::archive_name("1.2.3", ARM64);
+        let original = fs::read(arm64.0.join(&archive)).expect("the archive");
+        fs::write(arm64.0.join(&archive), b"changed").expect("the archive changes");
+        let error = merged(&[&x86_64, &arm64]).expect_err("the change is refused");
+        assert!(
+            error.starts_with(&format!("{archive} has SHA-256 ")),
+            "{error}"
+        );
+        fs::write(arm64.0.join(&archive), original).expect("the archive is restored");
+
+        // The same build twice.
+        assert_eq!(
+            merged(&[&x86_64, &x86_64]).expect_err("the repeat is refused"),
+            format!(
+                "{} holds azure-double-1.2.3-x86_64-unknown-linux-musl-install.sh, which another \
+                 directory holds too.",
+                x86_64.0.display()
+            )
+        );
+
+        // A directory that holds no build.
+        let empty = Scratch::new("refuse-empty");
+        empty.sums("");
+        assert_eq!(
+            merged(&[&x86_64, &empty]).expect_err("the missing build is refused"),
+            format!(
+                "{} must hold one static build, not none.",
+                empty.0.display()
+            )
+        );
+
+        // Both builds in one directory, beside a directory that holds none.
+        let both = Scratch::new("refuse-both");
+        both.sums(&(both.build(MUSL, b"n") + &both.build(ARM64, b"n")));
+        assert_eq!(
+            merged(&[&both, &empty]).expect_err("two builds in one directory are refused"),
+            format!(
+                "{} must hold one static build, not x86_64-unknown-linux-musl and \
+                 aarch64-unknown-linux-musl.",
+                both.0.display()
+            )
+        );
+
+        // A build beside the image of the other one.
+        let (image, _) = test_image("1.2.3", ARM64, &test_executable(ARM64));
+        let mixed = Scratch::new("refuse-mixed");
+        mixed.sums(
+            &(mixed.build(MUSL, b"n") + &mixed.write(&package::image_name("1.2.3", ARM64), &image)),
+        );
+        assert_eq!(
+            merged(&[&mixed, &arm64]).expect_err("another build's image is refused"),
+            format!(
+                "{} holds the x86_64-unknown-linux-musl build and \
+                 azure-double-1.2.3-linux-arm64.tar.gz, which isn't one of its files.",
+                mixed.0.display()
+            )
+        );
+
+        // A SHA256SUMS that links to the checked one.
+        let sums = Scratch::new("refuse-link-sums");
+        fs::rename(arm64.0.join(SUMS), sums.0.join(SUMS)).expect("the sums move out");
+        std::os::unix::fs::symlink(sums.0.join(SUMS), arm64.0.join(SUMS)).expect("the link");
+        assert_eq!(
+            merged(&[&x86_64, &arm64]).expect_err("the linked sums are refused"),
+            format!("{} is not a regular file.", arm64.0.join(SUMS).display())
+        );
+        fs::remove_file(arm64.0.join(SUMS)).expect("the link goes");
+        fs::rename(sums.0.join(SUMS), arm64.0.join(SUMS)).expect("the sums return");
+
+        // An image that links to the checked image, outside the directory.
+        let image = package::image_name("1.2.3", ARM64);
+        let outside = Scratch::new("refuse-link-target");
+        fs::rename(arm64.0.join(&image), outside.0.join("image")).expect("the image moves out");
+        std::os::unix::fs::symlink(outside.0.join("image"), arm64.0.join(&image))
+            .expect("the link");
+        assert_eq!(
+            merged(&[&x86_64, &arm64]).expect_err("the linked image is refused"),
+            format!("{} is not a regular file.", arm64.0.join(&image).display())
+        );
+        fs::remove_file(arm64.0.join(&image)).expect("the link goes");
+        fs::rename(outside.0.join("image"), arm64.0.join(&image)).expect("the image returns");
+        merged(&[&x86_64, &arm64]).expect("the release with the image back");
+
+        // A build without its image merges, as artifact-check reads one.
+        fs::remove_file(arm64.0.join(&image)).expect("the image is removed");
+        arm64.sums(&arm64.build(ARM64, b"n"));
+        let (files, _) = merged(&[&x86_64, &arm64]).expect("the release without the arm64 image");
+        assert!(files.iter().all(|(name, _)| *name != image));
+        assert_eq!(files.len(), 5);
+
+        // A build that ships other notices than the other one.
+        checked_build(&arm64, ARM64, b"other notices");
+        assert!(
+            merged(&[&x86_64, &arm64])
+                .expect_err("the other notices are refused")
+                .ends_with(
+                    "ships another LICENSE or THIRD-PARTY-NOTICES.txt than \
+                            azure-double-1.2.3-x86_64-unknown-linux-musl.tar.gz."
+                ),
+        );
     }
 }
