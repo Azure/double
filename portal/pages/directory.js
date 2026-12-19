@@ -3,7 +3,7 @@
 // Microsoft Graph form a tenant document holds them. Every action runs a declared tenant operation,
 // and each editor shows the command and the resource file that make the same change.
 
-import { bare, busy, call, commandLine, empty, field, h, start, table } from "./api.js";
+import { bare, busy, call, commandLine, empty, field, h, holdsInexact, quote, start, table } from "./api.js";
 import { COLLECTIONS } from "./directory-forms.js";
 
 const IMPORT = "azure-double tenant import";
@@ -35,6 +35,13 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
     // A resource's address: this page, with the tenant, the collection, and the id that open its editor.
     const address = (kind, item) => `?${new URLSearchParams({ tenant: state.tenant, collection: kind.name, id: item.id })}`;
     const asked = new URLSearchParams(location.search);
+    // A resource that holds a number outside the safe integer range is listed without that number,
+    // so the page names it, offers no editor, which would save it without the number, and gives the
+    // command that reads it exactly.
+    const reading = (kind, item) =>
+      `azure-double tenant resource show --tenant ${quote(state.tenant)} --collection ${kind.name} --id ${quote(item.id)} --output json`;
+    const withheld = (kind, item) => [`${item.displayName || item.id} can't be opened here: it holds a number outside the portal's safe `
+      + "integer range, which the portal would round. It's unchanged. To read it, run ", h("code", {}, reading(kind, item)), "."];
 
     // What the last change did, with Undo when it can be undone.
     const said = h("div", { role: "status", className: "notice", "aria-live": "polite" });
@@ -103,7 +110,8 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
       if (!state.tenant) return;
       const kind = state.kind;
       const names = [...new Set([kind.name, ...LOOKUPS])];
-      const lists = await Promise.all(names.map((name) => call(find(ITEMS), { tenant: state.tenant, collection: name })));
+      const lists = await Promise.all(names.map((name) =>
+        call(find(ITEMS), { tenant: state.tenant, collection: name }, undefined, { omitInexact: true })));
       const by = Object.fromEntries(names.map((name, index) => [name, lists[index]]));
       state.lookup = { users: by.users, groups: by.groups, servicePrincipals: by.servicePrincipals };
       state.items = by[kind.name];
@@ -116,6 +124,7 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
         return;
       }
       const shown = table(kind.label, [...kind.columns, "Actions"], state.items.map((item) => {
+        if (holdsInexact(item)) return [item.displayName || item.id, h("td", { colSpan: kind.columns.length }, withheld(kind, item))];
         const edit = h("button", { type: "button", "aria-label": `Edit ${titleOf(kind, item)}` }, "Edit");
         edit.addEventListener("click", () => openEditor(item, edit));
         const cells = kind.row(item, state.lookup);
@@ -238,7 +247,14 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
     }));
     deleteTenant.addEventListener("click", () => void busy(said, async () => {
       offerUndo(null);
-      const tenant = await call(find(SHOW), { tenant: state.tenant });
+      // Undo needs the whole tenant document, so a tenant that holds a number outside the safe
+      // integer range stays as it is rather than going with no way back.
+      const tenant = await call(find(SHOW), { tenant: state.tenant }).catch((error) => {
+        if (!(error instanceof RangeError)) throw error;
+        const summary = state.tenants.find((entry) => entry.tenant === state.tenant);
+        throw new Error("This tenant holds a number outside the portal's safe integer range, so the portal can't keep the copy "
+          + `that Undo puts back. It's unchanged. To delete it, run ${commandLine(find(DELETE), { tenant: state.tenant }, bare(summary?.etag))}`);
+      });
       const name = tenant.displayName || tenant.tenant;
       await call(find(DELETE), { tenant: tenant.tenant }, tenant.etag);
       await reload();
@@ -296,7 +312,10 @@ void start([IMPORT, LIST, SHOW, DELETE, ITEMS, SET, REMOVE], "No directory servi
     if (id) {
       const tenant = asked.get("tenant") ?? state.tenant;
       const item = tenant === state.tenant ? state.items.find((candidate) => candidate.id === id) : undefined;
-      if (item) {
+      if (item && holdsInexact(item)) {
+        said.replaceChildren(...withheld(state.kind, item));
+        said.dataset.outcome = "error";
+      } else if (item) {
         openEditor(item);
       } else {
         said.replaceChildren(`There's no ${state.kind.thing} with ID ${id} in tenant ${tenant}. It may have been deleted.`);

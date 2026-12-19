@@ -255,3 +255,50 @@ test("a_refused_rule_says_why", async (t) => {
   assert.equal(await form.getByLabel("Path", { exact: true }).inputValue(), "v1.0/users");
   assert.deepEqual((await getJson(instance.portal, `${PREFIX}/faults`)).body, []);
 });
+
+// A rule set through the API can hold an integer the browser can't represent exactly. The page still
+// lists every rule and manages the others, refuses to edit that rule rather than round it, and
+// deletes it without changing it first.
+test("a_rule_with_an_unsafe_integer_leaves_the_page_usable", async (t) => {
+  const instance = await start(t);
+  const unsafe = new URL(`${PREFIX}/faults/unsafe-id`, instance.portal);
+  const seeded = await fetch(unsafe, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: '{"path":"/v1.0/groups","count":2,"body":{"error":{"code":"Busy","id":9007199254740993}}}',
+  });
+  assert.equal(seeded.status, 200, await seeded.text());
+  const stored = async () => (await fetch(unsafe)).text();
+  const before = await stored();
+  assert.match(before, /"id":9007199254740993\b/);
+  const files = await documentFiles(t);
+  const made = await cli(["fault", "set", "--name", RULE, "--path", "/v1.0/users", "--count", "3",
+    "--body", files("body", '{"error":{"code":"Busy"}}')], instance.portal);
+  assert.equal(made.code, 0, made.stderr);
+
+  const { page, sent } = await openPage(t, instance.portal, "faults.html");
+  const table = page.getByRole("table", { name: "Fault rules" });
+  assert.deepEqual((await readTable(table)).map((rule) => [rule.Name, rule.Path, rule["Requests left"]]).toSorted(),
+    [[RULE, "/v1.0/users", "3 of 3"], ["unsafe-id", "/v1.0/groups", "2 of 2"]].toSorted());
+
+  const form = page.locator('form[data-command="azure-double fault set"]');
+  const status = form.getByRole("status");
+  await press(page, page.getByRole("button", { name: "Edit unsafe-id" }));
+  assert.equal(await status.getAttribute("data-outcome"), "error");
+  assert.match(await status.innerText(), /safe integer range.*CLI/);
+  assert.equal(await form.getByLabel("Answer body (JSON)", { exact: true }).inputValue(), "");
+  assert.doesNotMatch(await page.locator("body").innerText(), /9007199254740992/);
+
+  await press(page, page.getByRole("button", { name: `Edit ${RULE}` }));
+  await form.getByLabel("Requests to refuse", { exact: true }).fill("5");
+  await press(page, form.getByRole("button", { name: "Save rule" }));
+  assert.equal(await status.innerText(), `Saved ${RULE}.`);
+  assert.equal((await getJson(instance.portal, `${PREFIX}/faults/${RULE}`)).body.count, 5);
+  assert.equal((await readTable(table)).find((rule) => rule.Name === RULE)["Requests left"], "5 of 5");
+  assert.equal(await stored(), before);
+
+  await press(page, page.getByRole("button", { name: "Delete unsafe-id" }));
+  assert.equal(await page.getByRole("region", { name: "Rules" }).getByRole("status").innerText(), "Deleted unsafe-id.");
+  assert.ok((await sent()).every((request) => request.method !== "PUT" || request.path.endsWith(`/${RULE}`)));
+  assert.equal((await fetch(unsafe)).status, 404);
+  assert.deepEqual((await readTable(table)).map((rule) => rule.Name), [RULE]);
+});

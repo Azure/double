@@ -31,10 +31,35 @@ export function uuid() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const inexact = (value) => typeof value === "number" && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)));
+const INEXACT = "This number is outside the portal's safe integer range. Use the CLI to read or send the original JSON.";
+
+// The objects and arrays a parse with `omitInexact` left a number out of, and each one that holds
+// them, so a page can tell which listed items are incomplete and must not be edited or sent back.
+const trimmed = new WeakSet();
+export const holdsInexact = (value) => trimmed.has(value);
+
+// Parses JSON text, checking nested numbers so the portal never sends or shows a rounded integer.
+// Quoted identifiers stay strings, even when they hold only digits. A number JavaScript can't hold
+// exactly throws, or, with `omitInexact`, leaves out the member or item that holds it and marks
+// what held it for holdsInexact.
+function parseDocument(text, omitInexact = false) {
+  return JSON.parse(text, function (_, value) {
+    if (inexact(value)) {
+      if (!omitInexact) throw new RangeError(INEXACT);
+      trimmed.add(this);
+      return undefined;
+    }
+    if (trimmed.has(value)) trimmed.add(this);
+    return value;
+  });
+}
+
 // Sends one management request with the headers the command line sends, beneath the page's own
 // address so a portal served under a path prefix reaches it through the prefix. Returns the
-// answer's JSON, or throws the management error as `Code: message`.
-export async function send(method, path, body, ifMatch) {
+// answer's JSON, or throws the management error as `Code: message`. An answer that holds a number
+// outside the safe integer range throws too, unless `omitInexact` leaves that number out.
+export async function send(method, path, body, ifMatch, { omitInexact = false } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (ifMatch) headers["If-Match"] = ifMatch;
@@ -48,7 +73,11 @@ export async function send(method, path, body, ifMatch) {
   }
   const text = await response.text();
   let value = null;
-  try { value = text ? JSON.parse(text) : null; } catch { value = null; }
+  try {
+    if (text) value = parseDocument(text, omitInexact);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
   if (response.ok) return value;
   const error = value?.error;
   throw new Error(error ? `${error.code}: ${error.message}` : `Azure Double answered ${response.status} ${response.statusText}.`);
@@ -85,7 +114,7 @@ function pairs(input, value) {
   let parsed = value;
   if (typeof value === "string") {
     try {
-      parsed = JSON.parse(value.replace(/^\uFEFF/, ""));
+      parsed = parseDocument(value.replace(/^\uFEFF/, ""));
     } catch (error) {
       throw refuse(error.message);
     }
@@ -115,8 +144,9 @@ export function request(operation, values, ifMatch) {
       continue;
     }
     try {
-      value.set(input.name, JSON.parse(text.replace(/^\uFEFF/, "")));
+      value.set(input.name, parseDocument(text.replace(/^\uFEFF/, "")));
     } catch (error) {
+      if (error instanceof RangeError) throw error;
       throw new Error(`${input.option} needs a JSON file (${error.message}).`);
     }
   }
@@ -135,9 +165,9 @@ export function request(operation, values, ifMatch) {
   return { method: operation.method, path: query ? `${path}?${query}` : path, body, ifMatch: operation.versioned && ifMatch ? version(ifMatch) : undefined };
 }
 
-export function call(operation, values, ifMatch) {
+export function call(operation, values, ifMatch, options) {
   const { method, path, body, ifMatch: match } = request(operation, values, ifMatch);
-  return send(method, path, body, match);
+  return send(method, path, body, match, options);
 }
 
 // The command that sends the same request. A document input names the file that holds its JSON,
