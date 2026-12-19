@@ -689,6 +689,43 @@ mod tests {
         assert_eq!(loaded.certificate_der(), certificate.der());
     }
 
+    /// A stored root's serial number must be one RFC 5280 section 4.1.2.2 allows, as a file's
+    /// must, so a signed root with another serial number doesn't load, and the file stays as it
+    /// was.
+    #[cfg(unix)]
+    #[test]
+    fn load_refuses_a_stored_root_whose_serial_number_is_invalid() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mut too_long = [0x01; 21];
+        too_long[0] = 0x7F;
+        for serial in [&[][..], &[0x00, 0x01], &[0x80], &[0xFF, 0x01], &too_long] {
+            let key = EcdsaKey::generate().unwrap();
+            let certificate = with_serial_number(&public_root(&key, now()), serial, &key);
+            let contents =
+                pem_text("PRIVATE KEY", key.pkcs8()) + &pem_text("CERTIFICATE", &certificate);
+            let directory = ScratchDirectory::new("root-invalid-serial");
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+            let path = directory.write(ROOT_FILE_NAME, &contents);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let loaded = InstallationRoot::load(directory.path());
+            match &loaded {
+                Err(RootError::Malformed { reason, .. }) => assert!(
+                    reason.contains("'serial number' isn't a positive DER INTEGER"),
+                    "{serial:02X?}: {reason}"
+                ),
+                other => panic!("{serial:02X?}: {other:?}"),
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+            let names: Vec<_> = std::fs::read_dir(directory.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(names, [ROOT_FILE_NAME], "{serial:02X?}");
+        }
+    }
+
     #[test]
     fn serial_numbers_are_positive_minimal_and_at_most_20_bytes() {
         let mut twenty = [0x7F; 20];
