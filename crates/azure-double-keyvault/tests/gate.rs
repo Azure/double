@@ -283,7 +283,12 @@ fn the_vault_dates_secret_versions_from_the_clock_it_is_given() {
             .expect("the clock sets");
         clock.stop(None).expect("the clock stops");
         let response = send(&vault, &gate, "set-secret", &set(r#"{"value":"x"}"#));
-        assert_eq!(response.status(), http::StatusCode::OK, "{}", body(&response));
+        assert_eq!(
+            response.status(),
+            http::StatusCode::OK,
+            "{}",
+            body(&response)
+        );
         body(&response)["attributes"]["created"].clone()
     };
 
