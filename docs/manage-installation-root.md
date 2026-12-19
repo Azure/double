@@ -90,13 +90,13 @@ exit 0
 
 Then start the browser with that profile, for example `microsoft-edge --user-data-dir="$HOME/edge-test" https://localhost:8443/`, or pass the directory to `launchPersistentContext` in Playwright. A profile started without the opt-in shows `NET::ERR_CERT_AUTHORITY_INVALID` for the same page when Edge doesn't already trust the root from another source, such as the system trust store.
 
-`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. It removes only that profile's opt-in, and doesn't remove the root from the system trust store or any other profile. Trust that comes from the system trust store is unaffected. Deleting the directory also undoes the opt-in. Its `Undo:` line prints the `trust` command only when that command writes back exactly the entry `untrust` removes: the current installation root, trusted. After `untrust` removes a root someone blocked, or a root older than the current installation root, the line says that Azure Double can't restore the removed entry, and why. `untrust` refuses the same profiles as `trust`, except a root whose trust settings changed, so it never removes certificates that Azure Double didn't add. These examples also show three refusals, including a profile that a running browser holds:
+`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. It removes only that profile's opt-in, and doesn't remove the root from the system trust store or any other profile. Trust that comes from the system trust store is unaffected. Deleting the directory also undoes the opt-in. Its `Undo:` line prints the `trust` command only when that command writes back exactly the entry `untrust` removes: the current installation root, trusted. After `untrust` removes a root someone blocked, the line says that Azure Double can't restore the removed entry, and why. When the installation state doesn't hold the removed root, as after `rotate` or in a container without that state, the line prints `trust` with `--certificate <file>` and the fingerprint of the root the file must hold. `untrust` refuses the same profiles as `trust`, except a root whose trust settings changed, so it never removes certificates that Azure Double didn't add. These examples also show three refusals, including a profile that a running browser holds:
 
 ```console
 $ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
 Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
 Affects: The browser profile /home/dev/edge-test no longer adds trust for the installation root, and Microsoft Edge started with --user-data-dir=/home/dev/edge-test creates an empty certificate database. Only this profile's opt-in is removed: trust from the system trust store is unaffected, and other profiles don't change.
-Undo: Repeat the original trust command, including --certificate <file> if you used a certificate file.
+Undo: azure-double certificate trust --browser-profile /home/dev/edge-test
 Removed the Azure Double installation root from the browser profile /home/dev/edge-test.
 $ echo "exit $?"
 exit 0
@@ -138,7 +138,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-`untrust --browser-profile <dir>` removes the root however `trust` added it. To restore trust, repeat the original `trust` command. If you imported the public file, use `trust --browser-profile <dir> --certificate <file>` again with that file. After `rotate`, repeat the state-based command or export and import the new public certificate, depending on how you originally added the root. The option works only on Linux.
+`untrust --browser-profile <dir>` removes the root however `trust` added it. Its `Undo:` line names the command that restores it: `trust --browser-profile <dir>` when the installation state holds the removed root, and otherwise `trust --browser-profile <dir> --certificate <file>` with the fingerprint of the root the file must hold. After `rotate`, the state holds a new root, so only a file that holds the old root restores it; to trust the new root instead, run the state-based command or export and import the new public certificate. The option works only on Linux.
 
 ## Trust the root on the system
 

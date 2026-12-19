@@ -189,9 +189,11 @@ pub(super) fn untrust(state: Option<&Path>, profile: &Path) -> io::Result<ExitCo
     Ok(ExitCode::SUCCESS)
 }
 
-/// The `Undo:` text for removing `removed` from `profile`: the `trust` command when it writes
-/// back exactly the entry removed, and otherwise why no command does. `trust` writes the
-/// installation root in `state`, trusted, so it restores only that root with that setting.
+/// The `Undo:` text for removing `removed` from `profile`: a `trust` command that writes back
+/// exactly the entry removed, or why no command does. `trust` writes a root trusted, so it
+/// can't restore another setting. It writes the installation root in `state`, so when that
+/// isn't the removed root, only `--certificate` with a file that holds the removed root restores
+/// it.
 fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) -> String {
     let old = fingerprint(&removed.hash);
     if !removed.trusted {
@@ -206,14 +208,10 @@ fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) 
             "azure-double certificate trust --browser-profile {}",
             shell_word(profile)
         ),
-        Some(Ok(Some(root))) => format!(
-            "Azure Double can't restore the removed entry, which held the root {old}: trust \
-             would add the installation root {} instead.",
-            root.fingerprint()
-        ),
         _ => format!(
-            "Azure Double can't restore the removed entry, which held the root {old}: the \
-             installation state doesn't hold that root, so trust would add another."
+            "azure-double certificate trust --browser-profile {} --certificate <file>, where \
+             <file> holds the root {old}",
+            shell_word(profile)
         ),
     }
 }
