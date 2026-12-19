@@ -26,6 +26,10 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  consistency-scan [--file-issues]
+                 Find code that does a job from the building blocks catalog in
+                 more than one way. --file-issues opens a decision issue for
+                 each finding that no audit issue covers
   contoso-sample Sign both users in to the Contoso Expenses sample in
                  Microsoft Edge and check Adele's sign-out, then check that
                  startup stops on a busy port or a missing package, with
@@ -342,6 +346,17 @@ The suite doesn't run the real-engine lane, because the `hermetic_engine` test t
 
 To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`, with `DOUBLE_TEST_CI_STEPS` unset so that it runs the whole suite. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
 
+## cargo xtask consistency-scan
+
+This task finds code, build, or test infrastructure that does one job from the [building blocks catalog](architecture.md#building-blocks) in more than one way. Each rule in `RULES` in [xtask/src/consistency_scan.rs](../xtask/src/consistency_scan.rs) names a job, the literal code that does it, and the files it reads. A rule covers a job only when its ways behave differently or invite a bug, and choosing one way needs a maintainer. Documentation that repeats a fact, and wording or style, are never a rule, because the change that edits the fact updates its documentation in review. The scan reads only the files Git tracks, skips test code and comment lines, and reports a rule when its places span more than one file.
+
+Without an option, the task prints each finding and whether an issue covers it, and opens nothing. With `--file-issues`, it lists the issues labeled `audit` through the GitHub CLI, in any state, and opens one issue labeled `audit` and `needs human decision` for each finding that no issue covers. Each issue lists the places with links pinned to the scanned commit, explains how the ways differ, and gives options with pros and cons and a recommendation. A guard that an option proposes is a behavior test or a code-analysis lint, never a check that compares file text. Each issue holds a hidden marker with its rule's name, so the scan never opens a second issue for a finding, and an issue a maintainer closes stays closed. It names the repository in `GITHUB_REPOSITORY`, or `Azure/double` when that is unset.
+
+The [weekly consistency scan workflow](../.github/workflows/consistency-scan.yml) runs `cargo xtask consistency-scan --file-issues` every Monday and on demand, with the workflow's own token. The scan is deterministic: it uses no model, because the repository has no approved secret for one.
+
+```shell
+cargo xtask consistency-scan
+```
 ## cargo xtask contoso-sample
 
 This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance/contoso-dotnet-sample/README.md). It runs the sample's one command, `contoso-expenses-sample`, in the sample's dev container image, signs both fictional users in through Microsoft Edge in the portal check image, and checks Adele's sign-out, in one Podman pod with no network. Then it starts the sample in two more offline pods, one with port 5000 busy and one without a prepared package, and checks that each start stops with an error that names the cause. The test's README describes how to build both images, what the browser checks, and each outcome. [xtask/src/contoso_sample.rs](../xtask/src/contoso_sample.rs) holds the runner.
