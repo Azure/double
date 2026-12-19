@@ -278,6 +278,14 @@ To review in a session instead:
 
 `no problems found` means no maintainer needs to review the pull request unless one asked to, as [how a pull request merges](#how-a-pull-request-merges) describes.
 
+### The review on GitHub
+
+A [GitHub Agentic Workflow](https://github.github.com/gh-aw/), [contribution-review-command.md](.github/workflows/contribution-review-command.md), runs the same review on GitHub when someone with write access comments `/contribution-review` on a pull request. The same rule applies to every pull request, including maintainers' and forks'; nothing runs automatically, so opening or updating a pull request can't spend the project's AI budget. After a new push, someone with write access asks again. The workflow posts the report as one comment review from `github-actions[bot]`, with no line comments. It never approves or requests changes; a maintainer decides, as [how a pull request merges](#how-a-pull-request-merges) describes. [Contribution review workflow](docs/contribution-review-workflows.md) describes what it does, what it may spend, and how to check it.
+
+If you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to comment `/contribution-review` on the draft and after each push.
+
+After you edit the workflow, install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw`, then `gh aw version`), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` file with it.
+
 ## Contributor License Agreement
 
 All contributions must be made subject to Microsoft's [Contributor License Agreement (CLA)](https://cla.opensource.microsoft.com/), declaring that you have the right to, and actually do, grant us the rights to use your contribution.
