@@ -5,4 +5,4 @@ ENV XDG_STATE_HOME=/tmp
 USER 65532:65532
 EXPOSE 7400 7401 7402 7403 7404
 ENTRYPOINT ["/usr/local/bin/azure-double"]
-CMD ["start", "--bind", "0.0.0.0", "--portal-bind", "0.0.0.0"]
+CMD ["start", "--bind", "0.0.0.0", "--portal-bind", "0.0.0.0", "--resource-manager-origin", "https://localhost:7401", "--authority-origin", "https://localhost:7402", "--graph-origin", "https://localhost:7403", "--key-vault-origin", "https://localhost:7404"]

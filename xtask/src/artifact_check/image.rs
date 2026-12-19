@@ -136,7 +136,8 @@ fn load(
 
 /// Runs the image's default command with a read-only root file system and no network, waits
 /// until `/api/status` reports ready with the release version, and checks that each service
-/// listener answers a path no provider serves with `501`, sent from inside the container, and
+/// listener answers a path no provider serves with `501` over HTTPS, sent from inside the
+/// container and verified against the root that `certificate export` prints there, and
 /// that `/proc/net/tcp` shows the portal and each service listening on every address, which
 /// `podman run --publish` needs.
 fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
@@ -188,8 +189,8 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
     }
     let mut ports = vec![portal];
     for (key, _, port) in &ENDPOINTS[1..] {
-        let url = format!("http://127.0.0.1:{port}/{UNROUTED}");
-        let (status, body) = request(run, container, *port, &format!("/{UNROUTED}"))?;
+        let url = format!("https://localhost:{port}/{UNROUTED}");
+        let (status, body) = https_request(run, container, *port, &format!("/{UNROUTED}"))?;
         if status != "501" {
             return Err(format!("GET {url} ({key}) gave {status} {body:?}, not 501"));
         }
@@ -211,8 +212,8 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
     Ok(())
 }
 
-/// A `GET` request to a port in the container, sent from inside it. The image holds no HTTP
-/// client, so the request uses the shell's `/dev/tcp`, as docs/container-image.md shows.
+/// A plain-HTTP `GET` request to a port in the container, sent from inside it through the
+/// shell's `/dev/tcp`, as docs/container-image.md shows. The portal readiness probe uses it.
 /// `timeout` ends each request, from connecting to reading the answer, within 5 seconds, so a
 /// listener that accepts a connection and never answers fails the check rather than stopping it.
 const REQUEST: &str = "exec 3<>\"/dev/tcp/127.0.0.1/$1\" && \
@@ -236,6 +237,40 @@ fn request(run: &Run, container: &str, port: u16, path: &str) -> Result<(String,
         return Ok((String::new(), text(&output.stderr).trim().to_owned()));
     }
     Ok((status.to_owned(), body.to_owned()))
+}
+
+/// A `GET` request over HTTPS to a port in the container, sent from inside it with the `curl`
+/// of the image's base, which validates the certificate for `localhost` against the root that
+/// `certificate export` prints in the container. `--disable` skips any curl configuration file
+/// and `--noproxy '*'` any proxy setting that Podman passes in, so the request goes to the
+/// listener. `--max-time` ends each request within 5 seconds.
+const HTTPS_REQUEST: &str = "azure-double certificate export > /tmp/artifact-check-root.pem && \
+    curl --disable --noproxy '*' -sS --max-time 5 --cacert /tmp/artifact-check-root.pem -w '\\n%{http_code}' \
+    \"https://localhost:$1$2\"";
+
+/// The status code and body of `GET path` over HTTPS on `port`, sent from inside `container`.
+fn https_request(
+    run: &Run,
+    container: &str,
+    port: u16,
+    path: &str,
+) -> Result<(String, String), String> {
+    let port = port.to_string();
+    let output = run.engine(&[
+        "exec",
+        container,
+        "bash",
+        "-c",
+        HTTPS_REQUEST,
+        "bash",
+        &port,
+        path,
+    ])?;
+    let response = text(&output.stdout);
+    match response.rsplit_once('\n') {
+        Some((body, status)) if output.status.success() => Ok((status.to_owned(), body.to_owned())),
+        _ => Ok((String::new(), text(&output.stderr).trim().to_owned())),
+    }
 }
 
 fn version(run: &Run, container: &str, version: &str) -> Check {
@@ -276,7 +311,8 @@ fn user(run: &Run, container: &str) -> Check {
 
 /// The root file system is mounted read-only and refuses a write for that reason, and the server
 /// keeps its state under `XDG_STATE_HOME`, `/tmp`, which Podman mounts writable:
-/// `certificate export` creates the installation root there, readable only by the image's user.
+/// `certificate export` prints the root from the installation root there, which HTTPS startup
+/// created, readable only by the image's user.
 fn read_only(run: &Run, container: &str) -> Check {
     let mounts = run.engine(&["exec", container, "cat", "/proc/self/mounts"])?;
     expect(
