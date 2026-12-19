@@ -3,7 +3,7 @@
 // links to details, and what a person sees when a record is wrong. The records come from a
 // hand-written fixture built from the coverage format document's examples.
 //
-//   node --test --test-concurrency=1 extensions/tests/catalog-coverage-v2-browser.test.mjs   (PORTAL_BROWSER set)
+//   node --test --test-concurrency=1 extensions/tests/catalog-coverage-v2-browser.test.mjs
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

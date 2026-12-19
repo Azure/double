@@ -3,7 +3,7 @@
 // draws read and behave, and what happens when a page cannot load or its provider is not installed.
 // Each test opens the built portal from the fixture server with the host's one script added.
 //
-// Run with PORTAL_BROWSER set to a Chromium-based browser's executable, from the portal folder:
+// Run from the portal folder; portal/browser.mjs chooses the browser:
 //   node --test --test-concurrency=1 extensions/tests/pages.test.mjs
 
 import assert from "node:assert/strict";

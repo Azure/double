@@ -2,22 +2,21 @@
 // drawn as a DOM overlay (not baked into the raster image by hand), so every callout box is
 // positioned from the real element it points at.
 //
-// Usage: AZURE_DOUBLE=path/to/azure-double(.exe) PORTAL_BROWSER=path/to/msedge(.exe) \
-//   node portal/scripts/capture-docs-screenshots.mjs
+// Usage: AZURE_DOUBLE=path/to/azure-double(.exe) node portal/scripts/capture-docs-screenshots.mjs
+// portal/browser.mjs chooses the browser.
 //
 // Requires `cargo xtask portal-assets` to have built portal/dist, and an azure-double binary
 // built from the same sources (so the live status the page shows matches what's documented).
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { launchBrowser } from "../browser.mjs";
 import { startPortal } from "../launch.mjs";
 
 const repoRoot = new URL("../../", import.meta.url);
 const imagesDir = new URL("docs/images/", repoRoot);
 const azureDouble = process.env.AZURE_DOUBLE;
-const browserPath = process.env.PORTAL_BROWSER;
 if (!azureDouble) throw new Error("set AZURE_DOUBLE to a built azure-double executable");
-if (!browserPath) throw new Error("set PORTAL_BROWSER to a Chromium-based browser executable (for example msedge.exe)");
 
 // One entry per callout: the number shown in the circle, a selector for the element it must
 // fully enclose, and (for About) which pages it applies to. Matches the numbered lists in
@@ -99,7 +98,7 @@ async function main() {
 
   const portal = await startPortal(azureDouble);
   try {
-    const browser = await chromium.launch({ executablePath: browserPath });
+    const browser = await launchBrowser(chromium);
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
       await page.emulateMedia({ colorScheme: "light" });
