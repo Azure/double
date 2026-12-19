@@ -4,9 +4,11 @@ use std::{
     cell::OnceCell,
     env,
     ffi::OsString,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    thread,
+    time::Duration,
 };
 
 /// The repository root, three levels above this crate.
@@ -182,8 +184,19 @@ impl Tree {
         let bin = executable.with_file_name(self.root.file_name().unwrap());
         fs::create_dir(&bin).unwrap();
         self.acceptance_bin.set(bin.clone()).unwrap();
-        let name = format!("acceptance{}", env::consts::EXE_SUFFIX);
-        fs::hard_link(executable, bin.join(name)).unwrap();
+        let link = bin.join(format!("acceptance{}", env::consts::EXE_SUFFIX));
+        // Each `cargo build` replaces the executable it built, even when it's fresh: Cargo removes
+        // the file and links it again. Two tests build the real `acceptance` at once, so a link
+        // made in that moment finds no file, and it's tried again.
+        for attempt in 1.. {
+            match fs::hard_link(executable, &link) {
+                Ok(()) => return,
+                Err(error) if error.kind() == io::ErrorKind::NotFound && attempt < 20 => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => panic!("can't link {}: {error}", executable.display()),
+            }
+        }
     }
 
     /// `PATH` with this tree's private tools before anything built beside `prompts`.

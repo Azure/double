@@ -379,6 +379,161 @@ jobs:
           }
           Get-NetFirewallProfile | Format-Table Name, Enabled, DefaultOutboundAction
 
+  macos:
+    name: macos (build, Clippy, tests, and archive)
+    runs-on: macos-26
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The xtask tests build the portal, as the cargo xtask ci job does with the Node.js major
+      # version and the portal packages that xtask/ci/prepare.sh installs.
+      - name: Read the Node.js version that xtask/ci/prepare.sh installs
+        id: node
+        run: |
+          major=$(sed -n 's/^NODE_MAJOR=//p' xtask/ci/prepare.sh)
+          if [[ $(grep -c '^NODE_MAJOR=' xtask/ci/prepare.sh) != 1 || ! $major =~ ^[0-9]+$ ]]; then
+            echo "Can't read NODE_MAJOR from xtask/ci/prepare.sh." >&2
+            exit 1
+          fi
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.major }}
+
+      - name: Install the portal's locked packages
+        run: bash xtask/ci/prepare.sh portal-packages
+
+      # Installs the cargo-deny version pinned in xtask/ci/prepare.sh, using its published
+      # lockfile.
+      - name: Install cargo-deny and its advisory database
+        run: |
+          cargo install --locked --version "$(sed -n 's/^CARGO_DENY_VERSION=//p' xtask/ci/prepare.sh)" cargo-deny
+          cargo deny fetch db
+
+      # The deny tests vendor every locked crate offline, including crates of other targets, as
+      # xtask/ci/prepare.sh fetches them on Linux.
+      - name: Fetch the locked dependencies
+        run: cargo fetch --locked
+
+      # The bind and managed identity tests listen on 127.0.0.2 and 127.0.0.3. Linux and Windows
+      # route all of 127.0.0.0/8 to loopback, but macOS gives the loopback interface only
+      # 127.0.0.1 until an administrator adds more addresses. The step records the addresses it
+      # adds, and the job's last step removes them.
+      - name: Add 127.0.0.2 and 127.0.0.3 to the loopback interface
+        run: |
+          for address in 127.0.0.2 127.0.0.3; do
+            if ! ifconfig lo0 | grep -q -w "inet $address"; then
+              sudo ifconfig lo0 alias "$address" up
+              echo "$address" >> "$RUNNER_TEMP/loopback-aliases"
+            fi
+          done
+
+      # sandbox-exec blocks outbound connections from the build and test processes without changing
+      # the runner's firewall: the build, tests, Clippy, the archive's build, and the archived
+      # azure-double run in a profile that denies every outbound connection except to loopback.
+      # Name lookups go through a local socket that the profile also denies. The probe looks up
+      # github.com outside the profile, then fails the job unless the same lookup, a connection to
+      # 192.0.2.1:80, and a connection to the address it found are refused in the profile and a
+      # connection to its own loopback listener works.
+      - name: Build the workspace, run the tests, and run Clippy with outbound connections denied
+        env:
+          CARGO_NET_OFFLINE: true
+          PROFILE: |
+            (version 1)
+            (allow default)
+            (deny network-outbound)
+            (allow network-outbound (remote ip "localhost:*"))
+          PROBE: |
+            import errno, os, socket, sys
+            def connect(address, port):
+                with socket.socket() as client:
+                    client.settimeout(10)
+                    try:
+                        client.connect((address, port))
+                        return "connected"
+                    except OSError as error:
+                        return "refused" if error.errno == errno.EPERM else f"{error!r}"
+            try:
+                socket.getaddrinfo("github.com", 443, socket.AF_INET)
+                lookup = "resolved"
+            except socket.gaierror as error:
+                print(f"github.com lookup failed: {error}")
+                lookup = "refused"
+            with socket.create_server(("127.0.0.1", 0)) as listener:
+                listener.settimeout(10)
+                port = listener.getsockname()[1]
+                with socket.create_connection(("127.0.0.1", port), timeout=10):
+                    accepted, _ = listener.accept()
+                    accepted.close()
+            probes = {
+                "github.com lookup": lookup,
+                "192.0.2.1:80": connect("192.0.2.1", 80),
+                os.environ["GITHUB_ADDRESS"] + ":443": connect(os.environ["GITHUB_ADDRESS"], 443),
+                f"loopback:{port}": "connected",
+            }
+            for target, result in probes.items():
+                print(f"{target}: {result}")
+            if list(probes.values())[:3] != ["refused"] * 3:
+                sys.exit("Isolation check failed: outbound connections and name lookups must be refused.")
+            print("Isolation check passed.")
+        run: |
+          GITHUB_ADDRESS=$(python3 -I -c 'import socket; print(socket.getaddrinfo("github.com", 443, socket.AF_INET)[0][4][0])')
+          echo "github.com resolves to $GITHUB_ADDRESS outside the profile."
+          export GITHUB_ADDRESS
+          sandbox-exec -p "$PROFILE" python3 -I -c "$PROBE"
+          sandbox-exec -p "$PROFILE" cargo xtask ci --steps build,test,clippy
+          echo "$PROFILE" > "$RUNNER_TEMP/no-network.sb"
+
+      - name: Build the aarch64-apple-darwin archive with outbound connections denied
+        env:
+          CARGO_NET_OFFLINE: true
+        run: sandbox-exec -f "$RUNNER_TEMP/no-network.sb" cargo xtask package --target aarch64-apple-darwin --out-dir "$RUNNER_TEMP/package"
+
+      # Verifies the archive's checksum, unpacks it, and checks that azure-double --version prints
+      # the manifest's version. Every SHA256SUMS line must be a well-formed row, the archive must
+      # have exactly one row, and the output must be exactly one line. The archived azure-double
+      # runs in the profile; the checksum and unpacking commands run outside it.
+      - name: Check the archive against SHA256SUMS and run its azure-double
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --locked --offline | jq --raw-output '.packages[] | select(.name == "azure-double") | .version')
+          name="azure-double-$version-aarch64-apple-darwin.tar.gz"
+          cd "$RUNNER_TEMP/package"
+          if grep -q -v -E '^[0-9a-f]{64}  [^/ ][^/]*$' SHA256SUMS; then
+            echo "SHA256SUMS has a line that isn't a checksum row." >&2
+            exit 1
+          fi
+          if [[ $(awk -v name="$name" 'substr($0, 67) == name' SHA256SUMS | wc -l | tr -d ' ') != 1 ]]; then
+            echo "SHA256SUMS doesn't list $name exactly once." >&2
+            exit 1
+          fi
+          awk -v name="$name" 'substr($0, 67) == name' SHA256SUMS | shasum -a 256 --check --strict
+          mkdir "$RUNNER_TEMP/extracted"
+          tar -xzf "$name" -C "$RUNNER_TEMP/extracted"
+          sandbox-exec -f "$RUNNER_TEMP/no-network.sb" \
+            "$RUNNER_TEMP/extracted/azure-double-$version-aarch64-apple-darwin/bin/azure-double" --version > "$RUNNER_TEMP/version.txt"
+          cat "$RUNNER_TEMP/version.txt"
+          if ! printf 'azure-double %s\n' "$version" | cmp -s - "$RUNNER_TEMP/version.txt"; then
+            echo "azure-double didn't print exactly one line, azure-double $version." >&2
+            exit 1
+          fi
+
+      - name: Remove the loopback addresses that this job added
+        if: always()
+        run: |
+          if [[ -f $RUNNER_TEMP/loopback-aliases ]]; then
+            while read -r address; do
+              sudo ifconfig lo0 -alias "$address"
+            done < "$RUNNER_TEMP/loopback-aliases"
+          fi
+
   portal-browser-tests:
     name: Check the built portal pages
     runs-on: ubuntu-24.04

@@ -1420,7 +1420,9 @@ fn run_with(bin: &str, args: &[&str]) -> Output {
 }
 
 /// Reserves an OS-assigned loopback port until the returned socket is dropped.
-/// The socket never listens, so the real CLI gets connection refused.
+/// The socket never listens, so the real CLI can't connect: Linux and Windows refuse the
+/// connection, and macOS doesn't answer it, so the attempt times out. The test gives the attempt
+/// 2 seconds.
 fn unused_portal() -> (Socket, String) {
     let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))
         .expect("create the portal reservation socket");
@@ -1448,8 +1450,14 @@ fn unused_portal_stays_reserved_without_listening() {
         matches!(&bind, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse),
         "the fixture must still own its advertised address: {bind:?}"
     );
-    let error = TcpStream::connect(address).expect_err("the reservation must not listen");
-    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+    let error = TcpStream::connect_timeout(&address, Duration::from_secs(2))
+        .expect_err("the reservation must not listen");
+    let expected = if cfg!(target_os = "macos") {
+        std::io::ErrorKind::TimedOut
+    } else {
+        std::io::ErrorKind::ConnectionRefused
+    };
+    assert_eq!(error.kind(), expected);
 }
 
 /// An instance started by a test, with the JSON object from its first line. Dropping it kills

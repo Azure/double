@@ -506,9 +506,13 @@ mod tests {
         panic!("the background process {id} still runs after the time limit: {error}");
     }
 
-    /// Whether process `id`, a number, runs as the build shell's `bash` sees it. A zombie, which
-    /// has exited but wasn't reaped yet, doesn't. The number goes in the script, because WSL's
-    /// `bash` launcher doesn't pass on arguments after the script.
+    /// Whether process `id`, a number, runs as the build shell's `bash` sees it. On Linux,
+    /// including WSL, `/proc` tells an exited process that wasn't reaped yet, a zombie, from a
+    /// running one. macOS has no `/proc`, and its `ps` is setuid, which a `sandbox-exec` profile
+    /// doesn't let run, so the script asks `kill -0`, which reports an exited process until the
+    /// system reaps it. There the process's parent ends with the shell, and launchd reaps it. The
+    /// number goes in the script, because WSL's `bash` launcher doesn't pass on arguments after
+    /// the script.
     fn running(id: &str) -> bool {
         running_with(id, launch)
     }
@@ -524,7 +528,7 @@ mod tests {
     /// reported on standard error. A "yes" or "no" is final.
     fn running_with(id: &str, mut launch: impl FnMut(&str) -> (bool, String)) -> bool {
         let script = format!(
-            r#"if read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]; then echo yes; else echo no; fi"#
+            r#"if [[ -d /proc/self ]]; then read -r stat < /proc/{id}/stat && [[ "${{stat##*) }}" != Z* ]]; else kill -0 {id}; fi && echo yes || echo no"#
         );
         let mut launches = 1;
         loop {

@@ -76,7 +76,11 @@ impl Scratch {
     /// Runs the runner in the work directory. The Git commands its steps run read no user or
     /// system configuration, so a setting such as line-ending conversion adds no warnings.
     fn runner(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_runner"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_runner"));
+        for name in GIT_ENVIRONMENT {
+            command.env_remove(name);
+        }
+        command
             .args(args)
             .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -156,8 +160,25 @@ impl Scratch {
     }
 }
 
+/// Git variables that would change which repository a command uses or add settings to it. The
+/// runner and the fixture commands run without them, so the test's own environment can't redirect
+/// or change them.
+const GIT_ENVIRONMENT: [&str; 5] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+];
+
+/// Runs Git in `dir`, reading no user or system configuration and none of [`GIT_ENVIRONMENT`],
+/// so a setting such as commit signing can't change a fixture.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    for name in GIT_ENVIRONMENT {
+        command.env_remove(name);
+    }
+    let out = command
         .args([
             "-c",
             "user.name=runner",
@@ -165,6 +186,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "user.email=runner@example.invalid",
         ])
         .args(args)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(dir)
         .output()
         .unwrap();

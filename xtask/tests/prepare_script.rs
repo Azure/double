@@ -122,7 +122,14 @@ fn source(scratch: &Scratch, body: &str, args: &[&Path]) -> Output {
 
 /// A stand-in `curl` that writes each argument on its own line of
 /// `curl-arguments` and writes [`BODY`] to the path after `--output`.
+///
+/// The script checks downloads with GNU `sha256sum --check --strict`, as on
+/// Azure Linux. macOS's own `sha256sum` has neither option, so there the
+/// check runs `shasum -a 256`, which takes both and checks the file for real.
 fn stand_in_curl(scratch: &Scratch) {
+    if cfg!(target_os = "macos") {
+        scratch.stand_in("sha256sum", "exec shasum -a 256 \"$@\"");
+    }
     scratch.stand_in(
         "curl",
         "printf '%s\\n' \"$@\" > \"$SCRATCH/curl-arguments\"\n\
@@ -265,6 +272,8 @@ fn download_fails_when_the_checksum_differs() {
         &[&scratch.path("downloaded file")],
     );
     assert!(!output.status.success(), "a wrong checksum passes");
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("did NOT match"), "{stderr}");
 }
 
 /// Runs the script as CI's system step does, `bash -s system` reading the
