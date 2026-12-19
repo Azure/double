@@ -138,7 +138,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-`untrust --browser-profile <dir>` removes the root however `trust` added it. Its `Undo:` line names the command that restores it: `trust --browser-profile <dir>` when the installation state holds the removed root, and otherwise `trust --browser-profile <dir> --certificate <file>` with the fingerprint of the root the file must hold. A file import refuses a root that isn't valid now, so once the removed root has expired, no file restores it, and the line says so, with the date the root expired, instead of naming a command. After `rotate`, the state holds a new root, so only a file that holds the old root restores it; to trust the new root instead, run the state-based command or export and import the new public certificate. The option works only on Linux.
+`untrust --browser-profile <dir>` removes the root however `trust` added it. See the [browser-profile undo rules](#trust-the-root-in-one-browser-profile) for when the command can restore a removed entry. To trust the new root after `rotate`, run `trust --browser-profile <dir>` with the installation state, or export and import the new public certificate. The option works only on Linux.
 
 ## Trust the root on the system
 
