@@ -212,7 +212,7 @@ For example, a reviewer points out that a shared error response omits a field a 
 
 ## Acceptance environment
 
-Research, dependency acquisition, and code authoring can use the network. The acceptance environment starts from prepared images and packages. It runs the packaged product, client programs, and test runner together without external network access. The runner checks that local communication works and that an external connection attempt fails. The acceptance environment receives no host credential directories or container-engine socket.
+Research, dependency acquisition, and code authoring can use the network. The acceptance environment starts from prepared images and packages. It runs the packaged product, client programs, and test runner together without external network access. The runner checks that local communication works and that an external connection attempt fails. The acceptance environment receives no host credential directories or container-engine socket. The check needs cargo and rootless Podman on one Linux system; on Windows and macOS it runs inside the Podman machine, as [Run on Windows and macOS](../../factory/checks/acceptance/README.md#run-on-windows-and-macos) describes.
 
 The boundary prevents a scenario from succeeding by reaching real Azure. It does not show whether a third-party component attempted to send telemetry or whether that component disabled telemetry. Azure Double's own behavior and the documented controls of managed tools follow [Stay on the machine](../design/principles.md#p1-stay-on-the-machine) and [No telemetry leaves the machine](../design/principles.md#p2-no-telemetry-leaves-the-machine); a separate observation is required to assess attempted outbound traffic.
 

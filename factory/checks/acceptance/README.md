@@ -31,6 +31,59 @@ acceptance --evaluation <evaluation file> --report <report file> [--timeout <sec
 
 The check runs the product image in the evaluation's `package.image` with the suite in its `package.suite`, read relative to the current directory, and turns on `--control`. `--evaluation` can't be combined with `--image` or `--suite`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose prompt writes the suite and its specification pack. `--image` takes only an image: a value that names an existing file exits 2 and points to `--evaluation`.
 
+### Run on Windows and macOS
+
+The check needs cargo and rootless Podman on the same Linux system, as on the CI engine host. On Linux, both are on the host, so run the check from a checkout there. On Windows and macOS, run it inside the Podman machine, the Linux virtual machine that Podman uses on those systems, as the machine's own user. This is the one supported way on those systems: the check never runs with a container-engine socket mounted into a container.
+
+[podman-machine.sh](podman-machine.sh) prepares the machine's user. It installs rustup, pinned and checked as in [xtask/ci/prepare.sh](../../../xtask/ci/prepare.sh), and the toolchain in [rust-toolchain.toml](../../../rust-toolchain.toml), all under the user's home, with no system package and no `sudo`. Rust links through a C compiler, and the machine has none, so when no `cc` is on `PATH` the script also installs [Zig](https://ziglang.org/) 0.17.1, pinned by checksum, under `~/.local/share/azure-double`, and writes `cc` and `ar` commands into `~/.cargo/bin` that run `zig cc` and `zig ar`. It neither reads nor writes `~/.cargo/config.toml`, so Cargo downloads crates from the registry that the user's own Cargo settings name, or from crates.io when there are none. Running it again installs only what is missing.
+
+1. In PowerShell on Windows, or a terminal on macOS, create the machine if you have none, and start it:
+
+   ```shell
+   podman machine init
+   podman machine start
+   ```
+
+   If `podman machine init` reports that the machine exists, only start it. Check that the machine runs containers rootless; the command prints `false`:
+
+   ```shell
+   podman machine inspect --format '{{.Rootful}}'
+   ```
+
+   If it prints `true`, run `podman machine stop`, `podman machine set --rootful=false`, and `podman machine start`.
+
+2. Open a shell in the machine as its user:
+
+   ```shell
+   podman machine ssh
+   ```
+
+3. In the machine, clone the repository into the machine's own file system, because a build on a folder shared from Windows or macOS is slow, and prepare the user:
+
+   ```shell
+   git clone https://github.com/Azure/double ~/double
+   cd ~/double
+   bash factory/checks/acceptance/podman-machine.sh
+   ```
+
+   The script ends with the versions of `rustc`, `cargo`, and `podman`, and `rustc` reports the channel in `rust-toolchain.toml`.
+
+4. In the same shell, set the environment the CI engine host uses, and pull the pinned Azure Linux 4 image and build the tools image:
+
+   ```shell
+   export PATH="$HOME/.cargo/bin:$PATH" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+   podman pull "$(cat xtask/ci/azure-linux-image)"
+   podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
+   ```
+
+5. Build the product and client images in the machine, as the suite's page describes, such as [the Graph routes](../../../docs/services/graph/routes.md) or [the Key Vault acceptance suite](../../../tests/acceptance/key-vault/README.md), and run the check with the [syntax](#syntax) above:
+
+   ```shell
+   cargo run --locked -p factory-acceptance-check --bin acceptance -- --image <product image> --suite <suite file> --report <report file> --control
+   ```
+
+To confirm that the machine is ready before you run a suite, run the container tests in [Run the tests](#run-the-tests) from the same shell. Each later session needs only step 2 and the `export` command of step 4, run from `~/double`.
+
 ## Output and exit codes
 
 The check prints `Run ID: <id>` to standard error first. It then copies each runner's output to standard error, followed by a summary line, `accepted` or `not accepted`, and one indented line per reason. It prints the report to standard output and writes the same JSON to `--report`.

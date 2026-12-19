@@ -22,6 +22,10 @@ pub(super) const ALLOWED: &[(&str, &str)] = &[
         "Copilot runs the plugin's session-start hook with sh on macOS and Linux.",
     ),
     (
+        "factory/checks/acceptance/podman-machine.sh",
+        "It installs the Rust toolchain in the Podman machine, so it runs before Rust is installed there.",
+    ),
+    (
         "factory/checks/plugin/install.ps1",
         "It runs the factory README's PowerShell installation steps, so the test drives the commands a person runs.",
     ),
