@@ -36,6 +36,10 @@ const MISSING_PACKAGE: &str = "Microsoft.Identity.Web";
 const POLLS: u32 = 300;
 const POLL_SECONDS: u64 = 2;
 const READY: &str = "Contoso Expenses is ready";
+/// Runs the browser checks in the portal check image, showing their output and saving it to
+/// `browser.log`. It records the checks' exit status in `browser-exit` and `tee`'s in
+/// `browser-log-exit`, then exits with the checks' status.
+const BROWSER_SCRIPT: &str = r#"node /run/browser/checks.mjs 2>&1 | tee /run/sample/browser.log; statuses=("${PIPESTATUS[@]}"); echo "${statuses[1]}" >/run/sample/browser-log-exit; echo "${statuses[0]}" >/run/sample/browser-exit; exit "${statuses[0]}""#;
 const PASSED: &str = "The sample signed both users in through Azure Double and showed their accounts, signing Adele out ended her session, and startup stopped with a clear error on a busy port and on a missing package.";
 
 /// What the run found: every check passed, a check failed, or the run couldn't verify the result.
@@ -471,9 +475,9 @@ fn browser_checks(
         "--env",
         &secret,
         &options.browser_image,
-        "sh",
+        "bash",
         "-c",
-        "{ node /run/browser/checks.mjs; echo $? >/run/sample/browser-exit; } 2>&1 | tee /run/sample/browser.log",
+        BROWSER_SCRIPT,
     ]);
     let podman_status = run
         .engine
@@ -486,11 +490,33 @@ fn browser_checks(
             browser_log.display()
         )));
     };
+    // The container exits with the checks' status, so a different podman run status is an
+    // engine error after the checks, and the run can't tell whether the checks' result holds.
     if checked != podman_status {
-        let _ = writeln!(
-            out,
-            "podman run exited with code {podman_status}; the result uses the browser checks' recorded status, {checked}."
-        );
+        return Err(Outcome::Errored(format!(
+            "The browser checks recorded exit status {checked}, but podman run exited with code {podman_status}, so the result is unverified; see {}",
+            browser_log.display()
+        )));
+    }
+    match receipts.exit_status("browser-log-exit") {
+        Some(0) => {}
+        Some(status) => {
+            let also = if checked == 0 {
+                String::new()
+            } else {
+                format!("; the browser checks also failed (exit status {checked})")
+            };
+            return Err(Outcome::Errored(format!(
+                "The browser checks' output wasn't saved: tee exited with status {status}; see {}{also}",
+                browser_log.display()
+            )));
+        }
+        None => {
+            return Err(Outcome::Errored(format!(
+                "The browser checks recorded no status for saving their output; see {}",
+                browser_log.display()
+            )));
+        }
     }
     if checked != 0 {
         return Err(Outcome::Failed("The browser checks failed.".into()));
@@ -884,6 +910,7 @@ mod tests {
                 }
                 ["run", "--user", ..] => {
                     fs::write(receipts().join("browser-exit"), "1\n")?;
+                    fs::write(receipts().join("browser-log-exit"), "0\n")?;
                     1
                 }
                 _ => 0,
@@ -924,10 +951,20 @@ mod tests {
     /// A Podman on Linux, where every check passes, and a container in a pod whose host name
     /// is longer than the kernel's 64-byte limit fails to start with status 126, as crun's
     /// `sethostname: Invalid argument` does. A pod's host name is its name unless
-    /// `--hostname` sets one.
+    /// `--hostname` sets one. `browser` sets what the browser container's run reports.
     #[derive(Debug, Default)]
     struct Passing {
         hosts: HashMap<String, String>,
+        browser: Browser,
+    }
+
+    /// The browser container's statuses, each 0 unless set: the checks' recorded status, `tee`'s
+    /// recorded status and the exit code of `podman run`.
+    #[derive(Debug, Default)]
+    struct Browser {
+        checks: i32,
+        tee: i32,
+        podman: i32,
     }
 
     impl Engine for Passing {
@@ -966,7 +1003,9 @@ mod tests {
                     "with the password test-placeholder\nContoso Expenses is ready\n",
                 )?;
             } else if name.ends_with("-browser") {
-                write("browser-exit", "0\n")?;
+                write("browser-exit", &format!("{}\n", self.browser.checks))?;
+                write("browser-log-exit", &format!("{}\n", self.browser.tee))?;
+                return Ok(self.browser.podman);
             } else if name.ends_with("-squatter") {
                 write("busy-port-squatter", "listening")?;
             } else if name.ends_with("-busy-port-sample") {
@@ -1001,6 +1040,105 @@ mod tests {
         let _ = fs::remove_dir_all(&parent);
         assert!(matches!(outcome, Outcome::Passed), "{outcome:?}");
         assert_eq!(engine.hosts.len(), 3, "{:?}", engine.hosts);
+    }
+
+    fn browser_outcome(browser: Browser) -> Outcome {
+        let parent = std::env::temp_dir().join(format!("contoso-browser-{}", run_id()));
+        let options = Options {
+            browser_image: "fixture".into(),
+            sample_image: "fixture".into(),
+            output_directory: parent.clone(),
+        };
+        let mut engine = Passing {
+            browser,
+            ..Passing::default()
+        };
+        let outcome = execute(&mut engine, &options, workspace_root(), &mut Vec::new());
+        let _ = fs::remove_dir_all(&parent);
+        outcome
+    }
+
+    #[test]
+    fn a_passing_receipt_with_a_podman_error_is_unverified() {
+        let outcome = browser_outcome(Browser {
+            podman: 125,
+            ..Browser::default()
+        });
+        let Outcome::Errored(reason) = &outcome else {
+            panic!("expected an unverified result, got {outcome:?}");
+        };
+        assert!(
+            reason.contains("recorded exit status 0, but podman run exited with code 125"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn a_failure_to_save_the_browser_output_is_unverified() {
+        let outcome = browser_outcome(Browser {
+            tee: 1,
+            ..Browser::default()
+        });
+        let Outcome::Errored(reason) = &outcome else {
+            panic!("expected an unverified result, got {outcome:?}");
+        };
+        assert!(reason.contains("tee exited with status 1"), "{reason}");
+        assert!(!reason.contains("also failed"), "{reason}");
+
+        let outcome = browser_outcome(Browser {
+            checks: 1,
+            tee: 1,
+            podman: 1,
+        });
+        let Outcome::Errored(reason) = &outcome else {
+            panic!("expected an unverified result, got {outcome:?}");
+        };
+        assert!(reason.contains("tee exited with status 1"), "{reason}");
+        assert!(
+            reason.contains("the browser checks also failed (exit status 1)"),
+            "{reason}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_browser_container_exits_with_the_checks_status_and_records_tees() {
+        let script = |checks: &str, tee: &str| {
+            let fake = std::env::temp_dir().join(format!("contoso-wrapper-{}", run_id()));
+            let script = BROWSER_SCRIPT
+                .replace(
+                    "node /run/browser/checks.mjs",
+                    &format!("( echo checks; exit {checks} )"),
+                )
+                .replace("tee ", &format!("{tee} "))
+                .replace("/run/sample", &fake.to_string_lossy());
+            fs::create_dir_all(&fake).unwrap();
+            let status = Command::new("bash")
+                .args(["-c", &script])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("bash runs");
+            let read = |name: &str| {
+                fs::read_to_string(fake.join(name))
+                    .unwrap()
+                    .trim()
+                    .to_owned()
+            };
+            let result = (
+                status.code(),
+                read("browser-exit"),
+                read("browser-log-exit"),
+            );
+            fs::remove_dir_all(&fake).unwrap();
+            result
+        };
+        assert_eq!(script("0", "tee"), (Some(0), "0".into(), "0".into()));
+        assert_eq!(script("3", "tee"), (Some(3), "3".into(), "0".into()));
+        assert_eq!(
+            script("0", "sh -c 'cat >/dev/null; exit 4' --"),
+            (Some(0), "0".into(), "4".into())
+        );
     }
 
     fn parse_error(args: &[&str]) -> String {
