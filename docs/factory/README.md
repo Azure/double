@@ -10,7 +10,7 @@ With the factory plugin loaded, a contributor can ask, "Build Service Bus with i
 
 ## Building a service
 
-The [service build](workflows/service-build.md) takes one service from a customer use case to a published coverage report. If Microsoft provides a local runtime, the factory [uses it](workflows/official-integration.md) rather than rebuilding the service. If Microsoft provides an official emulator, the person running the factory picks whether the factory [integrates it](workflows/official-integration.md), builds a double, or does both, as [Services with an official emulator](../design/official-emulators.md) describes.
+The [service build](workflows/service-build.md) takes one service from a customer use case to a published coverage report. If Microsoft provides an official emulator or local runtime that covers the selected operations, the factory [uses it](workflows/official-integration.md) rather than rebuilding the service. Letting the person running the factory pick whether the factory integrates an official emulator, builds a double, or does both is planned, as [Services with an official emulator](../design/official-emulators.md) describes.
 
 ```mermaid
 flowchart TD
@@ -24,7 +24,7 @@ flowchart TD
     Docs --> Publish["Publish results"]
 ```
 
-1. **Select scope.** Identify the service, operations, API versions, released clients, and real use cases. Check whether Microsoft provides an official emulator or local runtime, which sends the run to [official integration](workflows/official-integration.md), and [choose what to emulate](#choosing-what-to-emulate) for each experience users will test. Letting the person running the factory pick the [outcome](../design/official-emulators.md#three-outcomes) for an official emulator is planned.
+1. **Select scope.** Identify the service, operations, API versions, released clients, and real use cases. Check whether Microsoft provides an official emulator or local runtime that covers the selected operations, which sends the run to [official integration](workflows/official-integration.md), and [choose what to emulate](#choosing-what-to-emulate) for each experience users will test. Letting the person running the factory pick the [outcome](../design/official-emulators.md#three-outcomes) for an official emulator is planned.
 2. **Discover behavior.** Read the sources, identify client expectations and inputs that affect responses, and record the gaps.
 3. **Write and validate scenarios.** Create executable positive, negative, and state-transition tests from documentation, examples, client behavior, and relevant reference observations. Before implementing the corresponding fake behavior, validate each required behavioral scenario against real Azure or establish that a recorded successful Azure run applies. When no reference run is authorized, lock the scenario from the service contract, documentation, and released-client analysis, and report its Azure validation as open.
 4. **Build the fake.** Implement the selected operations using request data and environment state. Where a configuration service is in scope, tests create, update, list, and read values with varied names and inputs, then verify deletion and absence.
@@ -129,7 +129,7 @@ Scenarios exercise the expectations without requiring a permanent public matrix 
 
 ## Choosing what to emulate
 
-A double emulates the Azure-specific surface that applications and tools see: Azure Resource Manager resources, the service's own endpoints, and the platform values an application reads. It does not reimplement a general-purpose runtime that already runs locally. Where Microsoft ships a local runtime for the service, the build routes to official integration instead. Where Microsoft ships an official emulator for the service, the person running the factory picks one of [three outcomes](../design/official-emulators.md#three-outcomes): integrate the emulator, build a double with full parity with the released clients and REST surface, or both.
+A double emulates the Azure-specific surface that applications and tools see: Azure Resource Manager resources, the service's own endpoints, and the platform values an application reads. It does not reimplement a general-purpose runtime that already runs locally. Where Microsoft ships an official emulator or local runtime that covers the selected operations, the build routes to official integration instead. For an official emulator, letting the person running the factory pick one of [three outcomes](../design/official-emulators.md#three-outcomes) is planned: integrate the emulator, build a double with full parity with the released clients and REST surface, or both.
 
 The [select-scope prompt](../../factory/prompts/service-build/select-scope.md) lists each experience a user will want to test, such as a deployment script, the application itself, a scaling rule firing, or a notification, and records one choice for each with its trade-offs and sources:
 

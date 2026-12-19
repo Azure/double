@@ -1,6 +1,6 @@
 # Integrate an official emulator or local runtime
 
-**Start:** [Service scope selection](service-build.md) finds a Microsoft implementation for the requested service. Recording the `official` or `both` outcome a person picks for an official emulator is planned, as [Services with an official emulator](../../design/official-emulators.md#how-the-factory-produces-each-side) describes. The caller supplies the client scenario, target versions, and worktree. The integration uses that worktree; it does not start a second implementation of the service. A successful integration completes the service run, as [`service-build.yaml`](../../../factory/workflows/service-build.yaml) routes it. For `both`, a planned runner change continues the run to build the double in the same worktree after this workflow returns.
+**Start:** [Service scope selection](service-build.md) sets `official_implementation` to `true` because a Microsoft implementation covers the selected operations. Recording the `official` or `both` outcome a person picks for an official emulator is planned, as [Services with an official emulator](../../design/official-emulators.md#how-the-factory-produces-each-side) describes. The caller supplies the client scenario, target versions, and worktree. The integration uses that worktree; it does not start a second implementation of the service. A successful integration completes the service run, as [`service-build.yaml`](../../../factory/workflows/service-build.yaml) routes it. For `both`, a planned runner change continues the run to build the double in the same worktree after this workflow returns.
 
 | Step | Check and next action |
 |---|---|
@@ -11,12 +11,12 @@
 
 ## Required scenarios for each side
 
-The required scenarios are the released clients' operations, as [Services with an official emulator](../../design/official-emulators.md#why-the-person-picks) describes. The outcome the person picked decides which side must pass each one.
+Each side has its own required set. For the official implementation, the required scenarios cover the operations scope selection selected and the credential forms released clients send for them: the surface the service's users test with, as [Services with an official emulator](../../design/official-emulators.md#three-outcomes) describes. A released-client operation outside that scope that the official implementation lacks is reported, not required: it is an `unsupported` entry with its source in the official row, and it doesn't block acceptance. For the double, the required scenarios are the released clients' operations, as [Why the person picks](../../design/official-emulators.md#why-the-person-picks) describes. The outcome the person picked decides which side must pass each one.
 
 | Outcome | The official implementation passes | The double passes |
 |---|---|---|
-| `official` | Every required scenario. A missing required behavior blocks acceptance of the integration. | Not built. |
-| `both` | Every required scenario except a documented limitation of the official implementation. That limitation is a coverage gap in the official row, recorded with its source as an `unsupported` entry, because the double owns the requirement. | Every required scenario, including each one the official implementation lacks. A double that fails one blocks the run. |
+| `official` | Every scenario in the official implementation's required set. A missing behavior in that set blocks acceptance of the integration; a gap outside it is reported in the official row. | Not built. |
+| `both` | Every scenario in the official implementation's required set except a documented limitation of the official implementation. That limitation is a coverage gap in the official row, recorded with its source as an `unsupported` entry, because the double owns the requirement. | Every released-client operation, including each one the official implementation lacks. A double that fails one blocks the run. |
 
 A limitation is documented when a Microsoft page states it or a released-client test of the unmodified, pinned implementation shows it. A defect in the integration itself blocks acceptance in either outcome: for example, the pinned package doesn't install or start, a documented control doesn't work, or the integration configures the official implementation wrongly. No outcome authorizes changing or replacing the official implementation inside the integration.
 
