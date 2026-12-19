@@ -52,7 +52,7 @@ args = ["start", "--portal-port", "8080", "--resource-manager-port", "0", "--aut
 
 [[client]]
 name = "graph-client"
-image = "sha256:0efe0d80a51cf273ce2f139d2899b0645ae4cc58b52b0bcb75cb9ec69370802a"
+image = "sha256:21fc6561bf373ba0bf1f545968822912c92f56ebb04629f1b6bdf8f959d11793"
 results = "/results.json"
 env = { GRAPH_SEED = "0842ae668364e9da", GRAPH_RESULTS = "/results.json", GRAPH_GENERATED = "/generated.json" }
 versions = { "Microsoft.Graph" = "5.99.0", "Microsoft.Kiota.Http.HttpClientLibrary" = "1.17.1" }
