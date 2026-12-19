@@ -1,5 +1,6 @@
 //! Microsoft Graph v1.0 reads over one shared tenant snapshot per request.
 
+use std::ffi::OsString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -23,16 +24,52 @@ const DEFAULT_PAGE_SIZE: usize = 100;
 const SERVICE_PRINCIPAL_PAGE_LIMIT: usize = 100;
 const CUSTOM_SECURITY_ATTRIBUTES: &str = "customSecurityAttributes";
 
+/// The settings a running instance gives Microsoft Graph, as the executable reads them from the
+/// process environment when it starts.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Settings {
+    /// `AZURE_DOUBLE_GRAPH_AUTHORITY`: the origin of the authority whose tokens Graph accepts in
+    /// place of the instance's authority listener.
+    pub(crate) authority: Option<String>,
+    /// `AZURE_DOUBLE_GRAPH_SEED`: the seed of Graph's request identifiers, a whole number from 0
+    /// to 18446744073709551615. Without it, Graph draws a seed from the host.
+    pub(crate) seed: Option<OsString>,
+}
+
+impl Settings {
+    /// The seed `AZURE_DOUBLE_GRAPH_SEED` names, or a message that says what's wrong with it.
+    fn seed(&self) -> Result<Option<u64>, String> {
+        self.seed
+            .as_ref()
+            .map(|value| {
+                value
+                    .to_str()
+                    .and_then(|text| text.parse().ok())
+                    .ok_or_else(|| {
+                        format!(
+                            "AZURE_DOUBLE_GRAPH_SEED is {}, which isn't a seed. Set it to a whole \
+                         number from 0 to {}, or unset it to let Graph draw a seed.",
+                            value.to_string_lossy(),
+                            u64::MAX
+                        )
+                    })
+            })
+            .transpose()
+    }
+}
+
 /// Microsoft Graph's declaration: the service `graph`, which needs the tenant store and the
-/// service clock and serves the Microsoft Graph listener. `authority` overrides the origin of the
-/// authority whose tokens Graph accepts.
-pub(crate) fn declaration(authority: Option<String>) -> Declaration {
+/// service clock and serves the Microsoft Graph listener with `settings`.
+pub(crate) fn declaration(settings: Settings) -> Declaration {
     Declaration::new("graph", "Microsoft Graph v1.0 reads.", move |handles| {
         let directory = handles.require(&DIRECTORY)?;
         let clock = handles.require(&CLOCK)?;
-        Ok(Built::new().provider(Box::new(
-            Graph::with_clock(directory, clock).with_authority(authority.clone()),
-        )))
+        let graph = Graph::with_clock(directory, clock).with_authority(settings.authority.clone());
+        let graph = match settings.seed()? {
+            Some(seed) => graph.with_seed(seed),
+            None => graph,
+        };
+        Ok(Built::new().provider(Box::new(graph)))
     })
     .needs(&DIRECTORY)
     .needs(&CLOCK)
@@ -80,9 +117,8 @@ impl Graph {
 
     /// Draws request identifiers from `seed`, so a rerun with the same seed and the same
     /// requests sees the same identifiers.
-    #[cfg(test)]
     #[must_use]
-    fn with_seed(self, seed: u64) -> Self {
+    pub fn with_seed(self, seed: u64) -> Self {
         Self {
             seed,
             request_ids: AtomicU64::new(0),
@@ -1232,6 +1268,29 @@ mod tests {
         assert_ne!(first[0], first[1]);
         assert_ne!(first, ids(8));
         assert!(first.iter().all(|id| id.len() == 32), "{first:?}");
+    }
+
+    /// `AZURE_DOUBLE_GRAPH_SEED` takes a whole number, and a value that isn't one stops Graph from
+    /// starting with a message that names the variable.
+    #[test]
+    fn the_graph_seed_setting_takes_a_whole_number() {
+        let settings = |seed: Option<&str>| super::Settings {
+            authority: None,
+            seed: seed.map(Into::into),
+        };
+
+        assert_eq!(settings(None).seed(), Ok(None));
+        assert_eq!(
+            settings(Some("18446744073709551615")).seed(),
+            Ok(Some(u64::MAX))
+        );
+        let refused = settings(Some("0x2a"))
+            .seed()
+            .expect_err("a hexadecimal seed is refused");
+        assert!(
+            refused.starts_with("AZURE_DOUBLE_GRAPH_SEED is 0x2a,"),
+            "{refused}"
+        );
     }
 
     /// Graph asks the core and obeys it: when the core lets a refused request through, Graph

@@ -46,6 +46,7 @@ impl Instance {
         let mut child = unseeded::command(bin)
             .args(&args)
             .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
+            .env_remove("AZURE_DOUBLE_GRAPH_SEED")
             .envs(variables.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

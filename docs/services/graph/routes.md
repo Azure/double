@@ -62,6 +62,7 @@ The [access-token claims reference](https://learn.microsoft.com/en-us/entra/iden
 | Setting | Meaning |
 | --- | --- |
 | `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override; otherwise Graph uses the runtime's authority listener origin |
+| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. The same seed and the same requests give the same identifiers, so a test can reproduce them. Otherwise Graph draws a seed from the host. A value that isn't a whole number stops `start` with a message that names the variable. |
 
 Use the [HTTPS listener options](../../cli.md#serve-a-listener-over-https) to serve Graph at `localhost` and trust the local certificate in the client. Graph reads the local HTTPS authority's discovery document and signing keys with the same trust as every provider, described in [What Azure Double trusts](../../cli.md#what-azure-double-trusts), and needs no root setting of its own. The audience and issuer claims identify the token; they do not choose network destinations.
 
@@ -110,6 +111,7 @@ A service principal's `servicePrincipalNames` hold what its tenant document give
 | SDK retries and recovery | `test_retry_throttling_and_recover` |
 | SDK retry exhaustion and subsequent recovery | `test_exhaust_throttling_retries` |
 | Shared tenant edits and membership removal | `test_reflect_shared_tenant_edits` |
+| Seeded `request-id` values: header matches body, consecutive errors differ, and the seed fixes the sequence | `test_reproduce_request_ids_from_seed` |
 
 Build the executable with `cargo build -j 6 --locked`. Set `AZURE_DOUBLE_BINARY` to that executable, then run `dotnet run --project tests/acceptance/graph/Graph.Acceptance.csproj`. The test program exits nonzero if any test fails. Pass a test name after `--` to run one case. Set `GRAPH_CONTROL_CLOSE=1` to direct SDK connections to a control listener that closes every connection; every named test must fail against that control.
 

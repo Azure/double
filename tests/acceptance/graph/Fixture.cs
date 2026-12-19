@@ -44,6 +44,8 @@ sealed class Fixture : IAsyncDisposable
   public string? Bearer;
   public bool ProbeHost;
   public const long Now = 1800000000;
+  /// The seed of the product's Graph request identifiers, which suite.toml also gives the product.
+  public const ulong RequestSeed = 5570557055705570557;
   readonly RSA signing = RSA.Create(2048);
   readonly string temporary = Path.Combine(Path.GetTempPath(), "graph-acceptance-" + Guid.NewGuid());
   readonly List<HttpClient> clients = [];
@@ -172,6 +174,7 @@ sealed class Fixture : IAsyncDisposable
             "--trust-root", Path.Combine(temporary, "root.pem"),
             "--output", "json" }) info.ArgumentList.Add(argument);
       info.Environment["AZURE_DOUBLE_GRAPH_AUTHORITY"] = Issuer;
+      info.Environment["AZURE_DOUBLE_GRAPH_SEED"] = RequestSeed.ToString(System.Globalization.CultureInfo.InvariantCulture);
       info.Environment["XDG_STATE_HOME"] = temporary;
       info.Environment["LOCALAPPDATA"] = temporary;
       info.Environment.Remove("AZURE_DOUBLE_SEED");

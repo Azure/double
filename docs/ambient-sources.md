@@ -105,7 +105,7 @@ A generated `Guid` carries the version and variant bits of a random UUID, as [RF
 
 The sequence comes from the SplitMix64 algorithm. The same seed gives the same values in the same order, and anyone who knows the seed can predict every value. Keys, secrets, and any other value that must be unpredictable never come from `Randomness`. Code that generates them reads the operating system's random source through `ring::rand::SystemRandom`, under a narrowly scoped `#[expect(clippy::disallowed_methods, reason = "...")]` attribute whose reason names the key or secret. Identifiers, such as a response's request identifier, aren't secrets, so they come from a seed.
 
-The [Clippy configuration](../clippy.toml) rejects every other source of unseeded values: `RandomState::new`, the `rand` crate's thread and operating-system generators, `getrandom`, and the `uuid` crate's `new_v4` and time-based constructors. `Randomness::new` is the one place that draws a seed from the host.
+The [Clippy configuration](../clippy.toml) rejects calls to the unseeded sources it lists: `RandomState::new`, the `rand` crate's thread and operating-system generators, `getrandom`, and the `uuid` crate's `new_v4` and time-based constructors. Clippy can't reject a source that the configuration doesn't list, and an `#[expect]` attribute on a function covers every call in that function that the same lint flags. Each exception therefore sits on a small function that does nothing but read its one source, and review checks that it stays that way. `Randomness::new` is the one function that draws a seed from the host.
 
 A test in [`seeded_randomness.rs`](../crates/azure-double-ambient/tests/seeded_randomness.rs) compares the identifiers for one seed with reference values computed outside Azure Double, so a change to the algorithm fails the build.
 
@@ -117,15 +117,18 @@ These steps reproduce the generated identifiers of a scenario.
 
 ## Configuration and the environment
 
-Service code reads configuration only from what the instance declares: the command-line arguments that `azure-double start` parses, and the process environment variables that the `Environment` type in [`crates/azure-double/src/environment.rs`](../crates/azure-double/src/environment.rs) names. The executable reads both once, when it starts, and passes the values to the code that uses them. A test passes its own `Environment` and arguments instead of changing the test process's environment, so two tests never share a variable.
+Service code reads configuration only from what the instance declares, and the executable reads it once, when it starts, and passes the values to the code that uses them. It comes from two entry points:
 
-The Clippy configuration rejects `std::env::var`, `var_os`, `vars`, `args`, `temp_dir`, `home_dir`, and `current_dir` everywhere else. Code outside the services reads them under a narrowly scoped `#[expect]` attribute whose reason names the source:
+- The library's code reads the command-line arguments that `azure-double start` parses, and the process environment variables that the `Environment` type in [`crates/azure-double/src/environment.rs`](../crates/azure-double/src/environment.rs) names. A test passes its own `Environment` and arguments instead of changing the test process's environment, so two tests never share a variable.
+- Microsoft Graph still lives in the executable rather than the library, so `graph_settings` in [`crates/azure-double/src/main.rs`](../crates/azure-double/src/main.rs) reads its two settings, `AZURE_DOUBLE_GRAPH_AUTHORITY` and `AZURE_DOUBLE_GRAPH_SEED`, and passes them to Graph's declaration. The [Graph settings table](services/graph/routes.md#local-authentication) describes them. A test passes Graph its own settings.
+
+The Clippy configuration rejects calls to `std::env::var`, `var_os`, `vars`, `args`, `temp_dir`, `home_dir`, and `current_dir`, except in the functions that hold an exception. The two entry points above hold one each. Code outside the services reads them under a narrowly scoped `#[expect]` attribute whose reason names the source:
 
 - A build script reads the configuration Cargo declares in its environment variables.
 - A test's scratch directory lives in the system's temporary directory, which the test harness owns.
 - Contributor tooling, such as `xtask`, reads its own command line and environment, which are its configuration interface.
 
-To add an environment variable, add a `Variable` to `environment.rs` and read it with `Environment::get`.
+To add an environment variable for the library's code, add a `Variable` to `environment.rs` and read it with `Environment::get`. To add a setting for Microsoft Graph, read it in `graph_settings`, add it to Graph's `Settings`, and list it in the Graph settings table. Graph's settings move to `environment.rs` when Graph becomes its own crate.
 
 ## Test the sources
 

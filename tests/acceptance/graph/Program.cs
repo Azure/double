@@ -646,4 +646,49 @@ static class Scenarios
           $"Missing appId read answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
     }
   }
+
+  public static async Task test_reproduce_request_ids_from_seed(Fixture f)
+  {
+    await f.Read();
+    var observed = new List<string>();
+    for (var i = 0; i < 3; i++)
+    {
+      var absent = Values.Guid("seeded-missing-" + i);
+      try { await f.Graph.Users[absent].GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("Missing user succeeded"); }
+      catch (ODataError error)
+      {
+        Check(error.ResponseStatusCode == 404 && error.Error?.Code == "Request_ResourceNotFound", $"Missing user answered {error.ResponseStatusCode} {error.Error?.Code}");
+        var header = error.ResponseHeaders.Single(x => x.Key.Equals("request-id", StringComparison.OrdinalIgnoreCase)).Value.Single();
+        Check(error.Error?.InnerError?.RequestId == header, $"Header request-id {header} differs from the body's {error.Error?.InnerError?.RequestId}");
+        observed.Add(header);
+      }
+    }
+    Check(observed.Distinct().Count() == observed.Count, "Consecutive errors share a request-id: " + string.Join(",", observed));
+    var position = Enumerable.Range(0, 4096).FirstOrDefault(p => SeededRequestId(RequestSeed, (ulong)p) == observed[0], -1);
+    Check(position >= 0, $"Request-id {observed[0]} isn't in the sequence for seed {RequestSeed}");
+    for (var k = 1; k < observed.Count; k++)
+      Check(observed[k] == SeededRequestId(RequestSeed, (ulong)(position + k)),
+          $"Request-id {observed[k]} isn't the seed's next identifier after {observed[k - 1]}");
+  }
+
+  /// The request identifier Azure Double draws at `position` for `seed`: SplitMix64 from seed + position,
+  /// two values as a version 4 GUID, written as 32 lowercase hexadecimal digits.
+  static string SeededRequestId(ulong seed, ulong position)
+  {
+    unchecked
+    {
+      var state = seed + position;
+      ulong Next()
+      {
+        state += 0x9e3779b97f4a7c15UL;
+        var value = state;
+        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9UL;
+        value = (value ^ (value >> 27)) * 0x94d049bb133111ebUL;
+        return value ^ (value >> 31);
+      }
+      var high = (Next() & ~0xf000UL) | 0x4000UL;
+      var low = (Next() & ~0xc000000000000000UL) | 0x8000000000000000UL;
+      return high.ToString("x16") + low.ToString("x16");
+    }
+  }
 }

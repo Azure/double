@@ -33,6 +33,7 @@ required = [
     "reject-roleless-other-service-principal",
     "read-missing-service-principal-app-id",
     "follow-service-principal-continuations",
+    "reproduce-request-ids-from-seed",
 ]
 
 [excluded]
@@ -47,6 +48,7 @@ required = [
 
 [product]
 ready = 8443
+env = { AZURE_DOUBLE_GRAPH_SEED = "5570557055705570557" }
 args = ["start", "--portal-port", "8080", "--resource-manager-port", "0", "--authority-port", "0", "--graph-origin", "https://localhost:8443", "--key-vault-port", "0", "--trust-root", "/fixture/root.pem", "--output", "json"]
 
 [[client]]
