@@ -14,7 +14,7 @@ The workflow's prompt comes from the default branch. The agent reads the review 
 
 | Job | Permissions | What it does |
 |---|---|---|
-| Agent | `contents: read`, `pull-requests: read`, `copilot-requests: write` | Reads the pull request and the review rules at the base commit through the GitHub tools, and writes the report. It has no shell, so it runs no code from the pull request. It can't write to GitHub directly. |
+| Agent | `contents: read`, `pull-requests: read`, `copilot-requests: write` | Reads the pull request and the review rules at the base commit through the GitHub tools, and writes the report. It checks out no files (`checkout: false`) and has no shell, so it runs no code from the pull request. It can't write to GitHub directly. |
 | Threat detection | `contents: read`, `copilot-requests: write` | Checks the agent's output. If this job fails or stops, nothing is published. |
 | Publication (`safe_outputs`) | `pull-requests: write` | Submits at most one review, with event `COMMENT`, on the pull request the command was posted on. |
 | Conclusion | `pull-requests: write`, as gh-aw generates it | Records the run's outcome and usage. Issue reports for failed jobs, failures, missing tools, missing data, incomplete runs and no-op runs are all turned off, so it has no `issues: write` and posts nothing. The command adds no reaction or status comment. |
