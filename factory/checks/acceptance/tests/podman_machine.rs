@@ -101,13 +101,27 @@ impl Scratch {
         for name in ["rustc", "cargo", "podman"] {
             self.stand_in(name, "exit 0");
         }
+        // The installed rustup and cargo report the homes they would use, as the real ones do.
+        self.executable(
+            "installed",
+            "rustup",
+            "echo \"$*\" >> \"$SCRATCH/rustup-calls\"\n\
+             if [[ $* == 'show home' ]]; then echo \"${RUSTUP_HOME:-$HOME/.rustup}\"; fi",
+        );
+        self.executable(
+            "installed",
+            "cargo",
+            "echo \"cargo in ${CARGO_HOME:-$HOME/.cargo} with ${RUSTUP_HOME:-$HOME/.rustup}\"",
+        );
         self.executable(
             ".",
             "rustup-init",
             "echo \"$*\" >> \"$SCRATCH/rustup-init-calls\"\n\
              mkdir -p \"$CARGO_HOME/bin\"\n\
-             printf '#!/usr/bin/env bash\\necho \"$*\" >> \"$SCRATCH/rustup-calls\"\\n' > \"$CARGO_HOME/bin/rustup\"\n\
-             chmod 755 \"$CARGO_HOME/bin/rustup\"",
+             for name in rustup cargo; do\n  \
+               cat \"$SCRATCH/installed/$name\" > \"$CARGO_HOME/bin/$name\"\n  \
+               chmod 755 \"$CARGO_HOME/bin/$name\"\n\
+             done",
         );
     }
 
@@ -241,11 +255,21 @@ fn a_second_run_downloads_nothing_and_keeps_the_cargo_configuration() {
     );
     assert_eq!(
         scratch.lines(ENV),
-        [format!(
-            "export PATH='{}:{}':\"$PATH\"",
-            scratch.path(SHIMS).display(),
-            scratch.path("cargo-home/bin").display()
-        )]
+        [
+            format!(
+                "export CARGO_HOME='{}'",
+                scratch.path("cargo-home").display()
+            ),
+            format!(
+                "export RUSTUP_HOME='{}'",
+                scratch.path("home/.rustup").display()
+            ),
+            format!(
+                "export PATH='{}:{}':\"$PATH\"",
+                scratch.path(SHIMS).display(),
+                scratch.path("cargo-home/bin").display()
+            )
+        ]
     );
 
     // The cc and ar the script wrote run Zig for the machine's architecture, and cc drops the
@@ -364,8 +388,46 @@ fn an_existing_ar_is_left_alone() {
     assert!(scratch.path(SHIMS).join("ar").is_file());
     let env = scratch.lines(ENV);
     assert!(
-        env[0].contains(&scratch.path(SHIMS).display().to_string()),
+        env[2].contains(&scratch.path(SHIMS).display().to_string()),
         "{env:?}"
+    );
+}
+
+/// The env file names the Cargo and rustup homes the script used, so a later shell that doesn't
+/// set them still runs this toolchain.
+#[test]
+fn the_env_file_restores_custom_homes() {
+    let scratch = Scratch::new("homes");
+    let cargo = scratch.path("custom cargo");
+    let rustup = scratch.path("custom rustup");
+    succeeded(&scratch.run_with(
+        &scratch.search_path(),
+        &[
+            ("CARGO_HOME", cargo.clone()),
+            ("RUSTUP_HOME", rustup.clone()),
+        ],
+    ));
+
+    let shell = Command::new(scratch.path("programs/bash"))
+        .args([
+            "-c",
+            ". \"$1\" && rustup show home && cargo --version",
+            "bash",
+        ])
+        .arg(scratch.path(ENV))
+        .env_clear()
+        .env("PATH", scratch.path("programs"))
+        .env("HOME", scratch.path("home"))
+        .env("SCRATCH", &scratch.0)
+        .output()
+        .expect("bash runs");
+    succeeded(&shell);
+    assert_eq!(
+        text(&shell.stdout).lines().collect::<Vec<_>>(),
+        [
+            rustup.display().to_string(),
+            format!("cargo in {} with {}", cargo.display(), rustup.display())
+        ]
     );
 }
 

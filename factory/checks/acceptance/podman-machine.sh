@@ -7,8 +7,9 @@
 # and `zig ar` in a directory of their own. It never writes a command into a directory that
 # holds the user's programs.
 #
-# It ends by writing an env file that puts the selected tools on PATH; source it in each shell
-# that runs the check. The workflow requires an x86-64 machine, the only one it is tested on.
+# It ends by writing an env file that sets CARGO_HOME and RUSTUP_HOME to the homes it used and
+# puts the selected tools on PATH; source it in each shell that runs the check. The workflow
+# requires an x86-64 machine, the only one it is tested on.
 #
 # Run it from a checkout inside the machine, as the machine's user. Running it again downloads
 # only what is missing. It reads and writes no Cargo configuration file, so crates come from
@@ -134,12 +135,16 @@ install() {
     echo "Run podman-machine.sh as the machine's own user, not as root." >&2
     return 1
   fi
-  local arch bin=${CARGO_HOME:-$HOME/.cargo}/bin data=${XDG_DATA_HOME:-$HOME/.local/share}/azure-double path zig_bin
+  local arch cargo_home=${CARGO_HOME:-$HOME/.cargo} rustup_home=${RUSTUP_HOME:-$HOME/.rustup} bin data=${XDG_DATA_HOME:-$HOME/.local/share}/azure-double path zig_bin
   arch=$(uname -m)
   if [[ $arch != x86_64 ]]; then
     echo "This workflow requires an x86-64 Podman machine; this machine is $arch." >&2
     return 1
   fi
+  bin=$cargo_home/bin
+  # The homes rustup and Cargo default to; the env file names them, so a shell without them set
+  # still finds this toolchain.
+  export CARGO_HOME=$cargo_home RUSTUP_HOME=$rustup_home
   rustup_install "$bin"
   export PATH="$bin:$PATH"
   # Keeps the pinned rustup, which a toolchain install would otherwise replace with the newest.
@@ -149,7 +154,8 @@ install() {
   linker "$data"
   path=${zig_bin:+$zig_bin:}$bin
   mkdir -p "$data"
-  printf 'export PATH=%s:"$PATH"\n' "$(quote "$path")" > "$data/env"
+  printf 'export CARGO_HOME=%s\nexport RUSTUP_HOME=%s\nexport PATH=%s:"$PATH"\n' \
+    "$(quote "$cargo_home")" "$(quote "$rustup_home")" "$(quote "$path")" > "$data/env"
   export PATH="$path:$PATH"
   rustc --version
   cargo --version
