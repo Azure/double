@@ -918,6 +918,53 @@ mod tests {
         assert_eq!(fs::read_dir(&path).expect("readable").count(), 0);
     }
 
+    /// A browser that starts, or a journal that appears, after the first check stops the change
+    /// just before it, and the database stays as it was.
+    #[test]
+    fn a_browser_or_journal_after_the_check_stops_the_change() {
+        let scratch = Scratch::new("in-use-after-check");
+        for (marker, contents) in [
+            ("SingletonLock", &b""[..]),
+            ("Default/ServerCertificate-wal", b""),
+            ("Default/ServerCertificate-journal", b"pending"),
+        ] {
+            let profile = scratch.0.join(marker.replace('/', "-"));
+            DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(profile.join("Default"))
+                .expect("created");
+            fs::write(profile.join(DATABASE), b"theirs").expect("written");
+            let checked = super::database(&profile).expect("a profile it may change");
+            let read = read_file(&checked.database)
+                .expect("readable")
+                .expect("a database")
+                .1;
+            fs::write(profile.join(marker), contents).expect("written");
+            let removed = remove_database(&checked, read).expect_err("refused");
+            let written = write_database(&checked, b"ours", Some(read)).expect_err("refused");
+            for problem in [removed, written] {
+                assert!(
+                    problem.contains("A browser is using")
+                        || problem.contains("hasn't finished writing"),
+                    "{marker}: {problem}"
+                );
+            }
+            assert_eq!(
+                fs::read(profile.join(DATABASE)).expect("kept"),
+                b"theirs",
+                "{marker}"
+            );
+            assert_eq!(
+                fs::read_dir(profile.join("Default"))
+                    .expect("readable")
+                    .count(),
+                if marker.starts_with("Default/") { 2 } else { 1 },
+                "{marker}"
+            );
+        }
+    }
+
     #[test]
     fn default_directory_creates_the_missing_directories() {
         let scratch = Scratch::new("directory-missing");
