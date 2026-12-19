@@ -537,7 +537,7 @@ impl Error for RootError {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     use rcgen::{BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, SerialNumber};
     use rustls::{CertificateError, Error as TlsError};
@@ -549,7 +549,9 @@ mod tests {
     use crate::key::EcdsaKey;
     #[cfg(any(unix, windows))]
     use crate::storage::StateDirectory;
-    use crate::test_support::{ScratchDirectory, now, verify_server_certificate};
+    use crate::test_support::{
+        ScratchDirectory, now, pem_text, verify_server_certificate, with_serial_number,
+    };
     use crate::{RootCertificate, RootCertificateError};
 
     const DAY: Duration = Duration::from_hours(24);
@@ -579,6 +581,48 @@ mod tests {
                     .to_owned()
             ))
         );
+    }
+
+    /// A root for `key` with serial number 1, valid at `at` for as long as a generated root, as
+    /// DER.
+    fn public_root(key: &EcdsaKey, at: SystemTime) -> Vec<u8> {
+        let mut params = with_serial(root_params(key));
+        params.not_before = (at - BACKDATE).into();
+        params.not_after = (at + ROOT_LIFETIME).into();
+        params.self_signed(key).unwrap().der().to_vec()
+    }
+
+    /// A private key is found by its PEM label, not by bytes anywhere in the file, so a root whose
+    /// serial number spells `PRIVATE KEY` reads the same in PEM and in DER form.
+    #[test]
+    fn a_root_whose_serial_number_spells_private_key_reads_in_pem_and_der_form() {
+        let at = now();
+        let key = EcdsaKey::generate().unwrap();
+        let der = with_serial_number(&public_root(&key, at), b"PRIVATE KEY", &key);
+        for contents in [pem_text("CERTIFICATE", &der).into_bytes(), der.clone()] {
+            let read = RootCertificate::from_file_contents(&contents, at);
+            assert_eq!(
+                read.map(|root| root.certificate_der().to_vec()),
+                Ok(der.clone())
+            );
+        }
+        let with_key = |label: &str| {
+            let contents = pem_text("CERTIFICATE", &der) + &pem_text(label, key.pkcs8());
+            RootCertificate::from_file_contents(contents.as_bytes(), at).map(|_| ())
+        };
+        for label in ["PRIVATE KEY", "EC PRIVATE KEY", "ENCRYPTED PRIVATE KEY"] {
+            assert_eq!(
+                with_key(label),
+                Err(RootCertificateError::PrivateKey),
+                "{label}"
+            );
+        }
+        let der_and_key = [
+            der.as_slice(),
+            pem_text("PRIVATE KEY", key.pkcs8()).as_bytes(),
+        ]
+        .concat();
+        assert!(RootCertificate::from_file_contents(&der_and_key, at).is_err());
     }
 
     /// Loads a root file that holds `key` and `certificate`.
