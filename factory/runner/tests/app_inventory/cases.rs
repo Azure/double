@@ -1,10 +1,7 @@
-//! Standalone app-input commands, with a synthetic compiler stand-in.
-#![cfg(unix)]
-
 use serde_json::{Value, json};
 use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
+    env, fs,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::{self, Command, Output},
 };
@@ -19,8 +16,7 @@ impl Drop for App {
 
 impl App {
     fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("factory-sdk-inventory-{name}-{}", process::id()));
+        let root = env::temp_dir().join(format!("factory-sdk-inventory-{name}-{}", process::id()));
         fs::create_dir(&root).expect("create synthetic application directory");
         let app = Self(root);
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/workflows/app-input");
@@ -57,19 +53,12 @@ impl App {
     }
 
     fn compiler(&self, template: &Value) {
-        let compiler = self.0.join("bicep");
         fs::write(self.0.join("template.json"), template.to_string()).expect("write test template");
-        fs::write(
-            &compiler,
-            r#"#!/bin/sh
-test "$#" = 4 && test "$1" = build && test -f "$2" &&
-test "$3" = --stdout && test "$4" = --no-restore || exit 3
-/bin/cat "${0%/*}/template.json"
-"#,
+        symlink(
+            env::current_exe().expect("find the inventory test executable"),
+            self.0.join("bicep"),
         )
-        .expect("write synthetic compiler stand-in");
-        fs::set_permissions(compiler, fs::Permissions::from_mode(0o700))
-            .expect("make synthetic compiler stand-in executable");
+        .expect("link the synthetic compiler stand-in");
     }
 
     fn check(&self, inventory: &Value) -> Output {
@@ -79,21 +68,12 @@ test "$3" = --stdout && test "$4" = --no-restore || exit 3
     }
 }
 
-#[test]
-fn direct_inventory_and_check_use_the_same_contract() {
+pub(super) fn direct_inventory_and_check_use_the_same_contract() {
     let app = App::new("direct");
-    let compiler = app.0.join("bicep");
-    fs::write(
-        &compiler,
-        r#"#!/bin/sh
-test "$#" = 4 && test "$1" = build && test -f "$2" &&
-test "$3" = --stdout && test "$4" = --no-restore || exit 3
-printf '%s\n' '{"resources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-05-01"},{"type":"Microsoft.KeyVault/vaults","apiVersion":"2023-07-01"}]}'
-"#,
-    )
-    .expect("write synthetic compiler stand-in");
-    fs::set_permissions(compiler, fs::Permissions::from_mode(0o700))
-        .expect("make synthetic compiler stand-in executable");
+    app.compiler(&json!({"resources": [
+        {"type": "Microsoft.Storage/storageAccounts", "apiVersion": "2023-05-01"},
+        {"type": "Microsoft.KeyVault/vaults", "apiVersion": "2023-07-01"}
+    ]}));
     let result = app.command(&["inventory", "app-with-bicep.json"]);
     assert!(result.status.success(), "{result:?}");
     let actual: Value = serde_json::from_slice(&result.stdout).expect("parse direct inventory");
@@ -103,8 +83,25 @@ printf '%s\n' '{"resources":[{"type":"Microsoft.Storage/storageAccounts","apiVer
     assert!(checked.status.success(), "{checked:?}");
 }
 
-#[test]
-fn resource_intake_is_not_silently_ignored() {
+pub(super) fn ignored_only_excludes_inventory_tests() {
+    let result = Command::new(env::current_exe().expect("find the inventory test executable"))
+        .args([
+            "--ignored",
+            "--exact",
+            "direct_inventory_and_check_use_the_same_contract",
+        ])
+        .env_remove("RUST_TEST_THREADS")
+        .output()
+        .expect("run the inventory test executable");
+    assert!(result.status.success(), "{result:?}");
+    let stdout = String::from_utf8(result.stdout).expect("read the inventory test result");
+    assert!(
+        stdout.lines().any(|line| line == "running 0 tests"),
+        "{stdout}"
+    );
+}
+
+pub(super) fn resource_intake_is_not_silently_ignored() {
     let app = App::new("no-infrastructure");
     let original = app.read("app.json");
     for (field, value) in [
@@ -120,8 +117,7 @@ fn resource_intake_is_not_silently_ignored() {
     }
 }
 
-#[test]
-fn reviewed_source_inventory_matches_fixture_and_checks() {
+pub(super) fn reviewed_source_inventory_matches_fixture_and_checks() {
     let app = App::new("source");
     let result = app.command(&["inventory", "app.json"]);
     assert!(result.status.success(), "{result:?}");
@@ -135,8 +131,7 @@ fn reviewed_source_inventory_matches_fixture_and_checks() {
     assert_eq!(plan.status.code(), Some(1));
 }
 
-#[test]
-fn reviewed_api_version_must_match_a_whole_token() {
+pub(super) fn reviewed_api_version_must_match_a_whole_token() {
     let app = App::new("version");
     let mut request = app.read("app.json");
     request["reviewed_sources"]
@@ -177,18 +172,15 @@ fn bad_unknown(name: &str, unknown: &str) {
     );
 }
 
-#[test]
-fn inventory_rejects_empty_unknown_without_writing_output() {
+pub(super) fn inventory_rejects_empty_unknown_without_writing_output() {
     bad_unknown("empty-unknown", "");
 }
 
-#[test]
-fn inventory_rejects_padded_unknown_without_writing_output() {
+pub(super) fn inventory_rejects_padded_unknown_without_writing_output() {
     bad_unknown("padded-unknown", " unresolved wire API ");
 }
 
-#[test]
-fn checker_rejects_zero_source_line_without_writing_output() {
+pub(super) fn checker_rejects_zero_source_line_without_writing_output() {
     let app = App::new("zero-line");
     let mut inventory = app.read("inventory.json");
     inventory["observed"][0]["evidence"][0]["line"] = json!(0);
@@ -199,8 +191,7 @@ fn checker_rejects_zero_source_line_without_writing_output() {
     );
 }
 
-#[test]
-fn checker_rejects_template_pointer_for_sdk_target_without_writing_output() {
+pub(super) fn checker_rejects_template_pointer_for_sdk_target_without_writing_output() {
     let app = App::new("sdk-pointer");
     let mut inventory = app.read("inventory.json");
     inventory["observed"][0]["evidence"][0] =
@@ -213,8 +204,7 @@ fn checker_rejects_template_pointer_for_sdk_target_without_writing_output() {
     );
 }
 
-#[test]
-fn checker_requires_services_to_match_observed_targets() {
+pub(super) fn checker_requires_services_to_match_observed_targets() {
     let app = App::new("service-list");
     let mut inventory = app.read("inventory.json");
     for services in [json!([]), json!(["Azure Blob Storage", "Unobserved SDK"])] {
@@ -228,8 +218,7 @@ fn checker_requires_services_to_match_observed_targets() {
     }
 }
 
-#[test]
-fn checker_rejects_nonliteral_resource_evidence_without_output() {
+pub(super) fn checker_rejects_nonliteral_resource_evidence_without_output() {
     let app = App::new("literal-contract");
     let expected = app.read("inventory-with-bicep.json");
     for (field, invalid) in [
@@ -268,8 +257,7 @@ fn checker_rejects_nonliteral_resource_evidence_without_output() {
     );
 }
 
-#[test]
-fn inline_and_symbolic_resources_keep_provisioning_separate() {
+pub(super) fn inline_and_symbolic_resources_keep_provisioning_separate() {
     let app = App::new("symbolic-module");
     let dependencies = json!([
         "[resourceId('Microsoft.Storage/storageAccounts', 'store')]",
@@ -321,8 +309,7 @@ fn inline_and_symbolic_resources_keep_provisioning_separate() {
     assert!(app.check(&actual).status.success());
 }
 
-#[test]
-fn existing_resource_requires_a_matching_reviewed_bicep_line() {
+pub(super) fn existing_resource_requires_a_matching_reviewed_bicep_line() {
     let app = App::new("existing");
     app.compiler(&json!({"resources": []}));
     fs::write(
