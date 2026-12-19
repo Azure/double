@@ -1,11 +1,12 @@
-publication = "github"
+publication = ["github"]
 changelog-format = "github-release-notes"
 manifest = "crates/azure-double/Cargo.toml"
 validation = [["cargo", "xtask", "ci"]]
 # The release workflow's release-files job builds the release files from the dispatched commit,
-# GITHUB_SHA, runs cargo xtask artifact-check on them, and uploads them as the release-files
-# artifact of the run. This command downloads them with the release job's token, which needs
-# actions: read, into an empty directory. It builds nothing, so the release attaches the files
+# or for a channel build from the build commit with the build's version. It runs
+# cargo xtask artifact-check on them, and uploads them as the release-files artifact of the run.
+# This command downloads them with the release job's token, which needs actions: read, into an
+# empty directory. It builds nothing, so the release attaches the files
 # that passed the checks.
 package-command = [
   "bash",
@@ -65,3 +66,7 @@ artifact-check-command = [
 # Selects every file the package command downloaded. The check command requires exactly the
 # release's files.
 assets = ["target/release-assets/*"]
+
+# Every push to main whose CI run passes publishes a GitHub prerelease, such as 0.1.0-next.3, of
+# the manifest's version. The release workflow selects it by its build version.
+[channels.next]

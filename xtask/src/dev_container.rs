@@ -12,7 +12,9 @@
 //! | `RUSTUP_VERSION`, `RUSTUP_SHA256`, and in the dev container `CARGO_DENY_VERSION` | The variables of `xtask/ci/prepare.sh` |
 //!
 //! The release workflow's `container` input can't read a file either, so it
-//! repeats `xtask/ci/azure-linux-image` too.
+//! repeats `xtask/ci/azure-linux-image` too. The workflow also names the
+//! rust-crate-release revision three times, in the release job's `uses:` line and
+//! `tool-ref` input and in the source job's `RCR_REF`, and they must match.
 
 use std::error::Error;
 use std::fs;
@@ -90,11 +92,11 @@ pub fn run(containerfile: Option<&Path>) -> Result<(), Box<dyn Error>> {
             "ok: the {count} pins in {file} match their sources"
         ));
     }
-    findings.extend(release_container(
-        &read(&root.join(RELEASE))?,
-        sources.image.trim(),
-    ));
+    let release = read(&root.join(RELEASE))?;
+    findings.extend(release_container(&release, sources.image.trim()));
     summaries.push(format!("ok: the container in {RELEASE} matches {IMAGE}"));
+    findings.extend(release_tool(&release));
+    summaries.push(format!("ok: the release tool revisions in {RELEASE} match"));
 
     if findings.is_empty() {
         writeln!(io::stdout(), "{}", summaries.join("\n"))?;
@@ -199,6 +201,49 @@ fn release_container(workflow: &str, image: &str) -> Option<String> {
     }
 }
 
+/// Compares the rust-crate-release revisions in `workflow`, the release workflow: the ref
+/// after `@` in `jobs.release.uses`, `jobs.release.with.tool-ref`, and
+/// `jobs.source.env.RCR_REF`, which installs the tool that selects a channel build's version.
+/// Returns one finding when one is missing or they differ.
+fn release_tool(workflow: &str) -> Option<String> {
+    let docs = match YamlLoader::load_from_str(workflow) {
+        Ok(docs) => docs,
+        Err(error) => return Some(format!("release tool: can't parse {RELEASE}: {error}")),
+    };
+    let doc = docs.first()?;
+    let revisions = [
+        (
+            "jobs.release.uses",
+            doc["jobs"]["release"]["uses"]
+                .as_str()
+                .and_then(|uses| uses.rsplit_once('@'))
+                .map(|(_, revision)| revision),
+        ),
+        (
+            "jobs.release.with.tool-ref",
+            doc["jobs"]["release"]["with"]["tool-ref"].as_str(),
+        ),
+        (
+            "jobs.source.env.RCR_REF",
+            doc["jobs"]["source"]["env"]["RCR_REF"].as_str(),
+        ),
+    ];
+    if revisions
+        .iter()
+        .all(|(_, revision)| revision.is_some() && *revision == revisions[0].1)
+    {
+        return None;
+    }
+    let listed: Vec<String> = revisions
+        .iter()
+        .map(|(key, revision)| format!("{key} = {}", revision.unwrap_or("(missing)")))
+        .collect();
+    Some(format!(
+        "release tool: {RELEASE} must name one rust-crate-release revision, but has {}",
+        listed.join(", ")
+    ))
+}
+
 /// Reads a single-line FROM instruction, independent of instruction and AS casing.
 fn from_image(line: &str) -> Result<Option<&str>, ()> {
     let mut fields = line.split_ascii_whitespace();
@@ -275,7 +320,7 @@ fn script_variable(script: &str, name: &str) -> Result<Option<String>, Box<dyn E
 
 #[cfg(test)]
 mod tests {
-    use super::{Sources, check, release_container};
+    use super::{Sources, check, release_container, release_tool};
 
     const IMAGE: &str = "mcr.microsoft.com/azurelinux/core:4@sha256:1111";
     const OTHER: &str = "mcr.microsoft.com/azurelinux/core:4@sha256:2222";
@@ -302,6 +347,7 @@ mod tests {
             check(file, &read(file), pins, &sources).expect("the workspace's files parse");
         assert_eq!(matching, Vec::<String>::new());
         assert_eq!(release_container(&read(super::RELEASE), image), None);
+        assert_eq!(release_tool(&read(super::RELEASE)), None);
         let workflow = read(super::RELEASE).replace(image, OTHER);
         let finding = release_container(&workflow, image).expect("a finding");
         assert!(finding.starts_with("container: ") && finding.contains(OTHER));
@@ -374,5 +420,51 @@ mod tests {
             "jobs:\n  release:\n    container: {IMAGE}\n    with:\n      toolchain: '1.100.1'\n"
         );
         assert!(release_container(&workflow, IMAGE).is_some());
+    }
+
+    fn tool_workflow(uses: &str, tool_ref: &str, rcr_ref: &str) -> String {
+        format!(
+            "jobs:\n  source:\n    env:\n      RCR_REF: {rcr_ref}\n  release:\n    uses: owner/repo/.github/workflows/release.yml@{uses} # a comment\n    with:\n      tool-ref: {tool_ref}\n"
+        )
+    }
+
+    #[test]
+    fn release_tool_revisions_match() {
+        assert_eq!(release_tool(&tool_workflow("aaaa", "aaaa", "aaaa")), None);
+        assert_eq!(
+            release_tool(&tool_workflow("aaaa", "'aaaa'", "\"aaaa\"")),
+            None
+        );
+    }
+
+    #[test]
+    fn release_tool_reports_a_revision_that_differs_or_is_missing() {
+        for (uses, tool_ref, rcr_ref) in [
+            ("bbbb", "aaaa", "aaaa"),
+            ("aaaa", "bbbb", "aaaa"),
+            ("aaaa", "aaaa", "bbbb"),
+        ] {
+            let finding = release_tool(&tool_workflow(uses, tool_ref, rcr_ref)).expect("a finding");
+            assert_eq!(
+                finding,
+                format!(
+                    "release tool: .github/workflows/release.yml must name one rust-crate-release \
+                     revision, but has jobs.release.uses = {uses}, jobs.release.with.tool-ref = \
+                     {tool_ref}, jobs.source.env.RCR_REF = {rcr_ref}"
+                )
+            );
+        }
+        let missing =
+            "jobs:\n  release:\n    uses: owner/repo/w.yml@aaaa\n    with:\n      tool-ref: aaaa\n";
+        assert!(
+            release_tool(missing)
+                .expect("a finding")
+                .ends_with("jobs.source.env.RCR_REF = (missing)")
+        );
+        assert!(
+            release_tool("jobs: [\n")
+                .expect("a finding")
+                .contains("can't parse")
+        );
     }
 }
