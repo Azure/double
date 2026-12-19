@@ -57,7 +57,7 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
         Ok(root) => root,
         Err(error) => return fail(error),
     };
-    let hash = root.fingerprint().replace(':', "").to_ascii_lowercase();
+    let hash = hash_of(&root.fingerprint());
     if replaced.as_ref() == Some(&hash) {
         writeln!(
             io::stdout().lock(),
@@ -109,7 +109,9 @@ pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
+/// Reads the installation root in `state`, if any, to tell whether `trust` can restore what
+/// `untrust` removes.
+pub(super) fn untrust(state: Option<&Path>, profile: &Path) -> io::Result<ExitCode> {
     let checked = match database(profile) {
         Ok(checked) => checked,
         Err(problem) => return fail(problem),
@@ -148,10 +150,7 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
             profile.display(),
             profile.display()
         ),
-        &format!(
-            "azure-double certificate trust --browser-profile {}",
-            shell_word(profile)
-        ),
+        &restore(state, profile, &root),
     )?;
     if let Err(problem) = remove_database(&checked, version) {
         return fail(problem);
@@ -162,6 +161,40 @@ pub(super) fn untrust(profile: &Path) -> io::Result<ExitCode> {
         profile.display()
     )?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// The `Undo:` text for removing `removed` from `profile`: the `trust` command when it writes
+/// back exactly the entry removed, and otherwise why no command does. `trust` writes the
+/// installation root in `state`, trusted, so it restores only that root with that setting.
+fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) -> String {
+    let old = fingerprint(&removed.hash);
+    if !removed.trusted {
+        return format!(
+            "Azure Double can't restore the removed entry, whose trust setting for the root {old} \
+             changed after Azure Double wrote it, as when a person blocks it in the browser: \
+             trust would add the root trusted."
+        );
+    }
+    match state.map(InstallationRoot::load) {
+        Some(Ok(Some(root))) if hash_of(&root.fingerprint()) == removed.hash => format!(
+            "azure-double certificate trust --browser-profile {}",
+            shell_word(profile)
+        ),
+        Some(Ok(Some(root))) => format!(
+            "Azure Double can't restore the removed entry, which held the root {old}: trust \
+             would add the installation root {} instead.",
+            root.fingerprint()
+        ),
+        _ => format!(
+            "Azure Double can't restore the removed entry, which held the root {old}: the \
+             installation state doesn't hold that root, so trust would add another."
+        ),
+    }
+}
+
+/// The lowercase hexadecimal SHA-256 that a root's `fingerprint` writes with colons.
+fn hash_of(fingerprint: &str) -> String {
+    fingerprint.replace(':', "").to_ascii_lowercase()
 }
 
 /// The device and inode that hold a file or directory.

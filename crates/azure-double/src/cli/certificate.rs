@@ -115,7 +115,9 @@ impl Command {
                 Some(state) => trust_browser_profile(&state, profile),
                 None => fail(NO_STATE_DIRECTORY),
             },
-            (Self::Untrust, Some(profile)) => untrust_browser_profile(profile),
+            (Self::Untrust, Some(profile)) => {
+                untrust_browser_profile(state_directory().as_deref(), profile)
+            }
             (Self::Env, _) => in_state_directory(env_settings),
             (Self::Export, _) => in_state_directory(export),
             (Self::Trust, _) => in_state_directory(trust),
@@ -365,7 +367,7 @@ fn trust_browser_profile(_state: &Path, _profile: &Path) -> io::Result<ExitCode>
 }
 
 #[cfg(not(target_os = "linux"))]
-fn untrust_browser_profile(_profile: &Path) -> io::Result<ExitCode> {
+fn untrust_browser_profile(_state: Option<&Path>, _profile: &Path) -> io::Result<ExitCode> {
     fail("azure-double certificate untrust --browser-profile works only on Linux.")
 }
 
