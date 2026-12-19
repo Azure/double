@@ -1,8 +1,8 @@
 // Writes the documentation screenshots of the service catalog into docs/images.
 //
 // Each picture is a real render of the built portal from the fixture server, using the real
-// records the build generates. Run it from the portal folder with PORTAL_BROWSER
-// set to a Chromium-based browser's executable:
+// records the build generates, in the browser that portal/browser.mjs chooses. Run it from the
+// portal folder:
 //   node extensions/catalog/screenshots.mjs
 
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
