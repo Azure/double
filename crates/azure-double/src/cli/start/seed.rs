@@ -10,7 +10,7 @@ use azure_double_directory::{Directory, Tenant};
 use serde_json::{Map, Value, json};
 
 use crate::cli::directory;
-use crate::cli::management::document_text;
+use crate::cli::management::{document_text, printable};
 
 /// The environment variable that names the seeds when `--seed` doesn't: a list of paths, separated
 /// as `PATH` separates them.
@@ -87,7 +87,7 @@ pub(super) fn import(store: Option<&Directory>, seeds: &Seeds) -> Result<Vec<See
             Some(path) => Err(format!(
                 "Azure Double can't import the seed {}: none of the services that start keeps \
                  tenants. To start, {}.",
-                path.display(),
+                printable(&path.display().to_string()),
                 if seeds.source == VARIABLE {
                     "unset AZURE_DOUBLE_SEED"
                 } else {
@@ -100,9 +100,10 @@ pub(super) fn import(store: Option<&Directory>, seeds: &Seeds) -> Result<Vec<See
     for path in &seeds.paths {
         let imported = import_one(store, path).map_err(|problem| {
             format!(
-                "Azure Double can't import the seed {}. {problem} To start without it, take it \
+                "Azure Double can't import the seed {}. {} To start without it, take it \
                  out of {}.",
-                path.display(),
+                printable(&path.display().to_string()),
+                printable(&problem),
                 seeds.source
             )
         })?;
@@ -144,8 +145,8 @@ fn import_one(store: &Directory, path: &Path) -> Result<(Arc<Tenant>, Map<String
 
 /// The banner's section on the seeded tenants, ending with a blank line: each tenant's name, id,
 /// authority address, and the users who sign in to it, then any changes its import made, printed
-/// as `tenant import` prints them. Without seeded tenants it's empty. `authority` is the authority
-/// listener's origin.
+/// as `tenant import` prints them, with control characters shown escaped. Without seeded tenants
+/// it's empty. `authority` is the authority listener's origin.
 pub(super) fn banner_section(seeded: &[Seeded], authority: &str) -> String {
     if seeded.is_empty() {
         return String::new();
@@ -157,15 +158,25 @@ pub(super) fn banner_section(seeded: &[Seeded], authority: &str) -> String {
         } else {
             tenant.display_name.as_str()
         };
-        let address = address(authority, &tenant.id);
-        text.extend(["  ", heading, "\n    Tenant     ", tenant.id.as_str(), "\n"]);
+        // A seed chooses these names, so a control character in one is shown escaped instead of
+        // breaking a row or acting on the terminal.
+        let heading = printable(heading);
+        let id = printable(&tenant.id);
+        let address = printable(&address(authority, &tenant.id));
+        text.extend([
+            "  ",
+            heading.as_str(),
+            "\n    Tenant     ",
+            id.as_str(),
+            "\n",
+        ]);
         text.extend(["    Authority  ", address.as_str(), "\n"]);
         let mut label = "    Users      ";
         if tenant.users.is_empty() {
             text.extend([label, "none\n"]);
         }
         for user in &tenant.users {
-            text.extend([label, user.as_str(), "\n"]);
+            text.extend([label, printable(user).as_str(), "\n"]);
             label = "               ";
         }
         if !tenant.changes.is_empty() {
