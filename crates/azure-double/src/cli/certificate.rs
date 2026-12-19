@@ -49,6 +49,7 @@ Options:
   --certificate <file>
            With trust --browser-profile, read <file> instead of the installation state.
            Accepts only one public installation root certificate, in PEM or DER form.
+           Name a file that starts with - as ./-name.
   --help   Show this help.
 ";
 
@@ -173,7 +174,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCo
             && matches!(command, Some(Command::Trust))
         {
             match args.next() {
-                Some(file) if !file.is_empty() => certificate = Some(PathBuf::from(file)),
+                Some(file) if !file.is_empty() && !file.as_encoded_bytes().starts_with(b"-") => {
+                    certificate = Some(PathBuf::from(file));
+                }
                 _ => return usage_error("Missing a file for", &arg, HELP_COMMAND),
             }
         } else if command.is_none() && !wants_help {
