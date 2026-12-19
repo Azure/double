@@ -832,8 +832,8 @@ mod tests {
             reason = "the test harness keeps its scratch directories in the system's temporary directory"
         )]
         fn new(test: &str) -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("azure-double-profile-{}-{test}", process::id()));
+            let path =
+                std::env::temp_dir().join(format!("azure-double-profile-{}-{test}", process::id()));
             drop(fs::remove_dir_all(&path));
             DirBuilder::new()
                 .mode(0o700)
@@ -1060,7 +1060,8 @@ mod tests {
                 .create(profile.join("Default"))
                 .expect("created");
             fs::write(profile.join(DATABASE), b"theirs").expect("written");
-            let checked = super::database(&profile, &Environment::default()).expect("a profile it may change");
+            let checked = super::database(&profile, &Environment::default())
+                .expect("a profile it may change");
             let read = read_file(&checked.database)
                 .expect("readable")
                 .expect("a database")

@@ -203,9 +203,11 @@ pub(super) fn run(
         );
     }
     match command {
-        Some(command) if !wants_help => {
-            command.run(browser_profile.as_deref(), certificate.as_deref(), environment)
-        }
+        Some(command) if !wants_help => command.run(
+            browser_profile.as_deref(),
+            certificate.as_deref(),
+            environment,
+        ),
         _ => {
             io::stdout().lock().write_all(HELP.as_bytes())?;
             Ok(ExitCode::SUCCESS)

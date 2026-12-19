@@ -80,8 +80,9 @@ impl Graph {
 
     /// Draws request identifiers from `seed`, so a rerun with the same seed and the same
     /// requests sees the same identifiers.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_seed(self, seed: u64) -> Self {
+    fn with_seed(self, seed: u64) -> Self {
         Self {
             seed,
             request_ids: AtomicU64::new(0),
@@ -103,7 +104,12 @@ impl Graph {
     /// Checks the caller, asks the core whether the request goes on, and answers from the
     /// caller's tenant.
     fn serve(&self, call: &Call<'_>) -> Response {
-        let found = auth::authenticate(call, &self.directory, &self.clock, self.authority.as_deref());
+        let found = auth::authenticate(
+            call,
+            &self.directory,
+            &self.clock,
+            self.authority.as_deref(),
+        );
         let verdict = match &found {
             Ok(identity) => Verdict::Accepted(Principal::verified(
                 identity.oid.clone(),
@@ -760,7 +766,8 @@ mod tests {
         match answer(&call, identity) {
             Ok(value) => (StatusCode::OK, value),
             Err(failure) => {
-                let response = failure.render(SystemTime::UNIX_EPOCH, "0123456789abcdef0123456789abcdef");
+                let response =
+                    failure.render(SystemTime::UNIX_EPOCH, "0123456789abcdef0123456789abcdef");
                 (
                     response.status(),
                     serde_json::from_slice(response.body()).expect("a JSON error body"),
@@ -1208,7 +1215,8 @@ mod tests {
             (0..2)
                 .map(|_| {
                     let request = get("/v1.0/users", None);
-                    let response = graph.handle(&Call::new("users", &[], &request, &origins, &gate));
+                    let response =
+                        graph.handle(&Call::new("users", &[], &request, &origins, &gate));
                     let header = response.headers()["request-id"]
                         .to_str()
                         .expect("an ASCII header")
