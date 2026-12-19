@@ -268,14 +268,9 @@ fn wrong_tenant(call: &Call<'_>, verified: &bearer::Verified, owner: &str) -> Re
 }
 
 /// The audiences a token may name: the public ones, and the local Resource Manager origin that
-/// the cloud metadata publishes as its audience, with and without its final `/`. The authority
-/// names the resource without the final `/` when a client asks for `<origin>/.default`.
+/// the cloud metadata publishes as its audience.
 fn audiences(origins: &Origins) -> Vec<&str> {
-    let mut audiences = AUDIENCES.to_vec();
-    if let Some(local) = origins.get(Host::ResourceManager) {
-        audiences.extend([local, local.trim_end_matches('/')]);
-    }
-    audiences
+    bearer::audiences(&AUDIENCES, origins, Host::ResourceManager)
 }
 
 /// A `401` with a `Bearer` challenge at the instance's authority for `tenant`.

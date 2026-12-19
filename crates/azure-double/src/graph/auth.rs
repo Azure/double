@@ -6,7 +6,7 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use azure_double_bearer as bearer;
 use azure_double_directory::{Directory, Tenant};
-use azure_double_provider::{Call, Host, http};
+use azure_double_provider::{Call, Host, Origins, http};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
@@ -60,11 +60,7 @@ fn validate(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Opt
                 .ok()
                 .or_else(|| call.origins.get(Host::Authority).map(str::to_owned))
         },
-        &[
-            "https://graph.microsoft.com",
-            "https://graph.microsoft.com/",
-            "00000003-0000-0000-c000-000000000000",
-        ],
+        &audiences(call.origins),
         "Graph",
     )?;
     let delegated = claims["scp"]
@@ -81,6 +77,21 @@ fn validate(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Opt
         delegated,
         self_only,
     })
+}
+
+/// Microsoft Graph's resource identifiers, and the Graph listener's own origin. The Azure CLI uses
+/// a registered cloud's Graph endpoint as both the address and the token scope, so its tokens for
+/// a local cloud name the listener's origin.
+fn audiences(origins: &Origins) -> Vec<&str> {
+    bearer::audiences(
+        &[
+            "https://graph.microsoft.com",
+            "https://graph.microsoft.com/",
+            "00000003-0000-0000-c000-000000000000",
+        ],
+        origins,
+        Host::Graph,
+    )
 }
 
 /// Lets a caller limited to itself read only its own service principal: a single read of it, or a

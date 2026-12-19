@@ -43,6 +43,11 @@ pub struct Graph {
 impl Graph {
     /// Starts an instance and imports the base tenant after `extend` changes its document.
     pub fn start(extend: impl FnOnce(&mut Value)) -> Self {
+        Self::start_with_instance(|_, document| extend(document))
+    }
+
+    /// Starts an instance and imports the base tenant after `extend` uses its origins.
+    pub fn start_with_instance(extend: impl FnOnce(&Instance, &mut Value)) -> Self {
         let graph = Self {
             instance: Instance::start(BIN, &[]),
             password: random(),
@@ -76,7 +81,7 @@ impl Graph {
             "oauth2PermissionGrants":[{"id":"graph-consent","clientId":CLIENT_SP,
                 "resourceId":GRAPH_SP,"consentType":"AllPrincipals","scope":"User.Read"}]
         });
-        extend(&mut document);
+        extend(&graph.instance, &mut document);
         let imported = send(
             graph.instance.endpoint("portal"),
             "POST",
