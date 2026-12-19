@@ -56,6 +56,7 @@ Create a local repository and pull-request fixture in an existing project, not a
 
 - Request: `POST /api/management/devops/scenarios/{organization}/{projectId}`
 - Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -97,6 +98,7 @@ Install a trusted local VSIX package in memory, without contacting the Marketpla
 
 - Request: `POST /api/management/devops/extensions/{organization}`
 - Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |

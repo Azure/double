@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { PREFIX, startInstance } from "./harness.mjs";
+import { getJson, PREFIX, startInstance } from "./harness.mjs";
 import { browserIn } from "./pages.mjs";
 
 const fixtures = new URL("../../../tests/clients/azure-devops/", import.meta.url);
@@ -10,10 +10,15 @@ const binary = process.env.AZURE_DOUBLE ?? fileURLToPath(new URL(
   `../../../target/debug/azure-double${process.platform === "win32" ? ".exe" : ""}`, import.meta.url,
 ));
 
-test("the DevOps portal opens a local PR and runs the uploaded synthetic tab", { timeout: 60000 }, async (t) => {
-  const { portal, endpoints: { devOps } } = await startInstance(t, ["--devops-port", "0"], binary);
-  const organization = "fabrikam";
-  const json = { "content-type": "application/json" };
+const organization = "fabrikam";
+const json = { "content-type": "application/json" };
+const packageFile = new URL("fixtures/review-tab.vsix", fixtures);
+
+function startDevOps(t) {
+  return startInstance(t, ["--devops-port", "0"], binary);
+}
+
+async function createProject(devOps) {
   const authorization = "Bearer azure-double-local";
   const queued = await fetch(new URL(`${organization}/_apis/projects?api-version=7.1`, devOps), {
     method: "POST", headers: { ...json, authorization }, body: JSON.stringify({
@@ -27,8 +32,75 @@ test("the DevOps portal opens a local PR and runs the uploaded synthetic tab", {
   assert.equal(queued.status, 202);
   const operation = await fetch(`${(await queued.json()).url}?api-version=7.1`, { headers: { authorization } });
   assert.equal(operation.status, 200);
-  const projectId = (await operation.json()).resultUrl.resultUrl.split("/").at(-1);
-  const scenario = JSON.parse(await readFile(new URL("review-scenario.json", fixtures), "utf8"));
+  return (await operation.json()).resultUrl.resultUrl.split("/").at(-1);
+}
+
+async function reviewScenario() {
+  return JSON.parse(await readFile(new URL("review-scenario.json", fixtures), "utf8"));
+}
+
+async function rejectConditionThenRetry(portal, path, input, readBack, initial) {
+  const url = new URL(path, portal);
+  const body = JSON.stringify(input);
+  const post = (headers) => fetch(url, { method: "POST", headers, body });
+  const rejected = await post({ ...json, "If-Match": "*" });
+  assert.equal(rejected.status, 400, path);
+  assert.equal((await rejected.json()).error.code, "InvalidInput", path);
+  assert.deepEqual(await readBack(), initial, `${path}: rejection changed state`);
+
+  const retried = await post(json);
+  assert.equal(retried.status, 200, path);
+  return retried.json();
+}
+
+test("DevOps scenario import rejects If-Match without creating a fixture", async (t) => {
+  const { portal, endpoints: { devOps } } = await startDevOps(t);
+  const projectId = await createProject(devOps);
+  const scenario = await reviewScenario();
+  const { actor, repository, pullRequest } = scenario;
+  const path = `${PREFIX}/devops/scenarios/${organization}/${projectId}`;
+  const readBack = () => getJson(portal, `${path}/${repository.id}/${pullRequest.pullRequestId}`);
+  const initial = await readBack();
+  assert.equal(initial.status, 404);
+  assert.equal(initial.body.error.code, "NotFound");
+
+  const imported = await rejectConditionThenRetry(portal, path, { scenario }, readBack, initial);
+  assert.equal(imported.projectId, projectId);
+  assert.equal(imported.repositoryId, repository.id);
+  assert.equal(imported.pullRequestId, pullRequest.pullRequestId);
+  const shown = await readBack();
+  assert.equal(shown.status, 200);
+  assert.deepEqual(shown.body.scenario, {
+    actor,
+    repository,
+    pullRequest: {
+      ...pullRequest,
+      reviewers: pullRequest.reviewers.map((reviewer) => ({
+        isFlagged: false, isContainer: false, ...reviewer,
+      })),
+    },
+  });
+});
+
+test("DevOps extension install rejects If-Match without installing a package", async (t) => {
+  const { portal } = await startDevOps(t);
+  const path = `${PREFIX}/devops/extensions/${organization}`;
+  const readBack = () => getJson(portal, path);
+  const initial = await readBack();
+  assert.deepEqual(initial, { status: 200, body: [] });
+
+  const base64 = (await readFile(packageFile)).toString("base64");
+  const installed = await rejectConditionThenRetry(portal, path, { package: { base64 } }, readBack, initial);
+  assert.equal(installed.displayName, "Synthetic Review");
+  assert.equal(installed.version, "1.0.0");
+  assert.equal(installed.tabName, "Fixture tab");
+  assert.deepEqual(await readBack(), { status: 200, body: [installed] });
+});
+
+test("the DevOps portal opens a local PR and runs the uploaded synthetic tab", { timeout: 60000 }, async (t) => {
+  const { portal, endpoints: { devOps } } = await startDevOps(t);
+  const projectId = await createProject(devOps);
+  const scenario = await reviewScenario();
   const seeded = await fetch(new URL(`${PREFIX}/devops/scenarios/${organization}/${projectId}`, portal), {
     method: "POST", headers: json, body: JSON.stringify({ scenario }),
   });
@@ -56,7 +128,7 @@ test("the DevOps portal opens a local PR and runs the uploaded synthetic tab", {
   await page.getByText("Avery Green - Vote 10", { exact: true }).waitFor();
   assert.equal(await page.getByRole("tab", { name: "Fixture tab" }).count(), 0);
 
-  await page.getByLabel("VSIX package").setInputFiles(fileURLToPath(new URL("fixtures/review-tab.vsix", fixtures)));
+  await page.getByLabel("VSIX package").setInputFiles(fileURLToPath(packageFile));
   await page.getByRole("button", { name: "Install extension" }).click();
   await page.getByText("Synthetic Review 1.0.0 installed locally.", { exact: true }).waitFor();
   const tab = page.getByRole("tab", { name: "Fixture tab" });
