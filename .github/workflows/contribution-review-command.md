@@ -35,6 +35,7 @@ safe-outputs:
   report-missing-data: false
   report-incomplete: false
   report-failure-as-issue: false
+  report-failed-jobs: false
   noop:
     report-as-issue: false
   threat-detection:
