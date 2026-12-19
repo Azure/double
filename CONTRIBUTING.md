@@ -144,14 +144,14 @@ UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test m
 
 To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
 
-`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. On a Mac with Apple silicon, `cargo xtask package --target aarch64-apple-darwin` builds the macOS archive, as [Development tasks](docs/xtask.md#cargo-xtask-package) describes. Run both after a change to the release, the installer, or what the CLI prints or serves:
+`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. For every pull request, the `runtime (release artifacts)` CI jobs run the [artifact tests](xtask/tests/artifact.rs) on x86-64 and arm64 Linux. Those tests build the release and run the check, so running them yourself is optional. The task builds only Linux targets. On x86-64 Linux, run the commands below. On arm64 Linux with Podman, install musl's C compiler and run `cargo xtask package --target aarch64-unknown-linux-musl` in place of the first command, as [Development tasks](docs/xtask.md#cargo-xtask-package) describes.
 
 ```shell
 cargo xtask package
 cargo xtask artifact-check
 ```
 
-The check prints `ok` for each of its 12 checks and exits with status 0. [Development tasks](docs/xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](docs/cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with Podman, and fail when Podman isn't on the `PATH`:
+The check prints `ok` for each check that passes and exits with status 0 when all of them pass: 12 for the local build, plus one per distribution for a static build. [Development tasks](docs/xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](docs/cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with Podman, and fail when Podman isn't on the `PATH`:
 
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
@@ -218,7 +218,7 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 ## Releases
 
-Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version, generate release notes from merged pull requests, build the Linux and macOS release files, and create a Git tag and a GitHub Release with the files attached.
+Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version, generate release notes from merged pull requests, build the Linux release files and container images, and create a Git tag and a GitHub Release with the files attached.
 
 ## Submitting a pull request
 
