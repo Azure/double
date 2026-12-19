@@ -20,7 +20,7 @@ mod service_clock;
 mod space;
 mod time;
 
-pub use randomness::{Guid, Randomness};
+pub use randomness::Randomness;
 pub use service_clock::{ServiceClock, ServiceReading, StaleClock};
 pub use space::{Location, Region, Space};
 pub use time::{Clock, ClockMode, ClockReading, Deadline, HostTime, SystemClock};

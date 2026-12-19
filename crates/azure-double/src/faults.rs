@@ -28,7 +28,8 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use azure_double_ambient::{Clock, Guid, Randomness, ServiceClock, SystemClock};
+use azure_double_ambient::{Clock, Randomness, ServiceClock, SystemClock};
+use azure_double_guid::Guid;
 use azure_double_provider::http::header::{
     AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };

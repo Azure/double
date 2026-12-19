@@ -1,7 +1,8 @@
 //! Randomness: the seeded source of generated identifiers.
 
-use std::fmt;
 use std::hash::{BuildHasher, Hasher, RandomState};
+
+use azure_double_guid::Guid;
 
 /// One environment's source of generated values, such as object identifiers.
 ///
@@ -48,10 +49,11 @@ impl Randomness {
         *self = Self::from_seed(seed);
     }
 
-    /// Returns the next generated identifier.
+    /// Returns the next generated identifier: a GUID with the version and variant bits of a random
+    /// UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them.
     pub fn next_guid(&mut self) -> Guid {
         let random = (u128::from(self.next_u64()) << 64) | u128::from(self.next_u64());
-        Guid(((random & !GUID_VERSION_MASK) | GUID_VERSION_4).to_be_bytes())
+        Guid::from_u128((random & !GUID_VERSION_MASK) | GUID_VERSION_4)
     }
 
     /// Advances the `SplitMix64` sequence by one value.
@@ -72,25 +74,5 @@ const GUID_VERSION_4: u128 = 0x0000_0000_0000_4000_8000_0000_0000_0000;
 impl Default for Randomness {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// A generated identifier in the GUID format that Azure uses for object and tenant identifiers.
-///
-/// It displays as 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by
-/// hyphens. It carries the version and variant bits of a random UUID, as
-/// [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Guid([u8; 16]);
-
-impl fmt::Display for Guid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, byte) in self.0.iter().enumerate() {
-            if matches!(index, 4 | 6 | 8 | 10) {
-                f.write_str("-")?;
-            }
-            write!(f, "{byte:02x}")?;
-        }
-        Ok(())
     }
 }

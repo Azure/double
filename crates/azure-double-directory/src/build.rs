@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use azure_double_guid::Guid;
 use serde_json::{Map, Value};
 
 use crate::certificate;
@@ -42,15 +43,6 @@ const PRINCIPALS: &[Collection] = &[
     Collection::Groups,
     Collection::ServicePrincipals,
 ];
-
-/// Reports whether `text` is a GUID: 32 hexadecimal digits grouped 8-4-4-4-12 by hyphens.
-pub(crate) fn is_guid(text: &str) -> bool {
-    text.len() == 36
-        && text.bytes().enumerate().all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
-}
 
 /// Checks the document's top-level keys and returns the tenant's id: its organization's id.
 pub(crate) fn tenant_id(document: &Object) -> Result<String, Problem> {
@@ -389,7 +381,7 @@ impl Parts {
             }
         }
         match home {
-            Value::String(home) if is_guid(home) => {
+            Value::String(home) if home.parse::<Guid>().is_ok() => {
                 self.home_tenants
                     .insert(id.to_owned(), home.to_ascii_lowercase());
             }
@@ -413,7 +405,9 @@ impl Parts {
         collection: Collection,
     ) -> Result<(Object, Object), Problem> {
         let app_id = match item.get("appId") {
-            Some(Value::String(app_id)) if is_guid(app_id) => app_id.to_ascii_lowercase(),
+            Some(Value::String(app_id)) if app_id.parse::<Guid>().is_ok() => {
+                app_id.to_ascii_lowercase()
+            }
             Some(other) => {
                 return Err(Problem::at(
                     format!("{at}.appId"),
@@ -578,7 +572,9 @@ impl Parts {
                 "the id of the service principal whose app role it gives",
             )?;
             let role = match item.get("appRoleId") {
-                Some(Value::String(role)) if is_guid(role) => role.to_ascii_lowercase(),
+                Some(Value::String(role)) if role.parse::<Guid>().is_ok() => {
+                    role.to_ascii_lowercase()
+                }
                 Some(other) => {
                     return Err(Problem::at(
                         format!("{at}.appRoleId"),
@@ -843,7 +839,7 @@ fn annotations(item: &Object, at: &str, collection: Collection) -> Result<(), Pr
 /// Checks that `item.id` is a GUID, and returns it in lowercase.
 fn guid(item: &Object, at: &str) -> Result<String, Problem> {
     match item.get("id") {
-        Some(Value::String(id)) if is_guid(id) => Ok(id.to_ascii_lowercase()),
+        Some(Value::String(id)) if id.parse::<Guid>().is_ok() => Ok(id.to_ascii_lowercase()),
         Some(Value::String(id)) => Err(Problem::at(
             format!("{at}.id"),
             format!("is {id:?}, which isn't a GUID. {GUID_FORM}"),
@@ -898,7 +894,7 @@ fn relation_id(
 /// returns the collections the id may be in, their name, and the id in lowercase.
 fn member(url: &Value) -> Option<(&'static [Collection], &'static str, String)> {
     let mut segments = url.as_str()?.trim_end_matches('/').rsplit('/');
-    let id = segments.next().filter(|id| is_guid(id))?;
+    let id = segments.next().filter(|id| id.parse::<Guid>().is_ok())?;
     let (wanted, what): (&'static [Collection], _) = match segments.next()? {
         "users" => (&[Collection::Users], "a user"),
         "groups" => (&[Collection::Groups], "a group"),
@@ -992,7 +988,9 @@ fn key_id(
     seen: &mut BTreeMap<String, String>,
 ) -> Result<(), Problem> {
     let key_id = match credential.get("keyId") {
-        Some(Value::String(key_id)) if is_guid(key_id) => key_id.to_ascii_lowercase(),
+        Some(Value::String(key_id)) if key_id.parse::<Guid>().is_ok() => {
+            key_id.to_ascii_lowercase()
+        }
         Some(other) => {
             return Err(Problem::at(
                 format!("{at}.keyId"),
@@ -1022,15 +1020,6 @@ fn key_id(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn guids_are_grouped_hexadecimal() {
-        assert!(is_guid("96105bea-7666-4165-8e4e-220407addb9b"));
-        assert!(is_guid("96105BEA-7666-4165-8E4E-220407ADDB9B"));
-        assert!(!is_guid("96105bea766641658e4e220407addb9b"));
-        assert!(!is_guid("96105bea-7666-4165-8e4e-220407addb9g"));
-        assert!(!is_guid("{96105bea-7666-4165-8e4e-220407addb9b}"));
-    }
 
     #[test]
     fn member_urls_name_a_collection_and_an_id() {
