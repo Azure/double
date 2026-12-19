@@ -119,9 +119,9 @@ The [samples](../samples) folder holds apps outside the Cargo workspace. Each sa
 
 ## Building blocks
 
-Some jobs recur across the emulators, the tests, and the tools. This catalog names the home of each one: the code that does it. A second way to do a job drifts from the first, so a fix or a rule reaches only one of them. [Do each job one way](../CONTRIBUTING.md#do-each-job-one-way) says how a change uses and extends a home, and when it adds a row.
+Some jobs recur across the code, the build, and the test infrastructure. This catalog names the home of each one: the code that does it. A second way to do a job drifts from the first, so a fix or a rule reaches only one of them. [Do each job one way](../CONTRIBUTING.md#do-each-job-one-way) says how a change uses and extends a home, and when it adds a row.
 
-A row that names an issue has a second way to do its job in the code, and the issue asks a maintainer to choose one. Until the issue is decided, use the home the row names. A row with no shared home does its job in several places. A change to that job keeps the way the code it changes already uses and adds no other. The Guard column names the check that fails when code does the job another way.
+A row that names an issue has a second way to do its job in the code, and the issue asks a maintainer to choose one. Until the issue is decided, use the home the row names. A row with no shared home does its job in several places. A change to that job keeps the way the code it changes already uses and adds no other. The Guard column names the behavior test or code-analysis lint, such as a Clippy disallowed method, that fails when code does the job another way. Documentation that repeats a fact is not a row: the change that edits the fact updates its documentation in review.
 
 | Job | Home | Guard |
 |---|---|---|
@@ -147,7 +147,6 @@ A row that names an issue has a second way to do its job in the code, and the is
 | Launch the portal's browser | No shared home. The pinned Microsoft Edge in [portal/Containerfile.test](../portal/Containerfile.test) is the browser, named by `PORTAL_BROWSER`. [#325](https://github.com/Azure/double/issues/325) chooses one launcher. | |
 | Name the Azure Linux base image | [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image). [#324](https://github.com/Azure/double/issues/324) chooses how the other files read it. | [cargo xtask dev-container-pins](xtask.md#cargo-xtask-dev-container-pins) checks the dev container and release copies. |
 | Pin the base image of an acceptance-test Containerfile | A registry tag plus digest, as in [factory/checks/acceptance/Containerfile](../factory/checks/acceptance/Containerfile). [#322](https://github.com/Azure/double/issues/322) chooses one form. | |
-| Describe the developer tasks' usage | `USAGE` in [xtask/src/main.rs](../xtask/src/main.rs). [#326](https://github.com/Azure/double/issues/326) chooses how [Development tasks](xtask.md) stays in step. | |
 | Allow a script | The list in [xtask/src/content/scripts.rs](../xtask/src/content/scripts.rs) | [cargo xtask lint-content](xtask.md#cargo-xtask-lint-content) |
 | Isolate a check's containers, ports, and directories | [xtask/src/run.rs](../xtask/src/run.rs), as [Hermetic runs](hermetic-runs.md) describes | |
 
