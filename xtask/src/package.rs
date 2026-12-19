@@ -6,11 +6,13 @@
 //! installer needs only a POSIX shell and the coreutils that a minimal Linux image has, so it
 //! works where `tar` and `gzip` aren't installed.
 //!
-//! With `--target`, the task builds only the archive for another target in
-//! [`release::TARGETS`], on a machine of that target. `--include` adds those archives to the
-//! Linux build's output after checking them. `--built-from <commit>` checks that the working tree
-//! matches `HEAD`, and that `HEAD` differs from the commit that the caller says built those
-//! archives only in release version lines.
+//! Without `--target`, the task builds for [`release::LOCAL_TARGET`], linked against the build
+//! machine's C library. `--target` [`release::STATIC_TARGET`] builds a static Linux executable,
+//! and needs musl's C compiler. With a target that isn't Linux, the task builds only the archive
+//! for it, on a machine of that target. `--include` adds those archives to the build of the
+//! release's Linux target, the first in [`release::TARGETS`], after checking them. `--built-from <commit>` checks that
+//! the working tree matches `HEAD`, and that `HEAD` differs from the commit that the caller says
+//! built those archives only in release version lines.
 
 mod archive;
 mod built_from;
@@ -31,8 +33,10 @@ use crate::{cargo, notices, release, workspace_root};
 
 /// The package whose executable a release ships.
 pub const PACKAGE: &str = release::PACKAGES[0];
-/// The target whose build also writes the installer and adds the other targets' archives.
-pub const TARGET: &str = release::TARGETS[0];
+/// The target the task builds without `--target`.
+pub const DEFAULT_TARGET: &str = release::LOCAL_TARGET;
+/// The Linux targets, whose builds also write the installer: the static one and the local one.
+pub const LINUX_TARGETS: [&str; 2] = [release::STATIC_TARGET, release::LOCAL_TARGET];
 /// The checksum file beside the artifacts.
 pub const SUMS: &str = "SHA256SUMS";
 
@@ -94,9 +98,19 @@ pub fn stem(version: &str, target: &str) -> String {
     format!("{PACKAGE}-{version}-{target}")
 }
 
-/// The installer's file name. Only [`TARGET`] has an installer.
-pub fn installer_name(version: &str) -> String {
-    format!("{}-install.sh", stem(version, TARGET))
+/// The file name of the installer for `target`, one of [`LINUX_TARGETS`].
+pub fn installer_name(version: &str, target: &str) -> String {
+    format!("{}-install.sh", stem(version, target))
+}
+
+/// Whether the build for `target` writes an installer: whether it is one of [`LINUX_TARGETS`].
+pub fn has_installer(target: &str) -> bool {
+    LINUX_TARGETS.contains(&target)
+}
+
+/// Whether `target` links its C library statically, so its executable loads no shared library.
+pub fn is_static(target: &str) -> bool {
+    target.ends_with("-linux-musl")
 }
 
 /// The file name of the archive for `target`.
@@ -104,23 +118,119 @@ pub fn archive_name(version: &str, target: &str) -> String {
     format!("{}.tar.gz", stem(version, target))
 }
 
+fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    let field = bytes.get(at..at.checked_add(2)?)?;
+    Some(u16::from_le_bytes([field[0], field[1]]))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let field = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes([field[0], field[1], field[2], field[3]]))
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<usize> {
+    let field: [u8; 8] = bytes.get(at..at.checked_add(8)?)?.try_into().ok()?;
+    usize::try_from(u64::from_le_bytes(field)).ok()
+}
+
+/// Whether `bytes` is a 64-bit little-endian ELF file for x86-64.
+fn is_x86_64_elf(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x7fELF\x02\x01") && u16_at(bytes, 18) == Some(0x3e)
+}
+
+/// Whether the ELF file `bytes` loads shared libraries when it starts: whether it names a program
+/// interpreter, or its dynamic section lists a library it needs. A static position-independent
+/// executable has a dynamic section for its own relocations, but needs no library. Returns `None`
+/// when the file isn't a complete executable: its type is neither an executable nor a
+/// position-independent one, its program headers aren't the 56 bytes the loader reads, it has no
+/// program header table, a program header or the dynamic
+/// section lies past its end, or its entry point isn't in a loadable segment of executable bytes
+/// from the file that fit in its memory size. This checks how the file links. Only running it
+/// shows that it starts.
+fn loads_shared_libraries(bytes: &[u8]) -> Option<bool> {
+    const ET_EXEC: u16 = 2;
+    const ET_DYN: u16 = 3;
+    const PF_X: u32 = 1;
+    const PT_LOAD: u32 = 1;
+    const PT_DYNAMIC: u32 = 2;
+    const PT_INTERP: u32 = 3;
+    const DT_NULL: usize = 0;
+    const DT_NEEDED: usize = 1;
+    let offset = u64_at(bytes, 0x20)?;
+    let size = usize::from(u16_at(bytes, 0x36)?);
+    let count = usize::from(u16_at(bytes, 0x38)?);
+    if count == 0 || size != 56 || !matches!(u16_at(bytes, 16)?, ET_EXEC | ET_DYN) {
+        return None;
+    }
+    let entry = u64_at(bytes, 0x18)?;
+    let (mut loadable, mut interpreter, mut dynamic) = (false, false, None);
+    for index in 0..count {
+        let header = offset.checked_add(index.checked_mul(size)?)?;
+        bytes.get(header..header.checked_add(size)?)?;
+        match u32_at(bytes, header)? {
+            PT_LOAD => {
+                let start = u64_at(bytes, header.checked_add(8)?)?;
+                let address = u64_at(bytes, header.checked_add(16)?)?;
+                let length = u64_at(bytes, header.checked_add(32)?)?;
+                let memory = u64_at(bytes, header.checked_add(40)?)?;
+                loadable |= u32_at(bytes, header.checked_add(4)?)? & PF_X != 0
+                    && length <= memory
+                    && bytes.get(start..start.checked_add(length)?).is_some()
+                    && (address..address.checked_add(length)?).contains(&entry);
+            }
+            PT_INTERP => interpreter = true,
+            PT_DYNAMIC => {
+                dynamic = Some((
+                    u64_at(bytes, header.checked_add(8)?)?,
+                    u64_at(bytes, header.checked_add(32)?)?,
+                ));
+            }
+            _ => {}
+        }
+    }
+    if !loadable {
+        return None;
+    }
+    let mut needs = interpreter;
+    if let Some((start, length)) = dynamic {
+        let end = start.checked_add(length)?;
+        bytes.get(start..end)?;
+        for entry in (start..end).step_by(16) {
+            match u64_at(bytes, entry)? {
+                DT_NULL => break,
+                DT_NEEDED => needs = true,
+                _ => {}
+            }
+        }
+    }
+    Some(needs)
+}
+
 /// Whether `bytes` is an executable for `target`, by its format and the machine it names: a
-/// 64-bit Mach-O file for arm64 on macOS, or an ELF file for x86-64 otherwise.
+/// 64-bit Mach-O file for arm64 on macOS, or an ELF file for x86-64 otherwise. For a static
+/// target, the ELF file must also load no shared library.
 fn is_executable_for(target: &str, bytes: &[u8]) -> bool {
-    let u16_at = |at: usize| {
-        bytes
-            .get(at..at + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-    };
-    let u32_at = |at: usize| {
-        bytes
-            .get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
     if target.contains("-apple-") {
-        u32_at(0) == Some(0xfeed_facf) && u32_at(4) == Some(0x0100_000c)
+        u32_at(bytes, 0) == Some(0xfeed_facf) && u32_at(bytes, 4) == Some(0x0100_000c)
     } else {
-        bytes.starts_with(b"\x7fELF") && u16_at(18) == Some(0x3e)
+        is_x86_64_elf(bytes) && (!is_static(target) || loads_shared_libraries(bytes) == Some(false))
+    }
+}
+
+/// Why `bytes`, the executable in the file `name`, isn't one for `target`, or `None` when it is.
+fn executable_problem(name: &str, target: &str, bytes: &[u8]) -> Option<String> {
+    if is_executable_for(target, bytes) {
+        None
+    } else if is_static(target)
+        && is_x86_64_elf(bytes)
+        && loads_shared_libraries(bytes) == Some(true)
+    {
+        Some(format!(
+            "{name} holds an executable for {target} that loads shared libraries, so it is not \
+             static."
+        ))
+    } else {
+        Some(format!("{name} holds no executable for {target}."))
     }
 }
 
@@ -204,18 +314,19 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let target = target.unwrap_or_else(|| TARGET.to_owned());
-    if !release::TARGETS.contains(&target.as_str()) {
+    let target = target.unwrap_or_else(|| DEFAULT_TARGET.to_owned());
+    if !release::BUILD_TARGETS.contains(&target.as_str()) {
         return Err(format!(
             "--target must be one of {}, not {target}.",
-            release::TARGETS.join(", ")
+            release::BUILD_TARGETS.join(", ")
         ));
     }
     let include = match (include_dir, built_from) {
-        (Some(dir), Some(commit)) if target == TARGET => Some((dir, commit)),
+        (Some(dir), Some(commit)) if target == release::TARGETS[0] => Some((dir, commit)),
         (Some(_), Some(_)) => {
             return Err(format!(
-                "--include works only for {TARGET}, which builds the installer."
+                "--include works only for {}, the release's Linux target.",
+                release::TARGETS[0]
             ));
         }
         (None, None) => None,
@@ -241,6 +352,15 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         target,
         include,
     } = parse(args)?;
+    let compiler = if is_static(&target) {
+        Some(musl_compiler(
+            &target,
+            |name| std::env::var_os(name),
+            &MUSL_COMPILERS,
+        )?)
+    } else {
+        None
+    };
     let metadata = metadata()?;
     let version = &metadata.version;
     // Check the included archives' source first, so a release stops before the long build.
@@ -275,23 +395,32 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     };
     let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&metadata));
     let mut names = vec![archive_name(version, &target), SUMS.to_owned()];
-    if target == TARGET {
-        names.push(installer_name(version));
+    if has_installer(&target) {
+        names.push(installer_name(version, &target));
     }
     names.extend(included.iter().map(|(name, _)| name.clone()));
     // Stop before the build, so a stale file never sits beside a SHA256SUMS that omits it.
     others_in(&out_dir, &names)?;
-    let binary = build(&cargo(), &["--target", &target])?;
+    let binary = run_build(
+        target_build(&cargo(), &target, compiler.as_deref()),
+        PACKAGE,
+    )?;
     let executable = fs::read(&binary)
         .map_err(|error| format!("could not read {}: {error}", binary.display()))?;
+    if let Some(problem) = executable_problem(&binary.display().to_string(), &target, &executable) {
+        return Err(problem.into());
+    }
     let files = files(executable, license, notices);
     // Again, in case the build wrote into the output directory.
     others_in(&out_dir, &names)?;
 
     fs::create_dir_all(&out_dir)?;
     let mut artifacts = Vec::new();
-    if target == TARGET {
-        artifacts.push((installer_name(version), installer(version, &files)?));
+    if has_installer(&target) {
+        artifacts.push((
+            installer_name(version, &target),
+            installer(version, &target, &files)?,
+        ));
     }
     artifacts.push((
         archive_name(version, &target),
@@ -310,6 +439,82 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     stdout.write_all(sums.as_bytes())?;
     writeln!(stdout, "{}", out_dir.display())?;
     Ok(())
+}
+
+/// The C compilers that the `cc` crate looks for, in its order, when it builds the C code of ring
+/// and aws-lc-sys for `x86_64-unknown-linux-musl`. Without one, it falls back to the build
+/// machine's compiler, whose GNU C headers don't match musl, and the link fails.
+const MUSL_COMPILERS: [&str; 2] = ["x86_64-linux-musl-gcc", "musl-gcc"];
+
+/// Returns the C compiler for the static `target`, and fails unless it runs, so the build stops
+/// before it starts rather than at its last link. `lookup` reads an environment variable. When
+/// `CC_<target>` is set, the compiler it names must run. Like the `cc` crate, the task splits the
+/// value at spaces, so it can name a wrapper and its compiler, such as `ccache musl-gcc`.
+/// Otherwise the first of `candidates` that runs is the compiler, whatever `TARGET_CC` or `CC`
+/// name, because the build names it in `CC_<target>`. A relative path in the variable becomes
+/// absolute, because the build scripts that read it run in other directories.
+fn musl_compiler(
+    target: &str,
+    lookup: impl Fn(&str) -> Option<OsString>,
+    candidates: &[&str],
+) -> Result<String, String> {
+    let current_dir = std::env::current_dir().unwrap_or_default();
+    let runs = |compiler: &str| {
+        let mut words = compiler.split_whitespace();
+        words.next().is_some_and(|program| {
+            Command::new(program)
+                .args(words)
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+    };
+    if let Some((variable, compiler)) = compiler_variables(target)
+        .into_iter()
+        .find_map(|variable| lookup(&variable).map(|compiler| (variable, compiler)))
+    {
+        let compiler = absolute_command(&compiler.to_string_lossy(), &current_dir);
+        return if runs(&compiler) {
+            Ok(compiler)
+        } else {
+            Err(format!(
+                "{variable} names {compiler:?}, and `{compiler} --version` doesn't run. Name a C \
+                 compiler for musl there, or unset it to use {}.",
+                candidates.join(" or ")
+            ))
+        };
+    }
+    candidates
+        .iter()
+        .find(|candidate| runs(candidate))
+        .map(|candidate| (*candidate).to_owned())
+        .ok_or_else(|| {
+            format!(
+                "Building for {target} needs musl's C compiler, {}, on PATH. Run `bash \
+                 xtask/ci/prepare.sh musl` after the tools step to build musl and install it.",
+                candidates.join(" or ")
+            )
+        })
+}
+
+/// `command` with each word that is a relative path, such as `bin/musl-gcc`, made absolute
+/// against `dir`, so a compiler behind a wrapper, as in `ccache bin/musl-gcc`, resolves too. A
+/// bare name stays, so the build finds it on `PATH`, and so does an option, which starts with `-`.
+fn absolute_command(command: &str, dir: &Path) -> String {
+    command
+        .split_whitespace()
+        .map(|word| {
+            if word.contains('/') && !word.starts_with('-') && Path::new(word).is_relative() {
+                dir.join(word).display().to_string()
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Fails when `dir` holds anything but the files in `names`, which this run writes, so
@@ -343,7 +548,7 @@ fn others_in(dir: &Path, names: &[String]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Reads the archive of each target other than [`TARGET`] from `dir`, and checks that it is
+/// Reads the archive of each release target other than the Linux one from `dir`, and checks that it is
 /// this version's archive for its target and ships this build's `license` and `notices`. Any
 /// other `.tar.gz` file in `dir` fails, so an archive of another version can't go unnoticed.
 fn included(
@@ -433,8 +638,8 @@ pub fn check_archive(
         .into());
     }
     let data = |index: usize| entries[expected.len() - 3 + index].data.clone();
-    if !is_executable_for(target, &data(0)) {
-        return Err(format!("{name} holds no executable for {target}.").into());
+    if let Some(problem) = executable_problem(name, target, &data(0)) {
+        return Err(problem.into());
     }
     Ok(Docs {
         license: data(1),
@@ -460,11 +665,37 @@ fn fetch() -> Result<(), Box<dyn Error>> {
 /// Builds the release executable with `cargo` and the extra `cargo build` arguments, such as
 /// a `--target`, and returns the path Cargo reports for it.
 pub(crate) fn build(cargo: &OsStr, extra: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
+    run_build(build_command(cargo, extra), PACKAGE)
+}
+
+/// The Cargo command that builds the release profile of the package with `extra` arguments.
+fn build_command(cargo: &OsStr, extra: &[&str]) -> Command {
     let mut command = Command::new(cargo);
     command
         .args(["build", "--release", "--locked", "--package", PACKAGE])
         .args(extra);
-    run_build(command, PACKAGE)
+    command
+}
+
+/// The Cargo command that builds the package for `target`. When `compiler` names the C compiler
+/// that the task checked, the command sets both spellings of `CC_<target>` to it. The `cc` crate
+/// reads those before `TARGET_CC` and `CC`, so the build compiles C code with that compiler.
+fn target_build(cargo: &OsStr, target: &str, compiler: Option<&str>) -> Command {
+    let mut command = build_command(cargo, &["--target", target]);
+    if let Some(compiler) = compiler {
+        for variable in compiler_variables(target) {
+            command.env(variable, compiler);
+        }
+    }
+    command
+}
+
+/// The variables that name the C compiler for `target`, in the order the `cc` crate reads them.
+fn compiler_variables(target: &str) -> [String; 2] {
+    [
+        format!("CC_{target}"),
+        format!("CC_{}", target.replace('-', "_")),
+    ]
 }
 
 /// Runs a Cargo command that builds the target named `target`, and returns the path Cargo
@@ -514,12 +745,12 @@ pub(crate) fn run_build(mut command: Command, target: &str) -> Result<PathBuf, B
 
 /// The installer: a shell script followed by each file's bytes. The script copies each file
 /// out of itself with `tail` and `head`, at offsets written into the script.
-fn installer(version: &str, files: &[File]) -> Result<Vec<u8>, Box<dyn Error>> {
+fn installer(version: &str, target: &str, files: &[File]) -> Result<Vec<u8>, Box<dyn Error>> {
     // An offset's digit count changes the script's length, which moves every offset, so render
     // until the length stops changing.
     let mut length = 0;
     loop {
-        let script = installer_script(version, files, length)?;
+        let script = installer_script(version, target, files, length)?;
         if script.len() == length {
             let mut bytes = script.into_bytes();
             for file in files {
@@ -533,6 +764,7 @@ fn installer(version: &str, files: &[File]) -> Result<Vec<u8>, Box<dyn Error>> {
 
 fn installer_script(
     version: &str,
+    target: &str,
     files: &[File],
     script_length: usize,
 ) -> Result<String, Box<dyn Error>> {
@@ -563,7 +795,7 @@ fn installer_script(
     let staging = staging.join(" ");
     Ok(format!(
         r#"#!/bin/sh
-# Installs {PACKAGE} {version} for {TARGET}. Run it with: sh {name}
+# Installs {PACKAGE} {version} for {target}. Run it with: sh {name}
 # As root, it installs into /usr/local. As another user, it installs into ~/.local, when
 # ~/.local/bin is on PATH, as it is in a login shell on Azure Linux.
 set -eu
@@ -593,7 +825,7 @@ trap 'rm -f {staging}' EXIT
 {copies}{moves}echo "Installed {PACKAGE} {version} in $prefix/bin/{PACKAGE}."
 exit 0
 "#,
-        name = installer_name(version),
+        name = installer_name(version, target),
     ))
 }
 
@@ -701,15 +933,27 @@ pub(crate) fn test_archive(
 /// The headers of an executable for `target`, as [`is_executable_for`] reads them.
 #[cfg(test)]
 pub(crate) fn test_executable(target: &str) -> Vec<u8> {
-    let mut bytes = vec![0; 0x90];
     if target.contains("-apple-") {
+        let mut bytes = vec![0; 0x90];
         bytes[..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
         bytes[4..8].copy_from_slice(&0x0100_000c_u32.to_le_bytes());
+        bytes
     } else {
-        bytes[..4].copy_from_slice(b"\x7fELF");
+        // An executable's ELF header and one program header, for a loadable segment of the
+        // whole file that holds code, so the file names no interpreter and needs no library.
+        let mut bytes = vec![0; 0x40 + 56];
+        bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        bytes[16..18].copy_from_slice(&2_u16.to_le_bytes());
         bytes[18..20].copy_from_slice(&0x3e_u16.to_le_bytes());
+        bytes[0x20..0x28].copy_from_slice(&0x40_u64.to_le_bytes());
+        bytes[0x36..0x38].copy_from_slice(&56_u16.to_le_bytes());
+        bytes[0x38..0x3a].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[0x40..0x44].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[0x44..0x48].copy_from_slice(&5_u32.to_le_bytes());
+        bytes[0x60..0x68].copy_from_slice(&(0x40_u64 + 56).to_le_bytes());
+        bytes[0x68..0x70].copy_from_slice(&(0x40_u64 + 56).to_le_bytes());
+        bytes
     }
-    bytes
 }
 
 #[cfg(test)]
@@ -822,7 +1066,7 @@ mod tests {
 
         let executable = build(
             cargo.as_os_str(),
-            &["--target", TARGET, "--features", "marker"],
+            &["--target", DEFAULT_TARGET, "--features", "marker"],
         )
         .expect("the build");
 
@@ -837,7 +1081,7 @@ mod tests {
                 "--package",
                 PACKAGE,
                 "--target",
-                TARGET,
+                DEFAULT_TARGET,
                 "--features",
                 "marker",
                 "--message-format",
@@ -870,13 +1114,271 @@ mod tests {
         list.iter().map(OsString::from).collect()
     }
 
+    /// An x86-64 ELF executable with the program headers `headers`, each a type and the offset
+    /// and size of its segment, followed by the dynamic entries `dynamic`, each a tag and a
+    /// value. A `PT_DYNAMIC` header whose size is 0 covers the dynamic entries.
+    fn elf(headers: &[(u32, usize, usize)], dynamic: &[(u64, u64)]) -> Vec<u8> {
+        let mut bytes = test_executable(DEFAULT_TARGET);
+        bytes.resize(0x40, 0);
+        let entries = 0x40 + 56 * headers.len();
+        bytes[0x20..0x28].copy_from_slice(&0x40_u64.to_le_bytes());
+        bytes[0x36..0x38].copy_from_slice(&56_u16.to_le_bytes());
+        let count = u16::try_from(headers.len()).expect("few headers");
+        bytes[0x38..0x3a].copy_from_slice(&count.to_le_bytes());
+        for &(kind, offset, size) in headers {
+            let (offset, size) = match (kind, size) {
+                (2, 0) => (entries, 16 * dynamic.len()),
+                (1, 0) => (0, 0x40),
+                _ => (offset, size),
+            };
+            let mut header = [0_u8; 56];
+            header[..4].copy_from_slice(&kind.to_le_bytes());
+            // A loadable segment is readable and executable.
+            header[4..8].copy_from_slice(&5_u32.to_le_bytes());
+            header[8..16].copy_from_slice(&(offset as u64).to_le_bytes());
+            header[32..40].copy_from_slice(&(size as u64).to_le_bytes());
+            header[40..48].copy_from_slice(&(size as u64).to_le_bytes());
+            bytes.extend_from_slice(&header);
+        }
+        for &(tag, value) in dynamic {
+            bytes.extend_from_slice(&tag.to_le_bytes());
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// An executable that needs `libc.so.6`, as one linked against the GNU C library does.
+    fn dynamic_executable() -> Vec<u8> {
+        elf(&[(1, 0, 0), (3, 0, 0), (2, 0, 0)], &[(1, 1), (0, 0)])
+    }
+
+    #[test]
+    fn a_static_target_needs_an_executable_that_loads_no_shared_library() {
+        let musl = "x86_64-unknown-linux-musl";
+        // A static position-independent executable has a dynamic section but needs no library.
+        let mut static_pie = elf(&[(1, 0, 0), (2, 0, 0)], &[(0x6fff_fffb, 0), (0, 0)]);
+        static_pie[16..18].copy_from_slice(&3_u16.to_le_bytes());
+        let interpreter = elf(&[(1, 0, 0), (3, 0, 0)], &[]);
+        let needs = elf(&[(1, 0, 0), (2, 0, 0)], &[(0x6fff_fffb, 0), (1, 1), (0, 0)]);
+        let past_the_end = elf(&[(1, 0, 0), (2, 0x1000, 16)], &[]);
+        let header_only = elf(&[], &[]);
+        let no_load = elf(&[(2, 0, 0)], &[(0, 0)]);
+        let mut truncated = static_pie.clone();
+        truncated[0x38..0x3a].copy_from_slice(&3_u16.to_le_bytes());
+        let mut wide_headers = static_pie.clone();
+        wide_headers[0x36..0x38].copy_from_slice(&64_u16.to_le_bytes());
+        let mut relocatable = static_pie.clone();
+        relocatable[16..18].copy_from_slice(&1_u16.to_le_bytes());
+        let mut no_code = static_pie.clone();
+        no_code[0x44..0x48].copy_from_slice(&4_u32.to_le_bytes());
+        let mut empty_load = static_pie.clone();
+        empty_load[0x60..0x68].copy_from_slice(&0_u64.to_le_bytes());
+        let mut more_in_file_than_memory = static_pie.clone();
+        more_in_file_than_memory[0x68..0x70].copy_from_slice(&1_u64.to_le_bytes());
+        let mut entry_outside = static_pie.clone();
+        entry_outside[0x18..0x20].copy_from_slice(&0x1000_u64.to_le_bytes());
+        let load_past_the_end = elf(&[(1, 0, 0x10_000)], &[]);
+        for (bytes, loads) in [
+            (test_executable(musl), Some(false)),
+            (static_pie.clone(), Some(false)),
+            (interpreter.clone(), Some(true)),
+            (needs.clone(), Some(true)),
+            (dynamic_executable(), Some(true)),
+            (past_the_end.clone(), None),
+            (header_only.clone(), None),
+            (no_load.clone(), None),
+            (truncated.clone(), None),
+            (wide_headers.clone(), None),
+            (relocatable.clone(), None),
+            (no_code.clone(), None),
+            (empty_load.clone(), None),
+            (load_past_the_end.clone(), None),
+            (entry_outside.clone(), None),
+            (more_in_file_than_memory.clone(), None),
+        ] {
+            assert_eq!(loads_shared_libraries(&bytes), loads);
+            assert_eq!(is_executable_for(musl, &bytes), loads == Some(false));
+            assert!(is_executable_for(DEFAULT_TARGET, &bytes));
+        }
+        assert_eq!(
+            executable_problem("bin", musl, &needs).as_deref(),
+            Some(
+                "bin holds an executable for x86_64-unknown-linux-musl that loads shared \
+                 libraries, so it is not static."
+            )
+        );
+        assert_eq!(executable_problem("bin", musl, &static_pie), None);
+        for malformed in [
+            &header_only,
+            &no_load,
+            &truncated,
+            &wide_headers,
+            &relocatable,
+            &no_code,
+            &entry_outside,
+        ] {
+            let archive = test_archive("1.2.3", musl, malformed, b"l", b"n");
+            assert_eq!(
+                check_archive("file.tar.gz", &archive, "1.2.3", musl)
+                    .err()
+                    .expect("the archive is refused")
+                    .to_string(),
+                "file.tar.gz holds no executable for x86_64-unknown-linux-musl."
+            );
+        }
+        let mut big_endian = static_pie;
+        big_endian[5] = 2;
+        assert_eq!(
+            executable_problem("bin", musl, &big_endian).as_deref(),
+            Some("bin holds no executable for x86_64-unknown-linux-musl.")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_static_build_needs_a_c_compiler_that_runs() {
+        let scratch = Scratch::new("musl-compiler");
+        let compiler = scratch.script("compiler", "#!/bin/sh\nexit 0\n");
+        let compiler = compiler.to_str().expect("UTF-8").to_owned();
+        // A wrapper, such as ccache, runs the compiler that follows it.
+        let wrapper = scratch.script("wrapper", "#!/bin/sh\nexec \"$@\"\n");
+        let through_wrapper = format!("{} {compiler}", wrapper.display());
+        let missing = scratch.0.join("missing-gcc").display().to_string();
+        let musl = "x86_64-unknown-linux-musl";
+        let with = |variable: &'static str, value: &str| {
+            let value = OsString::from(value);
+            move |name: &str| (name == variable).then(|| value.clone())
+        };
+        let named = |value: &str| with("CC_x86_64_unknown_linux_musl", value);
+        assert_eq!(
+            musl_compiler(musl, named(&compiler), &[]),
+            Ok(compiler.clone())
+        );
+        assert_eq!(
+            musl_compiler(musl, named(&through_wrapper), &[]),
+            Ok(through_wrapper.clone())
+        );
+        assert_eq!(
+            musl_compiler(
+                musl,
+                with("CC_x86_64-unknown-linux-musl", &through_wrapper),
+                &[]
+            ),
+            Ok(through_wrapper.clone())
+        );
+        // TARGET_CC and CC don't count: the build names the checked compiler in CC_<target>.
+        for variable in ["TARGET_CC", "CC"] {
+            assert_eq!(
+                musl_compiler(musl, with(variable, &missing), &[&missing, &compiler]),
+                Ok(compiler.clone())
+            );
+        }
+        let missing_through_wrapper = format!("{} {missing}", wrapper.display());
+        for value in [missing.as_str(), "", missing_through_wrapper.as_str()] {
+            assert_eq!(
+                musl_compiler(musl, named(value), &[&compiler]),
+                Err(format!(
+                    "CC_x86_64_unknown_linux_musl names {value:?}, and `{value} --version` \
+                     doesn't run. Name a C compiler for musl there, or unset it to use {compiler}."
+                ))
+            );
+        }
+        assert_eq!(
+            musl_compiler(musl, |_| None, &[&missing]),
+            Err(format!(
+                "Building for x86_64-unknown-linux-musl needs musl's C compiler, {missing}, on \
+                 PATH. Run `bash xtask/ci/prepare.sh musl` after the tools step to build musl and \
+                 install it."
+            ))
+        );
+    }
+
+    #[test]
+    fn a_relative_compiler_path_becomes_absolute() {
+        let dir = Path::new("/work");
+        assert_eq!(
+            absolute_command("bin/musl-gcc", dir),
+            Path::new("/work")
+                .join("bin/musl-gcc")
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            absolute_command("./wrap musl-gcc -O2", dir),
+            format!(
+                "{} musl-gcc -O2",
+                Path::new("/work").join("./wrap").display()
+            )
+        );
+        assert_eq!(
+            absolute_command("ccache toolchain/musl-gcc -I/x", dir),
+            format!(
+                "ccache {} -I/x",
+                Path::new("/work").join("toolchain/musl-gcc").display()
+            )
+        );
+        for unchanged in ["musl-gcc", "ccache musl-gcc", "/opt/musl/bin/musl-gcc", ""] {
+            assert_eq!(absolute_command(unchanged, dir), unchanged);
+        }
+    }
+
+    #[test]
+    fn a_static_build_names_the_checked_compiler_for_the_cc_crate() {
+        let command = target_build(
+            OsStr::new("cargo"),
+            "x86_64-unknown-linux-musl",
+            Some("ccache musl-gcc"),
+        );
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "build",
+                "--release",
+                "--locked",
+                "--package",
+                PACKAGE,
+                "--target",
+                "x86_64-unknown-linux-musl"
+            ]
+        );
+        assert_eq!(
+            command.get_envs().collect::<Vec<_>>(),
+            [
+                (
+                    OsStr::new("CC_x86_64-unknown-linux-musl"),
+                    Some(OsStr::new("ccache musl-gcc"))
+                ),
+                (
+                    OsStr::new("CC_x86_64_unknown_linux_musl"),
+                    Some(OsStr::new("ccache musl-gcc"))
+                )
+            ]
+        );
+        let local = target_build(OsStr::new("cargo"), DEFAULT_TARGET, None);
+        assert_eq!(local.get_envs().count(), 0);
+    }
+
+    #[test]
+    fn only_the_linux_targets_have_an_installer() {
+        assert_eq!(
+            release::BUILD_TARGETS.map(has_installer),
+            [true, true, false]
+        );
+        assert_eq!(
+            installer_name("1.2.3", "x86_64-unknown-linux-musl"),
+            "azure-double-1.2.3-x86_64-unknown-linux-musl-install.sh"
+        );
+        assert!(is_static("x86_64-unknown-linux-musl"));
+        assert!(!is_static(DEFAULT_TARGET));
+    }
+
     #[test]
     fn parses_the_default_and_each_option() {
         assert_eq!(
             parse(args(&[])),
             Ok(Options {
                 out_dir: None,
-                target: TARGET.to_owned(),
+                target: DEFAULT_TARGET.to_owned(),
                 include: None
             })
         );
@@ -897,7 +1399,22 @@ mod tests {
             parse(args(&["--include", "binaries", "--built-from", "abc123"])),
             Ok(Options {
                 out_dir: None,
-                target: TARGET.to_owned(),
+                target: DEFAULT_TARGET.to_owned(),
+                include: Some((PathBuf::from("binaries"), "abc123".to_owned()))
+            })
+        );
+        assert_eq!(
+            parse(args(&[
+                "--target",
+                release::TARGETS[0],
+                "--include",
+                "binaries",
+                "--built-from",
+                "abc123"
+            ])),
+            Ok(Options {
+                out_dir: None,
+                target: release::TARGETS[0].to_owned(),
                 include: Some((PathBuf::from("binaries"), "abc123".to_owned()))
             })
         );
@@ -908,8 +1425,8 @@ mod tests {
         assert_eq!(
             parse(args(&["--target", "riscv64gc-unknown-linux-gnu"])),
             Err(
-                "--target must be one of x86_64-unknown-linux-gnu, aarch64-apple-darwin, not \
-                 riscv64gc-unknown-linux-gnu."
+                "--target must be one of x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl, \
+                 aarch64-apple-darwin, not riscv64gc-unknown-linux-gnu."
                     .to_owned()
             )
         );
@@ -917,23 +1434,29 @@ mod tests {
             parse(args(&["--include", "binaries"])),
             Err(format!("--include and --built-from go together. {USAGE}"))
         );
-        assert_eq!(
-            parse(args(&[
-                "--target",
-                "aarch64-apple-darwin",
-                "--include",
-                "binaries",
-                "--built-from",
-                "abc123"
-            ])),
-            Err(format!(
-                "--include works only for {TARGET}, which builds the installer."
-            ))
-        );
+        for target in release::BUILD_TARGETS
+            .into_iter()
+            .filter(|target| *target != release::TARGETS[0])
+        {
+            assert_eq!(
+                parse(args(&[
+                    "--target",
+                    target,
+                    "--include",
+                    "binaries",
+                    "--built-from",
+                    "abc123"
+                ])),
+                Err(format!(
+                    "--include works only for {}, the release's Linux target.",
+                    release::TARGETS[0]
+                ))
+            );
+        }
         assert_eq!(parse(args(&["--out-dir"])), Err(USAGE.to_owned()));
         for flag in ["--out-dir", "--target", "--include", "--built-from"] {
             assert_eq!(
-                parse(args(&[flag, TARGET, flag, TARGET])),
+                parse(args(&[flag, DEFAULT_TARGET, flag, DEFAULT_TARGET])),
                 Err(USAGE.to_owned()),
                 "{flag} twice"
             );
@@ -942,7 +1465,7 @@ mod tests {
 
     #[test]
     fn check_archive_reads_back_what_archive_writes_for_each_target() {
-        for target in release::TARGETS {
+        for target in release::BUILD_TARGETS {
             let name = archive_name("1.2.3", target);
             let bytes = test_archive(
                 "1.2.3",
@@ -992,7 +1515,7 @@ mod tests {
             ),
             "{other_version}"
         );
-        let other_target = error(&bytes, "1.2.3", TARGET);
+        let other_target = error(&bytes, "1.2.3", DEFAULT_TARGET);
         assert!(
             other_target.starts_with("file.tar.gz does not hold the files of azure-double 1.2.3"),
             "{other_target}"
@@ -1004,10 +1527,22 @@ mod tests {
             error(&intel, "1.2.3", mac),
             "file.tar.gz holds no executable for aarch64-apple-darwin."
         );
-        let elf = test_archive("1.2.3", mac, &test_executable(TARGET), b"l", b"n");
+        let elf = test_archive("1.2.3", mac, &test_executable(DEFAULT_TARGET), b"l", b"n");
         assert_eq!(
             error(&elf, "1.2.3", mac),
             "file.tar.gz holds no executable for aarch64-apple-darwin."
+        );
+        let musl = "x86_64-unknown-linux-musl";
+        let dynamic = test_archive("1.2.3", musl, &dynamic_executable(), b"l", b"n");
+        assert_eq!(
+            error(&dynamic, "1.2.3", musl),
+            "file.tar.gz holds an executable for x86_64-unknown-linux-musl that loads shared \
+             libraries, so it is not static."
+        );
+        let mac_in_musl = test_archive("1.2.3", musl, &test_executable(mac), b"l", b"n");
+        assert_eq!(
+            error(&mac_in_musl, "1.2.3", musl),
+            "file.tar.gz holds no executable for x86_64-unknown-linux-musl."
         );
         assert!(
             error(b"not gzip", "1.2.3", mac).starts_with("file.tar.gz is not a tar.gz archive: "),
@@ -1136,12 +1671,12 @@ mod tests {
     #[test]
     fn an_out_dir_with_other_files_is_refused_and_left_alone() {
         let scratch = Scratch::new("out-dir");
-        let names = [archive_name("1.2.3", TARGET), SUMS.to_owned()];
+        let names = [archive_name("1.2.3", DEFAULT_TARGET), SUMS.to_owned()];
         others_in(&scratch.0.join("missing"), &names).expect("a missing directory is empty");
         fs::write(scratch.0.join(&names[0]), "old").expect("a file of this run");
         others_in(&scratch.0, &names).expect("a file this run writes again");
 
-        let old = archive_name("1.2.2", TARGET);
+        let old = archive_name("1.2.2", DEFAULT_TARGET);
         fs::write(scratch.0.join(&old), "old").expect("a file of an earlier version");
         assert_eq!(
             others_in(&scratch.0, &names)
@@ -1231,7 +1766,7 @@ mod tests {
 
     #[test]
     #[cfg(any(
-        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
         all(target_os = "macos", target_arch = "aarch64")
     ))]
     fn this_test_executable_is_one_for_its_own_target() {
@@ -1243,7 +1778,10 @@ mod tests {
         let path = std::env::current_exe().expect("the test executable's path");
         let bytes = fs::read(&path).expect("the test executable");
         assert!(is_executable_for(target, &bytes), "{}", path.display());
-        let others = release::TARGETS.iter().filter(|other| **other != target);
+        // On Linux, the test executable links the GNU C library, so it isn't static.
+        let others = release::BUILD_TARGETS
+            .iter()
+            .filter(|other| **other != target);
         for other in others {
             assert!(!is_executable_for(other, &bytes), "{other}");
         }

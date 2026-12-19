@@ -16,7 +16,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::package::{self, PACKAGE, SUMS, TARGET};
+use crate::package::{self, PACKAGE, SUMS};
 use crate::release;
 use crate::workspace_root;
 
@@ -37,6 +37,8 @@ const ENDPOINTS: [(&str, &str, u16); 5] = [
     ("keyVault", "localhost", 7404),
 ];
 const CHECKS: usize = 12;
+/// The release target whose files hold the installer.
+const TARGET: &str = release::TARGETS[0];
 /// A path that no Azure service API uses, so no provider route serves it.
 const UNROUTED: &str = "azure-double-artifact-check/unrouted";
 
@@ -142,7 +144,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> 
 fn read_release(dir: &Path, version: String) -> Result<Release, Box<dyn Error>> {
     let sums = fs::read_to_string(dir.join(SUMS))
         .map_err(|error| format!("could not read {}: {error}", dir.join(SUMS).display()))?;
-    let installer = package::installer_name(&version);
+    let installer = package::installer_name(&version, TARGET);
     let mut known = vec![(installer.clone(), None)];
     known.extend(
         release::TARGETS

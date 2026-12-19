@@ -5,8 +5,23 @@
 /// The packages whose executables a release ships.
 pub const PACKAGES: [&str; 1] = ["azure-double"];
 
+/// The Linux target whose executable links musl statically, so it needs no C library on the
+/// machine that runs it.
+pub const STATIC_TARGET: &str = "x86_64-unknown-linux-musl";
+
+/// The Linux target that `cargo xtask package` builds by default. Its executable links the build
+/// machine's GNU C library, so it needs no musl tools to build and runs where it was built.
+pub const LOCAL_TARGET: &str = "x86_64-unknown-linux-gnu";
+
+/// The macOS target, whose archive a macOS machine builds.
+pub const MACOS_TARGET: &str = "aarch64-apple-darwin";
+
 /// The targets a release builds the executables for. The first one also gets the installer.
-pub const TARGETS: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"];
+pub const TARGETS: [&str; 2] = [LOCAL_TARGET, MACOS_TARGET];
+
+/// Every target that `cargo xtask package` builds. The notices cover the crates that any of them
+/// links, so they hold for every build of the task.
+pub const BUILD_TARGETS: [&str; 3] = [LOCAL_TARGET, STATIC_TARGET, MACOS_TARGET];
 
 /// Whether `text` is a release version: three numbers separated by dots, such as `1.2.3`, each
 /// without a leading zero unless it is `0`.

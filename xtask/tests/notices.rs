@@ -273,6 +273,9 @@ fn notices_list_shipped_crates_with_their_license_texts() {
         "transitive-dependency 0.1.0\nLicense: Apache-2.0\n",
         "--- NOTICE ---",
         "Copyright The transitive-dependency authors",
+        "\nmusl, the C library that builds for x86_64-unknown-linux-musl link\n\n\
+         musl as a whole is licensed under the following standard MIT license:\n",
+        "Copyright © 2005-2020 Rich Felker, et al.",
     ] {
         assert!(
             notices.contains(expected),
@@ -318,10 +321,15 @@ fn only_normal_dependencies_of_the_release_package_ship() {
         .collect();
     assert_eq!(
         listed,
-        ["licensed-dependency", "transitive-dependency"],
-        "a build dependency, a procedural macro, the crates only they use, a \
-         development dependency, a feature only a development dependency turns on, \
-         and a dependency of another target don't ship:\n{notices}"
+        [
+            "licensed-dependency",
+            "musl-only-dependency",
+            "transitive-dependency"
+        ],
+        "a dependency of the static Linux target ships, and a build dependency, a \
+         procedural macro, the crates only they use, a development dependency, a feature \
+         only a development dependency turns on, and a dependency of another target \
+         don't:\n{notices}"
     );
 }
 
