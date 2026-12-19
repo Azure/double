@@ -106,6 +106,7 @@ dependencies = [
  "aws-lc-rs",
  "azure-double-ambient",
  "azure-double-arm",
+ "azure-double-bearer",
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
@@ -143,7 +144,24 @@ dependencies = [
 name = "azure-double-arm"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
+ "azure-double-bearer",
+ "azure-double-directory",
  "azure-double-provider",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "azure-double-bearer"
+version = "0.1.0"
+dependencies = [
+ "azure-double-ambient",
+ "azure-double-directory",
+ "azure-double-provider",
+ "base64 0.23.1",
+ "ring",
+ "rustls",
  "serde_json",
 ]
 
