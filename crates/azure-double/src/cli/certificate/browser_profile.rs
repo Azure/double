@@ -207,8 +207,12 @@ struct Found {
 /// The profile directory, with its symbolic links and `..` resolved, and its certificate
 /// database, after checking that Azure Double may change the database.
 fn database(profile: &Path) -> Result<Checked, String> {
-    let named = std::path::absolute(profile)
-        .map_err(|error| format!("Cannot find {}: {error}", profile.display()))?;
+    // Rebuilt from its components, the path has no trailing separator or final `.`, which would
+    // make the system follow a final symbolic link instead of reporting it.
+    let named: PathBuf = std::path::absolute(profile)
+        .map_err(|error| format!("Cannot find {}: {error}", profile.display()))?
+        .components()
+        .collect();
     if fs::symlink_metadata(&named).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(format!(
             "{} is a symbolic link, so Azure Double doesn't change the browser profile.",
