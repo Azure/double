@@ -4,7 +4,14 @@ The suite runs the named tests with the released [Azure Key Vault Secrets client
 
 The .NET `delete-recover-purge` case purges the same deleted secret twice. The first call returns HTTP 204. The second call must raise `RequestFailedException` with HTTP 404 and `SecretNotFound`. Reading the secret after the first purge alone doesn't check what a repeated purge returns.
 
-The product image starts a loopback-only launch adapter on port 18445. Each test's `start` command asks that adapter to start the packaged executable with fresh state. The client image contains no product executable. The adapter returns the endpoints and exported public root certificate, so the existing clients retain TLS verification. The data plane listens on HTTPS port 18444.
+The product image starts a loopback-only launch adapter on port 18445. Each test's `start` command asks that adapter to start the packaged executable with fresh state and the test's own `start` arguments, so the Key Vault listener serves the origin the test names, `https://vault.azure-double.localhost`, with the host certificate the test generated for that name. The client image contains no product executable. The adapter returns the endpoints and the product's exported public root certificate.
+
+Two trust settings are separate:
+
+- Key Vault trusts an HTTPS authority's discovery and signing keys through the vault configuration's `authorityCertificate`. The tests in `run.py` and `dotnet/Program.cs` write the issuer's root there and start the product without `AZURE_DOUBLE_AUTHORITY_ROOT`. The suite's cases configure the issuer's HTTP metadata origin, so the setting takes effect only when a test switches the authority to HTTPS.
+- The clients trust the product's root and the issuer's root only through their own transport settings. The .NET tests pass an `HttpClientTransport` to `SecretClientOptions.Transport` and `ClientSecretCredentialOptions.Transport`. Its `SocketsHttpHandler` sets `SslOptions.CertificateChainPolicy` to custom root trust with both roots. The Python tests pass a PEM file with both roots as azure-core's `connection_verify` to the `SecretClient` and the `ClientSecretCredential`, and their `requests` session ignores certificate settings from the environment. Neither changes the system trust store.
+
+Both clients keep TLS certificate validation and their default challenge-resource verification.
 
 Build the executable for Linux with `cargo build -j 4 --locked -p azure-double`. Use a build context containing that executable as `azure-double`, this directory at its repository-relative path, and the compiled .NET harness in `dotnet`. Build the images with Podman and the `Product.Containerfile` and `Client.Containerfile` recipes. Set the locally built image IDs in `suite.toml`.
 
