@@ -19,7 +19,7 @@ mod client;
 mod show;
 
 use client::{Portal, Request};
-pub(super) use show::document_text;
+pub(super) use show::{document_text, printable};
 
 /// The portal address a command calls without `--portal`: the address `azure-double start` uses
 /// by default.

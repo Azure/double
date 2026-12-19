@@ -224,7 +224,7 @@ fn cell(value: &Value) -> String {
 
 /// Text that is safe to print to a terminal: control characters, such as a newline or the escape
 /// that starts a terminal command, are shown escaped instead of acting.
-fn printable(text: &str) -> String {
+pub(in crate::cli) fn printable(text: &str) -> String {
     let mut shown = String::new();
     for character in text.chars() {
         if character.is_control() {

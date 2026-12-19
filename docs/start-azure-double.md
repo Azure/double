@@ -106,7 +106,7 @@ Seeded tenants and the users who can sign in to them:
 Press Ctrl+C to stop.
 ```
 
-With `--output json`, `tenants` lists the same tenants, each with its `tenant` ID, `displayName`, `authority` address, `users` array, and `changes` object. `changes` has the shape that `tenant import --output json` gives it, and is `{}` when the tenant holds the document as given.
+With `--output json`, `tenants` lists the same tenants, each with its `tenant` ID, `displayName`, `authority` address, `users` array, and `changes` object. `changes` has the shape that `tenant import --output json` gives it, and is `{}` when the tenant holds the document as given. The banner, like the [management commands](management.md), shows a control character in a seeded name as an escape such as `\n` or `\u{1b}`, so a name can't add a row to the banner or act on the terminal. `--output json` gives each name as the seed does.
 
 From another terminal, `tenant list` shows the seeded tenant while `start` runs:
 

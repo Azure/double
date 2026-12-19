@@ -631,3 +631,68 @@ fn a_seeded_start_reports_the_changes_its_import_makes_as_tenant_import_does() {
         "the banner prints the changes after the users: {banner}"
     );
 }
+
+/// A seed chooses its tenant's display name and its users' sign-in names. The banner shows a
+/// control character in one escaped, as the management commands do, so a line break can't add a
+/// row and an escape sequence can't act on the terminal. `--output json` gives the names as the
+/// seed does.
+#[test]
+fn the_banner_shows_control_characters_in_seeded_names_as_text() {
+    let folder = folder("banner-control-characters");
+    let name = "Contoso\n    Tenant     forged\u{1b}[31m";
+    let user = "dev\u{1b}[2J\r@contoso.example";
+    let mut tenant = document(CONTOSO, name, "contoso.example");
+    tenant["users"][0]["userPrincipalName"] = json!(user);
+    let seed = write(&folder, "contoso.json", &tenant.to_string());
+
+    let banner = start_banner(&["--seed", &seed]);
+    assert!(
+        banner.contains(&format!(
+            "\n  Contoso\\n    Tenant     forged\\u{{1b}}[31m\n    Tenant     {CONTOSO}\n"
+        )),
+        "{banner}"
+    );
+    assert!(
+        banner.contains("\n    Users      dev\\u{1b}[2J\\r@contoso.example\n"),
+        "{banner}"
+    );
+    assert!(!banner.contains(['\u{1b}', '\r']), "{banner:?}");
+    assert!(!banner.contains("\n    Tenant     forged"), "{banner}");
+
+    let server = Instance::start(BIN, &["--seed", &seed]);
+    assert_eq!(server.ready["tenants"][0]["displayName"], name);
+    assert_eq!(server.ready["tenants"][0]["users"], json!([user]));
+}
+
+/// The seed's path and the problem with it reach standard error with control characters escaped,
+/// whether the path or a value in the document holds them.
+#[test]
+fn a_seed_error_shows_control_characters_as_text() {
+    let folder = folder("error-control-characters");
+    let missing = folder.join("missing\u{1b}[31m.json");
+    let missing = missing.to_str().expect("a UTF-8 path").to_owned();
+    let output = run_start(&["--seed", &missing]);
+    let message = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(
+        message.starts_with(&format!(
+            "Azure Double can't import the seed {}. ",
+            missing.replace('\u{1b}', "\\u{1b}")
+        )),
+        "{message:?}"
+    );
+    assert!(!message.contains('\u{1b}'), "{message:?}");
+
+    let mut tenant = document(CONTOSO, "Contoso", "contoso.example");
+    tenant["organization"]["verifiedDomains"] =
+        json!([{ "name": "fabrikam\u{1b}[31m.example", "isDefault": true }]);
+    let seed = write(&folder, "contoso.json", &tenant.to_string());
+    let output = run_start(&["--seed", &seed]);
+    let message = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert!(
+        message.contains("fabrikam\\u{1b}[31m.example"),
+        "{message:?}"
+    );
+    assert!(!message.contains('\u{1b}'), "{message:?}");
+}
