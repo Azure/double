@@ -12,7 +12,7 @@ The crate has one module for each source.
 |---|---|---|
 | [Time](#time) | `Clock`, `SystemClock`, `HostTime`, `ClockMode`, `ClockReading`, `Deadline` | The current instant, and the deadlines it's compared with |
 | [Space](#space) | `Space`, `Location`, `Region` | The location, the Azure region, and the caller's network address |
-| [Randomness](#randomness) | `Randomness`, `Guid` | Generated identifiers, such as object, tenant, and client identifiers |
+| [Randomness](#randomness) | `Randomness` | Generated identifiers, such as object, tenant, and client identifiers |
 
 ## Time
 
@@ -101,7 +101,7 @@ Generated values, such as object identifiers, come from the environment's `Rando
 | `set_seed(seed)` | Restarts the environment's sequence from `seed`. |
 | `next_guid()` | Returns the next generated identifier as a `Guid`. |
 
-A `Guid` displays as 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens. It carries the version and variant bits of a random UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them.
+A generated `Guid` carries the version and variant bits of a random UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them. The `Guid` type and its text, 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens, live in [azure-double-guid](../crates/azure-double-guid/src/lib.rs), the one place where the shipped crates parse and format GUIDs, so generating one stays separate from reading and writing one.
 
 The sequence comes from the SplitMix64 algorithm. The same seed gives the same values in the same order, and anyone who knows the seed can predict every value. Keys, secrets, and any other value that must be unpredictable never come from `Randomness`. Code that generates them reads the operating system's random source.
 

@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::{ServiceClock, SystemClock};
+use azure_double_guid::Guid;
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, Authorizer, Call, Gate, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
@@ -19,7 +20,7 @@ use super::{Services, assets, manage};
 use crate::cli;
 use crate::faults::FaultName;
 use crate::management::Catalog;
-use crate::requests::{self, Answerer, Arrival, CORRELATION_ID, Ending, Requests};
+use crate::requests::{Answerer, Arrival, CORRELATION_ID, Ending, Requests};
 
 /// The largest request body a provider or a management operation receives. A larger body gets
 /// 413.
@@ -119,7 +120,7 @@ impl Served {
             .headers()
             .get(CORRELATION_ID)
             .and_then(|value| value.to_str().ok())
-            .and_then(requests::guid);
+            .and_then(|value| value.parse::<Guid>().ok());
         let ending = Ending {
             done: self.clock.now(),
             service_time: self.service_clock.now(),

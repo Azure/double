@@ -7,10 +7,11 @@
 
 use std::collections::BTreeMap;
 
+use azure_double_guid::Guid;
 use serde_json::{Map, Value};
 
 use crate::Problem;
-use crate::build::{GUID_FORM, is_guid};
+use crate::build::GUID_FORM;
 
 type Object = Map<String, Value>;
 
@@ -126,7 +127,7 @@ fn unique(
 
 fn id(credential: &Object, at: &str) -> Result<String, Problem> {
     match credential.get("id") {
-        Some(Value::String(id)) if is_guid(id) => Ok(id.to_ascii_lowercase()),
+        Some(Value::String(id)) if id.parse::<Guid>().is_ok() => Ok(id.to_ascii_lowercase()),
         Some(other) => Err(Problem::at(
             format!("{at}.id"),
             format!("is {other}, which isn't a GUID. {GUID_FORM}"),

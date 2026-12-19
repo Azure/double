@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use std::num::NonZeroUsize;
 
+use azure_double_guid::Guid;
 use azure_double_provider::Host;
 use azure_double_provider::http::StatusCode;
 use serde_json::{Value, json};
@@ -224,6 +225,16 @@ fn matches(filter: &ActivityFilter, entry: &Entry, target: &Target<'_>) -> bool 
         && filter.until.is_none_or(|until| entry.at() <= until)
 }
 
+/// The fixed part of an event's `eventDataId`, which ends in the entry's sequence.
+const EVENT_DATA_ID: u128 = 0x0000_0000_0000_4000_8000_0000_0000_0000;
+/// The fixed part of the correlation ID of an event whose response carried none.
+const FALLBACK_CORRELATION_ID: u128 = 0x0000_0000_0000_4000_a000_0000_0000_0000;
+
+/// The GUID `prefix` with its last 12 digits replaced by the low 48 bits of `sequence`.
+fn sequence_guid(prefix: u128, sequence: u64) -> String {
+    Guid::from_u128(prefix | u128::from(sequence & 0xFFFF_FFFF_FFFF)).to_string()
+}
+
 /// The `EventData` object for `entry`, a write to `target` that ended in `status`.
 fn event(entry: &Entry, target: &Target<'_>, status: StatusCode) -> Value {
     let verb = verb(entry.method()).unwrap_or("write");
@@ -237,11 +248,10 @@ fn event(entry: &Entry, target: &Target<'_>, status: StatusCode) -> Value {
         || format!("HTTP Status Code: {}", status.as_u16()),
         |text| format!("{text} (HTTP Status Code: {})", status.as_u16()),
     );
-    let sequence = entry.sequence() & 0xFFFF_FFFF_FFFF;
-    let event_data_id = format!("00000000-0000-4000-8000-{sequence:012x}");
+    let event_data_id = sequence_guid(EVENT_DATA_ID, entry.sequence());
     let correlation_id = entry
         .correlation_id()
-        .unwrap_or_else(|| format!("00000000-0000-4000-a000-{sequence:012x}"));
+        .unwrap_or_else(|| sequence_guid(FALLBACK_CORRELATION_ID, entry.sequence()));
     let (timestamp, ticks) = instant(entry.at());
 
     let mut event = json!({
@@ -275,4 +285,41 @@ fn event(entry: &Entry, target: &Target<'_>, status: StatusCode) -> Value {
 
 fn localizable(text: &str) -> Value {
     json!({ "value": text, "localizedValue": text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sequence_guids_end_in_the_low_48_bits_of_the_sequence() {
+        for (sequence, event_data_id, correlation_id) in [
+            (
+                1,
+                "00000000-0000-4000-8000-000000000001",
+                "00000000-0000-4000-a000-000000000001",
+            ),
+            (
+                0xabc_def0,
+                "00000000-0000-4000-8000-00000abcdef0",
+                "00000000-0000-4000-a000-00000abcdef0",
+            ),
+            (
+                0xFFFF_FFFF_FFFF,
+                "00000000-0000-4000-8000-ffffffffffff",
+                "00000000-0000-4000-a000-ffffffffffff",
+            ),
+            (
+                0x1_0000_0000_002a,
+                "00000000-0000-4000-8000-00000000002a",
+                "00000000-0000-4000-a000-00000000002a",
+            ),
+        ] {
+            assert_eq!(sequence_guid(EVENT_DATA_ID, sequence), event_data_id);
+            assert_eq!(
+                sequence_guid(FALLBACK_CORRELATION_ID, sequence),
+                correlation_id
+            );
+        }
+    }
 }

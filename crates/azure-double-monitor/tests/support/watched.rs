@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use arc_swap::ArcSwap;
+use azure_double_guid::Guid;
 use azure_double_monitor::{Capture, Entry, Monitor, Outcome};
 use azure_double_provider::Host;
 use azure_double_provider::http::Method;
@@ -77,7 +78,9 @@ impl Watched {
     }
 
     fn add(&self, exchange: &Exchange<'_>, answer: Option<(&str, Duration)>) {
-        let correlation = exchange.correlation_id.map(guid);
+        let correlation = exchange
+            .correlation_id
+            .map(|text| text.parse::<Guid>().expect("a GUID"));
         self.kept.entries.rcu(|current| {
             // The recorder numbers from 1 and never reuses a number, even after dropping one.
             let sequence = current.last().map_or(1, |entry| entry.sequence() + 1);
@@ -108,10 +111,4 @@ impl Deref for Watched {
     fn deref(&self) -> &Monitor {
         &self.monitor
     }
-}
-
-/// `text`, which is 32 hexadecimal digits in groups of 8, 4, 4, 4, and 12, as a number.
-fn guid(text: &str) -> u128 {
-    let digits: String = text.chars().filter(|c| *c != '-').collect();
-    u128::from_str_radix(&digits, 16).expect("a GUID in hexadecimal digits")
 }

@@ -31,6 +31,7 @@ graph LR
         state["azure-double-state<br/>versioned state engine"]
         flags["azure-double-flags<br/>feature flag declaration and state"]
         ambient["azure-double-ambient<br/>time, space, and randomness sources"]
+        guid["azure-double-guid<br/>GUID text format"]
         tls["azure-double-tls<br/>installation root and TLS configuration"]
         portalext["azure-double-portal-extension<br/>what providers add to the portal"]
     end
@@ -84,6 +85,10 @@ graph LR
     server -- "dates throttling errors and serves the time commands with" --> ambient
     example -- "issues and checks token lifetimes with" --> ambient
     ambient -- "keeps the service clock in" --> state
+    ambient -- "generates values of the GUID type in" --> guid
+    directory -- "reads tenant and object GUIDs with" --> guid
+    server -- "reads correlation GUIDs with" --> guid
+    policy -- "applies to" --> guid
     flags -- "keeps whether each flag is on in" --> state
     xtask -- "checks the flag declaration and the reads in the code with" --> flags
 ```
@@ -103,6 +108,7 @@ graph LR
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | [src/root.rs](../crates/azure-double-tls/src/root.rs) manages the installation root, a certificate authority unique to one installation and limited to `localhost` and the loopback addresses. [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks operator-supplied host certificates, and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake. The [certificates design](design/certificates.md) describes these parts, and the [CLI guide](cli.md#manage-the-installation-root) shows the commands that manage the root. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. Its `ServiceClock`, in [src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs), is an instance's one service clock, kept as one entry in an `azure-double-state` store. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal: [src/declaration.rs](../crates/azure-double-portal-extension/src/declaration.rs) declares the tabs, the pages, the header action, the search providers, and the files, and [src/registry.rs](../crates/azure-double-portal-extension/src/registry.rs) checks the declarations of the installed providers, leaves out and reports a provider whose declaration breaks a rule, builds the descriptor the portal reads, and looks up the files to serve. [src/host.rs](../crates/azure-double-portal-extension/src/host.rs) embeds the extension host that [portal/extensions](../portal/extensions) builds. The [portal extensions design](design/portal-extensions.md) describes the declarations, and the [portal extension host design](design/portal-extension-host.md) describes the host. |
+| `azure-double-guid` | [crates/azure-double-guid](../crates/azure-double-guid) | The shipped crates' one parser and formatter of the GUID text that Azure uses for object, tenant, and correlation identifiers: 32 hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens. `Guid` reads either case, writes lowercase, and converts to and from `u128`. It has no dependencies. The directory import reads tenant, object, and key IDs with it, the request log reads correlation IDs with it, the monitor writes correlation IDs and the Activity Log's event and fallback correlation IDs with it, and `Randomness` in `azure-double-ambient` generates values of its type. Test fixtures and the `xtask` benchmark still write a few fixed GUIDs as literal text. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `azure-double-flags` | [crates/azure-double-flags](../crates/azure-double-flags) | The one declaration of every [feature flag](design/feature-flags.md), with its description, versions, and remove-by version, and `Flags`, which holds whether each flag is on in one instance and keeps each flag in an `azure-double-state` store. [cargo xtask flags](xtask.md#cargo-xtask-flags) checks the declaration against the workspace version and the code that reads each flag. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
@@ -149,6 +155,7 @@ A row that names an issue has a second way to do its job in the code, and the is
 | Launch the portal's browser | No shared home. The pinned Microsoft Edge in [portal/Containerfile.test](../portal/Containerfile.test) is the browser, named by `PORTAL_BROWSER`. [#325](https://github.com/Azure/double/issues/325) chooses one launcher. | |
 | Name the Azure Linux base image | [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image). [#324](https://github.com/Azure/double/issues/324) chooses how the other files read it. | [cargo xtask dev-container-pins](xtask.md#cargo-xtask-dev-container-pins) checks the dev container and release copies. |
 | Pin the base image of an acceptance-test Containerfile | A registry tag plus digest, as in [factory/checks/acceptance/Containerfile](../factory/checks/acceptance/Containerfile). [#322](https://github.com/Azure/double/issues/322) chooses one form. | |
+| Restore the portal's npm packages | The `portal` step of [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which restores from the public npm registry or from the registry that `NPM_REGISTRY` names. The `tools` step and [portal/Containerfile.test](../portal/Containerfile.test) run it. | `every_portal_restore_goes_through_the_portal_step` in [xtask/tests/prepare_script.rs](../xtask/tests/prepare_script.rs) fails when the test image or a workflow runs `npm ci` or `npm install` itself. |
 | Allow a script | The list in [xtask/src/content/scripts.rs](../xtask/src/content/scripts.rs) | [cargo xtask lint-content](xtask.md#cargo-xtask-lint-content) |
 | Isolate a check's containers, ports, and directories | [xtask/src/run.rs](../xtask/src/run.rs), as [Hermetic runs](hermetic-runs.md) describes | |
 
@@ -296,6 +303,7 @@ The `[workspace.lints]` table in [Cargo.toml](../Cargo.toml) applies to every me
 
 - **[No locks](design/principles.md#p9-no-locks).** `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock` are disallowed types. Shared state uses ownership, a channel, or an atomic version check.
 - **[Tests control every input](design/principles.md#p7-tests-control-every-input).** `SystemTime::now`, `Instant::now`, and their `elapsed` methods are disallowed. Code reads time from an injected clock.
+- **[Don't repeat yourself](design/principles.md#p14-dont-repeat-yourself-dry).** `u128::from_str_radix` is disallowed as a workspace convention, because rebuilding a GUID parser by hand usually ends in that call. Parse GUID text with `Guid` from `azure-double-guid`, the one place where the shipped crates parse and format GUIDs. `Guid` reads only the hyphenated form, so it isn't a parser for plain hexadecimal numbers. Code that reads other 128-bit integer text adds `#[expect(clippy::disallowed_methods, reason = "...")]` on the narrowest item, with a reason that names the format it reads. Smaller integer types keep their `from_str_radix`.
 
 ### The one crate with unsafe code
 
