@@ -596,20 +596,24 @@ fn missing_package(
             "Without the package {MISSING_PACKAGE}, the sample reported that it was ready; see {}",
             see.display()
         ))),
-        // NU1301 is NuGet's error for a package source it can't reach.
-        Start::Stopped(status, log)
-            if status != 0
-                && log.contains(&format!("the package {MISSING_PACKAGE}"))
-                && log.contains("doesn't download packages")
-                && !log.contains("NU1301") =>
-        {
-            Ok(())
-        }
+        Start::Stopped(status, log) if status != 0 && stopped_without_a_download(&log) => Ok(()),
         Start::Stopped(status, _) => Err(Outcome::Failed(format!(
-            "Without the package {MISSING_PACKAGE}, the sample didn't stop with an error that names it and no package download (exit status {status}); see {}",
+            "Without the package {MISSING_PACKAGE}, the sample didn't stop with an error that names it, NuGet's NU1101 for the prepared packages, and no package source on the network (exit status {status}); see {}",
             see.display()
         ))),
     }
+}
+
+/// Whether the missing-package log names the package and shows that restore looked only in the
+/// prepared packages: NU1101 ("unable to find package") from that source, and neither NU1301
+/// (a package source it couldn't reach) nor a package source address on the network.
+fn stopped_without_a_download(log: &str) -> bool {
+    log.contains(&format!("the package {MISSING_PACKAGE}"))
+        && log.contains("doesn't download packages")
+        && log.contains(&format!("NU1101: Unable to find package {MISSING_PACKAGE}"))
+        && !log.contains("NU1301")
+        && !log.contains("http://")
+        && !log.contains("https://")
 }
 
 /// Creates one of the run's offline pods. Each has a short host name, because a pod's host name
@@ -974,7 +978,7 @@ mod tests {
             } else if name.ends_with("-missing-package-sample") {
                 write(
                     "missing-package.log",
-                    "contoso-expenses-sample: the package Microsoft.Identity.Web isn't among the image's packages, and the sample doesn't download packages.\n",
+                    "contoso-expenses-sample: the package Microsoft.Identity.Web isn't among the image's packages, and the sample doesn't download packages.\nNuGet reported:\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): /home/dev/.nuget/packages\n",
                 )?;
                 write("missing-package-exit", "1\n")?;
             }
@@ -1018,5 +1022,22 @@ mod tests {
             ]),
             USAGE
         );
+    }
+
+    #[test]
+    fn a_missing_package_passes_only_with_nugets_offline_error() {
+        let stop = "contoso-expenses-sample: the app needs the package Microsoft.Identity.Web, which isn't among the packages the image prepared in /home/dev/.nuget/packages. The sample doesn't download packages: rebuild the dev container image.";
+        let offline = "NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): /home/dev/.nuget/packages";
+        assert!(stopped_without_a_download(&format!(
+            "{stop}\n  {offline}\n"
+        )));
+        // The launcher's message alone doesn't show where NuGet looked.
+        assert!(!stopped_without_a_download(stop));
+        assert!(!stopped_without_a_download(&format!(
+            "{stop}\n  {offline}\n  NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.\n"
+        )));
+        assert!(!stopped_without_a_download(&format!(
+            "{stop}\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): https://api.nuget.org/v3/index.json\n"
+        )));
     }
 }

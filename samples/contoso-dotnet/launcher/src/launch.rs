@@ -435,7 +435,7 @@ fn restore_failure(output: &str, packages: &Path, log: &Path) -> String {
             }
         }
     }
-    if missing.is_empty() {
+    let summary = if missing.is_empty() {
         format!(
             "restoring the app's packages from {} failed; see {}.",
             packages.display(),
@@ -453,7 +453,28 @@ fn restore_failure(output: &str, packages: &Path, log: &Path) -> String {
             packages.display(),
             log.display()
         )
+    };
+    let errors = nuget_errors(output);
+    if errors.is_empty() {
+        summary
+    } else {
+        format!("{summary}\nNuGet reported:\n  {}", errors.join("\n  "))
     }
+}
+
+/// The distinct errors in restore's output, from each NU code to the end of its line, so the
+/// message shows which source restore searched.
+fn nuget_errors(output: &str) -> Vec<&str> {
+    let mut errors = Vec::new();
+    for line in output.lines() {
+        if let Some(start) = line.find("error NU") {
+            let error = line[start + "error ".len()..].trim();
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+        }
+    }
+    errors
 }
 
 fn import_tenant(
@@ -721,6 +742,10 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("doesn't download packages"), "{text}");
+        assert!(
+            text.ends_with("\nNuGet reported:\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): source\n  NU1102: Unable to find package Microsoft.Bcl.Cryptography with version (= 10.0.16)"),
+            "{text}"
+        );
     }
 
     #[test]
