@@ -6,7 +6,7 @@ This folder holds the source of the Azure Double portal. Its static pages and ru
 
 The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components and design tokens, the build tools, Playwright, and the axe-core accessibility engine. The build bundles the link and switch components locally. Opening the built files needs no package registry or CDN; live runtime status is available when the executable serves the portal.
 
-1. From `portal`, run `npm ci --ignore-scripts --no-audit` using your configured package registry. npm installs the locked packages into `portal/node_modules` and exits with status 0.
+1. From the workspace root, run `bash xtask/ci/prepare.sh portal`. It installs the locked packages into `portal/node_modules` from the public npm registry and exits with status 0. To restore from another registry, such as a mirror, set `NPM_REGISTRY` to its URL first; npm's own registry setting doesn't apply. CI, the release workflow, and the test image below restore through the same step.
 2. Run `cargo xtask portal-assets` from the workspace root, or `npm run build` from `portal`. The build writes the pages, the bundled link script, the status script, the styles, and the notices to `portal/dist`. The repository tracks these outputs because `azure-double` embeds them at compile time. Rebuild and include `portal/dist` whenever the portal sources change.
 
    ```console
@@ -36,7 +36,7 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    exit 0
    ```
 
-   If the task can't start `node`, it exits with status 1. Install [Node.js](https://nodejs.org/) and make sure `node --version` works in the same terminal. If `portal/node_modules` is missing instead, it exits with status 1 naming `portal/node_modules` and telling you to run step 1 (`npm ci --prefix portal`). The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) shows the error.
+   If the task can't start `node`, it exits with status 1. Install [Node.js](https://nodejs.org/) and make sure `node --version` works in the same terminal. If `portal/node_modules` is missing instead, it exits with status 1 naming `portal/node_modules` and telling you to run step 1 (`bash xtask/ci/prepare.sh portal`). The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) shows the error.
 
    `cargo xtask portal-assets --check` snapshots `portal/dist`, rebuilds it, compares the two, and restores the snapshot afterward so `portal/dist` is left exactly as it found it either way. The comparison is byte-for-byte, so even a line-ending-only difference (for example a tool that reintroduces CRLF on a Windows checkout) counts as stale. It fails and names every file that differs when `portal/dist` doesn't match what the sources build right now, which is how `cargo xtask ci` catches a commit that changed `portal` sources without rebuilding `portal/dist`. Run `cargo xtask portal-assets` and commit the result when it fails. The [development tasks page](../docs/xtask.md#cargo-xtask-portal-assets) has the full behavior.
 3. Open `portal/dist/index.html` in a browser. The browser shows the **Overview** page; because no server is running, its status area explains how to start the portal for live status.
@@ -83,7 +83,7 @@ The suite runs one test file at a time and takes about ten minutes.
 
 ## Check the built pages
 
-Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). Set npm's registry to your approved feed. If you use a crate mirror, set `CARGO_REGISTRY_MIRROR` to its `sparse+` URL. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example-with-faults` from the checked-in `portal/dist` in the [Azure Linux development image](../.devcontainer/Containerfile), verifies the browser package's signature and checksum, and installs the locked npm packages. Only provisioning needs network access.
+Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). The image restores the npm packages from the public npm registry; to use another registry, set `NPM_REGISTRY` to its URL. If you use a crate mirror, set `CARGO_REGISTRY_MIRROR` to its `sparse+` URL. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example-with-faults` from the checked-in `portal/dist` in the [Azure Linux development image](../.devcontainer/Containerfile), verifies the browser package's signature and checksum, and installs the locked npm packages. Only provisioning needs network access.
 
 ```shell
 toolchain="localhost/double-portal-toolchain:$$"
@@ -92,7 +92,7 @@ podman pull "$(cat xtask/ci/azure-linux-image)"
 podman build --pull=never -f .devcontainer/Containerfile \
   --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" -t "$toolchain" .devcontainer
 podman build --pull=never --ignorefile portal/test.containerignore -f portal/Containerfile.test \
-  --build-arg "RUST_IMAGE=$toolchain" --build-arg "NPM_REGISTRY=$(npm config get registry)" -t "$image" .
+  --build-arg "RUST_IMAGE=$toolchain" --build-arg "NPM_REGISTRY=${NPM_REGISTRY:-}" -t "$image" .
 podman run --rm --pull=never --network none --user dev "$image"
 ```
 
