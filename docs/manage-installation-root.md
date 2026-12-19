@@ -63,7 +63,7 @@ Use a new directory that only tests use, and close any browser that uses it firs
 - a `..` after a directory that doesn't exist;
 - a profile path that isn't valid UTF-8, because the printed commands couldn't name it exactly;
 - a profile in `$XDG_CONFIG_HOME`, or in `$HOME/.config` when `XDG_CONFIG_HOME` isn't an absolute path, where browsers keep the profiles people use every day;
-- a profile directory that is itself a symbolic link;
+- a profile directory that is itself a symbolic link, even when named with a trailing `/`;
 - a `Default` directory or database that is a symbolic link;
 - a profile or `Default` directory that isn't a directory, that another user owns, or that the group or other users can write to;
 - a profile a browser is using;
@@ -72,7 +72,7 @@ Use a new directory that only tests use, and close any browser that uses it firs
 - a database whose Azure Double root has trust settings other than the ones Azure Double wrote, as when a person blocks the root in the browser. `trust` refuses it, and `untrust` removes it, so run `untrust` and then `trust` to trust the root again;
 - a database with a `-wal` file or a non-empty `-journal` file, which holds changes the browser hasn't finished writing.
 
-If the profile directory, `Default` directory, or database changes between these checks and the change, as when a browser starts and writes the database, the command exits with status `1` and leaves the profile as it is. By then `trust` may have created the installation root in the state directory. The command creates missing directories readable only by their owner, and creates `Default` only inside the profile directory it checked, so a directory that takes the profile's place gets nothing. These examples run a debug build from the repository root as an ordinary user, with `HOME` set to `/home/dev`:
+If the profile directory, `Default` directory, or database changes between these checks and the change, as when a browser starts and writes the database, the command exits with status `1` and leaves the profile as it is. If the database changes again while the command puts it back, the command keeps the newer database too, under a name that starts with `.ServerCertificate.`, and the error names that file. By then `trust` may have created the installation root in the state directory. The command creates missing directories readable only by their owner, and creates `Default` only inside the profile directory it checked, so a directory that takes the profile's place gets nothing. These examples run a debug build from the repository root as an ordinary user, with `HOME` set to `/home/dev`:
 
 ```console
 $ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test

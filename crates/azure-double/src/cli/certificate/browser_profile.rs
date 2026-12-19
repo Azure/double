@@ -589,6 +589,7 @@ fn publish_then(
         discard();
         return Err(error);
     }
+    let ours = Version::of(&file.metadata()?);
     let flags = if expected.is_some() {
         RenameFlags::EXCHANGE
     } else {
@@ -633,6 +634,14 @@ fn publish_then(
             "it changed, so the database it held is kept as {temporary}: {error}"
         ))
     })?;
+    // Another database may have taken the place of the one written between the two swaps, and
+    // the temporary name now holds it, so only the file written here is removed.
+    if !matches!(version_at(directory, &temporary), Ok(Some(version)) if version == ours) {
+        return Err(io::Error::other(format!(
+            "it changed while Azure Double put it back, so the database published meanwhile is \
+             kept as {temporary}"
+        )));
+    }
     discard();
     same.map(|_| false)
 }
