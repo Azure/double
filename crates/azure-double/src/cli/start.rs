@@ -2,6 +2,7 @@
 //! its own listener unless HTTPS services share a port, and the managed identity listener when
 //! asked to, and prints what a client needs to reach them.
 
+use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
@@ -27,6 +28,7 @@ mod managed_identity;
 mod origin;
 mod plan;
 mod report;
+mod seed;
 
 use managed_identity::HttpOrigin;
 use origin::{HostCertificateFiles, HttpsOrigin};
@@ -105,6 +107,7 @@ const SERVICES: [Service; 6] = [
 const HELP_COMMAND: &str = "azure-double start --help";
 
 /// An option `start` takes, each followed by a value.
+#[derive(Clone, Copy)]
 enum StartOption {
     /// A listener's port option, by its index in [`SERVICES`].
     Port(usize),
@@ -118,6 +121,7 @@ enum StartOption {
     RequestLog,
     Bind,
     Service,
+    Seed,
 }
 
 impl StartOption {
@@ -155,6 +159,9 @@ impl StartOption {
         if arg == "--service" {
             return Some(Self::Service);
         }
+        if arg == "--seed" {
+            return Some(Self::Seed);
+        }
         (arg == "--output").then_some(Self::Output)
     }
 }
@@ -176,6 +183,18 @@ struct Arguments {
     binds: Vec<IpAddr>,
     /// The services --service names, in order. Empty starts every service.
     services: Vec<String>,
+    /// The tenant documents `--seed` names, in order.
+    seeds: Vec<PathBuf>,
+}
+
+/// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
+/// before any listener binds, so a plan that can't run fails with its reason and no port taken.
+fn assemble(registry: Registry, plan: &Plan) -> Result<(Assembly, Vec<seed::Seeded>), String> {
+    let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
+    let assembly = Assembly::new(registry, &selection)?;
+    let seeds = seed::Seeds::choose(&plan.seeds, env::var_os(seed::VARIABLE).as_deref());
+    let seeded = seed::import(assembly.directory.as_deref(), &seeds)?;
+    Ok((assembly, seeded))
 }
 
 pub(super) fn run(
@@ -186,15 +205,8 @@ pub(super) fn run(
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
-    // The services are resolved, and each is built, before any listener binds, so a plan that can't
-    // run fails with its reason and no port taken.
-    let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
-    let Assembly {
-        providers,
-        catalog,
-        services,
-    } = match Assembly::new(registry, &selection) {
-        Ok(assembly) => assembly,
+    let (assembly, seeded) = match assemble(registry, &plan) {
+        Ok(assembled) => assembled,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
             return Ok(ExitCode::FAILURE);
@@ -202,7 +214,7 @@ pub(super) fn run(
     };
     if let Some(path) = &plan.request_log {
         match requests::open_file(path) {
-            Ok(file) => services.requests.append_to(file),
+            Ok(file) => assembly.services.requests.append_to(file),
             Err(error) => {
                 writeln!(
                     io::stderr().lock(),
@@ -243,9 +255,9 @@ pub(super) fn run(
     let reported =
         server::run(
             listeners,
-            &providers,
-            catalog,
-            services,
+            &assembly.providers,
+            assembly.catalog,
+            assembly.services,
             secret.clone(),
             |origins, bound| {
                 warn_beyond_loopback(&plan.binds)?;
@@ -264,9 +276,14 @@ pub(super) fn run(
                     },
                 );
                 let text = if plan.json {
-                    ready_json(origins, &reach(&plan, bound), managed_identity.as_ref())
+                    ready_json(
+                        origins,
+                        &reach(&plan, bound),
+                        managed_identity.as_ref(),
+                        &seeded,
+                    )
                 } else {
-                    banner(origins, managed_identity.as_ref())
+                    banner(origins, managed_identity.as_ref(), &seeded)
                 };
                 let mut stdout = io::stdout().lock();
                 stdout.write_all(text.as_bytes())?;
@@ -443,6 +460,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         request_log: None,
         binds: Vec::new(),
         services: Vec::new(),
+        seeds: Vec::new(),
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
@@ -455,82 +473,95 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         let Some(value) = args.next() else {
             return Err(usage_error("Missing a value for", &arg, HELP_COMMAND));
         };
+        if let Err(problem) = arguments.apply(option, &value) {
+            return Err(usage_error(problem, &value, HELP_COMMAND));
+        }
+    }
+    Ok(arguments)
+}
+
+impl Arguments {
+    /// Records `value` for `option`, or names what's wrong with it.
+    fn apply(&mut self, option: StartOption, value: &OsStr) -> Result<(), &'static str> {
         let text = value.to_str();
-        let problem = match option {
+        match option {
             StartOption::Port(index) => match text.and_then(|text| text.parse().ok()) {
                 Some(port) => {
-                    arguments.ports[index] = Some(port);
-                    continue;
+                    self.ports[index] = Some(port);
+                    Ok(())
                 }
-                None => "Invalid port",
+                None => Err("Invalid port"),
             },
             StartOption::Origin(index, option) => match text.and_then(HttpsOrigin::parse) {
                 Some(origin) => {
-                    arguments.origins[index] = Some((option, origin));
-                    continue;
+                    self.origins[index] = Some((option, origin));
+                    Ok(())
                 }
-                None => "Invalid HTTPS origin",
+                None => Err("Invalid HTTPS origin"),
             },
             StartOption::HostCertificate => match text.and_then(HostCertificateFiles::parse) {
                 Some(files) => {
-                    arguments.host_certificates.push(files);
-                    continue;
+                    self.host_certificates.push(files);
+                    Ok(())
                 }
-                None => "Invalid host certificate",
+                None => Err("Invalid host certificate"),
             },
-            StartOption::TrustRoot if value.is_empty() => "Invalid trust root",
+            StartOption::TrustRoot if value.is_empty() => Err("Invalid trust root"),
             StartOption::TrustRoot => {
-                arguments.trust_roots.push(PathBuf::from(value));
-                continue;
+                self.trust_roots.push(PathBuf::from(value));
+                Ok(())
             }
             StartOption::ManagedIdentityOrigin => match text.and_then(HttpOrigin::parse) {
                 Some(origin) => {
-                    arguments.managed_identity = Some(origin);
-                    continue;
+                    self.managed_identity = Some(origin);
+                    Ok(())
                 }
-                None => "Invalid HTTP origin",
+                None => Err("Invalid HTTP origin"),
             },
             StartOption::ManagedIdentityHeader => {
                 match text.filter(|text| managed_identity::valid_secret(text)) {
                     Some(secret) => {
-                        arguments.identity_header = Some(secret.to_owned());
-                        continue;
+                        self.identity_header = Some(secret.to_owned());
+                        Ok(())
                     }
-                    None => "Invalid identity header",
+                    None => Err("Invalid identity header"),
                 }
             }
             StartOption::Output if value == "json" => {
-                arguments.json = true;
-                continue;
+                self.json = true;
+                Ok(())
             }
-            StartOption::Output => "Unsupported output format",
+            StartOption::Output => Err("Unsupported output format"),
             StartOption::RequestLog => {
-                arguments.request_log = Some(PathBuf::from(value));
-                continue;
+                self.request_log = Some(PathBuf::from(value));
+                Ok(())
             }
             StartOption::Service => match text.filter(|text| !text.is_empty()) {
                 Some(name) => {
-                    arguments.services.push(name.to_owned());
-                    continue;
+                    self.services.push(name.to_owned());
+                    Ok(())
                 }
-                None => "Invalid service name",
+                None => Err("Invalid service name"),
             },
             StartOption::Bind => match text.and_then(|text| text.parse().ok()) {
                 // An IPv4-mapped address names an IPv4 address (RFC 4291, section 2.5.5.2), and
                 // an IPv6-only socket can't bind it.
                 Some(IpAddr::V6(address)) if address.to_ipv4_mapped().is_some() => {
-                    "Give --bind the IPv4 form of the IPv4-mapped address"
+                    Err("Give --bind the IPv4 form of the IPv4-mapped address")
                 }
                 Some(address) => {
-                    arguments.binds.push(address);
-                    continue;
+                    self.binds.push(address);
+                    Ok(())
                 }
-                None => "Invalid bind address",
+                None => Err("Invalid bind address"),
             },
-        };
-        return Err(usage_error(problem, &value, HELP_COMMAND));
+            StartOption::Seed if value.is_empty() => Err("Invalid seed"),
+            StartOption::Seed => {
+                self.seeds.push(PathBuf::from(value));
+                Ok(())
+            }
+        }
     }
-    Ok(arguments)
 }
 
 /// Joins `items` as a list in a sentence: "a", "a and b", or "a, b, and c".

@@ -12,6 +12,9 @@
 //! loopback addresses, and check that it refuses 169.254.169.254 clearly when the address is
 //! missing.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -561,7 +564,7 @@ fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
 }
 
 fn start_command(args: &[&str]) -> Command {
-    let mut command = Command::new(BIN);
+    let mut command = unseeded::command(BIN);
     command.arg("start");
     for option in [
         "--portal-port",

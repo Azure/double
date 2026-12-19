@@ -37,6 +37,7 @@ use azure_double_provider::http::StatusCode;
 use azure_double_state::{Precondition, PreconditionFailed, PutRefused, Snapshot, Store, Version};
 use serde_json::{Map, Value};
 
+pub use build::changes;
 pub use certificate::KeyCredential;
 pub use declaration::{DIRECTORY, declaration};
 pub use manage::Management;

@@ -8,9 +8,11 @@
     reason = "these tests need only the process, its commands, and the management routes"
 )]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use std::net::TcpListener;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use instance::{Instance, send};
 use serde_json::{Value, json};
@@ -153,7 +155,7 @@ fn an_unknown_service_name_fails_before_any_listener_binds() {
     let held = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
     let port = held.local_addr().expect("an address").port().to_string();
 
-    let output = Command::new(BIN)
+    let output = unseeded::command(BIN)
         .args(["start", "--portal-port", &port, "--service", "post"])
         .stdin(Stdio::null())
         .output()

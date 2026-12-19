@@ -47,6 +47,8 @@ pub(super) struct Plan {
     pub(super) binds: Vec<IpAddr>,
     /// The services --service names. Empty starts every service.
     pub(super) services: Vec<String>,
+    /// The tenant documents `--seed` names, in order.
+    pub(super) seeds: Vec<PathBuf>,
 }
 
 /// Checks the arguments and plans the listeners, as [`plan_services`] does, then adds the managed
@@ -98,6 +100,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         json,
         request_log,
         binds,
+        seeds,
         ..
     } = arguments;
     let (origin_options, origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) = origins
@@ -182,6 +185,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         request_log,
         binds,
         services: Vec::new(),
+        seeds,
     })
 }
 

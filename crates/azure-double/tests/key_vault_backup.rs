@@ -1,9 +1,12 @@
 //! Public HTTP tests for the Key Vault provider's secret state and its local backup codec. Tokens
 //! come from the product's own authority.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -49,7 +52,7 @@ impl Server {
 
     fn start_with(purge_protection: bool) -> Self {
         let mut child = Running(
-            Command::new(env!("CARGO_BIN_EXE_azure-double"))
+            unseeded::command(env!("CARGO_BIN_EXE_azure-double"))
                 .args([
                     "start",
                     "--portal-port",

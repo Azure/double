@@ -99,9 +99,11 @@ fn check_file(path: &OsStr) -> io::Result<ExitCode> {
     }
 }
 
-/// The tenant document in the file at `path`, without a leading byte order mark, as
-/// `tenant import` reads it. A problem never repeats the file's text, which may hold passwords.
-fn read(path: &OsStr) -> Result<Map<String, Value>, Problem> {
+/// The JSON object in the file at `path`, without a leading UTF-8 byte order mark: the tenant
+/// document that `directory check` checks and that `start` imports as a seed. A problem says that
+/// the file can't be read, isn't valid JSON, or isn't an object, and never repeats the file's text,
+/// which may hold passwords.
+pub(super) fn read(path: &OsStr) -> Result<Map<String, Value>, Problem> {
     let problem = |path: &str, message: String| Problem {
         path: path.to_owned(),
         message,
