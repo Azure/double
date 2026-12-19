@@ -45,7 +45,7 @@
         "tests/acceptance/graph/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 28,
+        "requiredScenarios": 29,
         "passedRecorded": 0,
         "clients": [
           "Microsoft.Graph 5.99.0",
