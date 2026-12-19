@@ -559,6 +559,17 @@ fn open_directory(
 /// and swaps back when the database it took the place of isn't the version read, so a database
 /// that changed in between is never lost.
 fn publish(directory: &File, contents: &[u8], expected: Option<Version>) -> io::Result<bool> {
+    publish_then(directory, contents, expected, || ())
+}
+
+/// [`publish`], running `exchanged` right after a replacement first swaps with the database, so
+/// a test can change the directory at that moment.
+fn publish_then(
+    directory: &File,
+    contents: &[u8],
+    expected: Option<Version>,
+    exchanged: impl FnOnce(),
+) -> io::Result<bool> {
     let temporary = format!(".ServerCertificate.{}.tmp", process::id());
     let created = openat(
         directory,
@@ -599,6 +610,7 @@ fn publish(directory: &File, contents: &[u8], expected: Option<Version>) -> io::
     let Some(expected) = expected else {
         return Ok(true);
     };
+    exchanged();
     // The temporary name now holds the database that was in place.
     let same = version_at(directory, &temporary);
     if matches!(same, Ok(Some(version)) if version == expected) {
@@ -778,6 +790,28 @@ mod tests {
         assert_eq!(scratch.version().identity, read.identity);
         assert!(!publish(&scratch.open(), b"ours", Some(read)).expect("checked"));
         assert_eq!(scratch.entries(), database(b"changed"));
+    }
+
+    #[test]
+    fn publish_keeps_a_database_published_while_it_puts_one_back() {
+        let scratch = Scratch::new("publish-republished");
+        let read = scratch.replace(b"old");
+        let directory = scratch.open();
+        scratch.replace(b"first");
+        let problem = publish_then(&directory, b"ours", Some(read), || {
+            scratch.replace(b"second");
+        })
+        .expect_err("refused");
+        let problem = problem.to_string();
+        assert!(problem.contains("is kept as"), "{problem}");
+        let contents: Vec<_> = scratch
+            .entries()
+            .into_iter()
+            .map(|(_, contents)| contents)
+            .collect();
+        assert_eq!(contents.len(), 2, "{problem}");
+        assert!(contents.contains(&b"first".to_vec()), "{problem}");
+        assert!(contents.contains(&b"second".to_vec()), "{problem}");
     }
 
     #[test]
