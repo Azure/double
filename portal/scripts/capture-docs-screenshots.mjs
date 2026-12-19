@@ -7,10 +7,10 @@
 //
 // Requires `cargo xtask portal-assets` to have built portal/dist, and an azure-double binary
 // built from the same sources (so the live status the page shows matches what's documented).
-import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { startPortal } from "../launch.mjs";
 
 const repoRoot = new URL("../../", import.meta.url);
 const imagesDir = new URL("docs/images/", repoRoot);
@@ -97,46 +97,36 @@ async function waitForStatus(page) {
 async function main() {
   await mkdir(fileURLToPath(imagesDir), { recursive: true });
 
-  const server = spawn(azureDouble, ["portal", "start", "--port", "0", "--output", "json"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const ready = await new Promise((resolve, reject) => {
-    let out = "";
-    server.stdout.on("data", (chunk) => {
-      out += chunk;
-      const line = out.split("\n").find((l) => l.trim().startsWith("{"));
-      if (line) resolve(JSON.parse(line));
-    });
-    server.on("exit", (code) => reject(new Error(`azure-double exited early with code ${code}`)));
-    setTimeout(() => reject(new Error("timed out waiting for the portal readiness line")), 10000);
-  });
-
-  const browser = await chromium.launch({ executablePath: browserPath });
+  const portal = await startPortal(azureDouble);
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-    await page.emulateMedia({ colorScheme: "light" });
+    const browser = await chromium.launch({ executablePath: browserPath });
+    try {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+      await page.emulateMedia({ colorScheme: "light" });
 
-    await page.goto(ready.url);
-    await waitForStatus(page);
-    await page.evaluate(drawCallouts, overviewCallouts);
-    await page.screenshot({ path: fileURLToPath(new URL("portal-overview-light-1280.png", imagesDir)), fullPage: true });
+      await page.goto(portal.url);
+      await waitForStatus(page);
+      await page.evaluate(drawCallouts, overviewCallouts);
+      await page.screenshot({ path: fileURLToPath(new URL("portal-overview-light-1280.png", imagesDir)), fullPage: true });
 
-    await Promise.all([
-      page.waitForURL(/about\.html$/),
-      page.getByRole("link", { name: "About", exact: true }).click(),
-    ]);
-    await waitForStatus(page);
-    await page.evaluate(drawCallouts, aboutCallouts);
-    await page.screenshot({ path: fileURLToPath(new URL("portal-about-light-1280.png", imagesDir)), fullPage: true });
+      await Promise.all([
+        page.waitForURL(/about\.html$/),
+        page.getByRole("link", { name: "About", exact: true }).click(),
+      ]);
+      await waitForStatus(page);
+      await page.evaluate(drawCallouts, aboutCallouts);
+      await page.screenshot({ path: fileURLToPath(new URL("portal-about-light-1280.png", imagesDir)), fullPage: true });
 
-    await page.goto(ready.url);
-    await waitForStatus(page);
-    await page.keyboard.press("Tab");
-    await page.evaluate(drawCallouts, [{ number: 1, selector: "a.skip:focus" }]);
-    await page.screenshot({ path: fileURLToPath(new URL("portal-skip-link-focus.png", imagesDir)) });
+      await page.goto(portal.url);
+      await waitForStatus(page);
+      await page.keyboard.press("Tab");
+      await page.evaluate(drawCallouts, [{ number: 1, selector: "a.skip:focus" }]);
+      await page.screenshot({ path: fileURLToPath(new URL("portal-skip-link-focus.png", imagesDir)) });
+    } finally {
+      await browser.close();
+    }
   } finally {
-    await browser.close();
-    server.kill();
+    await portal.stop();
   }
 }
 

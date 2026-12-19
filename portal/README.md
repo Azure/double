@@ -77,6 +77,8 @@ Each test starts a real executable on free loopback ports and drives the built p
 - **Azure DevOps** opens a local pull request, installs the [synthetic VSIX](../docs/services/azure-devops/evidence.md#verify-the-browser-workflow), and checks that its tab runs before and after a reload.
 - **Accessibility** presses Tab through every page in the light, dark, and high contrast themes and fails if a control can't be reached or its focus outline has less than 3:1 contrast with the color behind it. It runs axe after each change a page makes, and the accessibility scanner also checks pages that hold the seed tenant and a fault rule, writing its reports to `ai-scan-report/with-content`.
 
+Every portal test and script, including the accessibility check and the screenshot script, starts its server through [`supervisor.mjs`](supervisor.mjs). It waits up to 30 seconds for the server's readiness line, and stops the server and waits for it to exit when the caller ends, including when the start fails.
+
 The suite runs one test file at a time and takes about ten minutes.
 
 ## Check the built pages
