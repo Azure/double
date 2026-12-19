@@ -56,6 +56,10 @@ See [Use the management API](management.md#use-the-management-api) for the CLI a
 
 See [Service time](management.md#service-time) to set, stop, or resume the instance's clock.
 
+### Turn a feature flag on or off
+
+See [Feature flags](management.md#feature-flags) to list the flags and turn one on or off.
+
 ## Manage the installation root
 
 See [Manage the installation root](manage-installation-root.md) for the certificate commands, state directory, and trust options.

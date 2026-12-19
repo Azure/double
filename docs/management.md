@@ -43,7 +43,9 @@ A path field, such as `name`, goes in the path. A `GET` sends every other field 
 
 ### Versions and If-Match
 
-Every item that a management operation returns has an *etag*: a version number in double quotes, such as `"3"`. The API sends it in the item's `etag` field and, for a single item, in the `ETag` response header. A change to an existing item must send the version it read, in an `If-Match: "3"` header or with `--if-match 3`. If the item changed after that read, the change fails with `412 PreconditionFailed` and changes nothing, so two people or two agents never overwrite each other's work without seeing it. The error names the current version; read the item again, check it, and retry with that version.
+Every item that a management operation returns has an *etag*: a version number in double quotes, such as `"2"`. The API sends it in the item's `etag` field and, for a single item, in the `ETag` response header. A change to an existing item must send the version it read, except when changing the [service clock](#service-time) or a [declared feature flag](#feature-flags). Those items always exist, and their changes accept an omitted version.
+
+The HTTP header `If-Match: "2"` and the CLI option `--if-match 2` request the same version check. When a change sends a version and the item has changed since that read, the change fails with `412 PreconditionFailed` and changes nothing. The error names the current version; read the item again, check it, and retry with that version.
 
 A create sends no `If-Match`. If the item already exists, the request fails with `428 VersionRequired`, which names the version to send. Azure Double takes no lock: each change is checked and applied in one step.
 
@@ -352,7 +354,7 @@ etag     "5"
 
 `--instant` takes a UTC time written `YYYY-MM-DDTHH:MM:SSZ`, with up to three fraction digits, from `1970-01-01T00:00:00Z` through `9999-12-31T23:59:59.999Z`, and sets the clock to exactly that instant. Any other text, a fourth fraction digit, an offset such as `+00:00`, a date that doesn't exist, or an instant outside that range answers `400 InvalidInput` and leaves the clock unchanged. The API takes the same value as `{"instant":"2030-01-02T03:04:05Z"}`; `stop`, `run`, and `synchronize` take an empty object, `{}`.
 
-The clock is one item that always exists, so its commands don't need `--if-match`, unlike the other changes on this page. A harness that shares an instance with others can still send `--if-match` with the etag of its last read, and the change applies only if no one changed the clock since; otherwise it answers `412 PreconditionFailed`, as [Versions and If-Match](#versions-and-if-match) describes.
+See [Versions and If-Match](#versions-and-if-match) for how to make a clock change conditional.
 
 The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
 
@@ -368,6 +370,33 @@ A test that checks how a provider refuses an expired token, code, or session doe
 The [example provider](../crates/azure-double-provider-example/tests/token_lifetime.rs) checks these steps through the CLI as a lifetime check: its managed identity token is refused with `401` and `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired"` once the service time reaches its `exp`, and after `time synchronize` a new token carries `iat` and `nbf` between the host times read before and after and passes the example's lifetime check. No released client signs in, so the example checks lifetimes only. A test that needs host time to run on, such as one that also uses a released client, can set a running clock instead of a stopped one: `time set` keeps the mode it finds.
 
 A provider that issues or checks anything with a lifetime takes the shared clock as a `ServiceClock` and reads `clock.now()` wherever it would read the time, as [Providers](providers.md) and the example's `Example::with_clock` show.
+
+## Feature flags
+
+A feature flag keeps functionality in preview off until a test turns it on. Every instance has one set of flags, which [crates/azure-double-flags/src/lib.rs](../crates/azure-double-flags/src/lib.rs) declares, and each flag starts on only when the declaration says it's on by default. The `azure-double flag` commands list the flags and turn one on or off in the running instance:
+
+| Command | Route | Effect |
+|---|---|---|
+| `azure-double flag list` | `GET /api/management/flags` | Lists every flag: what it guards, its versions, and whether it's on. |
+| `azure-double flag show --name <name>` | `GET /api/management/flags/{name}` | Prints one flag. |
+| `azure-double flag set --name <name> --on <true\|false>` | `PUT /api/management/flags/{name}` | Turns the flag on or off. |
+
+```console
+$ azure-double flag list
+NAME  DESCRIPTION                                                                           ADDED  REMOVE-BY  ON     ETAG
+test  Guards no functionality. Tests and people turn it on and off to try the flag system.  0.1.0  1.0.0      false  "1"
+$ azure-double flag set --name test --on true
+name         test
+description  Guards no functionality. Tests and people turn it on and off to try the flag system.
+added        0.1.0
+removeBy     1.0.0
+on           true
+etag         "2"
+```
+
+`added` is the version that added the flag, `onByDefault` the version that turned it on by default, and `removeBy` the version by which the flag and the code it guards are removed. A flag that's off by default has no `onByDefault`. [Feature flags](design/feature-flags.md) explains how long a flag lives. The `test` flag guards no functionality, so turning it on changes nothing but the flag.
+
+The API takes the same change as `{"on":true}`. A change lasts until the instance stops, and every instance starts from the declaration. See [Versions and If-Match](#versions-and-if-match) for how to make a flag change conditional. A name that no flag has answers `404 NotFound`.
 
 ## Request log
 

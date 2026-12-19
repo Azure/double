@@ -109,6 +109,7 @@ dependencies = [
  "azure-double-devops",
  "azure-double-directory",
  "azure-double-entra",
+ "azure-double-flags",
  "azure-double-keyvault",
  "azure-double-mail",
  "azure-double-monitor",
@@ -193,6 +194,7 @@ dependencies = [
 name = "azure-double-flags"
 version = "0.1.0"
 dependencies = [
+ "azure-double-provider",
  "azure-double-state",
 ]
 

@@ -9,6 +9,7 @@ mod assembly;
 mod banner;
 mod cli;
 mod faults;
+mod flags;
 mod management;
 mod requests;
 mod server;
@@ -31,6 +32,10 @@ pub use faults::Faults;
 ///
 /// The `azure-double time` commands and the `/api/management/time` routes control the clock, and
 /// it follows the host until they do.
+///
+/// Each instance also starts one set of feature flags. A service that reads a flag needs
+/// [`FEATURE_FLAGS`](azure_double_flags::FEATURE_FLAGS), so it sees updates from `azure-double flag`
+/// and `/api/management/flags`.
 pub fn run(declarations: Vec<Declaration>) -> ExitCode {
     let declared = std::iter::once(assembly::clock()).chain(declarations);
     cli::run(Registry::new(declared.collect())).unwrap_or(ExitCode::FAILURE)
