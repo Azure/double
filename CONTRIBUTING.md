@@ -8,6 +8,10 @@ Search [existing issues](https://github.com/Azure/double/issues) and [pull reque
 
 Do not post credentials, private customer data, or security vulnerabilities in issues or pull requests. Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
+## Do each job one way
+
+Before you write code, read the [building blocks](docs/architecture.md#building-blocks) catalog. It names one home for each job that recurs in the repository, such as reading the service time, building an error body, starting a test instance, launching the portal's browser, or naming the base image. When your change needs one of those jobs, or a job that existing code already does, use that home. When the home lacks something your change needs, extend it in the same pull request. Don't add a second way to do the job. When your change adds a job that other code is likely to need, add its row to the catalog in the same pull request.
+
 ## Documentation for contributors
 
 The [README](README.md) and the [overview](docs/overview.md) link the pages for people who use Azure Double. These pages are for people who change it.
@@ -19,7 +23,7 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
 | [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
-| [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
+| [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the building blocks catalog that names one home for each recurring job, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
 | [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
