@@ -123,15 +123,21 @@ fn item_text(fields: &[Field], item: &Map<String, Value>) -> Vec<u8> {
             continue;
         };
         text.push('\n');
-        text.push_str(field.name);
-        text.push_str(":\n");
-        for line in format!("{value:#}").lines() {
-            text.push_str("  ");
-            text.push_str(&printable(line));
-            text.push('\n');
-        }
+        text.push_str(&document_text(field.name, value));
     }
     text.into_bytes()
+}
+
+/// A JSON document field as text for a person: its name, then the document as indented JSON, two
+/// spaces in.
+pub(in crate::cli) fn document_text(name: &str, value: &Value) -> String {
+    let mut text = format!("{name}:\n");
+    for line in format!("{value:#}").lines() {
+        text.push_str("  ");
+        text.push_str(&printable(line));
+        text.push('\n');
+    }
+    text
 }
 
 /// A table with a column for each of the operation's declared fields, except JSON documents, and

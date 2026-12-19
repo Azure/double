@@ -30,6 +30,7 @@ class Product:
     scratch.mkdir(exist_ok=True)
     self.state = tempfile.TemporaryDirectory(prefix="key-vault-acceptance-", dir=scratch)
     env = dict(os.environ, XDG_STATE_HOME=self.state.name)
+    env.pop("AZURE_DOUBLE_SEED", None)
     self.process = subprocess.Popen([
       "/usr/local/bin/azure-double", "start", "--portal-port", "0",
       "--resource-manager-port", "0", "--authority-port", "0", "--graph-port", "0",

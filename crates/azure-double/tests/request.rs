@@ -3,6 +3,9 @@
 //! `GET /api/management/requests` shows the newest entries. `start --request-log <path>` also
 //! appends each entry to a file as one line of JSON.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -580,7 +583,7 @@ fn concurrent_requests_reach_the_file_in_the_listed_order() {
 #[test]
 fn a_request_log_that_cannot_be_opened_stops_start() {
     let directory = env::temp_dir();
-    let output = Command::new(BIN)
+    let output = unseeded::command(BIN)
         .args([
             "start",
             "--portal-port",
@@ -716,7 +719,7 @@ impl Server {
         }
         args.extend(["--output", "json"]);
         args.extend(extra);
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

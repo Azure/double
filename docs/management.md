@@ -112,6 +112,8 @@ The [Microsoft Entra](https://learn.microsoft.com/entra/fundamentals/whatis) dir
 
 `azure-double tenant import --document tenant.json` creates a tenant from a *tenant document*, and `POST /api/management/tenants` with the body `{"document": {...}}` does the same. When the command exits with status `0`, or the request returns `200`, the tenant is stored, and every later read of the directory sees it. To replace a tenant, send the version you read with `--if-match`. `azure-double directory check tenant.json` runs the same check without a running Azure Double, including the 16 MiB limit on a management request's body, and names the field to fix and its reference page; [Check a tenant document](cli.md#check-a-tenant-document) shows it.
 
+`azure-double start --seed <document>`, or the `AZURE_DOUBLE_SEED` environment variable, gives the tenant documents that `start` imports before any listener starts. [Load tenants at start](start-azure-double.md#load-tenants-at-start) describes them.
+
 A tenant document is a JSON object with up to eight keys. Each holds resources in the shape that [Microsoft Graph](https://learn.microsoft.com/graph/overview) v1.0 or Azure Resource Manager publishes for that resource type, with the IDs you choose:
 
 | Key | Holds |

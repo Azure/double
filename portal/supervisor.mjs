@@ -12,10 +12,10 @@ export const DEADLINE = 30_000;
  * standard output once that object has `ready: true`. The result's `stop()` ends the process and
  * resolves once it has exited. If the process exits, fails to start, writes anything else first,
  * or writes nothing within `deadline` milliseconds, the process is stopped before the promise
- * rejects.
+ * rejects. The process gets `env` as its environment, this process's own by default.
  */
-export async function supervise(executable, args, { deadline = DEADLINE } = {}) {
-  const child = spawn(executable, args, { stdio: ["ignore", "pipe", "inherit"] });
+export async function supervise(executable, args, { deadline = DEADLINE, env = process.env } = {}) {
+  const child = spawn(executable, args, { env, stdio: ["ignore", "pipe", "inherit"] });
   const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve(code ?? signal)));
   const failed = new Promise((resolve) => child.once("error", resolve));
   const stop = async () => {

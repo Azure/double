@@ -13,6 +13,8 @@
     reason = "instance discovery needs only the host and plain requests"
 )]
 mod authority;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use authority::{Host, form, send};
 use serde_json::{Value, json};

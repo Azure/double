@@ -3,6 +3,9 @@
 //! that trusts only the installation root sets and gets a secret through one vault's own name.
 //! Tokens come from the product's own authority.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -382,7 +385,7 @@ struct Server {
 
 impl Server {
     fn start(state: &Scratch, args: &[&str]) -> Self {
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args(args)
             .env("XDG_STATE_HOME", &state.0)
             .stdin(Stdio::null())

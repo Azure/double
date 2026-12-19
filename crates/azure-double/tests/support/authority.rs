@@ -4,7 +4,7 @@ use std::{
     fmt::Write as _,
     io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpStream,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
@@ -18,6 +18,8 @@ use ring::{
     signature,
 };
 use serde_json::{Value, json};
+
+use super::unseeded;
 
 /// How long the tests wait for the host to start or answer.
 pub const LIMIT: Duration = Duration::from_secs(60);
@@ -41,7 +43,7 @@ impl Drop for Host {
 impl Host {
     /// Starts the host and waits for its readiness line.
     pub fn start() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_azure-double"))
+        let mut child = unseeded::command(env!("CARGO_BIN_EXE_azure-double"))
             .args([
                 "start",
                 "--portal-port",

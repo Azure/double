@@ -16,7 +16,7 @@ export async function start(t, { clockInstant } = {}) {
   const child = spawn(binary, [
     "start", "--output", "json", "--portal-port", "0", "--resource-manager-port", "0",
     "--authority-port", "0", "--graph-port", "0", "--key-vault-port", "0", "--devops-port", "0",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
+  ], { env: unseeded(), stdio: ["ignore", "pipe", "pipe"] });
   let errors = "";
   child.stderr.setEncoding("utf8").on("data", (chunk) => { errors += chunk; });
   const exited = once(child, "exit");
@@ -33,6 +33,14 @@ export async function start(t, { clockInstant } = {}) {
   assert.equal(new URL(portal).hostname, "127.0.0.1");
   if (clockInstant !== undefined) await setClock(portal, clockInstant);
   return ready.endpoints;
+}
+
+// This process's environment without AZURE_DOUBLE_SEED, which a developer's shell may set so that
+// each `start` imports tenant documents; a seed there would change what the scenarios see.
+function unseeded() {
+  const env = { ...process.env };
+  delete env.AZURE_DOUBLE_SEED;
+  return env;
 }
 
 async function setClock(portal, instant) {

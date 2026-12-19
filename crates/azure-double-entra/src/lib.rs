@@ -518,6 +518,27 @@ fn sole<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
         .get(key)
 }
 
+/// The principal names that sign in to `tenant` as its own users, sorted ignoring case.
+///
+/// They are each enabled member, which the account picker signs in, and each enabled guest with a
+/// test password, which the password form signs in. A guest without one signs in with its home
+/// account instead, which its home tenant lists.
+#[must_use]
+pub fn sign_in_names<T: TenantRead>(tenant: &T) -> Vec<&str> {
+    let mut names: Vec<&str> = tenant
+        .users()
+        .into_iter()
+        .filter(|user| {
+            pages::enabled(user.graph())
+                && (text(user.graph(), "userType") == "Member"
+                    || tenant.password(user.id()).is_some())
+        })
+        .map(|user| text(user.graph(), "userPrincipalName"))
+        .collect();
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names
+}
+
 fn authenticate(tenant: &impl TenantRead, fields: &HashMap<String, String>) -> Option<String> {
     let user = tenant.user_by_principal_name(value(fields, "username"))?;
     let checked = match value(fields, "path") {

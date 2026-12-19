@@ -9,6 +9,8 @@
 
 #[path = "support/instance.rs"]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

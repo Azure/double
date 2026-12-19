@@ -10,6 +10,8 @@
 mod authority;
 #[path = "support/tenancy.rs"]
 mod tenancy;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use authority::{form, no_tokens, parameter, send};
 use serde_json::json;

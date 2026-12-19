@@ -19,6 +19,8 @@ mod graph;
     reason = "these tests need only the process and its commands"
 )]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use authority::{Answer, CertificateKey, send};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

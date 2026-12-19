@@ -1,6 +1,7 @@
 //! An `azure-double start` process on free loopback ports, and the ways a test reaches it: the
 //! management API, the generated commands, and a listener's routes.
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Output, Stdio};
@@ -9,6 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
+
+use super::unseeded;
 
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 pub const HANG_LIMIT: Duration = Duration::from_secs(10);
@@ -23,6 +26,11 @@ pub struct Instance {
 impl Instance {
     /// Starts `bin` with every listener on a free port, then `extra`.
     pub fn start(bin: &'static str, extra: &[&str]) -> Self {
+        Self::start_with(bin, extra, &[])
+    }
+
+    /// Starts `bin` as [`Instance::start`] does, with the environment variables `variables` set.
+    pub fn start_with(bin: &'static str, extra: &[&str], variables: &[(&str, &OsStr)]) -> Self {
         let mut args = vec!["start"];
         for option in [
             "--portal-port",
@@ -35,9 +43,10 @@ impl Instance {
         }
         args.extend(extra);
         args.extend(["--output", "json"]);
-        let mut child = Command::new(bin)
+        let mut child = unseeded::command(bin)
             .args(&args)
             .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
+            .envs(variables.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
