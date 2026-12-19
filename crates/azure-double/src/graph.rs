@@ -98,6 +98,9 @@ impl Graph {
                     tenant,
                     oid: principal.object_id,
                     delegated: false,
+                    // The core chose to let the request through, so the principal isn't
+                    // limited to reading itself.
+                    self_only: false,
                 },
                 None => return failure.render(self.clock.now()),
             },
@@ -1178,6 +1181,25 @@ mod tests {
             "{users}"
         );
         assert!(gate.overridden());
+
+        // The principal carries no roles, but the core let it through, so it isn't limited to
+        // reading its own service principal: it lists every one.
+        let principals = get("/v1.0/servicePrincipals", None);
+        let response = graph.handle(&Call::new(
+            "service-principals",
+            &[],
+            &principals,
+            &origins,
+            &gate,
+        ));
+        assert_eq!(response.status(), StatusCode::OK);
+        let principals = body(&response);
+        assert!(
+            principals["value"]
+                .as_array()
+                .is_some_and(|principals| principals.len() > 1),
+            "{principals}"
+        );
 
         let me = get("/v1.0/me", None);
         let response = graph.handle(&Call::new("me", &[], &me, &origins, &gate));
