@@ -124,7 +124,9 @@ pub struct Route {
     /// The method the route answers. Another method on a matching path gets 405.
     pub method: http::Method,
     /// The path template. Segments are separated by `/`. A segment written `{name}` captures any
-    /// non-empty segment; every other segment matches only itself, in any ASCII case on the
+    /// non-empty segment, and one written with literal text around the capture, such as
+    /// `items(key={key})`, captures the non-empty text between that literal text. Every other
+    /// segment and the literal text around a capture match only themselves, in any ASCII case on the
     /// [`Host::ResourceManager`] host, whose contract compares the names in a URL without regard to
     /// case, and in its own case on every other host. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
     /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
@@ -157,20 +159,34 @@ fn capture<'p>(
     loop {
         match (template.next(), segments.next()) {
             (None, None) => return Some(captured),
-            (Some(pattern), Some(segment)) => {
-                match pattern
-                    .strip_prefix('{')
-                    .and_then(|rest| rest.strip_suffix('}'))
-                {
-                    Some(_) if segment.is_empty() => return None,
-                    Some(name) => captured.push((name, segment)),
-                    None if !literal_matches(pattern, segment, any_case) => return None,
-                    None => {}
+            (Some(pattern), Some(segment)) => match split_capture(pattern) {
+                Some((prefix, name, suffix)) => {
+                    if segment.len() <= prefix.len() + suffix.len() {
+                        return None;
+                    }
+                    let (start, rest) = segment.split_at_checked(prefix.len())?;
+                    let (value, end) = rest.split_at_checked(rest.len() - suffix.len())?;
+                    if !literal_matches(prefix, start, any_case)
+                        || !literal_matches(suffix, end, any_case)
+                    {
+                        return None;
+                    }
+                    captured.push((name, value));
                 }
-            }
+                None if !literal_matches(pattern, segment, any_case) => return None,
+                None => {}
+            },
             _ => return None,
         }
     }
+}
+
+/// Splits a template segment that holds a capture, such as `items(key={key})`, into the literal
+/// text before it, the capture's name, and the literal text after it.
+fn split_capture(pattern: &'static str) -> Option<(&'static str, &'static str, &'static str)> {
+    let (prefix, rest) = pattern.split_once('{')?;
+    let (name, suffix) = rest.split_once('}')?;
+    Some((prefix, name, suffix))
 }
 
 /// Whether the request segment `segment` matches the template's literal segment `pattern`.
@@ -483,5 +499,23 @@ mod tests {
         let route = route(Host::Graph);
         assert_eq!(route.capture("/subscriptions/s/resourcegroups/g"), None);
         assert!(route.capture("/subscriptions/s/resourceGroups/g").is_some());
+    }
+
+    #[test]
+    fn a_capture_inside_a_segment_takes_the_text_between_its_literals() {
+        let route = Route {
+            id: "by-key",
+            host: Host::Graph,
+            method: http::Method::GET,
+            path: "/v1.0/items(key={key})",
+        };
+        assert_eq!(
+            route.capture("/v1.0/items(key='a')"),
+            Some(vec![("key", "'a'")])
+        );
+        assert_eq!(route.capture("/v1.0/items(key=)"), None);
+        assert_eq!(route.capture("/v1.0/items(KEY='a')"), None);
+        assert_eq!(route.capture("/v1.0/items(key='a'"), None);
+        assert_eq!(route.capture("/v1.0/items"), None);
     }
 }

@@ -429,6 +429,14 @@ fn check(operation: &Operation) -> Result<(), String> {
 /// Checks the path template and the fields it captures.
 fn check_path(operation: &Operation) -> Result<(), String> {
     let path = operation.path;
+    if path
+        .split('/')
+        .any(|segment| segment.contains(['{', '}']) && capture_name(segment).is_none())
+    {
+        return Err(format!(
+            "its path '{path}' has a capture inside a segment. A management operation's capture must be a whole segment, such as '/example/items/{{name}}'."
+        ));
+    }
     let well_formed = path.starts_with('/')
         && path[1..]
             .split('/')
@@ -1011,6 +1019,15 @@ mod tests {
                 ..set()
             },
             "HEAD",
+        );
+        refuses(
+            Operation {
+                id: "h",
+                verb: "h",
+                path: "/s/items({name})",
+                ..set()
+            },
+            "whole segment",
         );
     }
 

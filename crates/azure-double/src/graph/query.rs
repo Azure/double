@@ -7,10 +7,27 @@ use serde_json::{Map, Value};
 
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
-    Collection,
+    /// A collection read whose `$filter` may name these fields.
+    Collection(&'static [&'static str]),
     Single,
     None,
 }
+
+/// The fields that user, group and membership collections filter on.
+pub(super) const DIRECTORY_FIELDS: &[&str] = &[
+    "displayName",
+    "mailNickname",
+    "mail",
+    "userPrincipalName",
+    "onPremisesUserPrincipalName",
+];
+
+/// The service principal fields that clients filter on: the `appId` alternate key, and
+/// `servicePrincipalNames`, a collection that a filter reads through `any`
+/// (<https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0#properties>).
+pub(super) const SERVICE_PRINCIPAL_FIELDS: &[&str] = &["appId", ANY_NAME];
+
+const ANY_NAME: &str = "servicePrincipalNames";
 
 pub(super) struct Query {
     pub select: Option<Vec<String>>,
@@ -23,6 +40,10 @@ pub(super) struct Query {
 
 impl Query {
     pub fn parse(request: &Request, scope: Scope) -> Result<Self, &'static str> {
+        let fields = match scope {
+            Scope::Collection(fields) => fields,
+            Scope::Single | Scope::None => &[],
+        };
         let mut query = Self {
             select: None,
             top: None,
@@ -47,7 +68,7 @@ impl Query {
                 Scope::Single if name != "$select" => {
                     return Err("Single-resource reads only model the $select query option.");
                 }
-                Scope::Single | Scope::Collection => {}
+                Scope::Single | Scope::Collection(_) => {}
             }
             // Translate raw filter spaces before decoding so %2B stays a literal plus.
             let value = if name == "$filter" && value.contains('+') {
@@ -67,7 +88,7 @@ impl Query {
                     query.top = Some(top);
                 }
                 "$count" if value == "true" || value == "false" => query.count = value == "true",
-                "$filter" => query.filter = filter_terms(&value)?,
+                "$filter" => query.filter = filter_terms(&value, fields)?,
                 "$skiptoken" => {
                     let bytes = URL_SAFE_NO_PAD
                         .decode(value)
@@ -88,12 +109,17 @@ impl Query {
 
     pub fn matches(&self, resource: &Map<String, Value>) -> bool {
         self.filter.is_empty()
-            || self.filter.iter().any(|(name, expected)| {
-                resource
-                    .get(name)
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value == expected)
-            })
+            || self
+                .filter
+                .iter()
+                .any(|(name, expected)| match resource.get(name) {
+                    Some(Value::Array(values)) if name == ANY_NAME => {
+                        values.iter().any(|value| value.as_str() == Some(expected))
+                    }
+                    value => value
+                        .and_then(Value::as_str)
+                        .is_some_and(|value| value == expected),
+                })
     }
 
     pub fn continuation(&self, cursor: &str) -> String {
@@ -103,21 +129,28 @@ impl Query {
     }
 }
 
-fn filter_terms(mut text: &str) -> Result<Vec<(String, String)>, &'static str> {
+/// Reads `field eq 'literal'` terms joined by ` or `. A term on the `servicePrincipalNames`
+/// collection is written `servicePrincipalNames/any(c:c eq 'literal')`, with any lambda variable.
+fn filter_terms(mut text: &str, fields: &[&str]) -> Result<Vec<(String, String)>, &'static str> {
     let mut terms = Vec::new();
     loop {
         let (field, rest) = text
             .split_once(" eq ")
             .ok_or("Only equality filters joined by or are modeled.")?;
-        if !matches!(
-            field,
-            "displayName"
-                | "mailNickname"
-                | "mail"
-                | "userPrincipalName"
-                | "onPremisesUserPrincipalName"
-        ) {
+        let (field, lambda) = match field.split_once("/any(") {
+            Some((field, lambda)) => (field, Some(lambda)),
+            None => (field, None),
+        };
+        if !fields.contains(&field) || lambda.is_some() != (field == ANY_NAME) {
             return Err("This filter field is not modeled.");
+        }
+        if let Some(lambda) = lambda {
+            let (variable, body) = lambda
+                .split_once(':')
+                .ok_or("Only equality filters joined by or are modeled.")?;
+            if variable.is_empty() || variable != body {
+                return Err("Only equality filters joined by or are modeled.");
+            }
         }
         let mut rest = rest
             .strip_prefix('\'')
@@ -133,6 +166,11 @@ fn filter_terms(mut text: &str) -> Result<Vec<(String, String)>, &'static str> {
             } else {
                 break;
             }
+        }
+        if lambda.is_some() {
+            rest = rest
+                .strip_prefix(')')
+                .ok_or("Only equality filters joined by or are modeled.")?;
         }
         terms.push((field.to_owned(), value));
         if rest.is_empty() {

@@ -219,7 +219,8 @@ sealed class Fixture : IAsyncDisposable
   // Graph resource URIs and v1 issuer values below are token claims, never connection targets.
   public string Token(string audience = "https://graph.microsoft.com", string? issuer = null,
       long exp = Now + 3600, long nbf = Now - 60, bool appOnly = false, bool badSignature = false,
-      string? oid = null, string? tenant = null, string version = "2.0", bool clientClaim = true)
+      string? oid = null, string? tenant = null, string version = "2.0", bool clientClaim = true,
+      string[]? roles = null)
   {
     var header = B64(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", kid = Values.Name("signing-key") }));
     var claims = new Dictionary<string, object>
@@ -233,7 +234,7 @@ sealed class Fixture : IAsyncDisposable
       ["nbf"] = nbf
     };
     if (clientClaim) claims[version == "1.0" ? "appid" : "azp"] = Values.Guid("client-id");
-    if (appOnly) claims["roles"] = new[] { "Directory.Read.All" };
+    if (appOnly) claims["roles"] = roles ?? ["Directory.Read.All"];
     else claims["scp"] = "User.Read Directory.Read.All Group.Read.All User.Read.All";
     var message = header + "." + B64(JsonSerializer.SerializeToUtf8Bytes(claims));
     var signature = signing.SignData(Encoding.ASCII.GetBytes(message), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

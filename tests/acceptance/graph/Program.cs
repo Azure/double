@@ -523,4 +523,127 @@ static class Scenarios
       f.Members(0); await f.Import();
     }
   }
+
+  static async Task<(string Id, string AppId, string OtherId)> SeedServicePrincipals(Fixture f)
+  {
+    var (id, appId) = (Values.Guid("sp-self"), Values.Guid("app-self"));
+    var (otherId, otherAppId) = (Values.Guid("sp-other"), Values.Guid("app-other"));
+    f.Document["servicePrincipals"] = new JsonArray(
+        new JsonObject
+        {
+          ["id"] = id, ["appId"] = appId, ["displayName"] = Values.Name("sp-self-name"),
+          ["servicePrincipalType"] = "Application", ["servicePrincipalNames"] = new JsonArray(appId)
+        },
+        new JsonObject
+        {
+          ["id"] = otherId, ["appId"] = otherAppId, ["displayName"] = Values.Name("sp-other-name"),
+          ["servicePrincipalType"] = "Application", ["servicePrincipalNames"] = new JsonArray(otherAppId)
+        });
+    await f.Import();
+    return (id, appId, otherId);
+  }
+
+  static void CheckServicePrincipal(ServicePrincipal? found, Fixture f, string id)
+  {
+    var source = f.Document["servicePrincipals"]!.AsArray().Single(x => x!["id"]!.ToString() == id)!;
+    Check(found?.Id == id && found.AppId == source["appId"]!.ToString()
+        && found.DisplayName == source["displayName"]!.ToString(), "Service principal differs");
+  }
+
+  public static async Task test_lookup_service_principal_by_name(Fixture f)
+  {
+    var (id, appId, _) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    var page = await f.Graph.ServicePrincipals.GetAsync(c =>
+    {
+      f.Auth(c.Headers); c.QueryParameters.Filter = $"servicePrincipalNames/any(c:c eq '{appId}')";
+      c.QueryParameters.Select = ["id", "appId", "displayName"];
+    });
+    SetEqual(page!.Value!.Select(x => x.Id), id);
+    CheckServicePrincipal(page.Value!.Single(), f, id);
+  }
+
+  public static async Task test_read_service_principal_by_id(Fixture f)
+  {
+    var (id, _, _) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    CheckServicePrincipal(await f.Graph.ServicePrincipals[id].GetAsync(c =>
+    { f.Auth(c.Headers); c.QueryParameters.Select = ["id", "appId", "displayName"]; }), f, id);
+  }
+
+  public static async Task test_follow_service_principal_continuations(Fixture f)
+  {
+    const string name = "paging.tenant.example";
+    string[] ids = Enumerable.Range(0, 101).Select(i => Values.Guid($"paging-sp-{i}")).ToArray();
+    f.Document["servicePrincipals"] = new JsonArray(ids.Select((id, i) => new JsonObject
+    {
+      ["id"] = id, ["appId"] = Values.Guid($"paging-app-{i}"),
+      ["displayName"] = $"Synthetic service principal {i}",
+      ["servicePrincipalNames"] = new JsonArray(name)
+    }).ToArray());
+    f.Document["servicePrincipals"]!.AsArray().Add(new JsonObject
+    {
+      ["id"] = Values.Guid("nonmatching-sp"), ["appId"] = Values.Guid("nonmatching-app"),
+      ["displayName"] = "Excluded by filter"
+    });
+    await f.Import();
+    f.Bearer = f.Token(appOnly: true);
+    foreach (int? top in new int?[] { null, 200 })
+    {
+      var first = await f.Graph.ServicePrincipals.GetAsync(c =>
+      {
+        f.Auth(c.Headers); c.Headers.Add("ConsistencyLevel", "eventual");
+        c.QueryParameters.Filter = $"servicePrincipalNames/any(c:c eq '{name}')";
+        c.QueryParameters.Select = ["id"];
+        c.QueryParameters.Top = top;
+        c.QueryParameters.Count = true;
+      }) ?? throw new InvalidOperationException("Missing first page");
+      Check(first.Value?.Count == 100, $"Expected 100 on first page for top={top}; got {first.Value?.Count}");
+      Check(first.OdataCount == ids.Length, $"Wrong filtered count: {first.OdataCount}");
+      var next = first.OdataNextLink ?? throw new InvalidOperationException("Missing continuation");
+      var last = await f.Graph.ServicePrincipals.WithUrl(next).GetAsync(c =>
+      { f.Auth(c.Headers); c.Headers.Add("ConsistencyLevel", "eventual"); })
+          ?? throw new InvalidOperationException("Missing last page");
+      Check(last.Value?.Count == 1 && last.OdataNextLink == null, "Expected a final one-item page");
+      Check(first.Value!.Concat(last.Value!).All(sp => sp.Id != null && sp.DisplayName == null),
+        "Expected ID projection on both pages");
+      SetEqual(first.Value!.Concat(last.Value!).Select(sp => sp.Id), ids);
+    }
+  }
+
+  public static async Task test_read_service_principal_by_app_id(Fixture f)
+  {
+    var (id, appId, _) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    CheckServicePrincipal(await f.Graph.ServicePrincipalsWithAppId(appId).GetAsync(c => f.Auth(c.Headers)), f, id);
+  }
+
+  public static async Task test_reject_roleless_other_service_principal(Fixture f)
+  {
+    var (id, appId, otherId) = await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true, roles: [], oid: id);
+    CheckServicePrincipal(await f.Graph.ServicePrincipalsWithAppId(appId).GetAsync(c => f.Auth(c.Headers)), f, id);
+    try { await f.Graph.ServicePrincipals[otherId].GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("Roleless read of another service principal succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 403 && error.Error?.Code == "Authorization_RequestDenied"
+          && error.Error.Message == "Insufficient privileges to complete the operation."
+          && error.Error.InnerError?.RequestId != null,
+          $"Roleless read answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
+    }
+  }
+
+  public static async Task test_read_missing_service_principal_app_id(Fixture f)
+  {
+    await SeedServicePrincipals(f);
+    f.Bearer = f.Token(appOnly: true);
+    var absent = Values.Guid("app-absent");
+    try { await f.Graph.ServicePrincipalsWithAppId(absent).GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("Missing appId read succeeded"); }
+    catch (ODataError error)
+    {
+      Check(error.ResponseStatusCode == 404 && error.Error?.Code == "Request_ResourceNotFound"
+          && error.Error.InnerError?.RequestId != null,
+          $"Missing appId read answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
+    }
+  }
 }
