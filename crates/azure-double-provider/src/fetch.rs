@@ -40,6 +40,12 @@ const HEAD_LIMIT: usize = 64 * 1024;
 /// The most bytes one chunk-size line of a chunked body may take, with its line end.
 const CHUNK_LINE_LIMIT: u64 = 4 * 1024;
 
+/// The most bytes a chunked body's framing may take in total: its chunk-size lines with their
+/// line ends, and the line end after each chunk. This is 64 KiB plus eight times
+/// [`FETCH_LIMIT`]: sixteen-byte chunks of a body at the limit take well under it, and one-byte
+/// chunks with long extensions don't.
+const FRAMING_LIMIT: u64 = 64 * 1024 + 8 * 1024 * 1024;
+
 /// Why [`Origins::fetch`] returned no response. Its message names the URL and the problem.
 #[derive(Debug)]
 pub struct FetchError {
@@ -459,26 +465,31 @@ fn parse(mut reader: impl BufRead) -> Result<Response, Problem> {
 }
 
 /// Reads a chunked body's chunks, up to the last, empty one. Each chunk-size line may take at
-/// most [`CHUNK_LINE_LIMIT`] bytes, and the joined chunks at most [`FETCH_LIMIT`].
+/// most [`CHUNK_LINE_LIMIT`] bytes, all the framing together at most [`FRAMING_LIMIT`], and the
+/// joined chunks at most [`FETCH_LIMIT`].
 fn dechunk(reader: &mut impl BufRead) -> Result<Vec<u8>, Problem> {
+    const OVER: Problem = Problem::Response("has more chunk framing than it allows");
     let mut body = Vec::new();
     let mut line = Vec::new();
+    let mut framing = FRAMING_LIMIT;
     loop {
         line.clear();
         reader
             .by_ref()
-            .take(CHUNK_LINE_LIMIT)
+            .take(CHUNK_LINE_LIMIT.min(framing))
             .read_until(b'\n', &mut line)
             .map_err(|error| read_failed(error, "ended inside a chunk size"))?;
+        let taken = u64::try_from(line.len()).unwrap_or(u64::MAX);
         let Some(size) = line.strip_suffix(b"\r\n") else {
-            return Err(Problem::Response(
-                if u64::try_from(line.len()).unwrap_or(u64::MAX) >= CHUNK_LINE_LIMIT {
-                    "has an invalid chunk size"
-                } else {
-                    "ended inside a chunk size"
-                },
-            ));
+            return Err(if taken >= framing {
+                OVER
+            } else if taken >= CHUNK_LINE_LIMIT {
+                Problem::Response("has an invalid chunk size")
+            } else {
+                Problem::Response("ended inside a chunk size")
+            });
         };
+        framing = framing.saturating_sub(taken);
         let size = std::str::from_utf8(size)
             .ok()
             .map(|line| line.split(';').next().unwrap_or_default().trim())
@@ -502,6 +513,7 @@ fn dechunk(reader: &mut impl BufRead) -> Result<Vec<u8>, Problem> {
         if &end != b"\r\n" {
             return Err(Problem::Response("has a chunk without its line end"));
         }
+        framing = framing.checked_sub(2).ok_or(OVER)?;
     }
 }
 #[cfg(test)]
