@@ -10,10 +10,12 @@
 # It ends by writing an env file that puts the selected tools on PATH; source it in each shell
 # that runs the check. The workflow requires an x86-64 machine, the only one it is tested on.
 #
-# Run it from a checkout inside the machine, as the machine's user. Running it again installs
+# Run it from a checkout inside the machine, as the machine's user. Running it again downloads
 # only what is missing. It reads and writes no Cargo configuration file, so crates come from
 # whatever registry the user's Cargo settings name.
 set -euo pipefail
+# Command substitutions stop on a failed command too, as the rest of the script does.
+shopt -s inherit_errexit
 
 ZIG_VERSION=0.17.1
 ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
@@ -26,6 +28,12 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 # shellcheck source=../../../xtask/ci/prepare.sh
 source "$root/xtask/ci/prepare.sh"
 
+# Downloads with prepare.sh's `download`, which checks the checksum, in a shell of its own, so
+# a failed transfer stops it even where the caller tests its status, and fails when either fails.
+fetch() {
+  bash -c 'set -euo pipefail; source "$1/xtask/ci/prepare.sh"; download "$2" "$3" "$4"' fetch "$root" "$@"
+}
+
 # Installs rustup with the pinned rustup-init unless the user already has it.
 rustup_install() {
   local bin=$1 downloads
@@ -34,20 +42,35 @@ rustup_install() {
     return
   fi
   downloads=$(mktemp -d)
-  download "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init" \
-    "$downloads/rustup-init" "$RUSTUP_SHA256"
+  if ! fetch "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init" \
+    "$downloads/rustup-init" "$RUSTUP_SHA256"; then
+    rm -r "$downloads"
+    echo "The rustup-init download failed or didn't match its checksum, so nothing was installed." >&2
+    return 1
+  fi
   chmod +x "$downloads/rustup-init"
   "$downloads/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
   rm -r "$downloads"
 }
 
-# Writes the command `name` into `bin` as `zig <tool>`. The cc crate names the Rust target with
-# --target=, such as x86_64-unknown-linux-gnu, which Zig doesn't parse, so the command drops it;
-# `tool` names the target as Zig spells it.
+# Prints its argument as one single-quoted shell word, for the files this script writes.
+quote() {
+  local quote="'" escaped="'\\''"
+  printf "'%s'" "${1//$quote/$escaped}"
+}
+
+# Writes the command `name` into `bin` that runs `zig` with the remaining arguments first. The cc
+# crate names the Rust target with --target=, such as x86_64-unknown-linux-gnu, which Zig doesn't
+# parse, so the command drops it; the arguments name the target as Zig spells it.
 shim() {
-  local bin=$1 name=$2 zig=$3 tool=$4
-  printf '#!/bin/sh\n%s\nfor arg do\n  shift\n  case $arg in\n    --target=*) ;;\n    *) set -- "$@" "$arg" ;;\n  esac\ndone\nexec "%s" %s "$@"\n' \
-    "$SHIM_MARK" "$zig" "$tool" > "$bin/$name.new"
+  local bin=$1 name=$2 word words
+  shift 2
+  words=
+  for word; do
+    words+="$(quote "$word") "
+  done
+  printf '#!/bin/sh\n%s\nfor arg do\n  shift\n  case $arg in\n    --target=*) ;;\n    *) set -- "$@" "$arg" ;;\n  esac\ndone\nexec %s"$@"\n' \
+    "$SHIM_MARK" "$words" > "$bin/$name.new"
   chmod 755 "$bin/$name.new"
   mv "$bin/$name.new" "$bin/$name"
 }
@@ -66,10 +89,11 @@ native_cc() {
 }
 
 # Selects the C compiler. It keeps a native cc and removes the commands an earlier run wrote;
-# with none, it installs Zig and the cc and ar commands in `data`/bin. Prints the folder to put
-# on PATH, or nothing for a native cc.
+# with none, it installs Zig and the cc and ar commands in `data`/bin. Sets `zig_bin` to the
+# folder to put on PATH, or to nothing for a native cc.
 linker() {
   local data=$1 found dir downloads name
+  zig_bin=
   found=$(native_cc "$data/bin")
   if [[ -n $found ]]; then
     echo "Linking with the C compiler at $found." >&2
@@ -85,26 +109,32 @@ linker() {
     echo "Zig $ZIG_VERSION is already installed in $dir." >&2
   else
     downloads=$(mktemp -d)
-    download "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz" \
-      "$downloads/zig.tar.xz" "$ZIG_SHA256" >&2
-    mkdir -p "$downloads/zig" "$(dirname "$dir")"
+    if ! fetch "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz" \
+      "$downloads/zig.tar.xz" "$ZIG_SHA256" >&2; then
+      rm -r "$downloads"
+      echo "The Zig download failed or didn't match its checksum, so Zig wasn't installed." >&2
+      return 1
+    fi
+    mkdir -p "$downloads/zig" "$data"
     tar xJf "$downloads/zig.tar.xz" -C "$downloads/zig" --strip-components=1
     mv "$downloads/zig" "$dir"
     rm -r "$downloads"
   fi
   mkdir -p "$data/bin"
-  shim "$data/bin" cc "$dir/zig" "cc -target x86_64-linux-gnu"
+  shim "$data/bin" cc "$dir/zig" cc -target x86_64-linux-gnu
   shim "$data/bin" ar "$dir/zig" ar
   echo "Linking with Zig through $data/bin/cc." >&2
-  echo "$data/bin"
+  zig_bin=$data/bin
 }
 
 install() {
-  if [[ $(id -u) == 0 ]]; then
+  local uid
+  uid=$(id -u)
+  if [[ $uid == 0 ]]; then
     echo "Run podman-machine.sh as the machine's own user, not as root." >&2
     return 1
   fi
-  local arch bin=${CARGO_HOME:-$HOME/.cargo}/bin data=${XDG_DATA_HOME:-$HOME/.local/share}/azure-double path
+  local arch bin=${CARGO_HOME:-$HOME/.cargo}/bin data=${XDG_DATA_HOME:-$HOME/.local/share}/azure-double path zig_bin
   arch=$(uname -m)
   if [[ $arch != x86_64 ]]; then
     echo "This workflow requires an x86-64 Podman machine; this machine is $arch." >&2
@@ -116,15 +146,15 @@ install() {
   rustup set auto-self-update disable
   cd "$root"
   rustup toolchain install
-  path=$(linker "$data")
-  path=${path:+$path:}$bin
+  linker "$data"
+  path=${zig_bin:+$zig_bin:}$bin
   mkdir -p "$data"
-  printf 'export PATH="%s:$PATH"\n' "$path" > "$data/env"
+  printf 'export PATH=%s:"$PATH"\n' "$(quote "$path")" > "$data/env"
   export PATH="$path:$PATH"
   rustc --version
   cargo --version
   podman --version
-  echo "Run this in each shell that runs the check: . \"$data/env\""
+  echo "Run this in each shell that runs the check: . $(quote "$data/env")"
 }
 
 if [[ $# != 0 ]]; then

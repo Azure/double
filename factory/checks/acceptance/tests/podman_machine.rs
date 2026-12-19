@@ -94,7 +94,8 @@ impl Scratch {
         // tar xJf ARCHIVE -C DIR --strip-components=1
         self.stand_in(
             "tar",
-            "printf '#!/usr/bin/env bash\\necho \"$*\" >> \"$SCRATCH/zig-calls\"\\n' > \"$4/zig\"\n\
+            "echo \"$*\" >> \"$SCRATCH/tar-calls\"\n\
+             printf '#!/usr/bin/env bash\\necho \"$*\" >> \"$SCRATCH/zig-calls\"\\n' > \"$4/zig\"\n\
              chmod 755 \"$4/zig\"",
         );
         for name in ["rustc", "cargo", "podman"] {
@@ -132,16 +133,24 @@ impl Scratch {
     }
 
     fn run_with_path(&self, path: &str) -> Output {
-        Command::new(self.path("programs/bash"))
+        self.run_with(path, &[])
+    }
+
+    /// Runs the script with `PATH`, then `HOME` and `CARGO_HOME` in this folder, then `vars`.
+    fn run_with(&self, path: &str, vars: &[(&str, PathBuf)]) -> Output {
+        let mut command = Command::new(self.path("programs/bash"));
+        command
             .arg(root().join(SCRIPT))
             .current_dir(root())
             .env_clear()
             .env("PATH", path)
             .env("HOME", self.path("home"))
             .env("CARGO_HOME", self.path("cargo-home"))
-            .env("SCRATCH", &self.0)
-            .output()
-            .expect("bash runs")
+            .env("SCRATCH", &self.0);
+        for (name, value) in vars {
+            command.env(name, value);
+        }
+        command.output().expect("bash runs")
     }
 }
 
@@ -233,7 +242,7 @@ fn a_second_run_downloads_nothing_and_keeps_the_cargo_configuration() {
     assert_eq!(
         scratch.lines(ENV),
         [format!(
-            "export PATH=\"{}:{}:$PATH\"",
+            "export PATH='{}:{}':\"$PATH\"",
             scratch.path(SHIMS).display(),
             scratch.path("cargo-home/bin").display()
         )]
@@ -358,6 +367,125 @@ fn an_existing_ar_is_left_alone() {
         env[0].contains(&scratch.path(SHIMS).display().to_string()),
         "{env:?}"
     );
+}
+
+/// A download that fails, or doesn't match its checksum, stops the script before it unpacks or
+/// runs the download, and leaves nothing installed.
+#[test]
+fn a_failed_download_installs_nothing() {
+    let zig = "home/.local/share/azure-double/zig-0.17.1";
+    for (case, failing, curl) in [
+        ("bad-rustup", "b1c8cb14", ""),
+        ("bad-zig", "3581863e", ""),
+        (
+            "lost-zig",
+            "",
+            "for arg do\n  if [[ $arg == *ziglang* ]]; then echo \"$arg\" >> \"$SCRATCH/urls\"; exit 22; fi\ndone\n",
+        ),
+    ] {
+        let scratch = Scratch::new(case);
+        scratch.stand_in(
+            "sha256sum",
+            &format!(
+                "input=$(cat)\necho \"$input\" >> \"$SCRATCH/checked\"\n[[ -z '{failing}' || $input != '{failing}'* ]]"
+            ),
+        );
+        if !curl.is_empty() {
+            let body = fs::read_to_string(scratch.path("bin/curl")).expect("curl is read");
+            let body = body.replacen("set -eu\n", &format!("set -eu\n{curl}"), 1);
+            fs::write(scratch.path("bin/curl"), body).expect("curl is written");
+        }
+        let output = scratch.run();
+        assert!(!output.status.success(), "{case} succeeds");
+        let stderr = text(&output.stderr);
+        if case == "bad-rustup" {
+            assert_eq!(scratch.lines("urls"), [RUSTUP_URL], "{case}");
+            assert!(
+                stderr.contains("The rustup-init download failed or didn't match its checksum"),
+                "{case}: {stderr}"
+            );
+            assert_eq!(scratch.lines("rustup-init-calls"), Vec::<String>::new());
+            assert!(!scratch.path("cargo-home/bin/rustup").exists(), "{case}");
+        } else {
+            assert_eq!(scratch.lines("urls"), [RUSTUP_URL, ZIG_URL], "{case}");
+            assert!(
+                stderr.contains("The Zig download failed or didn't match its checksum"),
+                "{case}: {stderr}"
+            );
+            let checks = if case == "lost-zig" { 1 } else { 2 };
+            assert_eq!(scratch.lines("checked").len(), checks, "{case}");
+        }
+        assert_eq!(scratch.lines("tar-calls"), Vec::<String>::new(), "{case}");
+        assert!(!scratch.path(zig).exists(), "{case}");
+        assert!(!scratch.path(SHIMS).exists(), "{case}");
+        assert!(!scratch.path(ENV).exists(), "{case}");
+    }
+}
+
+/// The env file and the cc and ar commands hold their paths as literal text, so a data folder
+/// and a Cargo home whose names hold a space, a `$`, and a quote still work, and the command
+/// the script prints to load the env file runs as printed.
+#[test]
+fn paths_are_written_as_literal_text() {
+    let scratch = Scratch::new("quoted");
+    let data = scratch.path("data $HOME 'quoted'");
+    let cargo = scratch.path("cargo $PATH home");
+    let output = scratch.run_with(
+        &scratch.search_path(),
+        &[
+            ("XDG_DATA_HOME", data.clone()),
+            ("CARGO_HOME", cargo.clone()),
+        ],
+    );
+    succeeded(&output);
+    let stdout = text(&output.stdout);
+    let load = stdout
+        .lines()
+        .last()
+        .and_then(|line| line.strip_prefix("Run this in each shell that runs the check: "))
+        .unwrap_or_else(|| panic!("the script names its env file: {stdout}"));
+
+    let shell = Command::new(scratch.path("programs/bash"))
+        .args([
+            "-c",
+            &format!(
+                "set -e\n{load}\ncc --target=x86_64-unknown-linux-gnu -o main main.o\nar crs lib.a main.o\nrustup --version"
+            ),
+        ])
+        .env_clear()
+        .env("PATH", scratch.path("programs"))
+        .env("SCRATCH", &scratch.0)
+        .output()
+        .expect("bash runs");
+    succeeded(&shell);
+    assert_eq!(
+        scratch.lines("zig-calls"),
+        [
+            "cc -target x86_64-linux-gnu -o main main.o",
+            "ar crs lib.a main.o"
+        ]
+    );
+    assert_eq!(
+        scratch.lines("rustup-calls").last().map(String::as_str),
+        Some("--version")
+    );
+    assert!(data.join("azure-double/zig-0.17.1/zig").is_file());
+}
+
+/// A command whose output the script uses, such as `id -u`, stops the script when it fails,
+/// before any download.
+#[test]
+fn a_failed_command_stops_the_script() {
+    for name in ["id", "uname"] {
+        let scratch = Scratch::new(&format!("failed-{name}"));
+        scratch.stand_in(name, "exit 1");
+        let output = scratch.run();
+        assert!(
+            !output.status.success(),
+            "the script succeeds without {name}"
+        );
+        assert_eq!(scratch.lines("urls"), Vec::<String>::new(), "{name}");
+    }
 }
 
 /// The toolchain belongs to the machine's own user, so the script refuses to run as root.
