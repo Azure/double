@@ -11,7 +11,7 @@
 
 ## Required scenarios for each side
 
-Each side has its own required set. For the official implementation, the required scenarios cover the operations scope selection selected and the credential forms released clients send for them: the surface the service's users test with, as [Services with an official emulator](../../design/official-emulators.md#three-outcomes) describes. A released-client operation outside that scope that the official implementation lacks is reported, not required: it is an `unsupported` entry with its source in the official row, and it doesn't block acceptance. For the double, the required scenarios are the released clients' operations, as [Why the person picks](../../design/official-emulators.md#why-the-person-picks) describes. The outcome the person picked decides which side must pass each one.
+Each side has its own required set. For the official implementation, the required scenarios cover the operations scope selection selected and the credential forms released clients send for them, which are the surface the service's users test with. A released-client operation outside that scope that the official implementation lacks is reported, not required: it is an `unsupported` entry with its source in the official row, and it doesn't block acceptance. For the double, the required scenarios are the released clients' operations, as [Why the person picks](../../design/official-emulators.md#why-the-person-picks) describes. The outcome the person picked decides which side must pass each one.
 
 | Outcome | The official implementation passes | The double passes |
 |---|---|---|

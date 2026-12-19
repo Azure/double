@@ -16,7 +16,7 @@ Pick an outcome from what the official emulator covers:
 
 | When | Pick | Why |
 |---|---|---|
-| The emulator serves every released-client operation and credential form that the service's users test with | `official` | The integration alone serves those tests, and the factory doesn't build a second implementation. |
+| The emulator covers the [required set for the official implementation](../factory/workflows/official-integration.md#required-scenarios-for-each-side) | `official` | The integration alone serves those tests, and the factory doesn't build a second implementation. |
 | The emulator leaves released-client surface uncovered | `both` | People who rely on the official emulator keep it, and the double serves the surface the emulator lacks. |
 | The emulator's package or image can't be used where Azure Double runs, for example because its installation terms don't fit | `double` | The double serves the service without the emulator. |
 
