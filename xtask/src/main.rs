@@ -42,8 +42,9 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
-  contoso-sample Sign two users in and out of the Contoso Expenses sample
-                 in Microsoft Edge with Podman, offline.
+  contoso-sample Sign both users in to the Contoso Expenses sample in
+                 Microsoft Edge and check Adele's sign-out, with Podman,
+                 offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories

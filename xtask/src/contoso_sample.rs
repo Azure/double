@@ -1,5 +1,5 @@
-//! Runs the Contoso Expenses sample against Azure Double and signs two fictional users in and out
-//! through Microsoft Edge, as `tests/acceptance/contoso-dotnet-sample/README.md` describes.
+//! Runs the Contoso Expenses sample against Azure Double, signs both fictional users in through
+//! Microsoft Edge, and checks Adele's sign-out, as `tests/acceptance/contoso-dotnet-sample/README.md` describes.
 //!
 //! The sample's dev container image runs the sample's one command, `./run.sh`, and the portal
 //! check image runs `browser/checks.mjs`. Both run in one pod with no network. Each run writes
@@ -26,7 +26,7 @@ const BROWSER: &str = "tests/acceptance/contoso-dotnet-sample/browser";
 const POLLS: u32 = 300;
 const POLL_SECONDS: u64 = 2;
 const READY: &str = "Contoso Expenses is ready";
-const PASSED: &str = "The sample signed both users in through Azure Double and showed their accounts, and signing out ended the session.";
+const PASSED: &str = "The sample signed both users in through Azure Double and showed their accounts, and signing Adele out ended her session.";
 
 /// What the run found: every check passed, a check failed, or the run couldn't verify the result.
 #[derive(Debug, PartialEq, Eq)]
@@ -145,11 +145,13 @@ struct Receipts {
 }
 
 impl Receipts {
-    /// Creates `<parent>/<pod>/receipts`. On Unix the pod directory is private to its owner and
+    /// Creates `<parent>/<pod>/receipts`, with an absolute path because Podman reads a relative
+    /// volume source as a volume name. On Unix the pod directory is private to its owner and
     /// the nested receipts directory is writable to the containers' non-root users, which
     /// rootless Podman maps to other host IDs. The caller's directory doesn't change.
     fn create(parent: &Path, pod: &str) -> io::Result<Self> {
-        fs::create_dir_all(parent)?;
+        let parent = std::path::absolute(parent)?;
+        fs::create_dir_all(&parent)?;
         let private = parent.join(pod);
         fs::create_dir(&private)?;
         let directory = private.join("receipts");
@@ -246,7 +248,9 @@ impl Run<'_> {
                     out,
                     "ERROR Podman didn't confirm that the pod {pod} is gone. Remove it with: podman pod rm --force {pod}"
                 );
-                leftover = Some("The browser checks passed, but the run left its pod.".to_owned());
+                leftover = Some(format!(
+                    "Podman didn't confirm that the run's pod {pod} is gone."
+                ));
             }
         }
         if self.volume_created {
@@ -259,8 +263,7 @@ impl Run<'_> {
                     "ERROR Podman didn't remove the public certificate volume {volume}. After removing the pod, run: podman volume rm {volume}"
                 );
                 leftover.get_or_insert_with(|| {
-                    "The browser checks passed, but the run left its public certificate volume."
-                        .to_owned()
+                    format!("Podman didn't remove the run's public certificate volume {volume}.")
                 });
             }
         }
@@ -303,8 +306,15 @@ fn execute(
     let leftover = run.cleanup(out);
     let _ = writeln!(out, "Results: {}", receipts.directory.display());
     match (outcome, leftover) {
-        (Some(outcome), _) => outcome,
-        (None, Some(reason)) => Outcome::Errored(reason),
+        // A leftover makes the result unverified, whatever the checks found, and the reason
+        // keeps the checks' own finding.
+        (Some(Outcome::Failed(finding) | Outcome::Errored(finding)), Some(reason)) => {
+            Outcome::Errored(format!("{finding} {reason}"))
+        }
+        (Some(outcome), None) => outcome,
+        (Some(Outcome::Passed) | None, Some(reason)) => {
+            Outcome::Errored(format!("Every check passed. {reason}"))
+        }
         (None, None) => Outcome::Passed,
     }
 }
@@ -523,12 +533,13 @@ mod tests {
     /// A Podman whose sample stops before it writes any readiness output.
     #[derive(Debug, Default)]
     struct EarlyExit {
-        calls: Vec<String>,
+        calls: Vec<Vec<String>>,
     }
 
     impl Engine for EarlyExit {
         fn podman(&mut self, args: &[&str], _show: bool) -> io::Result<i32> {
-            self.calls.push(args.join(" "));
+            self.calls
+                .push(args.iter().map(ToString::to_string).collect());
             Ok(match args {
                 ["image" | "volume", ..] | ["pod", "create" | "rm", ..] => 0,
                 ["pod", "exists", ..] => 1,
@@ -587,7 +598,7 @@ mod tests {
                 "run {run}: {reason}"
             );
             assert!(
-                !engine.calls.iter().any(|call| call.starts_with("exec")),
+                !engine.calls.iter().any(|call| call[0] == "exec"),
                 "{:?}",
                 engine.calls
             );
@@ -615,6 +626,95 @@ mod tests {
             );
         }
         fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn a_relative_output_directory_mounts_as_an_absolute_host_path() {
+        let relative = PathBuf::from(format!("contoso-relative-{}", run_id()));
+        let options = Options {
+            browser_image: "fixture".into(),
+            sample_image: "fixture".into(),
+            output_directory: relative.clone(),
+        };
+        let mut engine = EarlyExit::default();
+        let outcome = execute(&mut engine, &options, workspace_root(), &mut Vec::new());
+        let _ = fs::remove_dir_all(&relative);
+        assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+        let sources: Vec<&str> = engine
+            .calls
+            .iter()
+            .filter(|call| call[0] == "run")
+            .flat_map(|call| call.windows(2))
+            .filter(|pair| pair[0] == "--volume")
+            .filter_map(|pair| pair[1].strip_suffix(":/run/sample"))
+            .collect();
+        assert!(!sources.is_empty(), "{:?}", engine.calls);
+        for source in sources {
+            assert!(
+                Path::new(source).is_absolute(),
+                "Podman would read {source} as a volume name"
+            );
+            assert!(source.contains(&*relative.to_string_lossy()), "{source}");
+        }
+    }
+
+    /// A Podman whose sample gets ready, whose browser checks fail, and whose pods never go.
+    #[derive(Debug, Default)]
+    struct FailedAndLeft;
+
+    impl Engine for FailedAndLeft {
+        fn podman(&mut self, args: &[&str], _show: bool) -> io::Result<i32> {
+            let receipts = || {
+                args.iter()
+                    .find_map(|arg| arg.strip_suffix(":/run/sample"))
+                    .map(PathBuf::from)
+                    .expect("the container mounts its receipts directory")
+            };
+            Ok(match args {
+                ["run", "--detach", ..] => {
+                    fs::write(
+                        receipts().join("sample.log"),
+                        "with the password test-placeholder\nContoso Expenses is ready\n",
+                    )?;
+                    0
+                }
+                ["run", "--user", ..] => {
+                    fs::write(receipts().join("browser-exit"), "1\n")?;
+                    1
+                }
+                _ => 0,
+            })
+        }
+
+        fn pause(&mut self, _seconds: u64) {}
+    }
+
+    #[test]
+    fn a_failed_check_with_an_unconfirmed_cleanup_is_unverified_and_keeps_both_reasons() {
+        let parent = std::env::temp_dir().join(format!("contoso-left-{}", run_id()));
+        let options = Options {
+            browser_image: "fixture".into(),
+            sample_image: "fixture".into(),
+            output_directory: parent.clone(),
+        };
+        let outcome = execute(
+            &mut FailedAndLeft,
+            &options,
+            workspace_root(),
+            &mut Vec::new(),
+        );
+        let _ = fs::remove_dir_all(&parent);
+        let Outcome::Errored(reason) = &outcome else {
+            panic!("expected an unverified result, which exits with status 2, got {outcome:?}");
+        };
+        assert!(reason.contains("The browser checks failed."), "{reason}");
+        assert!(
+            reason.contains("Podman didn't confirm that the run's pod"),
+            "{reason}"
+        );
+        let mut out = Vec::new();
+        let _ = report(&outcome, &mut out);
+        assert!(String::from_utf8(out).unwrap().starts_with("ERROR "));
     }
 
     fn parse_error(args: &[&str]) -> String {
