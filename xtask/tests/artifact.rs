@@ -1,7 +1,9 @@
 //! Builds a release with `cargo xtask package` and checks it with `cargo xtask artifact-check`,
 //! as a maintainer runs them.
 //!
-//! The tests need an x86-64 Linux host with `tar` and `sha256sum`. The tests that run
+//! The tests need an x86-64 Linux host with `tar` and `sha256sum`. `static_build_with_musl` also
+//! needs musl's C compiler and Rust's `x86_64-unknown-linux-musl` target, which
+//! `bash xtask/ci/prepare.sh musl` installs. The tests that run
 //! `artifact-check` also need Podman on `PATH`, and fail without it.
 //! `included_archives_and_another_version_with_podman` also needs a working tree that matches
 //! `HEAD`, because `--built-from` refuses local changes.
@@ -14,6 +16,8 @@ use std::process::{self, Command, Output};
 
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 const TARGET: &str = "x86_64-unknown-linux-gnu";
+/// The Linux target whose executable links musl statically.
+const STATIC: &str = "x86_64-unknown-linux-musl";
 /// The release target whose archive the tests build with `tar`, as if another machine built it.
 const FOREIGN: &str = "aarch64-apple-darwin";
 const LABEL: &str = "org.azure.double.run";
@@ -542,5 +546,109 @@ fn artifact_check_with_podman() {
             .strip_prefix("cold-start-ms ")
             .is_some_and(|ms| ms.parse::<u64>().is_ok())),
         "the check reports no cold-start time"
+    );
+}
+
+/// `cargo xtask package --target x86_64-unknown-linux-musl` writes the installer, the archive,
+/// and `SHA256SUMS` for that target. `readelf` finds no interpreter and no needed library in the
+/// archived executable, and the installer, run as this account, installs an executable that runs
+/// and the notices with musl's copyright. The test must not run as root, which installs into
+/// `/usr/local`.
+#[test]
+fn static_build_with_musl() {
+    let scratch = Scratch::new("static");
+    let out = scratch.path("out");
+    let stdout = succeeded(
+        &xtask(&["package", "--target", STATIC, "--out-dir", utf8(&out)]),
+        "package --target x86_64-unknown-linux-musl",
+    );
+    assert_eq!(stdout.lines().last(), Some(utf8(&out)));
+    let archive = names(&out)
+        .into_iter()
+        .find(|name| name.ends_with(&format!("-{STATIC}.tar.gz")))
+        .expect("package wrote the archive");
+    let stem = archive
+        .strip_suffix(".tar.gz")
+        .expect("an archive")
+        .to_owned();
+    let version = stem
+        .strip_prefix("azure-double-")
+        .and_then(|rest| rest.strip_suffix(&format!("-{STATIC}")))
+        .expect("the archive names the version")
+        .to_owned();
+    let installer = format!("{stem}-install.sh");
+    assert_eq!(
+        names(&out),
+        BTreeSet::from([installer.clone(), archive.clone(), "SHA256SUMS".to_owned()])
+    );
+    assert_eq!(
+        succeeded(
+            &run("sha256sum", &["--check", "--strict", "SHA256SUMS"], &out),
+            "sha256sum --check"
+        ),
+        format!("{installer}: OK\n{archive}: OK\n")
+    );
+    succeeded(
+        &run("tar", &["-xzf", utf8(&out.join(&archive))], &scratch.0),
+        "tar -xzf",
+    );
+    // readelf reads the executable's program headers and dynamic section independently of the
+    // task's own check: a static executable names no interpreter and needs no library.
+    let executable = scratch.0.join(&stem).join("bin/azure-double");
+    let headers = succeeded(
+        &run(
+            "readelf",
+            &[
+                "--wide",
+                "--program-headers",
+                "--dynamic",
+                utf8(&executable),
+            ],
+            &scratch.0,
+        ),
+        "readelf",
+    );
+    assert!(
+        headers.contains("LOAD") && !headers.contains("INTERP") && !headers.contains("(NEEDED)"),
+        "{headers}"
+    );
+
+    // The installer installs into ~/.local for an account other than root.
+    let home = scratch.path("home");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).expect("the home directory is created");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let install = Command::new("sh")
+        .arg(out.join(&installer))
+        .current_dir(&scratch.0)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &path)
+        .output()
+        .expect("sh starts");
+    assert_eq!(
+        succeeded(&install, "the installer"),
+        format!(
+            "Installed azure-double {version} in {}.\n",
+            bin.join("azure-double").display()
+        )
+    );
+    assert!(
+        fs::read(bin.join("azure-double")).expect("the installed executable")
+            == fs::read(&executable).expect("the archived executable"),
+        "the installer installs another executable than the archive's"
+    );
+    assert_eq!(
+        succeeded(
+            &run(utf8(&bin.join("azure-double")), &["--version"], &scratch.0),
+            "azure-double --version"
+        ),
+        format!("azure-double {version}\n")
+    );
+    let notices = home.join(".local/share/doc/azure-double/THIRD-PARTY-NOTICES.txt");
+    let notices = fs::read_to_string(&notices).expect("the installer installs the notices");
+    assert!(
+        notices.contains("Copyright © 2005-2020 Rich Felker, et al."),
+        "{notices}"
     );
 }

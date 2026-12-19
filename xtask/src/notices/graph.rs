@@ -1,7 +1,8 @@
 //! Finds the third-party crates that a release ships.
 //!
 //! A release ships the executables of the packages in [`release::PACKAGES`],
-//! built for each target in [`release::TARGETS`]. The crates linked into them
+//! and `cargo xtask package` builds them for each target in
+//! [`release::BUILD_TARGETS`]. The crates linked into them
 //! are the packages those packages reach through normal dependencies when
 //! built for a target. Build dependencies and procedural macros run only while
 //! compiling, so neither they nor the crates only they use end up in an
@@ -77,7 +78,7 @@ pub fn read(manifest: &Path) -> Result<Graph, Box<dyn Error>> {
     }
 
     let mut crates = BTreeMap::new();
-    for target in release::TARGETS {
+    for target in release::BUILD_TARGETS {
         for (name, version) in linked(manifest, target)? {
             let key = (name.as_str(), version.as_str());
             let found = third_party.get(&key).map_or(&[][..], Vec::as_slice);

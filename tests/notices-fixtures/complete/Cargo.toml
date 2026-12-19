@@ -19,4 +19,7 @@ dev-only-dependency = { path = "../vendor/dev-only-dependency" }
 [target.'cfg(windows)'.dependencies]
 windows-only-dependency = { path = "../vendor/windows-only-dependency" }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+musl-only-dependency = { path = "../vendor/musl-only-dependency" }
+
 [workspace]

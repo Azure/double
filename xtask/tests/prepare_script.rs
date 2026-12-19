@@ -2,7 +2,7 @@
 //!
 //! The step tests run the script as CI does, `bash xtask/ci/prepare.sh tools`
 //! or `bash -s system` from standard input. Stand-ins for `curl`, `sha256sum`,
-//! `tar`, `sleep`, `rustup`, `rustc`, `cargo`, and `tdnf` come first on
+//! `tar`, `sleep`, `rustup`, `rustc`, `cargo`, `tdnf`, `nproc`, and `make` come first on
 //! `PATH`, so no test uses the network or waits, and `sleep` records how long
 //! it was asked to wait. The `download` tests source the script, which defines
 //! its functions and runs no step, and call `download` with a stand-in `curl`.
@@ -283,6 +283,11 @@ fn the_system_step_runs_from_standard_input() {
         calls[0].starts_with("install -y ca-certificates curl"),
         "{calls:?}"
     );
+    // The musl step runs make, so the system step installs it.
+    assert!(
+        calls[0].split(' ').any(|package| package == "make"),
+        "{calls:?}"
+    );
     assert_eq!(calls[1], "clean all");
 }
 
@@ -302,8 +307,86 @@ fn without_a_step_the_script_prints_its_usage() {
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
-            stderr.contains("Usage: prepare.sh system|tools..."),
+            stderr.contains("Usage: prepare.sh system|tools|musl..."),
             "{stderr}"
         );
     }
+}
+
+/// Runs `bash xtask/ci/prepare.sh musl` with stand-ins: `curl` logs its
+/// arguments, `tar` unpacks a `configure` that logs its arguments, `make` logs
+/// its arguments and installs a `musl-gcc` stand-in on `make install`, and
+/// `rustup` logs its arguments.
+#[test]
+fn the_musl_step_builds_musl_into_cargo_home_and_adds_the_target() {
+    let scratch = Scratch::new("musl");
+    scratch.stand_in(
+        "curl",
+        "printf '%s\\n' \"$@\" >> \"$SCRATCH/curl-arguments\"\n\
+         while [[ $# -gt 0 ]]; do\n  \
+           if [[ $1 == --output ]]; then : > \"$2\"; fi\n  \
+           shift\n\
+         done",
+    );
+    scratch.stand_in("sha256sum", "cat > \"$SCRATCH/checked\"");
+    scratch.stand_in(
+        "tar",
+        "dir=$4/musl-1.2.5\n\
+         mkdir -p \"$dir\"\n\
+         printf '#!/usr/bin/env bash\\necho \"$*\" > \"$SCRATCH/configure-arguments\"\\n' > \"$dir/configure\"\n\
+         chmod 755 \"$dir/configure\"",
+    );
+    scratch.stand_in("nproc", "echo 4");
+    scratch.stand_in(
+        "make",
+        "echo \"$*\" >> \"$SCRATCH/make-calls\"\n\
+         if [[ $* == install ]]; then\n  \
+           mkdir -p \"$CARGO_HOME/musl/bin\"\n  \
+           printf '#!/bin/sh\\necho musl-gcc \"$@\"\\n' > \"$CARGO_HOME/musl/bin/musl-gcc\"\n  \
+           chmod 755 \"$CARGO_HOME/musl/bin/musl-gcc\"\n\
+         fi",
+    );
+    scratch.stand_in("rustup", "echo \"$*\" >> \"$SCRATCH/rustup-calls\"");
+    let output = bash(&scratch)
+        .args([SCRIPT, "musl"])
+        .output()
+        .expect("bash runs");
+    let stdout = text(&output.stdout);
+    assert!(
+        output.status.success(),
+        "the musl step fails: {}{stdout}",
+        text(&output.stderr)
+    );
+    let cargo_home = scratch.path("cargo-home");
+    assert!(
+        scratch
+            .lines("curl-arguments")
+            .contains(&"https://musl.libc.org/releases/musl-1.2.5.tar.gz".to_owned()),
+        "{:?}",
+        scratch.lines("curl-arguments")
+    );
+    let checked = scratch.lines("checked");
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    assert!(
+        checked[0]
+            .starts_with("a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  "),
+        "{checked:?}"
+    );
+    assert_eq!(
+        scratch.lines("configure-arguments"),
+        [format!(
+            "--prefix={}/musl --disable-shared",
+            cargo_home.display()
+        )]
+    );
+    assert_eq!(scratch.lines("make-calls"), ["-j4", "install"]);
+    assert_eq!(
+        fs::read_link(cargo_home.join("bin/x86_64-linux-musl-gcc")).expect("the compiler link"),
+        cargo_home.join("musl/bin/musl-gcc")
+    );
+    assert!(stdout.contains("musl-gcc --version"), "{stdout}");
+    assert_eq!(
+        scratch.lines("rustup-calls"),
+        ["target add x86_64-unknown-linux-musl"]
+    );
 }

@@ -9,6 +9,7 @@ dependencies = [
  "build-dependency",
  "dev-only-dependency",
  "licensed-dependency",
+ "musl-only-dependency",
  "proc-macro-dependency",
  "windows-only-dependency",
 ]
@@ -38,6 +39,10 @@ dependencies = [
 
 [[package]]
 name = "macro-only-dependency"
+version = "0.1.0"
+
+[[package]]
+name = "musl-only-dependency"
 version = "0.1.0"
 
 [[package]]

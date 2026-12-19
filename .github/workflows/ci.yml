@@ -127,7 +127,7 @@ jobs:
           podman exec "$PREPARE" chown -R dev:dev /home/dev/double
           podman exec --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env PORTAL=false \
-            "$PREPARE" bash xtask/ci/prepare.sh tools
+            "$PREPARE" bash xtask/ci/prepare.sh tools musl
           # cargo fetch --locked checks each download against its Cargo.lock checksum. This
           # checks the cached archives again, so the log shows what the offline build reads.
           cache=$(podman exec --user dev "$PREPARE" bash -c 'echo /home/dev/.cargo/registry/cache/*/')

@@ -3,9 +3,11 @@
 //! `portal/dist/notices.txt`, which the executable embeds and serves.
 //!
 //! Both files hold the same text. It starts with the notices of the portal's
-//! web assets from `portal/THIRD-PARTY-NOTICES.txt`, which people edit. A
-//! section generated from the dependency graph follows, with an entry for each
-//! crate a release links, so the notices never go stale unnoticed.
+//! web assets from `portal/THIRD-PARTY-NOTICES.txt`, which people edit, and
+//! the copyright file of musl, the C library that the static Linux
+//! executable links. A section generated from the dependency graph follows,
+//! with an entry for each crate a release links, so the notices never go stale
+//! unnoticed.
 
 mod graph;
 mod texts;
@@ -25,6 +27,12 @@ use texts::Overrides;
 /// The notices of the portal's web assets, which people edit, relative to the
 /// workspace root.
 const PORTAL_NOTICES: &str = "portal/THIRD-PARTY-NOTICES.txt";
+
+/// The copyright file of musl 1.2.5, unchanged from its release source. Rust's
+/// `x86_64-unknown-linux-musl` target links its copy of musl 1.2.5 into the static Linux
+/// executable, and `xtask/ci/prepare.sh` builds the same version for its headers. musl isn't a
+/// crate, so the dependency graph doesn't list it.
+const MUSL_COPYRIGHT: &str = include_str!("notices/musl-COPYRIGHT.txt");
 
 /// The notices file a release carries, in the workspace root.
 const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
@@ -201,14 +209,21 @@ fn generate(manifest: &Path) -> Result<Notices, Box<dyn Error>> {
     if !portal.is_empty() {
         writeln!(out, "{portal}\n")?;
     }
+    writeln!(
+        out,
+        "musl, the C library that builds for {} link\n\n{}\n",
+        release::STATIC_TARGET,
+        texts::normalize(MUSL_COPYRIGHT)
+    )?;
     writeln!(out, "{MARKER}")?;
     writeln!(
         out,
-        "\nRelease builds of {} for {} link the Rust crates below. Each entry names the \
-         crate, its version, the license it declares, and its repository, followed by \
-         the license and notice files from the crate's published source.",
+        "\nEach Rust crate below is linked by at least one build of {} for {}. Each entry names \
+         the crate, its \
+         version, the license it declares, and its repository, followed by the license and \
+         notice files from the crate's published source.",
         release::PACKAGES.join(", "),
-        release::TARGETS.join(" and "),
+        release::BUILD_TARGETS.join(", "),
     )?;
     for (krate, texts) in entries {
         let declared =

@@ -1,0 +1,8 @@
+[package]
+name = "musl-only-dependency"
+version = "0.1.0"
+description = "A crate used only with musl, which only the static Linux target links"
+edition = "2024"
+license = "MIT"
+repository = "https://example.com/musl-only-dependency"
+publish = false
