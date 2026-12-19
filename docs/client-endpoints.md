@@ -138,7 +138,7 @@ These client paths read the response but no probe reaches them, listed with the 
 
 ## Run the probes
 
-The probes need [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-linux) and [Podman](https://podman.io/). A run builds a Python image and a .NET image from released packages, pulls the Azure CLI image, and then starts a Podman pod with no network. Inside the pod, the stand-in listens on `127.0.0.1`, the name `double.test` resolves to the same address, and a boundary check confirms that the stand-in is reachable and Resource Manager isn't. The diagram shows the pod and its one permitted connection target.
+The probes run as the [cargo xtask client-endpoints](xtask.md#cargo-xtask-client-endpoints) development task on Linux or macOS and need [Podman](https://podman.io/) and `sh` on `PATH`. A run builds a Python image and a .NET image from released packages, pulls the Azure CLI image, and then starts a Podman pod with no network. Inside the pod, the stand-in listens on `127.0.0.1`, the name `double.test` resolves to the same address, and a boundary check confirms that the stand-in is reachable and Resource Manager isn't. The diagram shows the pod and its one permitted connection target.
 
 ```mermaid
 graph LR
@@ -160,20 +160,21 @@ graph LR
 1. From the repository root, run the suite:
 
    ```sh
-   pwsh tests/acceptance/client-endpoints/run.ps1
+   cargo xtask client-endpoints
    ```
 
-   To install packages from a different Python package index or NuGet source, pass `-PipIndexUrl` or `-NuGetSource`. Pass `-BuildOption` to add options to each `podman build` command, and `-OutputDirectory` to choose where the run writes its files. By default, the run writes them to a new directory under the system temporary directory.
+   To install packages from a different Python package index or NuGet source, pass `--pip-index-url` or `--nuget-source`. These options, like `--build-option`, take effect only when the run builds an image, so a run that reuses an unchanged image ignores them. Pass `--build-option` to add an option to each `podman build` command, once for each option, and `--output-directory` to choose where the run writes its files. By default, the run writes them to a new directory under the system temporary directory. An empty value means the same as leaving the option out, and a value that starts with `--` is refused, except after `--build-option`.
 
-2. Check the last line. A passing run prints `All 60 probes matched cases.json, and every client reported the expected versions.` and exits with status 0. A failing run prints a `FAIL` line for each probe or version that differs from [cases.json](../tests/acceptance/client-endpoints/cases.json) and exits with status 1.
+2. Check the last line. A passing run prints `All 60 probes matched cases.json, and every client reported the expected versions.` and exits with status 0. A failing run prints a `FAIL` line for each probe or version that differs from [cases.json](../tests/acceptance/client-endpoints/cases.json) and exits with status 1. Any other failure, such as an image that doesn't build, a failed boundary check, or a JSON line from a suite that is neither a probe result nor a version report, prints the reason and exits with status 1.
 
-3. Read the output directory for detail. It holds `results.json` with each probe's outcome and detail, one log per suite, `boundary.log`, and `stand-in.log` with one line for each request the stand-in received.
+3. Read the output directory for detail. After a complete run, it holds `results.json` with each probe's outcome and detail, one log per suite, `boundary.log`, `stand-in.log` with one line for each request the stand-in received, and the `hosts` file the containers mount. A run that stops early, from a failure or from Ctrl+C, can leave any files it already wrote, and the log of the step it stopped in can be partial or empty. Which files exist depends on when it stopped.
 
-This run used a private package index and NuGet source:
+This run used the default package sources on macOS, with Podman 6.2.1 running an arm64 Linux virtual machine:
 
 ```console
-PS> ./tests/acceptance/client-endpoints/run.ps1 -PipIndexUrl <pip index URL> -NuGetSource <NuGet source> -BuildOption <build options> -OutputDirectory <output directory>
+$ cargo xtask client-endpoints --output-directory <output directory>
 Building localhost/client-endpoints-python:c71cb5b0e7dc
+Building localhost/client-endpoints-dotnet:17317b42c1a3
 Boundary: stand-in reachable
 Boundary: management.azure.com unreachable: gaierror
 Boundary: 4.150.240.10 unreachable: OSError
@@ -195,11 +196,15 @@ dotnet: Azure.Core 1.64.0+254a1b693af968afee40958e77d0762b44a1b13c, Azure.Identi
 python: azure-core 1.41.0, azure-identity 1.27.1, azure-keyvault-secrets 4.12.0, azure-mgmt-core 1.6.0, azure-mgmt-resource 26.0.0, microsoft-kiota-authentication-azure 1.19.1, msal 1.40.0, msgraph-core 1.5.2, msgraph-sdk 1.67.0
 Results: <output directory>
 All 60 probes matched cases.json, and every client reported the expected versions.
-PS> $LASTEXITCODE
+$ echo $?
 0
 ```
 
-The run tags each image with a hash of its build directory, so a later run reuses an unchanged image. The pod's name includes an ID unique to the run, and the run removes only that pod.
+The run tags each image with a hash of its build directory, so a later run reuses an unchanged image. The pod's name includes an ID unique to the run. The run keeps the ID that Podman gives the pod when the run creates it, and it removes only the pod with that ID. When creating the pod fails, the run removes nothing.
+
+After the probes, whether they pass or fail, the run asks Podman to remove the pod. When Podman refuses, the run reports the refusal and exits with status 1. The run doesn't check afterward that the pod is gone.
+
+When Ctrl+C stops the run, cleanup is best effort. A watcher process asks Podman to remove the pod after it receives the pod's ID from the run. If Ctrl+C arrives before the watcher receives the pod ID, the pod can remain. The run has already exited, so nothing reports a refusal. After an interrupted run, check `podman pod ls`. Other runs, including runs in progress, use the same `client-endpoints-` prefix, so confirm that a pod belongs to that run before you remove it by hand.
 
 ## Change a client version
 

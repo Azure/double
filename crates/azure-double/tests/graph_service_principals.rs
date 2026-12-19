@@ -11,6 +11,8 @@
 #[path = "support/authority.rs"]
 #[expect(dead_code, reason = "these tests need only the request helpers")]
 mod authority;
+#[path = "support/graph.rs"]
+mod graph;
 #[path = "support/instance.rs"]
 #[expect(
     dead_code,
@@ -18,169 +20,59 @@ mod authority;
 )]
 mod instance;
 
-use authority::{Answer, CertificateKey, form, parameter, random, send};
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
-use instance::Instance;
-use ring::digest;
+use authority::{Answer, CertificateKey, send};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use graph::{CLIENT, CLIENT_SP, GRAPH_SP, Graph, UNASSIGNED, UNASSIGNED_SP, USER};
 use serde_json::{Value, json};
 
-const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-const TENANT: &str = "11111111-1111-4111-8111-111111111111";
-/// A client that holds Microsoft Graph's `Application.Read.All` application role.
-const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
-const CLIENT_SP: &str = "77777777-7777-4777-8777-777777777777";
+/// Another name of the client's service principal.
 const CLIENT_URI: &str = "https://client.tenant.example";
-/// A client that holds no Microsoft Graph application role.
-const UNASSIGNED: &str = "88888888-8888-4888-8888-888888888888";
-const UNASSIGNED_SP: &str = "99999999-9999-4999-8999-999999999999";
 /// A service principal with a certificate in its `keyCredentials`.
 const KEYED: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const KEYED_SP: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const KEY_ID: &str = "12121212-1212-4212-8212-121212121212";
 const ABSENT: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-const USER: &str = "44444444-4444-4444-8444-444444444444";
-const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
-const GRAPH_SP: &str = "55555555-5555-4555-8555-555555555555";
+/// Microsoft Graph's `Application.Read.All` application permission, which the client holds.
 const APPLICATION_READ_ALL: &str = "9a5d68dd-52b0-4cc2-bd40-abcf44ac3a30";
-const CALLBACK: &str = "http://127.0.0.1:5381/callback";
-const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 struct Server {
-    instance: Instance,
-    password: String,
-    secret: String,
-    unassigned_secret: String,
+    graph: Graph,
     certificate: String,
 }
 
 impl Server {
     fn start() -> Self {
-        let server = Self {
-            instance: Instance::start(BIN, &[]),
-            password: random(),
-            secret: random(),
-            unassigned_secret: random(),
-            certificate: STANDARD.encode(CertificateKey::generate().certificate),
-        };
-        let credential = |secret: &str| {
-            json!([{"keyId":"66666666-6666-4666-8666-666666666666","secretText":secret,
-                "startDateTime":"2020-01-01T00:00:00Z","endDateTime":"2099-01-01T00:00:00Z"}])
-        };
-        let document = json!({
-            "organization":{"id":TENANT,"verifiedDomains":[{"name":"tenant.example"}]},
-            "users":[{"id":USER,"accountEnabled":true,"userType":"Member",
-                "displayName":"Synthetic Member","userPrincipalName":"member@tenant.example",
-                "passwordProfile":{"password":server.password}}],
-            "applications":[
-                {"id":CLIENT,"appId":CLIENT,"web":{"redirectUris":[CALLBACK]},
-                    "passwordCredentials":credential(&server.secret)},
-                {"id":UNASSIGNED,"appId":UNASSIGNED,
-                    "passwordCredentials":credential(&server.unassigned_secret)}],
-            "servicePrincipals":[
-                {"id":CLIENT_SP,"appId":CLIENT,"displayName":"Synthetic Client",
-                    "servicePrincipalType":"Application","servicePrincipalNames":[CLIENT,CLIENT_URI]},
-                {"id":UNASSIGNED_SP,"appId":UNASSIGNED,"displayName":"Unassigned Client",
-                    "servicePrincipalNames":[UNASSIGNED]},
-                {"id":KEYED_SP,"appId":KEYED,"displayName":"Keyed Service",
+        let certificate = STANDARD.encode(CertificateKey::generate().certificate);
+        let graph = Graph::start(|document| {
+            graph::grant_graph_role(document, APPLICATION_READ_ALL, "Application.Read.All");
+            graph::service_principal(document, CLIENT_SP)["servicePrincipalNames"] =
+                json!([CLIENT, CLIENT_URI]);
+            graph::add(
+                document,
+                "servicePrincipals",
+                json!({"id":KEYED_SP,"appId":KEYED,"displayName":"Keyed Service",
                     "servicePrincipalNames":[KEYED],
                     "customSecurityAttributes":{"Synthetic":{"Label":"fictional"}},
                     "keyCredentials":[{"keyId":KEY_ID,"type":"AsymmetricX509Cert",
-                        "usage":"Verify","key":server.certificate}]},
-                {"id":GRAPH_SP,"appId":GRAPH,"displayName":"Microsoft Graph",
-                    "servicePrincipalNames":[GRAPH,"https://graph.microsoft.com"],
-                    "appRoles":[{"id":APPLICATION_READ_ALL,"value":"Application.Read.All",
-                        "isEnabled":true,"allowedMemberTypes":["Application"]}]}],
-            "appRoleAssignments":[{"id":"graph-reader","principalId":CLIENT_SP,
-                "resourceId":GRAPH_SP,"appRoleId":APPLICATION_READ_ALL}],
-            "oauth2PermissionGrants":[{"id":"graph-consent","clientId":CLIENT_SP,
-                "resourceId":GRAPH_SP,"consentType":"AllPrincipals","scope":"User.Read"}]
+                        "usage":"Verify","key":certificate}]}),
+            );
         });
-        let imported = send(
-            server.instance.endpoint("portal"),
-            "POST",
-            "/api/management/tenants",
-            &json!({"document":document}).to_string(),
-            &[],
-        );
-        assert_eq!(imported.status, 200, "{}", imported.body);
-        server
-    }
-
-    fn app_token(&self, client: &str, secret: &str) -> String {
-        let issued = send(
-            self.instance.endpoint("authority"),
-            "POST",
-            &format!("/{TENANT}/oauth2/v2.0/token"),
-            &form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", client),
-                ("client_secret", secret),
-                ("scope", "https://graph.microsoft.com/.default"),
-            ]),
-            &[],
-        );
-        assert_eq!(issued.status, 200, "{}", issued.body);
-        issued.json()["access_token"]
-            .as_str()
-            .expect("an access token")
-            .to_owned()
+        Self { graph, certificate }
     }
 
     /// The token of the client that holds `Application.Read.All`.
     fn reader(&self) -> String {
-        self.app_token(CLIENT, &self.secret)
+        self.graph
+            .app_token(CLIENT, &self.graph.secret, "https://graph.microsoft.com")
     }
 
     /// The token of the client that holds no Microsoft Graph role.
     fn roleless(&self) -> String {
-        self.app_token(UNASSIGNED, &self.unassigned_secret)
-    }
-
-    /// A delegated token for the member, signed in through the authorization-code flow.
-    fn member_token(&self) -> String {
-        let challenge =
-            URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, VERIFIER.as_bytes()));
-        let path = format!(
-            "/{TENANT}/oauth2/v2.0/authorize?{}",
-            form(&[
-                ("client_id", CLIENT),
-                ("redirect_uri", CALLBACK),
-                ("response_type", "code"),
-                ("scope", "https://graph.microsoft.com/User.Read"),
-                ("code_challenge", &challenge),
-                ("code_challenge_method", "S256"),
-            ])
-        );
-        let credentials = form(&[
-            ("username", "member@tenant.example"),
-            ("password", &self.password),
-        ]);
-        let authority = self.instance.endpoint("authority");
-        let signed_in = send(authority, "POST", &path, &credentials, &[]);
-        assert_eq!(signed_in.status, 302, "{}", signed_in.body);
-        let code = parameter(signed_in.header("location").expect("callback"), "code");
-        let redeemed = send(
-            authority,
-            "POST",
-            &format!("/{TENANT}/oauth2/v2.0/token"),
-            &form(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", CLIENT),
-                ("client_secret", &self.secret),
-                ("redirect_uri", CALLBACK),
-                ("code", &code),
-                ("code_verifier", VERIFIER),
-            ]),
-            &[],
-        );
-        assert_eq!(redeemed.status, 200, "{}", redeemed.body);
-        redeemed.json()["access_token"]
-            .as_str()
-            .expect("an access token")
-            .to_owned()
+        self.graph.app_token(
+            UNASSIGNED,
+            &self.graph.unassigned_secret,
+            "https://graph.microsoft.com",
+        )
     }
 
     /// Microsoft Graph's answer to `GET path`, sent as written, with `token` or no token.
@@ -190,7 +82,13 @@ impl Server {
         if let Some(value) = &bearer {
             headers.push(("Authorization", value));
         }
-        send(self.instance.endpoint("graph"), "GET", path, "", &headers)
+        send(
+            self.graph.instance.endpoint("graph"),
+            "GET",
+            path,
+            "",
+            &headers,
+        )
     }
 
     fn ok(&self, path: &str, token: &str) -> Value {
@@ -313,7 +211,7 @@ fn service_principal_count_requires_eventual_consistency() {
     let bearer = format!("Bearer {token}");
     for (level, status) in [("strong", 501), ("eventual", 200)] {
         let answer = send(
-            server.instance.endpoint("graph"),
+            server.graph.instance.endpoint("graph"),
             "GET",
             path,
             "",
@@ -589,7 +487,7 @@ fn roleless_client_reads_only_its_own_service_principal() {
         ),
     ] {
         let me = send(
-            server.instance.endpoint("graph"),
+            server.graph.instance.endpoint("graph"),
             method,
             path,
             body,
@@ -608,7 +506,7 @@ fn roleless_client_reads_only_its_own_service_principal() {
 #[test]
 fn member_reads_service_principals_and_anonymous_callers_are_refused() {
     let server = Server::start();
-    let token = server.member_token();
+    let token = server.graph.member_token();
     assert_eq!(ids(&server.ok(&cli_filter(KEYED), &token)), [KEYED_SP]);
     assert_eq!(
         server.ok(&format!("/v1.0/servicePrincipals/{CLIENT_SP}"), &token)["appId"],

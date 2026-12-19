@@ -4,14 +4,14 @@
 // a Chromium-based browser.
 
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, request as forward } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { chromium } from "playwright-core";
+import { supervise } from "../../supervisor.mjs";
 
 export const PREFIX = "/api/management";
 // How long a page may take to show what it loads or finish what a control started. The suites run
@@ -22,19 +22,12 @@ const binary = process.env.AZURE_DOUBLE_EXAMPLE;
 const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-port", "--graph-port", "--key-vault-port"];
 
 // Starts an instance on free ports, with any other `start` options in `options`. It stops when the
-// test ends.
+// test ends, and the test waits for it to exit.
 export async function startInstance(t, options = [], executable = binary) {
   assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable.");
-  const child = spawn(executable, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  t.after(() => child.kill());
-  const line = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("The instance printed no first line in 10 seconds.")), 10_000);
-    createInterface({ input: child.stdout }).once("line", (text) => { clearTimeout(timer); resolve(text); });
-    child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`The instance exited with ${code}.`)); });
-  });
-  const ready = JSON.parse(line);
+  const { ready, stop } = await supervise(executable,
+    ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"]);
+  t.after(stop);
   return { portal: ready.endpoints.portal, graph: ready.endpoints.graph, endpoints: ready.endpoints };
 }
 

@@ -77,7 +77,7 @@ Select **About** to open the About page. The navigation marks **About** as the c
 
 Four pages change a running instance: **Management**, **Directory**, and **Faults** work with what the emulated services hold, and **Feature flags** turns functionality in preview on or off. Every action on them sends the same management request as an `azure-double` command, and the page shows that command, so a script or an agent can repeat any change made in the portal. [Portal actions and their commands](#portal-actions-and-their-commands) pairs each action with its request and command, and the [management reference](management-reference.md) lists each command's options and output.
 
-Changes are conditional. An edit sends the version it opened, the `etag` that a list or show returned, as `If-Match`. If something else changed the resource since then, Azure Double refuses the change with 412 Precondition Failed, and the page shows the message, which names the current version. Open the resource again and repeat the edit.
+When you edit a versioned resource, the page sends the `etag` it read as `If-Match`. If the resource changed since then, Azure Double refuses the edit with 412 Precondition Failed. The page shows the current version. Open the resource again and repeat the edit.
 
 ### Management
 
@@ -106,6 +106,15 @@ To reproduce the screenshots below, request a page the portal doesn't have, such
 The dark theme keeps the same layout.
 
 ![The same Request section of the Management page in the dark theme, with the same form, command, and result.](images/portal-management-dark-1280.png)
+
+To see when a write needs a version, start a fresh instance with `azure-double start --devops-port 0`. Compare two forms on **Management**:
+
+1. In `azure-double devops scenario import`, enter `fabrikam` and project ID `10000000-0000-4000-8000-000000000001`. Choose a [scenario file](services/azure-devops/fixtures.md) to preview the command. Import takes no **Version** and the command has no `--if-match`. Stop at the preview. Running the import requires an existing project.
+2. Create a fault with `azure-double fault set --name orchard --path /v1.0/users --count 1`. Read its version with `azure-double fault show --name orchard`. In the `fault set` form, enter the same name and path, set **count** to `3` and enter the version under **Version (if-match)**. The command includes `--if-match 1` for version 1. Select **Run**. The updated rule has count 3 and version 2.
+
+![Fictional data: the import command (1) follows the file picker. The fault update (2) checks version 1.](images/portal-management-versions-light.png)
+
+![The same fictional import (1) and version check (2) in the dark theme.](images/portal-management-versions-dark.png)
 
 ### Directory
 
