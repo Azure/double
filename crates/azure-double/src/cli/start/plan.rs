@@ -45,6 +45,9 @@ pub(super) struct Plan {
     /// The addresses `--bind` names, in order. Every listener in `listeners` but the portal's
     /// listens on each.
     pub(super) binds: Vec<IpAddr>,
+    /// The address `--portal-bind` names, if any. The portal's listener listens on it in place of
+    /// 127.0.0.1.
+    pub(super) portal_bind: Option<IpAddr>,
     /// The services --service names. Empty starts every service.
     pub(super) services: Vec<String>,
     /// The tenant documents `--seed` names, in order.
@@ -101,6 +104,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         request_log,
         binds,
         seeds,
+        portal_bind,
         ..
     } = arguments;
     let (origin_options, origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) = origins
@@ -184,6 +188,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         json,
         request_log,
         binds,
+        portal_bind,
         services: Vec::new(),
         seeds,
     })

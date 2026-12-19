@@ -287,9 +287,11 @@ By default, every listener binds `127.0.0.1`. An HTTPS listener also binds `::1`
 
 The portal's listener binds `127.0.0.1` whatever `--bind` names, because it serves the [management API](management.md), which has no authentication. Any program that reaches the management API can change the tenant data and the fault rules of the running Azure Double ([CWE-306: Missing Authentication for Critical Functionality](https://cwe.mitre.org/data/definitions/306.html)).
 
+`--portal-bind <address>` moves the portal's listener to the address it names, in place of `127.0.0.1`. Give it once, with `0.0.0.0`, `::`, `127.0.0.1`, or `::1`: the portal's page needs the management API, which answers only requests addressed to a loopback name, so another address would serve a page whose changes fail. When the portal can't listen on the address, `start` exits with status 1 and names `--portal-bind`. It's for a [container](container-image.md#run-the-image), where `127.0.0.1` is the container's own loopback address and a published port can't reach it. Run `start --portal-bind 0.0.0.0` in the container, and publish the port only on the host's loopback address. The management API's [checks](management.md#who-can-call-it) stop a web page from using it through DNS rebinding, but any program that reaches the port can use it, so `start` warns about an address beyond loopback.
+
 The [managed identity listener](#run-the-managed-identity-listener), when it runs, binds the address its origin names, such as `169.254.169.254` or a loopback address, whatever `--bind` names. A client must use that address, either as its fixed endpoint or through a supported client setting.
 
-The command warns on standard error for each `--bind` address beyond loopback. Keep the listeners on loopback unless another machine or container needs to reach them. In this run, an explicit loopback bind also changes the advertised plain-HTTP service host from `localhost` to `127.0.0.1`:
+The command warns on standard error for each `--bind` or `--portal-bind` address beyond loopback. Keep the listeners on loopback unless another machine or container needs to reach them. In this run, an explicit loopback bind also changes the advertised plain-HTTP service host from `localhost` to `127.0.0.1`:
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --bind 127.0.0.1 --output json

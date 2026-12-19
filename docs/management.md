@@ -70,7 +70,7 @@ The management API changes data on this machine, and any web page open in a brow
 - A change must come from the portal's own page or from a program that isn't a browser. Browsers name the sending page in the `Origin` and `Sec-Fetch-Site` headers, and the server refuses a change from any other page.
 - A change must send its body as `Content-Type: application/json`. Before a page on another origin can send JSON, the browser asks the server for permission, a *CORS preflight*, and the server never grants it.
 
-The portal's listener, which serves the API, binds only `127.0.0.1`, even when `--bind` moves the other listeners ([CLI guide](start-azure-double.md#choose-the-addresses-that-listeners-bind)), so programs on other machines can't reach the API.
+The portal's listener, which serves the API, binds `127.0.0.1` unless `--portal-bind` names another address, even when `--bind` moves the other listeners ([CLI guide](start-azure-double.md#choose-the-addresses-that-listeners-bind)), so by default programs on other machines can't reach the API. The [container image](container-image.md#run-the-image) uses `--portal-bind 0.0.0.0` and publishes the port only on the host's loopback address.
 
 ## Declare management operations in a provider
 

@@ -60,7 +60,7 @@ tar -xzf azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz -C /usr/local --stri
 
 ## Run Azure Double on macOS
 
-A release has no macOS executable. On a Mac, run the release's container image with Podman or Docker, as [Run a release image](container-image.md#run-a-release-image) describes. The run commands in that guide publish the emulated services on the Mac's loopback address. The portal and the management API stay inside the container, so run management commands there with `podman exec` or `docker exec`. To use the portal in a browser on the Mac, stop the container, then build the CLI from source and start it on the Mac, as [Build the CLI](#build-the-cli) describes. That is a separate instance, so its portal doesn't show the container's state.
+A release has no macOS executable. On a Mac, run the release's container image with Podman or Docker, as [Run a release image](container-image.md#run-a-release-image) describes. The run commands in that guide publish the portal and the emulated services on the Mac's loopback address, so open the portal at `http://127.0.0.1:7400/`. Run management commands in the container with `podman exec` or `docker exec`.
 
 ## Build the CLI
 

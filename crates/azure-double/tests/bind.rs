@@ -33,6 +33,10 @@ use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use socket2::{Domain, Protocol, Socket, Type};
 
+#[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests need only send_to, and only on Linux")]
+mod instance;
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
 const HANG_LIMIT: Duration = Duration::from_secs(10);
@@ -630,6 +634,138 @@ fn a_bind_address_is_an_ip_address() {
                 "Invalid bind address \"{address}\". Run 'azure-double start --help' for usage.\n"
             ),
             "{address}"
+        );
+    }
+}
+
+/// The warning `start` writes for a portal bind address that other machines can reach.
+#[cfg(target_os = "linux")]
+fn portal_warning(address: &str) -> String {
+    format!(
+        "Warning: --portal-bind {address} lets any machine that reaches this address use the \
+         portal and its management API, which have no authentication. In a container, publish \
+         its port only on the host's loopback address, as in -p 127.0.0.1:7400:7400.\n"
+    )
+}
+
+/// `--portal-bind 127.0.0.1` keeps the portal where it is, with no warning.
+#[test]
+fn portal_bind_accepts_loopback() {
+    let server = Server::start(&["--portal-bind", "127.0.0.1"]);
+    let portal = server.hosts()[0];
+    assert_eq!(portal["bind"], json!(["127.0.0.1"]), "{portal}");
+    assert_eq!(portal["host"], "127.0.0.1", "{portal}");
+}
+
+/// `--portal-bind` moves only the portal's listener.
+#[cfg(target_os = "linux")]
+#[test]
+fn portal_bind_moves_only_the_portal() {
+    let server = Server::start(&["--portal-bind", "0.0.0.0"]);
+    let hosts = server.hosts();
+    let (portal, services) = hosts.split_first().expect("the portal comes first");
+    assert_eq!(portal["bind"], json!(["0.0.0.0"]), "{portal}");
+    // Clients on this machine reach every address through loopback.
+    assert_eq!(portal["host"], "127.0.0.1", "{portal}");
+    assert!(server.accepts("127.0.0.1", portal), "{portal}");
+    assert!(server.accepts("127.0.0.2", portal), "{portal}");
+    for entry in services {
+        assert_eq!(entry["bind"], json!(["127.0.0.1"]), "{entry}");
+        assert!(server.accepts("127.0.0.1", entry), "{entry}");
+        assert!(!server.accepts("127.0.0.2", entry), "{entry}");
+    }
+    let stderr = server.stop();
+    assert_eq!(stderr, portal_warning("0.0.0.0"));
+}
+
+/// The image's command binds every address for both options, and `start` warns about each.
+#[cfg(target_os = "linux")]
+#[test]
+fn portal_bind_beyond_loopback_warns() {
+    let server = Server::start(&["--bind", "0.0.0.0", "--portal-bind", "0.0.0.0"]);
+    let portal = server.hosts()[0];
+    assert_eq!(portal["bind"], json!(["0.0.0.0"]), "{portal}");
+    let stderr = server.stop();
+    assert_eq!(
+        stderr,
+        format!(
+            "Warning: --bind 0.0.0.0 lets any machine that reaches this address call the \
+             emulated services.\n{}",
+            portal_warning("0.0.0.0")
+        )
+    );
+}
+
+/// A portal on every address still answers management requests only when they name a loopback
+/// host, as a published port's do, and refuses one that names another address.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_management_api_on_every_address_answers_only_loopback_names() {
+    let server = Server::start(&["--portal-bind", "0.0.0.0"]);
+    let port = port(server.hosts()[0]);
+    let named = format!("127.0.0.1:{port}");
+    let answered = instance::send_to(
+        "127.0.0.2",
+        &named,
+        port,
+        "GET",
+        "/api/management",
+        &[],
+        b"",
+    );
+    assert_eq!(answered.status, 200, "{}", answered.text());
+    let other = format!("127.0.0.2:{port}");
+    let refused = instance::send_to(
+        "127.0.0.2",
+        &other,
+        port,
+        "GET",
+        "/api/management",
+        &[],
+        b"",
+    );
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert_eq!(
+        refused.json()["error"]["code"],
+        "HostRefused",
+        "{}",
+        refused.text()
+    );
+}
+
+/// A portal bind address is `0.0.0.0`, `::`, `127.0.0.1`, or `::1`, given once. The portal's page
+/// needs its management API, which answers only requests that name a loopback host.
+#[test]
+fn a_portal_bind_address_is_one_address_the_management_api_answers() {
+    for (args, problem) in [
+        (
+            vec!["--portal-bind", "localhost"],
+            "Invalid portal bind address \"localhost\".",
+        ),
+        (
+            vec!["--portal-bind", "::ffff:0.0.0.0"],
+            "Give --portal-bind the IPv4 form of the IPv4-mapped address \"::ffff:0.0.0.0\".",
+        ),
+        (
+            vec!["--portal-bind", "127.0.0.2"],
+            "Give --portal-bind 0.0.0.0, ::, 127.0.0.1, or ::1, not \"127.0.0.2\".",
+        ),
+        (
+            vec!["--portal-bind", "192.0.2.1"],
+            "Give --portal-bind 0.0.0.0, ::, 127.0.0.1, or ::1, not \"192.0.2.1\".",
+        ),
+        (
+            vec!["--portal-bind", "0.0.0.0", "--portal-bind", "127.0.0.1"],
+            "Give --portal-bind once. It is given again with \"127.0.0.1\".",
+        ),
+    ] {
+        let (status, stdout, stderr) = run_start(&args);
+        assert_eq!(status.code(), Some(2), "{args:?}: {stderr}");
+        assert_eq!(stdout, "", "{args:?}");
+        assert_eq!(
+            stderr,
+            format!("{problem} Run 'azure-double start --help' for usage.\n"),
+            "{args:?}"
         );
     }
 }
