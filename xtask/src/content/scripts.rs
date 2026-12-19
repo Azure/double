@@ -8,7 +8,7 @@ use super::Finding;
 pub(super) const LIST: &str = "xtask/src/content/scripts.rs";
 
 /// Each script the repository keeps, and why it has to be a script.
-pub(super) const ALLOWED: [(&str, &str); 10] = [
+pub(super) const ALLOWED: [(&str, &str); 9] = [
     (
         ".githooks/pre-commit",
         "Git runs a pre-commit hook as an executable file.",
@@ -24,10 +24,6 @@ pub(super) const ALLOWED: [(&str, &str); 10] = [
     (
         "factory/checks/plugin/install.ps1",
         "It runs the factory README's PowerShell installation steps, so the test drives the commands a person runs.",
-    ),
-    (
-        "samples/contoso-dotnet/run.sh",
-        "It is the Contoso Expenses sample's one command, which a .NET developer runs in the sample's dev container, which has .NET and Azure Double but no Rust.",
     ),
     (
         "tests/acceptance/client-endpoints/azure-cli/probes.sh",

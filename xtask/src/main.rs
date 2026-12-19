@@ -43,8 +43,9 @@ Tasks:
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   contoso-sample Sign both users in to the Contoso Expenses sample in
-                 Microsoft Edge and check Adele's sign-out, with Podman,
-                 offline.
+                 Microsoft Edge and check Adele's sign-out, then check that
+                 startup stops on a busy port or a missing package, with
+                 Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories

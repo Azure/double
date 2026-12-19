@@ -1,10 +1,12 @@
 //! Runs the Contoso Expenses sample against Azure Double, signs both fictional users in through
-//! Microsoft Edge, and checks Adele's sign-out, as `tests/acceptance/contoso-dotnet-sample/README.md` describes.
+//! Microsoft Edge and checks Adele's sign-out, then checks that the sample's startup stops with a
+//! clear error when a port it needs is busy or a package it needs is missing, as
+//! `tests/acceptance/contoso-dotnet-sample/README.md` describes.
 //!
-//! The sample's dev container image runs the sample's one command, `./run.sh`, and the portal
-//! check image runs `browser/checks.mjs`. Both run in one pod with no network. Each run writes
-//! to its own child of the output directory, so a run never reads another run's readiness or
-//! exit files.
+//! The sample's dev container image runs the sample's one command, `contoso-expenses-sample`, and
+//! the portal check image runs `browser/checks.mjs`. Each part runs in its own pod with no
+//! network. Each run writes to its own child of the output directory, so a run never reads
+//! another run's readiness or exit files.
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
@@ -20,13 +22,21 @@ use crate::workspace_root;
 
 const USAGE: &str = "Usage: cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--output-directory <directory>]";
 const SAMPLE: &str = "samples/contoso-dotnet";
+const LAUNCHER: &str = "samples/contoso-dotnet/launcher/Cargo.toml";
 const CONTAINERFILE: &str = "samples/contoso-dotnet/.devcontainer/Containerfile";
 const BROWSER: &str = "tests/acceptance/contoso-dotnet-sample/browser";
+/// The sample's one command, which its walkthrough gives readers. It runs in the sample's folder.
+const COMMAND: &str = "contoso-expenses-sample";
+/// The port the busy-port check occupies before the sample starts: the app's own, where a
+/// response from another program could pass for the app.
+const BUSY_PORT: u16 = 5000;
+/// The package the missing-package check removes from the image's prepared packages.
+const MISSING_PACKAGE: &str = "Microsoft.Identity.Web";
 /// The readiness wait checks every two seconds for about 10 minutes.
 const POLLS: u32 = 300;
 const POLL_SECONDS: u64 = 2;
 const READY: &str = "Contoso Expenses is ready";
-const PASSED: &str = "The sample signed both users in through Azure Double and showed their accounts, and signing Adele out ended her session.";
+const PASSED: &str = "The sample signed both users in through Azure Double and showed their accounts, signing Adele out ended her session, and startup stopped with a clear error on a busy port and on a missing package.";
 
 /// What the run found: every check passed, a check failed, or the run couldn't verify the result.
 #[derive(Debug, PartialEq, Eq)]
@@ -192,7 +202,8 @@ struct Run<'a> {
     pod: String,
     label: String,
     volume: String,
-    pod_created: bool,
+    /// Every pod the run asked Podman to create, in order.
+    pods: Vec<String>,
     volume_created: bool,
 }
 
@@ -230,12 +241,11 @@ impl Run<'_> {
         )))
     }
 
-    /// Removes only this run's pod, with its containers, and its volume. Returns the reason
+    /// Removes only this run's pods, with their containers, and its volume. Returns the reason
     /// for any leftover.
     fn cleanup(&mut self, out: &mut dyn Write) -> Option<String> {
         let mut leftover = None;
-        if self.pod_created {
-            let pod = self.pod.clone();
+        for pod in self.pods.clone().into_iter().rev() {
             let removed = (0..3).any(|attempt| {
                 if attempt > 0 {
                     self.engine.pause(5);
@@ -248,9 +258,9 @@ impl Run<'_> {
                     out,
                     "ERROR Podman didn't confirm that the pod {pod} is gone. Remove it with: podman pod rm --force {pod}"
                 );
-                leftover = Some(format!(
-                    "Podman didn't confirm that the run's pod {pod} is gone."
-                ));
+                leftover.get_or_insert_with(|| {
+                    format!("Podman didn't confirm that the run's pod {pod} is gone.")
+                });
             }
         }
         if self.volume_created {
@@ -277,8 +287,8 @@ fn execute(
     root: &Path,
     out: &mut dyn Write,
 ) -> Outcome {
-    for required in [format!("{SAMPLE}/run.sh"), CONTAINERFILE.to_owned()] {
-        if !root.join(&required).is_file() {
+    for required in [LAUNCHER, CONTAINERFILE] {
+        if !root.join(required).is_file() {
             return Outcome::Failed(format!("The sample is missing: {required} doesn't exist."));
         }
     }
@@ -299,7 +309,7 @@ fn execute(
         volume: format!("{pod}-root"),
         label: format!("org.azure.double.run={id}"),
         pod,
-        pod_created: false,
+        pods: Vec::new(),
         volume_created: false,
     };
     let outcome = check(&mut run, options, root, &receipts, out).err();
@@ -337,43 +347,102 @@ fn check(
         }
     }
     let _ = writeln!(out, "Setup: the sample image is {}", options.sample_image);
+    browser_checks(run, options, root, receipts, out)?;
+    let _ = writeln!(
+        out,
+        "Checking that startup stops when port {BUSY_PORT} is busy"
+    );
+    busy_port(run, options, root, receipts)?;
+    let _ = writeln!(
+        out,
+        "Checking that startup stops when the package {MISSING_PACKAGE} is missing"
+    );
+    missing_package(run, options, root, receipts)
+}
 
-    let (pod, label, volume) = (run.pod.clone(), run.label.clone(), run.volume.clone());
-    let sample_log = receipts.path("sample.log");
-    // --rm removes each container and its log when it stops, so each container writes its
-    // output and exit status to the receipts directory.
-    let bind = format!("{}:/run/sample", receipts.directory.display());
-    let common = [
+/// The arguments every container of the run shares. `--rm` removes each container and its log
+/// when it stops, so each container writes its output and exit status to the receipts
+/// directory.
+fn common<'a>(pod: &'a str, label: &'a str, bind: &'a str) -> [&'a str; 9] {
+    [
         "--rm",
         "--init",
         "--pull=never",
         "--pod",
-        &pod,
+        pod,
         "--label",
-        &label,
+        label,
         "--volume",
-        &bind,
-    ];
+        bind,
+    ]
+}
 
-    create_pod(run, &pod, &label, &volume)?;
+fn bind(receipts: &Receipts) -> String {
+    format!("{}:/run/sample", receipts.directory.display())
+}
+
+/// The shell line that copies the sample into the dev account's home and runs its one command
+/// there, after `prepare`, writing the output to `<name>.log` and the exit status to `exit`.
+fn sample_script(prepare: &str, name: &str, exit: &str) -> String {
+    format!(
+        r#"{{ {prepare}cp -R /sample "$HOME/contoso-dotnet" && cd "$HOME/contoso-dotnet" && {COMMAND}; }} 2>&1 | tee /run/sample/{name}.log; status=${{PIPESTATUS[0]}}; echo $status >/run/sample/{exit}; exit $status"#
+    )
+}
+
+/// Starts the sample in the background in `pod`, as the container `name`.
+fn start_sample(
+    run: &mut Run<'_>,
+    options: &Options,
+    root: &Path,
+    receipts: &Receipts,
+    (pod, name): (&str, &str),
+    volumes: &[&str],
+    script: &str,
+) -> Result<(), Outcome> {
+    let (label, bind) = (run.label.clone(), bind(receipts));
+    let sample = format!("{}:/sample:ro", root.join(SAMPLE).display());
+    let mut args = vec!["run", "--detach", "--name", name];
+    args.extend(common(pod, &label, &bind));
+    args.extend(["--volume", &sample]);
+    args.extend(volumes);
+    args.extend([options.sample_image.as_str(), "bash", "-c", script]);
+    run.podman(&args)
+}
+
+/// Runs the sample and has Microsoft Edge sign both users in and check Adele's sign-out.
+fn browser_checks(
+    run: &mut Run<'_>,
+    options: &Options,
+    root: &Path,
+    receipts: &Receipts,
+    out: &mut dyn Write,
+) -> Result<(), Outcome> {
+    let (pod, label, volume) = (run.pod.clone(), run.label.clone(), run.volume.clone());
+    let sample_log = receipts.path("sample.log");
+    run.podman(&["volume", "create", "--label", &label, &volume])?;
+    run.volume_created = true;
+    create_pod(run, &pod)?;
     let app = format!("{pod}-app");
     let sample_root = format!("{volume}:/run/contoso-root:U");
-    let sample = format!("{}:/sample:ro", root.join(SAMPLE).display());
-    let mut args = vec!["run", "--detach", "--name", &app];
-    args.extend(common);
-    args.extend([
-        "--volume",
-        &sample_root,
-        "--volume",
-        &sample,
-        &options.sample_image,
-        "bash",
-        "-c",
-        r#"{ cp -R /sample "$HOME/contoso-dotnet" && "$HOME/contoso-dotnet/run.sh"; } 2>&1 | tee /run/sample/sample.log; status=${PIPESTATUS[0]}; echo $status >/run/sample/app-exit; exit $status"#,
-    ]);
-    run.podman(&args)?;
+    start_sample(
+        run,
+        options,
+        root,
+        receipts,
+        (&pod, &app),
+        &["--volume", &sample_root],
+        &sample_script("", "sample", "app-exit"),
+    )?;
 
-    let log = wait_until_ready(run, &app, receipts)?;
+    let log = match wait_for_start(run, &app, receipts, "sample.log", "app-exit")? {
+        Start::Ready(log) => log,
+        Start::Stopped(status, _) => {
+            return Err(Outcome::Failed(format!(
+                "The sample stopped before it was ready, with exit status {status}; see {}",
+                sample_log.display()
+            )));
+        }
+    };
     let password = log
         .split_once("with the password ")
         .and_then(|(_, rest)| rest.split_whitespace().next())
@@ -388,11 +457,12 @@ fn check(
     let _ = writeln!(out, "Running the browser checks");
     let _ = out.flush();
     let browser = format!("{pod}-browser");
+    let bind = bind(receipts);
     let browser_root = format!("{volume}:/run/contoso-root:ro");
     let checks = format!("{}:/run/browser:ro", root.join(BROWSER).display());
     let secret = format!("SIGN_IN_PASSWORD={password}");
     let mut args = vec!["run", "--user", "dev", "--name", &browser];
-    args.extend(common);
+    args.extend(common(&pod, &label, &bind));
     args.extend([
         "--volume",
         &browser_root,
@@ -428,24 +498,140 @@ fn check(
     Ok(())
 }
 
-/// Creates this run's offline pod and the volume the sample exports its public root to.
-fn create_pod(run: &mut Run<'_>, pod: &str, label: &str, volume: &str) -> Result<(), Outcome> {
-    run.podman(&["volume", "create", "--label", label, volume])?;
-    run.volume_created = true;
-    run.pod_created = true;
+/// Occupies the app's port with another program that answers every request, starts the sample,
+/// and expects it to stop with an error that names the port before it starts anything.
+fn busy_port(
+    run: &mut Run<'_>,
+    options: &Options,
+    root: &Path,
+    receipts: &Receipts,
+) -> Result<(), Outcome> {
+    let pod = format!("{}-busy-port", run.pod);
+    create_pod(run, &pod)?;
+    let (label, bind) = (run.label.clone(), bind(receipts));
+    let squatter = format!("{pod}-squatter");
+    let listen = format!(
+        "require('http').createServer((request, response) => response.end('busy')).listen({BUSY_PORT}, '127.0.0.1', () => require('fs').writeFileSync('/run/sample/busy-port-squatter', 'listening'))"
+    );
+    let mut args = vec!["run", "--detach", "--user", "dev", "--name", &squatter];
+    args.extend(common(&pod, &label, &bind));
+    args.extend([options.browser_image.as_str(), "node", "-e", &listen]);
+    run.podman(&args)?;
+    let listening = receipts.path("busy-port-squatter");
+    let mut polls = 0;
+    while !listening.is_file() {
+        polls += 1;
+        if polls > 30 {
+            return Err(Outcome::Errored(format!(
+                "The program that occupies port {BUSY_PORT} for the busy-port check didn't start listening within a minute."
+            )));
+        }
+        run.engine.pause(POLL_SECONDS);
+    }
+
+    let container = format!("{pod}-sample");
+    start_sample(
+        run,
+        options,
+        root,
+        receipts,
+        (&pod, &container),
+        &[],
+        &sample_script("", "busy-port", "busy-port-exit"),
+    )?;
+    let see = receipts.path("busy-port.log");
+    match wait_for_start(run, &container, receipts, "busy-port.log", "busy-port-exit")? {
+        Start::Ready(_) => Err(Outcome::Failed(format!(
+            "With another program on port {BUSY_PORT}, the sample reported that it was ready; see {}",
+            see.display()
+        ))),
+        Start::Stopped(status, log)
+            if status != 0
+                && log.contains(&format!("port {BUSY_PORT}, which"))
+                && log.contains("is already in use")
+                && !log.contains("==> Starting") =>
+        {
+            Ok(())
+        }
+        Start::Stopped(status, _) => Err(Outcome::Failed(format!(
+            "With another program on port {BUSY_PORT}, the sample didn't stop before starting anything with an error that names the port (exit status {status}); see {}",
+            see.display()
+        ))),
+    }
+}
+
+/// Removes one of the packages the image prepared, starts the sample, and expects it to stop
+/// with an error that names the package, without looking for it on the network.
+fn missing_package(
+    run: &mut Run<'_>,
+    options: &Options,
+    root: &Path,
+    receipts: &Receipts,
+) -> Result<(), Outcome> {
+    let pod = format!("{}-missing-package", run.pod);
+    create_pod(run, &pod)?;
+    let container = format!("{pod}-sample");
+    let prepare = format!(
+        r#"rm -rf "${{NUGET_PACKAGES:-$HOME/.nuget/packages}}/{}" && "#,
+        MISSING_PACKAGE.to_lowercase()
+    );
+    start_sample(
+        run,
+        options,
+        root,
+        receipts,
+        (&pod, &container),
+        &[],
+        &sample_script(&prepare, "missing-package", "missing-package-exit"),
+    )?;
+    let see = receipts.path("missing-package.log");
+    match wait_for_start(
+        run,
+        &container,
+        receipts,
+        "missing-package.log",
+        "missing-package-exit",
+    )? {
+        Start::Ready(_) => Err(Outcome::Failed(format!(
+            "Without the package {MISSING_PACKAGE}, the sample reported that it was ready; see {}",
+            see.display()
+        ))),
+        // NU1301 is NuGet's error for a package source it can't reach.
+        Start::Stopped(status, log)
+            if status != 0
+                && log.contains(&format!("the package {MISSING_PACKAGE}"))
+                && log.contains("doesn't download packages")
+                && !log.contains("NU1301") =>
+        {
+            Ok(())
+        }
+        Start::Stopped(status, _) => Err(Outcome::Failed(format!(
+            "Without the package {MISSING_PACKAGE}, the sample didn't stop with an error that names it and no package download (exit status {status}); see {}",
+            see.display()
+        ))),
+    }
+}
+
+/// Creates one of the run's offline pods. Each has a short host name, because a pod's host name
+/// is otherwise its name, and Linux rejects a host name longer than 64 bytes when a container
+/// starts.
+fn create_pod(run: &mut Run<'_>, pod: &str) -> Result<(), Outcome> {
+    let label = run.label.clone();
+    run.pods.push(pod.to_owned());
     run.podman(&[
         "pod",
         "create",
         "--name",
         pod,
+        "--hostname",
+        "contoso-sample",
         "--label",
-        label,
+        &label,
         "--network",
         "none",
         "--shm-size",
         "512m",
-    ])?;
-    Ok(())
+    ])
 }
 
 /// Has the sample export its public root certificate to the volume the browser reads.
@@ -469,17 +655,31 @@ fn export_root(run: &mut Run<'_>, app: &str) -> Result<(), Outcome> {
     ])
 }
 
-/// Waits until this run's sample log says the app is ready and returns the log, or reports an
-/// early exit or a timeout.
-fn wait_until_ready(run: &mut Run<'_>, app: &str, receipts: &Receipts) -> Result<String, Outcome> {
-    let sample_log = receipts.path("sample.log");
-    let see = || format!("see {}", sample_log.display());
+/// How a sample this run started got on: it said it was ready, or it stopped with an exit
+/// status. Each carries the sample's output so far.
+#[derive(Debug)]
+enum Start {
+    Ready(String),
+    Stopped(i32, String),
+}
+
+/// Waits until the sample in `container` says it is ready or records its exit status in
+/// `exit`, reading only this run's `log`, and reports a lost container or a timeout.
+fn wait_for_start(
+    run: &mut Run<'_>,
+    container: &str,
+    receipts: &Receipts,
+    log: &str,
+    exit: &str,
+) -> Result<Start, Outcome> {
+    let log_path = receipts.path(log);
+    let see = || format!("see {}", log_path.display());
     for poll in 1..=POLLS {
-        let log = fs::read_to_string(&sample_log).unwrap_or_default();
-        if log.contains(READY) {
-            return Ok(log);
+        let text = fs::read_to_string(&log_path).unwrap_or_default();
+        if text.contains(READY) {
+            return Ok(Start::Ready(text));
         }
-        let mut stopped = receipts.exit_status("app-exit");
+        let mut stopped = receipts.exit_status(exit);
         let mut answer = 0;
         if stopped.is_none() {
             // podman container exists exits with status 1 once the container is gone. Any other
@@ -487,33 +687,31 @@ fn wait_until_ready(run: &mut Run<'_>, app: &str, receipts: &Receipts) -> Result
             // container, so the run waits on.
             answer = run
                 .engine
-                .podman(&["container", "exists", app], false)
+                .podman(&["container", "exists", container], false)
                 .unwrap_or(-1);
             if answer == 1 {
-                stopped = receipts.exit_status("app-exit");
+                stopped = receipts.exit_status(exit);
                 if stopped.is_none() {
                     return Err(Outcome::Errored(format!(
-                        "The sample container is gone and recorded no exit status; {}",
+                        "The sample container {container} is gone and recorded no exit status; {}",
                         see()
                     )));
                 }
             }
         }
         if let Some(status) = stopped {
-            return Err(Outcome::Failed(format!(
-                "The sample stopped before it was ready, with exit status {status}; {}",
-                see()
-            )));
+            let text = fs::read_to_string(&log_path).unwrap_or_default();
+            return Ok(Start::Stopped(status, text));
         }
         if poll == POLLS {
             return Err(if answer == 0 {
                 Outcome::Failed(format!(
-                    "The sample wasn't ready within 10 minutes; {}",
+                    "The sample in {container} neither got ready nor stopped within 10 minutes; {}",
                     see()
                 ))
             } else {
                 Outcome::Errored(format!(
-                    "Podman didn't say whether the sample container is running (exit code {answer}); {}",
+                    "Podman didn't say whether the sample container {container} is running (exit code {answer}); {}",
                     see()
                 ))
             });
@@ -528,6 +726,8 @@ fn wait_until_ready(run: &mut Run<'_>, app: &str, receipts: &Receipts) -> Result
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
 
     /// A Podman whose sample stops before it writes any readiness output.
@@ -715,6 +915,88 @@ mod tests {
         let mut out = Vec::new();
         let _ = report(&outcome, &mut out);
         assert!(String::from_utf8(out).unwrap().starts_with("ERROR "));
+    }
+
+    /// A Podman on Linux, where every check passes, and a container in a pod whose host name
+    /// is longer than the kernel's 64-byte limit fails to start with status 126, as crun's
+    /// `sethostname: Invalid argument` does. A pod's host name is its name unless
+    /// `--hostname` sets one.
+    #[derive(Debug, Default)]
+    struct Passing {
+        hosts: HashMap<String, String>,
+    }
+
+    impl Engine for Passing {
+        fn podman(&mut self, args: &[&str], _show: bool) -> io::Result<i32> {
+            let value = |flag: &str| {
+                args.windows(2)
+                    .find(|pair| pair[0] == flag)
+                    .map(|pair| pair[1].to_owned())
+            };
+            if let ["pod", "create", ..] = args {
+                let name = value("--name").expect("a pod has a name");
+                let host = value("--hostname").unwrap_or_else(|| name.clone());
+                self.hosts.insert(name, host);
+                return Ok(0);
+            }
+            if args[0] != "run" {
+                return Ok(match args {
+                    ["pod" | "container", "exists", ..] => 1,
+                    _ => 0,
+                });
+            }
+            let pod = value("--pod").expect("every container runs in a pod");
+            if self.hosts[&pod].len() > 64 {
+                return Ok(126);
+            }
+            let receipts = PathBuf::from(
+                args.iter()
+                    .find_map(|arg| arg.strip_suffix(":/run/sample"))
+                    .expect("the container mounts its receipts directory"),
+            );
+            let name = value("--name").expect("every container has a name");
+            let write = |file: &str, text: &str| fs::write(receipts.join(file), text);
+            if name.ends_with("-app") {
+                write(
+                    "sample.log",
+                    "with the password test-placeholder\nContoso Expenses is ready\n",
+                )?;
+            } else if name.ends_with("-browser") {
+                write("browser-exit", "0\n")?;
+            } else if name.ends_with("-squatter") {
+                write("busy-port-squatter", "listening")?;
+            } else if name.ends_with("-busy-port-sample") {
+                write(
+                    "busy-port.log",
+                    "contoso-expenses-sample: port 5000, which Contoso Expenses needs, is already in use.\n",
+                )?;
+                write("busy-port-exit", "1\n")?;
+            } else if name.ends_with("-missing-package-sample") {
+                write(
+                    "missing-package.log",
+                    "contoso-expenses-sample: the package Microsoft.Identity.Web isn't among the image's packages, and the sample doesn't download packages.\n",
+                )?;
+                write("missing-package-exit", "1\n")?;
+            }
+            Ok(0)
+        }
+
+        fn pause(&mut self, _seconds: u64) {}
+    }
+
+    #[test]
+    fn every_check_starts_its_containers_within_the_kernel_host_name_limit() {
+        let parent = std::env::temp_dir().join(format!("contoso-passing-{}", run_id()));
+        let options = Options {
+            browser_image: "fixture".into(),
+            sample_image: "fixture".into(),
+            output_directory: parent.clone(),
+        };
+        let mut engine = Passing::default();
+        let outcome = execute(&mut engine, &options, workspace_root(), &mut Vec::new());
+        let _ = fs::remove_dir_all(&parent);
+        assert!(matches!(outcome, Outcome::Passed), "{outcome:?}");
+        assert_eq!(engine.hosts.len(), 3, "{:?}", engine.hosts);
     }
 
     fn parse_error(args: &[&str]) -> String {

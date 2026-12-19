@@ -26,8 +26,9 @@ Tasks:
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
   contoso-sample Sign both users in to the Contoso Expenses sample in
-                 Microsoft Edge and check Adele's sign-out, with Podman,
-                 offline.
+                 Microsoft Edge and check Adele's sign-out, then check that
+                 startup stops on a busy port or a missing package, with
+                 Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories
@@ -321,13 +322,13 @@ To run the same checks inside an isolated container, use `cargo xtask ci --runti
 
 ## cargo xtask contoso-sample
 
-This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance/contoso-dotnet-sample/README.md). It runs the sample's one command, `./run.sh`, in the sample's dev container image, signs both fictional users in through Microsoft Edge in the portal check image, and checks Adele's sign-out, in one Podman pod with no network. The test's README describes how to build both images, what the browser checks, and each outcome. [xtask/src/contoso_sample.rs](../xtask/src/contoso_sample.rs) holds the runner.
+This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance/contoso-dotnet-sample/README.md). It runs the sample's one command, `contoso-expenses-sample`, in the sample's dev container image, signs both fictional users in through Microsoft Edge in the portal check image, and checks Adele's sign-out, in one Podman pod with no network. Then it starts the sample in two more offline pods, one with port 5000 busy and one without a prepared package, and checks that each start stops with an error that names the cause. The test's README describes how to build both images, what the browser checks, and each outcome. [xtask/src/contoso_sample.rs](../xtask/src/contoso_sample.rs) holds the runner.
 
 ```shell
 cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--output-directory <directory>]
 ```
 
-Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. A relative `--output-directory` is resolved to an absolute path before Podman mounts it. The task exits with status 0 when every check passes and Podman confirms that the run's pod and volume are gone. It exits with 1 (`FAIL`) when a check fails and Podman confirms the cleanup. It exits with 2 (`ERROR`) when it can't verify the result, including when Podman doesn't confirm the cleanup; if a check also failed, the `ERROR` line gives both reasons. `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser checks.
+Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. A relative `--output-directory` is resolved to an absolute path before Podman mounts it. The task exits with status 0 when every check passes and Podman confirms that the run's pods and volume are gone. It exits with 1 (`FAIL`) when a check fails and Podman confirms the cleanup. It exits with 2 (`ERROR`) when it can't verify the result, including when Podman doesn't confirm the cleanup; if a check also failed, the `ERROR` line gives both reasons. `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser or startup checks.
 
 ## cargo xtask deny
 
