@@ -1,10 +1,10 @@
 # Feature flags
 
-This page describes the design of feature flags, which keep Azure Double functionality in preview off until a test turns it on, and the rule that limits how long each flag lives. [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) holds the declaration and the `Flags` type, and [xtask/src/flags.rs](../../xtask/src/flags.rs) holds the build check that enforces the lifetime rule. The remaining parts are the `Flags` value that each instance holds, and the management operations, CLI commands, and Portal page that list flags and turn them on or off. Each surface reads and changes the same state.
+This page describes the design of feature flags, which keep Azure Double functionality in preview off until a test turns it on, and the rule that limits how long each flag lives. [crates/azure-double-flags/src/lib.rs](../../crates/azure-double-flags/src/lib.rs) holds the declaration and the `Flags` type, and [xtask/src/flags.rs](../../xtask/src/flags.rs) implements `cargo xtask flags`. The remaining parts are the `Flags` value that each instance holds, and the management operations, CLI commands, and Portal page that list flags and turn them on or off. Each surface reads and changes the same state.
 
 ## Why flags have a lifetime
 
-A flag lets a release ship functionality that is still in preview. The functionality stays off by default, a test that needs it turns its flag on, and every other test runs as before. Each flag is also a branch in the code: every read is a second path to test, and code with many long-lived branches is hard to read, test, and change, as [Maintainable code](principles.md#p11-maintainable-code) describes. So every flag declares the version by which it and the code it guards are removed, and the build fails once the workspace reaches that version.
+A flag lets a release ship functionality that is still in preview. The functionality stays off by default, a test that needs it turns its flag on, and every other test runs as before. Each flag is also a branch in the code: every read is a second path to test, and code with many long-lived branches is hard to read, test, and change, as [Maintainable code](principles.md#p11-maintainable-code) describes. Each flag declares the version by which it and the code it guards are removed. At that version, `cargo xtask flags` and the `test` step of `cargo xtask ci` fail if the flag remains.
 
 ## Declare a flag
 
@@ -22,7 +22,7 @@ The declaration has one flag, `test`. It guards no functionality, so tests and p
 
 ## Read a flag
 
-Code reads a flag with `flags.is_on("name")`, where `flags` is a `Flags` value, and names the flag with a string literal so the build check finds every read. A name that no flag has reads as off. Each call to `Flags::new()` starts a separate store, with each flag on when the declaration says it's on by default. A clone shares the original store's flag values and versions. A change to one store leaves the values and versions in separately constructed stores unchanged.
+Code reads a flag with `flags.is_on("name")`, where `flags` is a `Flags` value, and names the flag with a string literal so `cargo xtask flags` finds every read. A name that no flag has reads as off. Each call to `Flags::new()` starts a separate store, with each flag on when the declaration says it's on by default. A clone shares the original store's flag values and versions. A change to one store leaves the values and versions in separately constructed stores unchanged.
 
 Each flag is one entry in a [state engine](state-store.md#state-engine) store. A change can require the version its caller last read, as `If-Match` does, and a change at an older version fails and changes nothing. No change takes a lock, following [No locks](principles.md#p9-no-locks).
 
@@ -30,10 +30,10 @@ Each flag is one entry in a [state engine](state-store.md#state-engine) store. A
 
 The *workspace version* is the `version` of the `azure-double` package in [crates/azure-double/Cargo.toml](../../crates/azure-double/Cargo.toml), the version `azure-double --version` prints. A pre-release or build suffix is dropped, so `1.0.0-rc.1` counts as `1.0.0` and the check fails while a release candidate is prepared, before the release ships. Versions compare as numbers, by major version, then minor version, then patch version, so `0.10.0` is later than `0.9.3`.
 
-The build fails for a flag when any of these holds:
+The flag check fails when any of these holds:
 
 - The workspace version is equal to or later than the flag's `remove_by`. The release numbered `remove_by` never contains the flag.
-- The flag is on by default, and its `remove_by` is later than the bound: `on_by_default` with its minor version raised by two and its patch set to `0`. A flag on by default at `0.4.0` or `0.4.3` has the bound `0.6.0`. Patch versions don't count as releases here: each release leaves the next patch version as the development version, and a patch release fixes defects without changing which functionality is on. A major release also ends the window: a flag on by default at `0.9.0` has the bound `0.11.0`, so the build fails at `1.0.0`.
+- The flag is on by default, and its `remove_by` is later than the bound: `on_by_default` with its minor version raised by two and its patch set to `0`. A flag on by default at `0.4.0` or `0.4.3` has the bound `0.6.0`. Patch versions don't count as releases here: each release leaves the next patch version as the development version, and a patch release fixes defects without changing which functionality is on. A major release also ends the window: a flag on by default at `0.9.0` has the bound `0.11.0`, so the flag check fails at `1.0.0`.
 - `added` or `on_by_default` is later than the workspace version, or `on_by_default` is earlier than `added`.
 - The name is declared twice or isn't lowercase letters, digits, and hyphens starting with a letter, or the description is empty or contains only whitespace.
 
@@ -52,16 +52,16 @@ stateDiagram-v2
 
 ## Stale references
 
-The build also fails when the code and the declaration disagree. The check tokenizes every Rust source under [crates](../../crates) and finds the name `is_on` or its raw identifier spelling `r#is_on` followed by arguments in parentheses, at any depth. It reads tokens, not text, so a comment, a doc comment, or a string literal that mentions `is_on` isn't a read. It skips the whole declaration crate, [crates/azure-double-flags](../../crates/azure-double-flags), because that crate defines `is_on` and its tests read fixture flags.
+The flag check also fails when the code and the declaration disagree. The check tokenizes every Rust source under [crates](../../crates) and finds the name `is_on` or its raw identifier spelling `r#is_on` followed by arguments in parentheses, at any depth. It reads tokens, not text, so a comment, a doc comment, or a string literal that mentions `is_on` isn't a read. It skips the whole declaration crate, [crates/azure-double-flags](../../crates/azure-double-flags), because that crate defines `is_on` and its tests read fixture flags.
 
 - A read that names a flag the declaration doesn't have fails, with its file and line.
 - A read with anything other than one string literal and an optional trailing comma fails. The check compares the literal's decoded value with the declared names, so equivalent plain, escaped, and raw strings name the same flag.
 - A source the check can't tokenize fails, with its file and line, so the check never skips a read.
 - A declared flag that no code reads fails, because it guards nothing. The `test` flag is the exception: it guards nothing by design.
 
-## The build check
+## Run the flag check
 
-`cargo xtask flags` runs every check on this page. The [xtask page](../xtask.md#cargo-xtask-flags) shows its output. The task's tests in [xtask/tests/flags.rs](../../xtask/tests/flags.rs) run it on the workspace, so a finding also fails the `test` step of `cargo xtask ci`.
+`cargo xtask flags` runs every check on this page. The [xtask page](../xtask.md#cargo-xtask-flags) shows its output. The task's tests in [xtask/tests/flags.rs](../../xtask/tests/flags.rs) run it on the workspace, so a finding also fails the `test` step of `cargo xtask ci`. Plain `cargo build` does not run the flag check.
 
 ## Remove a flag
 

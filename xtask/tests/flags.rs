@@ -2,12 +2,12 @@
 //! version and the code that reads each flag.
 //!
 //! Each fixture is a folder laid out like the workspace: `crates/azure-double/Cargo.toml` holds
-//! the workspace version, and the check reads the Rust sources under `crates`. The fixtures share
-//! the workspace's declaration, which `cargo xtask flags` is built with. The unit tests in
-//! `xtask/src/flags.rs` use synthetic declarations for the lifetime and literal-spelling rules.
+//! the workspace version, and the check reads the Rust sources under `crates`. The expiry fixture
+//! builds xtask against a synthetic declaration. The other executable tests use the xtask built
+//! with the real declaration.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
 use azure_double_flags::{FLAGS, ReleaseVersion};
@@ -40,22 +40,70 @@ fn reads_of_each_flag() -> String {
 /// Runs the check on a fixture workspace at [`declared_version`] whose one source file holds
 /// `source`, then removes the fixture.
 fn flags_on_fixture(name: &str, source: &str) -> Output {
-    let root =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flags-{name}-{}", process::id()));
+    let root = fixture_path(name);
+    write_fixture(&root, &declared_version().to_string(), source);
+    let output = flags(Some(&root));
+    fs::remove_dir_all(&root).expect("the fixture is removed");
+    output
+}
+
+fn fixture_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("flags-{name}-{}", process::id()))
+}
+
+fn write_fixture(root: &Path, version: &str, source: &str) {
     let product = root.join("crates/azure-double");
     fs::create_dir_all(product.join("src")).expect("the fixture folders are created");
     fs::write(
         product.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"azure-double\"\nversion = \"{}\"\n",
-            declared_version()
-        ),
+        format!("[package]\nname = \"azure-double\"\nversion = \"{version}\"\n"),
     )
     .expect("the fixture manifest is written");
     fs::write(product.join("src/main.rs"), source).expect("the fixture source is written");
-    let output = flags(Some(&root));
-    fs::remove_dir_all(&root).expect("the fixture is removed");
-    output
+}
+
+/// Copies tracked inputs from the working tree so Cargo can build the real xtask with the same
+/// lockfile and a test-owned `FLAGS`. No production command accepts alternate declarations.
+fn copy_workspace_with_expiry_declaration(root: &Path) {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits in the workspace root");
+    let files = Command::new("git")
+        .current_dir(workspace)
+        .args(["ls-files", "-z", "--cached"])
+        .output()
+        .expect("git ls-files starts");
+    assert!(files.status.success(), "git ls-files: {}", stderr(&files));
+    let files = String::from_utf8(files.stdout).expect("the tracked paths are UTF-8");
+    for file in files.split_terminator('\0') {
+        let destination = root.join(file);
+        fs::create_dir_all(destination.parent().expect("the file has a parent"))
+            .expect("the copy's directory is created");
+        fs::copy(workspace.join(file), destination).expect("the workspace file is copied");
+    }
+
+    let flags_src = root.join("crates/azure-double-flags/src");
+    fs::rename(flags_src.join("lib.rs"), flags_src.join("production.rs"))
+        .expect("the original flag types are kept");
+    fs::write(
+        flags_src.join("lib.rs"),
+        "\
+//! The declaration for the expiry fixture.
+
+pub mod production;
+pub use production::{Flag, ReleaseVersion, TEST};
+
+/// A flag whose deadline is independent of the product declaration.
+pub const FLAGS: &[Flag] = &[Flag {
+    name: \"expiry-fixture\",
+    description: \"Exercises the remove-by deadline.\",
+    added: ReleaseVersion::new(0, 3, 0),
+    on_by_default: None,
+    remove_by: ReleaseVersion::new(0, 6, 0),
+}];
+",
+    )
+    .expect("the synthetic declaration is written");
 }
 
 fn stderr(output: &Output) -> String {
@@ -78,6 +126,46 @@ fn flags_match_workspace() {
     let output = flags(None);
 
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn flags_reject_expired_declaration_at_release_and_rc() {
+    const DEADLINE: &str = concat!(
+        "flag expiry-fixture: the workspace version 0.6.0 is at or past its ",
+        "remove-by version 0.6.0, so remove the flag and the code it guards"
+    );
+    let scratch = fixture_path("expiry");
+    fs::create_dir(&scratch).expect("the expiry fixture has a fresh directory");
+    let workspace = scratch.join("workspace");
+    copy_workspace_with_expiry_declaration(&workspace);
+    let results = ["0.6.0", "0.6.0-rc.1"].map(|version| {
+        let root = scratch.join(version);
+        write_fixture(
+            &root,
+            version,
+            "fn guarded(flags: &Flags) -> bool {\n    flags.is_on(\"expiry-fixture\")\n}\n",
+        );
+        let output = Command::new(env!("CARGO"))
+            .current_dir(&workspace)
+            .args(["run", "--quiet", "--locked", "--offline", "-p", "xtask"])
+            .arg("--target-dir")
+            .arg(scratch.join("target"))
+            .args(["--bin", "xtask", "--", "flags"])
+            .arg(root)
+            .output()
+            .expect("cargo starts the fixture's xtask");
+        (version, output)
+    });
+    fs::remove_dir_all(&scratch).expect("the expiry fixture is removed");
+
+    for (version, output) in results {
+        let stderr = stderr(&output);
+        assert!(!output.status.success(), "{version}: the check passed");
+        assert!(
+            stderr.lines().any(|line| line == DEADLINE),
+            "{version}: {stderr}"
+        );
+    }
 }
 
 #[test]
