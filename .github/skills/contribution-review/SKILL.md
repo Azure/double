@@ -51,6 +51,7 @@ Use the base revision's [contributor instructions](../../../AGENTS.md) and the t
    - No em dashes outside a quotation, no curly quotes, and US spelling. No "There is" or "There are" opener. No "not X, but Y" contrast pair where a plain statement of Y works.
    - Docs use present tense. Events in the description use past tense.
    - One source line per Markdown paragraph.
+8. For each code, build, or test infrastructure change, ask: Does this change do a job that the catalog or the existing code already does another way? Name the existing home or justify the difference. The [building blocks catalog](../../../docs/architecture.md#building-blocks) names the home of each recurring job, and [Do each job one way](../../../CONTRIBUTING.md#do-each-job-one-way) says how a change uses or extends it. Report a second way with no justification as a required change, with the `path:line` of the new code and the home it should use. Documentation that repeats a fact is not a second way; step 3 covers keeping it in step with the code.
 
 ## Return the report
 
