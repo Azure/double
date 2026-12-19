@@ -148,7 +148,7 @@ exit 1
 
 `start` imports seeds into the tenant store of the `directory` service. When no service that starts keeps tenants, such as when `--service` names only services that don't need the directory, `start` refuses a seed the same way and says to leave it out.
 
-Sign-in needs the `authority` service too. `--service graph`, for example, starts the directory but not the authority, so `start` imports the seed and lists the tenant and its users, but the banner's `Authority` row says `not running; add --service authority to sign in` instead of giving an address, and `--output json` gives the tenant's `authority` as `null`. The authority's listener still binds, and answers each request with HTTP 503 until a start that includes the `authority` service.
+Sign-in needs the `authority` service too. `--service graph`, for example, starts the directory but not the authority, so `start` imports the seed and lists the tenant and its users, but the banner's `Authority` row says `not running; add --service authority to sign in` instead of giving an address, and `--output json` gives the tenant's `authority` as `null`. The authority's listener still binds, and answers each request with HTTP 503 until a start that includes the `authority` service. A build without the `authority` service reports its seeded tenants the same way, with `not running; this build has no authority service` in the `Authority` row, even when another of its providers serves routes on the authority's listener: only the `authority` service signs users in.
 
 Azure Double keeps its tenants in memory, so they last only until it stops. Each `start` imports its seeds again, so give the same `--seed` to each `start`, or set `AZURE_DOUBLE_SEED` once.
 

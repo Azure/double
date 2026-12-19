@@ -390,12 +390,12 @@ pub(super) fn banner(
 mod tests {
     use azure_double_provider::{Host, Origins};
 
-    use super::{Seeding, banner};
+    use super::{Seeding, banner, seed};
 
     fn banner_of(origins: &Origins) -> String {
         let unseeded = Seeding {
             tenants: Vec::new(),
-            sign_in: true,
+            sign_in: seed::SignIn::Running,
         };
         banner(origins, None, &unseeded)
     }

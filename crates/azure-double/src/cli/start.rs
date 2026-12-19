@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use azure_double_provider::registry::Registry;
+use azure_double_provider::registry::{Registry, Roster};
 use azure_double_provider::{Host, usage_error};
 use azure_double_tls::{
     HostCertificate, HostResolver, InstallationRoot, is_local_dns_name, is_local_wildcard_name,
@@ -195,9 +195,25 @@ fn assemble(registry: Registry, plan: &Plan) -> Result<(Assembly, seed::Seeding)
     let seeds = seed::Seeds::choose(&plan.seeds, env::var_os(seed::VARIABLE).as_deref());
     let seeding = seed::Seeding {
         tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
-        sign_in: assembly.catalog.roster().serves(Host::Authority),
+        sign_in: sign_in(assembly.catalog.roster()),
     };
     Ok((assembly, seeding))
+}
+
+/// Whether the authority service runs. Another provider can serve the authority's listener too,
+/// so only the sign-in service itself, found by its name, means a seeded tenant's users can sign in.
+fn sign_in(roster: &Roster) -> seed::SignIn {
+    if roster.names().contains(&azure_double_entra::SERVICE) {
+        seed::SignIn::Running
+    } else if roster
+        .not_started()
+        .iter()
+        .any(|service| service.name == azure_double_entra::SERVICE)
+    {
+        seed::SignIn::NotStarted
+    } else {
+        seed::SignIn::Absent
+    }
 }
 
 pub(super) fn run(

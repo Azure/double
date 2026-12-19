@@ -33,7 +33,7 @@ mod tenancy;
 #[cfg(test)]
 mod tests;
 mod versions;
-pub use declaration::declaration;
+pub use declaration::{SERVICE, declaration};
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};

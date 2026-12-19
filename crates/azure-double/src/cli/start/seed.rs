@@ -75,8 +75,19 @@ impl Seeded {
 #[derive(Debug, PartialEq)]
 pub(super) struct Seeding {
     pub(super) tenants: Vec<Seeded>,
-    /// Whether the authority service runs. `--service` can start the directory without it.
-    pub(super) sign_in: bool,
+    pub(super) sign_in: SignIn,
+}
+
+/// Whether the authority service, which signs users in to a tenant, runs. `--service` can start
+/// the directory without it, and a build can leave it out while another provider serves the
+/// authority's listener, so the listener alone doesn't mean anyone can sign in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignIn {
+    Running,
+    /// The build has the authority service, but `--service` didn't start it.
+    NotStarted,
+    /// The build has no authority service.
+    Absent,
 }
 
 /// Imports each document in `seeds` into `store`, in order, as `tenant import` does: a later
@@ -161,7 +172,7 @@ pub(super) fn banner_section(seeding: &Seeding, authority: &str) -> String {
     if seeding.tenants.is_empty() {
         return String::new();
     }
-    let mut text = String::from(if seeding.sign_in {
+    let mut text = String::from(if seeding.sign_in == SignIn::Running {
         "Seeded tenants and the users who can sign in to them:\n\n"
     } else {
         "Seeded tenants. The authority service isn't running, so no one can sign in to them:\n\n"
@@ -176,10 +187,10 @@ pub(super) fn banner_section(seeding: &Seeding, authority: &str) -> String {
         // breaking a row or acting on the terminal.
         let heading = printable(heading);
         let id = printable(&tenant.id);
-        let address = if seeding.sign_in {
-            printable(&address(authority, &tenant.id))
-        } else {
-            "not running; add --service authority to sign in".to_owned()
+        let address = match seeding.sign_in {
+            SignIn::Running => printable(&address(authority, &tenant.id)),
+            SignIn::NotStarted => "not running; add --service authority to sign in".to_owned(),
+            SignIn::Absent => "not running; this build has no authority service".to_owned(),
         };
         text.extend([
             "  ",
@@ -221,7 +232,8 @@ pub(super) fn json_tenants(seeding: &Seeding, authority: &str) -> Value {
             json!({
                 "tenant": tenant.id,
                 "displayName": tenant.display_name,
-                "authority": seeding.sign_in.then(|| address(authority, &tenant.id)),
+                "authority": (seeding.sign_in == SignIn::Running)
+                    .then(|| address(authority, &tenant.id)),
                 "users": tenant.users,
                 "changes": tenant.changes,
             })
@@ -243,7 +255,7 @@ mod tests {
 
     use serde_json::{Map, Value, json};
 
-    use super::{Seeded, Seeding, Seeds, VARIABLE, banner_section, import, json_tenants};
+    use super::{Seeded, Seeding, Seeds, SignIn, VARIABLE, banner_section, import, json_tenants};
 
     const AUTHORITY: &str = "http://localhost:7402/";
     const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -269,7 +281,7 @@ mod tests {
     fn running(tenants: Vec<Seeded>) -> Seeding {
         Seeding {
             tenants,
-            sign_in: true,
+            sign_in: SignIn::Running,
         }
     }
 
@@ -415,7 +427,7 @@ mod tests {
     fn without_the_authority_the_banner_and_json_say_no_one_can_sign_in() {
         let seeding = Seeding {
             tenants: vec![seeded("Fabrikam", &["dev@fabrikam.example"])],
-            sign_in: false,
+            sign_in: SignIn::NotStarted,
         };
         assert_eq!(
             banner_section(&seeding, AUTHORITY),
