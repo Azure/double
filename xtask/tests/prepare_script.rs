@@ -392,21 +392,70 @@ fn without_a_step_the_script_prints_its_usage() {
 #[test]
 fn the_musl_step_builds_musl_into_cargo_home_and_adds_the_target() {
     for arch in ["x86_64", "aarch64"] {
-        musl_step(arch);
+        musl_step(arch, &[]);
     }
 }
 
-fn musl_step(arch: &str) {
-    let scratch = Scratch::new(&format!("musl-{arch}"));
-    stand_in_uname(&scratch, arch);
+/// When musl.libc.org doesn't answer, the musl step downloads the same file from
+/// Debian's archive and checks it against the same checksum.
+#[test]
+fn the_musl_step_downloads_from_debian_when_musl_libc_org_fails() {
+    musl_step("x86_64", &["musl.libc.org"]);
+}
+
+/// When neither host answers, the musl step fails before it unpacks anything.
+#[test]
+fn the_musl_step_fails_when_both_hosts_fail() {
+    let scratch = Scratch::new("musl-no-host");
+    stand_in_uname(&scratch, "x86_64");
+    stand_in_failing_curl(&scratch, &["musl.libc.org", "deb.debian.org"]);
+    scratch.stand_in("sha256sum", "cat >> \"$SCRATCH/checked\"");
+    scratch.stand_in("tar", "echo unpacked >> \"$SCRATCH/tar-calls\"");
+    let output = bash(&scratch)
+        .args([SCRIPT, "musl"])
+        .output()
+        .expect("bash runs");
+    assert!(!output.status.success(), "{}", text(&output.stdout));
+    assert_eq!(
+        scratch
+            .lines("curl-arguments")
+            .iter()
+            .filter(|line| line.starts_with("https://"))
+            .count(),
+        2
+    );
+    assert!(!scratch.path("checked").exists());
+    assert!(!scratch.path("tar-calls").exists());
+}
+
+/// A stand-in `curl` that logs its arguments to `curl-arguments`, exits 28, as curl
+/// does on a timeout, for a URL that contains one of `failing`, and otherwise
+/// writes an empty file to the path after `--output`.
+fn stand_in_failing_curl(scratch: &Scratch, failing: &[&str]) {
+    let mut cases = String::new();
+    for host in failing {
+        cases.push_str("  if [[ $url == *");
+        cases.push_str(host);
+        cases.push_str("* ]]; then exit 28; fi\n");
+    }
     scratch.stand_in(
         "curl",
-        "printf '%s\\n' \"$@\" >> \"$SCRATCH/curl-arguments\"\n\
-         while [[ $# -gt 0 ]]; do\n  \
-           if [[ $1 == --output ]]; then : > \"$2\"; fi\n  \
-           shift\n\
-         done",
+        &format!(
+            "printf '%s\\n' \"$@\" >> \"$SCRATCH/curl-arguments\"\n\
+             url=${{*: -1}}\n\
+             {cases}\
+             while [[ $# -gt 0 ]]; do\n  \
+               if [[ $1 == --output ]]; then : > \"$2\"; fi\n  \
+               shift\n\
+             done"
+        ),
     );
+}
+
+fn musl_step(arch: &str, failing: &[&str]) {
+    let scratch = Scratch::new(&format!("musl-{arch}-{}", failing.len()));
+    stand_in_uname(&scratch, arch);
+    stand_in_failing_curl(&scratch, failing);
     scratch.stand_in("sha256sum", "cat > \"$SCRATCH/checked\"");
     scratch.stand_in(
         "tar",
@@ -437,13 +486,18 @@ fn musl_step(arch: &str) {
         text(&output.stderr)
     );
     let cargo_home = scratch.path("cargo-home");
-    assert!(
-        scratch
-            .lines("curl-arguments")
-            .contains(&"https://musl.libc.org/releases/musl-1.2.5.tar.gz".to_owned()),
-        "{:?}",
-        scratch.lines("curl-arguments")
-    );
+    let urls: Vec<String> = scratch
+        .lines("curl-arguments")
+        .into_iter()
+        .filter(|line| line.starts_with("https://"))
+        .collect();
+    let mut expected = vec!["https://musl.libc.org/releases/musl-1.2.5.tar.gz".to_owned()];
+    if !failing.is_empty() {
+        expected.push(
+            "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz".to_owned(),
+        );
+    }
+    assert_eq!(urls, expected);
     let checked = scratch.lines("checked");
     assert_eq!(checked.len(), 1, "{checked:?}");
     assert!(
