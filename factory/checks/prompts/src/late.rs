@@ -409,37 +409,117 @@ fn commit_id(id: &str) -> bool {
     id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The files the build's commit changed since the commit it started from, in the repository
-/// at `root`. Renames count as a removal and an addition, so both paths are checked.
-fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args([
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        return Err(if stderr.is_empty() {
+            format!("git exited with {}", output.status)
+        } else {
+            stderr.to_owned()
+        });
+    }
+    Ok(output.stdout)
+}
+
+/// The files the build's commit changed since the commit it started from, in the repository
+/// at `root`. Renames count as a removal and an addition, so both paths are checked.
+fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+    let output = git(
+        root,
+        &[
             "-c",
             "core.quotepath=off",
             "diff",
             "--name-only",
             "--no-renames",
-        ])
-        .arg(format!("{base}...{commit}"))
-        .arg("--")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot run git: {error}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
+            &format!("{base}...{commit}"),
+            "--",
+        ],
+    )?;
+    Ok(String::from_utf8_lossy(&output)
         .lines()
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect())
 }
 
-/// The build changes only the files of the service the scenarios describe, as the registry
-/// lists them, and the `shared` files every service build may change. Each other file the
-/// commit changed since `base` is a defect.
+/// Reads a manifest from the starting commit. Only a successful tree lookup with no entry
+/// means the path is absent; failure to read an existing blob is an error.
+fn manifest_at(root: &Path, base: &str, path: &str) -> Result<Option<toml::Table>, String> {
+    let listing = git(
+        root,
+        &["ls-tree", "--full-tree", "--object-only", base, "--", path],
+    )
+    .map_err(|error| format!("{path} at {base}: cannot look up manifest: {error}"))?;
+    if listing.is_empty() {
+        return Ok(None);
+    }
+    let object = str::from_utf8(&listing)
+        .map_err(|error| format!("{path} at {base}: invalid Git tree listing: {error}"))?;
+    let blob = git(root, &["cat-file", "blob", object.trim()])
+        .map_err(|error| format!("{path} at {base}: cannot read manifest: {error}"))?;
+    let text = str::from_utf8(&blob)
+        .map_err(|error| format!("{path} at {base}: invalid UTF-8: {error}"))?;
+    text.parse()
+        .map(Some)
+        .map_err(|error| format!("{path} at {base}: invalid TOML: {error}"))
+}
+
+/// Whether the starting commit contains this package and the executable links it directly.
+fn declared_crate(root: &Path, base: &str, directory: &str) -> Result<bool, String> {
+    const EXECUTABLE: &str = "crates/azure-double/Cargo.toml";
+    let manifest = manifest_at(root, base, &format!("crates/{directory}/Cargo.toml"))?;
+    let Some(package) = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("package"))
+        .and_then(|package| package.get("name"))
+        .and_then(toml::Value::as_str)
+    else {
+        return Ok(false);
+    };
+    let executable = manifest_at(root, base, EXECUTABLE)?;
+    let Some(dependencies) = executable
+        .as_ref()
+        .and_then(|manifest| manifest.get("dependencies"))
+        .and_then(toml::Value::as_table)
+    else {
+        return Ok(false);
+    };
+    let expected = format!("../{directory}");
+    let mut declared = false;
+    for (name, dependency) in dependencies {
+        let actual = dependency
+            .get("package")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(name);
+        if actual != package
+            || dependency.get("path").and_then(toml::Value::as_str) != Some(expected.as_str())
+        {
+            continue;
+        }
+        match dependency.get("optional") {
+            None | Some(toml::Value::Boolean(false)) => declared = true,
+            Some(toml::Value::Boolean(true)) => {}
+            Some(_) => {
+                return Err(format!(
+                    "{EXECUTABLE} at {base}: dependency `{name}` has non-boolean `optional`"
+                ));
+            }
+        }
+    }
+    Ok(declared)
+}
+
+/// The build changes only the files of the service the scenarios describe, its registered
+/// and declared crate, and the `shared` files every service build may change.
 pub(crate) fn owned(
     build: &Value,
     scenarios: Option<&Value>,
@@ -468,14 +548,33 @@ pub(crate) fn owned(
         Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
     };
     let occupied = registry.paths(short);
-    files
-        .into_iter()
-        .filter(|file| {
-            !occupied
-                .iter()
-                .chain(shared)
-                .any(|pattern| registry::matches(pattern, file))
-        })
-        .map(|file| defect("path-not-owned", file))
-        .collect()
+    let mut defects = Vec::new();
+    let provider = registry.provider_crate(short).and_then(|directory| {
+        let pattern = format!("crates/{directory}/**");
+        if !files.iter().any(|file| registry::matches(&pattern, file)) {
+            return None;
+        }
+        match declared_crate(root, base, directory) {
+            Ok(true) => Some(pattern),
+            Ok(false) => None,
+            Err(error) => {
+                defects.push(defect("provider-manifest", error));
+                // The manifest defect already explains why this crate cannot pass.
+                Some(pattern)
+            }
+        }
+    });
+    defects.extend(
+        files
+            .into_iter()
+            .filter(|file| {
+                !occupied
+                    .iter()
+                    .chain(provider.iter())
+                    .chain(shared)
+                    .any(|pattern| registry::matches(pattern, file))
+            })
+            .map(|file| defect("path-not-owned", file)),
+    );
+    defects
 }

@@ -676,6 +676,7 @@ dependencies = [
  "boon",
  "factory-schemas",
  "serde_json",
+ "toml",
  "yaml-rust2",
 ]
 

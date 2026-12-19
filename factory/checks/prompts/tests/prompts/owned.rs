@@ -153,7 +153,7 @@ const READ: &str = "https://learn.microsoft.com/en-us/graph/api/overview?view=gr
 
 /// Runs the workflow's own build-the-fake validation command on `build`, with `contract` in
 /// place of the contract the workflow passes.
-fn validate(tree: &Tree, build: &Value, contract: &str) -> Checked {
+fn validate(tree: &Tree, build: &Value, contract: &str, service: &str) -> Checked {
     let mut build = build.clone();
     for entry in build["scenarios"].as_array_mut().unwrap() {
         if entry["status"] == "not-implemented" {
@@ -161,7 +161,9 @@ fn validate(tree: &Tree, build: &Value, contract: &str) -> Checked {
         }
     }
     let output = tree.write("build-the-fake", &build);
-    let scenarios = tree.write("input-write-and-validate-scenarios", &scenarios_for(&build));
+    let mut scenarios = scenarios_for(&build);
+    scenarios["service"] = json!(service);
+    let scenarios = tree.write("input-write-and-validate-scenarios", &scenarios);
     let discovery = tree.write("input-discover-behavior", &json!({ "read": [READ] }));
     let mut args: Vec<String> = validation(tree)
         .into_iter()
@@ -185,7 +187,7 @@ pub(crate) fn build_changes_only_its_service_files() {
     let mut build = recorded();
     build["commit"] = json!(head);
     build["base"] = json!(base);
-    let checked = validate(&tree, &build, &current(&tree));
+    let checked = validate(&tree, &build, &current(&tree), "graph");
     assert_eq!(checked.code, Some(1), "{}", checked.stderr);
     let found: BTreeSet<&str> = checked.stderr.lines().collect();
     let wanted: BTreeSet<String> = NOT_OWNED
@@ -208,7 +210,7 @@ pub(crate) fn build_within_its_service_files_passes() {
     let mut build = recorded();
     build["commit"] = json!(head);
     build["base"] = json!(base);
-    validate(&tree, &build, &current(&tree)).passes("build-the-fake");
+    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
 }
 
 /// A run on a contract from before `base` returns no base, and its changed files aren't checked.
@@ -217,5 +219,174 @@ pub(crate) fn earlier_contract_skips_the_path_check() {
     let (_, head) = history(&tree, CHANGED);
     let mut build = recorded();
     build["commit"] = json!(head);
-    validate(&tree, &build, "2").passes("build-the-fake");
+    validate(&tree, &build, "2", "graph").passes("build-the-fake");
+}
+
+fn write(tree: &Tree, path: &str, contents: &str) {
+    let file = tree.work().join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, contents).unwrap();
+}
+
+fn check(tree: &Tree, base: &str, head: &str, service: &str) -> Checked {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    validate(tree, &build, &current(tree), service)
+}
+
+fn refuses(result: &Checked, path: &str) {
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.trim(),
+        format!("build-the-fake: path-not-owned: {path}")
+    );
+}
+
+/// Key Vault's existing crate, page, images, and suite pass, but Entra's crate does not.
+pub(crate) fn existing_provider_crate_files_pass_only_for_their_service() {
+    let tree = Tree::new("owned-provider-crate");
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    for path in [
+        "Cargo.toml",
+        "crates/azure-double/Cargo.toml",
+        "crates/azure-double-keyvault/Cargo.toml",
+        "crates/azure-double-keyvault/src/lib.rs",
+        "crates/azure-double-entra/Cargo.toml",
+        "crates/azure-double-entra/src/lib.rs",
+        "docs/services/key-vault/README.md",
+        "tests/acceptance/key-vault/suite.toml",
+    ] {
+        write(&tree, path, &fs::read_to_string(repo().join(path)).unwrap());
+    }
+    let base = commit(&work, "Provider files from the workspace");
+    for path in [
+        "crates/azure-double-keyvault/src/lib.rs",
+        "docs/services/key-vault/README.md",
+        "tests/acceptance/key-vault/suite.toml",
+    ] {
+        let mut contents = fs::read_to_string(work.join(path)).unwrap();
+        contents.push('\n');
+        write(&tree, path, &contents);
+    }
+    write(
+        &tree,
+        "docs/services/key-vault/images/example.svg",
+        "<svg/>",
+    );
+    let owned = commit(&work, "Change only Key Vault files");
+    check(&tree, &base, &owned, "Azure Key Vault secrets").passes("build-the-fake");
+
+    let unrelated = "crates/azure-double-entra/src/lib.rs";
+    let mut contents = fs::read_to_string(work.join(unrelated)).unwrap();
+    contents.push('\n');
+    write(&tree, unrelated, &contents);
+    let mixed = commit(&work, "Also change Entra");
+    refuses(&check(&tree, &base, &mixed, "key-vault"), unrelated);
+}
+
+/// An ARM path gains crate ownership only after the base has the crate and declares it.
+pub(crate) fn synthetic_arm_crate_needs_a_manifest_and_declaration() {
+    const SOURCE: &str = "crates/azure-double-arm/src/lib.rs";
+    const ARM_MANIFEST: &str = "crates/azure-double-arm/Cargo.toml";
+    const EXECUTABLE: &str = "crates/azure-double/Cargo.toml";
+    const PACKAGE: &str =
+        "[package]\nname = \"azure-double\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    const LINK: &str = "[dependencies]\nazure-double-arm = { path = \"../azure-double-arm\" }\n";
+    let tree = Tree::new("owned-synthetic-arm");
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    write(
+        &tree,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n",
+    );
+    write(&tree, EXECUTABLE, PACKAGE);
+    write(&tree, "crates/azure-double/src/main.rs", "fn main() {}\n");
+    let legacy = commit(&work, "Legacy workspace");
+    let old_arm = "crates/azure-double/src/arm/fixture.rs";
+    write(&tree, old_arm, "// legacy ARM\n");
+    let legacy_build = commit(&work, "Change legacy ARM");
+    check(&tree, &legacy, &legacy_build, "arm").passes("build-the-fake");
+
+    write(&tree, EXECUTABLE, &format!("{PACKAGE}{LINK}"));
+    let missing = commit(&work, "Declare an ARM dependency without a crate");
+    write(&tree, SOURCE, "// a directory is not a crate\n");
+    let lookalike = commit(&work, "Add an ARM source path without a manifest");
+    refuses(&check(&tree, &missing, &lookalike, "arm"), SOURCE);
+
+    write(&tree, EXECUTABLE, PACKAGE);
+    write(
+        &tree,
+        ARM_MANIFEST,
+        "[package]\nname = \"azure-double-arm\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let unlinked = commit(&work, "ARM crate without an executable dependency");
+    write(&tree, SOURCE, "pub const FIXTURE: u8 = 1;\n");
+    let undeclared_build = commit(&work, "Change undeclared ARM crate");
+    refuses(&check(&tree, &unlinked, &undeclared_build, "arm"), SOURCE);
+
+    write(&tree, EXECUTABLE, &format!("{PACKAGE}{LINK}"));
+    let registered = commit(&work, "Declare the synthetic ARM crate");
+    write(&tree, SOURCE, "pub const FIXTURE: u8 = 2;\n");
+    let registered_build = commit(&work, "Change registered ARM crate");
+    check(&tree, &registered, &registered_build, "arm").passes("build-the-fake");
+    refuses(
+        &check(&tree, &registered, &registered_build, "graph"),
+        SOURCE,
+    );
+}
+
+/// A malformed manifest matters only when the build changes the registered crate's files.
+pub(crate) fn malformed_relevant_provider_manifests_are_reported() {
+    const SOURCE: &str = "crates/azure-double-arm/src/lib.rs";
+    const MANIFEST: &str = "crates/azure-double-arm/Cargo.toml";
+    const EXECUTABLE: &str = "crates/azure-double/Cargo.toml";
+    let tree = Tree::new("owned-malformed-manifest");
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    write(&tree, MANIFEST, "[missing-closing-bracket\n");
+    let base = commit(&work, "Malformed provider manifest");
+    write(&tree, "crates/azure-double/src/arm.rs", "// legacy ARM\n");
+    let legacy = commit(&work, "Change only legacy ARM");
+    check(&tree, &base, &legacy, "arm").passes("build-the-fake");
+    write(&tree, SOURCE, "// provider change\n");
+    let changed = commit(&work, "Change the registered crate");
+    check(&tree, &base, &changed, "arm").names(&format!(
+        "build-the-fake: provider-manifest: {MANIFEST} at {base}: invalid TOML"
+    ));
+
+    fs::write(work.join(MANIFEST), [0xff]).unwrap();
+    let base = commit(&work, "Non-UTF-8 provider manifest");
+    write(&tree, SOURCE, "// another provider change\n");
+    let changed = commit(&work, "Change the registered crate");
+    check(&tree, &base, &changed, "arm").names(&format!(
+        "build-the-fake: provider-manifest: {MANIFEST} at {base}: invalid UTF-8"
+    ));
+
+    write(&tree, MANIFEST, "[package]\nname = \"azure-double-arm\"\n");
+    write(&tree, EXECUTABLE, "[missing-closing-bracket\n");
+    let base = commit(&work, "Malformed executable manifest");
+    write(&tree, SOURCE, "// executable manifest is needed\n");
+    let changed = commit(&work, "Change the registered crate");
+    check(&tree, &base, &changed, "arm").names(&format!(
+        "build-the-fake: provider-manifest: {EXECUTABLE} at {base}: invalid TOML"
+    ));
+
+    write(
+        &tree,
+        EXECUTABLE,
+        "[dependencies]\nazure-double-arm = { path = \"../azure-double-arm\", optional = \"false\" }\n",
+    );
+    let base = commit(&work, "Dependency with a non-boolean optional field");
+    write(
+        &tree,
+        SOURCE,
+        "// malformed dependency does not grant ownership\n",
+    );
+    let changed = commit(&work, "Change the registered crate");
+    check(&tree, &base, &changed, "arm").names(&format!(
+        "build-the-fake: provider-manifest: {EXECUTABLE} at {base}: dependency `azure-double-arm` has non-boolean `optional`"
+    ));
 }
