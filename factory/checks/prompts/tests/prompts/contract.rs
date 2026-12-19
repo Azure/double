@@ -39,8 +39,7 @@ pub(crate) fn acceptance_covers_every_locked_scenario() {
 /// rejection itself, and it counts every required scenario.
 pub(crate) fn real_acceptance_report_meets_the_step_contract() {
     let tree = Tree::new("real-acceptance");
-    let binary = format!("acceptance{}", env::consts::EXE_SUFFIX);
-    fs::copy(acceptance_binary(), tree.root.join("bin").join(binary)).unwrap();
+    tree.install_acceptance(&acceptance_binary());
     let suite = write_suite(&tree, "rg-delete", |_| {});
     let mut evaluation = fixture("check-and-repair");
     evaluation["package"]["suite"] = json!(suite.to_str().unwrap());
@@ -111,8 +110,7 @@ pub(crate) fn acceptance_trace_matches_the_locked_scenarios() {
 /// starts.
 pub(crate) fn real_acceptance_trace_matches_the_locked_scenarios() {
     let tree = Tree::new("real-trace-mismatch");
-    let binary = format!("acceptance{}", env::consts::EXE_SUFFIX);
-    fs::copy(acceptance_binary(), tree.root.join("bin").join(binary)).unwrap();
+    tree.install_acceptance(&acceptance_binary());
     let suite = write_suite(&tree, "rg-delete", |case| {
         if case["id"] == "rg-create-or-update" {
             case["expected_result"] = json!("Status 200 with an empty body.");

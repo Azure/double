@@ -1,4 +1,4 @@
-//! Observe two full CI runs from a third worktree on the engine host.
+//! Observe two isolated CI runs of the `fmt` and `doc` steps from a third worktree on the engine host.
 
 use std::io::{self, Write};
 use std::net::TcpListener;

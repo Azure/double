@@ -25,12 +25,12 @@ You need:
 
 ### Set up Linux
 
-These commands are for Azure Linux. On another distribution, install the same packages with its package manager.
+These commands are for Azure Linux 4. On another version of Azure Linux or another distribution, install the same packages with its package manager.
 
 1. Install [Git](https://git-scm.com/), the C compiler and linker that Rust uses, and [curl](https://curl.se/). The command ends with `Complete!`, or with `Nothing to do.` when the packages are already installed:
 
    ```bash
-   sudo tdnf install -y git gcc curl
+   sudo dnf install -y git gcc curl
    ```
 
    ```console
@@ -98,7 +98,7 @@ The repository asks for Rust 1.100.1 in `rust-toolchain.toml`, and the first `ca
 
 ## Install
 
-There's no published release to download, so you build Azure Double from the source code.
+Azure Double has no published release to download, so you build it from the source code.
 
 ### Install on Linux
 
@@ -406,6 +406,7 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
 ## Next steps
 
 - [CLI guide](cli.md): every `azure-double` command, HTTPS listeners and the certificate that clients need for them, and registering Azure Double's local endpoints as a cloud in the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli).
+- [Run in a container](container-image.md): build the container image and run Azure Double in it with Podman, with no network and a read-only root file system.
 - [Manage Azure Double](management.md): read and change tenants, fault rules, and the service time, and read the request log, from the command line or a script.
 - [Microsoft Entra ID authority](services/entra/README.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
 - [Microsoft Graph](services/graph/README.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.

@@ -172,7 +172,7 @@ The summary line marks the failing check, as in `licenses FAILED`. This table sa
 | `licenses` | Use a crate, or a version of it, whose license the allowed licenses satisfy. | The dependency is needed and its license is permissive. Allow the license in the pull request that adds the dependency, with a comment naming that dependency. |
 | `sources` | Depend on a published crates.io version instead of a Git repository or another registry. | Never. Every crate comes from crates.io, where a published version never changes. |
 | `advisories` | Update to a version that the advisory lists as fixed, or to one that isn't yanked. If no such version exists, replace the crate. | The advisory can't affect how Azure Double uses the crate. Add its ID to `ignore` in the `[advisories]` table, with a comment that says why. |
-| `bans`, two versions | Update the dependencies that bring in the older version so they agree on one. `cargo tree --duplicates` shows the paths that bring in each version. | No released versions agree yet. Add the older version to `skip` in the `[bans]` table, with a comment naming the dependency that needs it. |
+| `bans`, two versions | Update the dependencies that bring in the older version so they agree on one. `cargo tree --duplicates` shows the paths that bring in each version. | No released versions agree. Add the older version to `skip` in the `[bans]` table, with a comment naming the dependency that needs it. |
 | `bans`, wildcard | Give the dependency a version requirement. | Never. A `*` requirement accepts any future release. |
 
 ## Test the check

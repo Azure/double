@@ -1,0 +1,16 @@
+[package]
+name = "azure-double-flags"
+version = "0.1.0"
+description = "The declaration of every Azure Double feature flag, and the flags one instance has on"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+
+[lints]
+workspace = true

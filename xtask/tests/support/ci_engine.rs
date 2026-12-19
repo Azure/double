@@ -10,7 +10,7 @@ fn main() -> ExitCode {
             .windows(2)
             .any(|pair| pair[0] == "--name" && pair[1].to_string_lossy().ends_with("-accept"))
     {
-        args.splice(1..1, ["--env".into(), "RUSTDOC=/bin/false".into()]);
+        args.splice(1..1, ["--env".into(), "RUSTFMT=/bin/false".into()]);
     }
     if failure == "cleanup"
         && args.first().is_some_and(|arg| arg == "image")

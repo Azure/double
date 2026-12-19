@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::http::Method;
+use azure_double_provider::registry::Roster;
 use azure_double_provider::{Field, Host, Kind, MANAGEMENT_PREFIX, Operation, Output, Provider};
 use serde_json::{Value, json};
 
@@ -32,12 +33,17 @@ const METHODS: [Method; 5] = [
 pub(crate) struct Entry {
     pub(crate) operation: Operation,
     pub(crate) provider: Arc<dyn Provider>,
+    /// Whether the operation keeps versions: `false` when the provider names its id in
+    /// [`Provider::unversioned_operations`].
+    pub(crate) versioned: bool,
 }
 
 /// Every provider's management operations, in the order the providers are listed and then the
 /// order each declares them.
 pub(crate) struct Catalog {
     entries: Vec<Entry>,
+    /// Which services run, so a request for one that doesn't can say so.
+    roster: Roster,
 }
 
 /// What a management request's method and path select.
@@ -65,6 +71,7 @@ impl Catalog {
         let mut entries: Vec<Entry> = Vec::new();
         for provider in providers {
             let start = entries.len();
+            let unversioned = provider.unversioned_operations();
             for operation in provider.management() {
                 check(&operation).map_err(|problem| refusal(&operation, &problem))?;
                 for (index, earlier) in entries.iter().enumerate() {
@@ -73,10 +80,22 @@ impl Catalog {
                         return Err(refusal(&operation, &problem));
                     }
                 }
+                let versioned = !unversioned.contains(&operation.id);
                 entries.push(Entry {
                     operation,
                     provider: Arc::clone(provider),
+                    versioned,
                 });
+            }
+            for id in unversioned {
+                if !entries[start..]
+                    .iter()
+                    .any(|entry| entry.operation.id == *id)
+                {
+                    return Err(format!(
+                        "Azure Double can't serve this provider's management operations: its unversioned_operations names '{id}', which isn't one of the operations it declares."
+                    ));
+                }
             }
             for route in provider.routes() {
                 if route.host == Host::Portal && overlaps_prefix(route.path) {
@@ -87,12 +106,27 @@ impl Catalog {
                 }
             }
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            roster: Roster::default(),
+        })
     }
 
-    /// The operations, in order.
-    pub(crate) fn operations(&self) -> impl Iterator<Item = &Operation> {
-        self.entries.iter().map(|entry| &entry.operation)
+    /// The same catalog, with the roster of the services that run.
+    pub(crate) fn with_roster(self, roster: Roster) -> Self {
+        Self { roster, ..self }
+    }
+
+    /// Which services run.
+    pub(crate) fn roster(&self) -> &Roster {
+        &self.roster
+    }
+
+    /// The operations, in order, with whether each keeps versions.
+    pub(crate) fn operations(&self) -> impl Iterator<Item = (&Operation, bool)> {
+        self.entries
+            .iter()
+            .map(|entry| (&entry.operation, entry.versioned))
     }
 
     /// Finds the operation for `method` and `path`, the part of the request path after
@@ -118,7 +152,10 @@ impl Catalog {
     /// The listing at `GET /api/management`: every operation, with its command, its HTTP request,
     /// and its input and output fields, in order.
     pub(crate) fn listing(&self) -> Value {
-        let operations: Vec<Value> = self.operations().map(describe).collect();
+        let operations: Vec<Value> = self
+            .operations()
+            .map(|(operation, versioned)| describe(operation, versioned))
+            .collect();
         json!({ "operations": operations })
     }
 
@@ -135,7 +172,7 @@ impl Catalog {
         }
         page.push(REFERENCE_INTRO.to_owned());
         page.push("\n| Command | Request | Changes state |\n| --- | --- | --- |\n".to_owned());
-        for operation in self.operations() {
+        for (operation, _) in self.operations() {
             page.push(format!(
                 "| `{}` | `{}` | {} |\n",
                 operation.command(),
@@ -143,7 +180,10 @@ impl Catalog {
                 yes_or_no(operation.changes_state())
             ));
         }
-        page.extend(self.operations().map(section));
+        page.extend(
+            self.operations()
+                .map(|(operation, versioned)| section(operation, versioned)),
+        );
         page.concat()
     }
 }
@@ -161,12 +201,13 @@ Each operation below is one HTTP request to a running Azure Double's portal list
 `http://127.0.0.1:7400` unless `azure-double start` printed another address, and one command that
 sends the same request. A request that reads sends its fields in the path and the query string. A
 request that changes state sends them as a JSON body with `Content-Type: application/json`. To
-change something that already exists, it sends the `etag` it last read in the `If-Match` header. A
+change something that already exists, it sends the `etag` it last read in the `If-Match` header,
+except an operation that says it keeps no versions: that one refuses the header. A
 command takes each field as an option, prints text by default, and prints the API's JSON with
 `--output json`. `docs/management.md` explains how to use them.
 ";
 /// Describes one operation in the management reference.
-fn section(operation: &Operation) -> String {
+fn section(operation: &Operation, versioned: bool) -> String {
     let mut section = vec![format!(
         "\n## `{}`\n\n{}\n\n- Request: `{}`\n- Changes state: {}\n",
         operation.command(),
@@ -174,6 +215,12 @@ fn section(operation: &Operation) -> String {
         request(operation),
         yes_or_no(operation.changes_state())
     )];
+    if operation.changes_state() && !operation.takes_if_match(versioned) {
+        section.push(
+            "- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.\n"
+                .to_owned(),
+        );
+    }
     if operation.input.is_empty() {
         section.push("- Input: none\n".to_owned());
     } else {
@@ -185,7 +232,7 @@ fn section(operation: &Operation) -> String {
             let place = place(operation, field);
             section.push(format!(
                 "| `{}` | `{}` | {place} | {} | {} | {} |\n",
-                usage(field),
+                markdown(&usage(field)),
                 field.name,
                 field.kind.name(),
                 yes_or_no(field.required),
@@ -251,6 +298,7 @@ pub(crate) fn usage(field: &Field) -> String {
         Kind::Boolean => "<true|false>",
         Kind::Document => "<file>",
         Kind::Pairs => "<name=value>",
+        Kind::List => "<array>",
     };
     format!("{} {placeholder}", field.option())
 }
@@ -290,7 +338,7 @@ fn listener_label(host: Host) -> &'static str {
 }
 
 /// Describes one operation for the listing.
-fn describe(operation: &Operation) -> Value {
+fn describe(operation: &Operation, versioned: bool) -> Value {
     let input: Vec<Value> = operation
         .input
         .iter()
@@ -330,6 +378,7 @@ fn describe(operation: &Operation) -> Value {
         "method": operation.method.as_str(),
         "path": format!("{MANAGEMENT_PREFIX}{}", operation.path),
         "changesState": operation.changes_state(),
+        "versioned": operation.takes_if_match(versioned),
         "input": input,
         "output": { "kind": kind, "fields": fields },
     })
@@ -431,6 +480,12 @@ fn check_fields(operation: &Operation) -> Result<(), String> {
                 "its input field '{}' would take the option {}, which every management command already has. Rename the field.",
                 field.name,
                 field.option()
+            ));
+        }
+        if field.kind == Kind::List {
+            return Err(format!(
+                "its input field '{}' is an array, which only an output field can be, because the command line and the Portal can't write one.",
+                field.name
             ));
         }
         if operation.in_query(field.name) && matches!(field.kind, Kind::Document | Kind::Pairs) {
@@ -570,8 +625,9 @@ mod tests {
         summary: "The color.",
     };
 
-    /// A provider that declares the given operations and portal routes.
-    struct Declares(Vec<Operation>, Vec<Route>);
+    /// A provider that declares the given operations and portal routes, and names `unversioned`
+    /// as the ids of the operations among them that keep no version.
+    struct Declares(Vec<Operation>, Vec<Route>, &'static [&'static str]);
 
     impl Provider for Declares {
         fn routes(&self) -> Vec<Route> {
@@ -584,6 +640,10 @@ mod tests {
 
         fn management(&self) -> Vec<Operation> {
             self.0.clone()
+        }
+
+        fn unversioned_operations(&self) -> &'static [&'static str] {
+            self.2
         }
     }
 
@@ -603,9 +663,19 @@ mod tests {
     fn catalog(providers: Vec<Vec<Operation>>) -> Result<Catalog, String> {
         let providers: Vec<Arc<dyn Provider>> = providers
             .into_iter()
-            .map(|operations| Arc::new(Declares(operations, Vec::new())) as Arc<dyn Provider>)
+            .map(|operations| Arc::new(Declares(operations, Vec::new(), &[])) as Arc<dyn Provider>)
             .collect();
         Catalog::new(&providers)
+    }
+
+    /// Like [`catalog`], but for one provider that also names `unversioned` as the ids of the
+    /// operations among them that keep no version.
+    fn catalog_unversioned(
+        operations: Vec<Operation>,
+        unversioned: &'static [&'static str],
+    ) -> Result<Catalog, String> {
+        let provider: Arc<dyn Provider> = Arc::new(Declares(operations, Vec::new(), unversioned));
+        Catalog::new(&[provider])
     }
 
     /// Checks that the catalog refuses `operation`, after `set()`, with a message that names it
@@ -630,7 +700,8 @@ mod tests {
             output: Output::List(&[NAME]),
             ..set()
         };
-        let catalog = catalog(vec![vec![list, set()]]).expect("the catalog is valid");
+        let catalog =
+            catalog_unversioned(vec![list, set()], &["thing-list"]).expect("the catalog is valid");
         let listing = catalog.listing();
         assert_eq!(
             listing["operations"][0]["command"],
@@ -658,6 +729,169 @@ mod tests {
             catalog.find(&Method::GET, "/sample"),
             Lookup::Nothing
         ));
+    }
+
+    /// A list is a JSON array. A declaration may return one, and the listing and the reference
+    /// call its type `array`.
+    #[test]
+    fn an_output_field_can_be_a_list_and_every_description_calls_it_an_array() {
+        const TO: Field = Field {
+            name: "to",
+            kind: Kind::List,
+            required: true,
+            summary: "The recipients.",
+        };
+        let list = Operation {
+            id: "thing-list",
+            verb: "list",
+            method: Method::GET,
+            path: "/sample/things",
+            input: &[COLOR],
+            output: Output::List(&[NAME, TO]),
+            ..set()
+        };
+
+        let catalog =
+            catalog_unversioned(vec![list], &["thing-list"]).expect("an output list is valid");
+
+        assert_eq!(
+            catalog.listing()["operations"][0]["output"]["fields"][1],
+            json!({ "name": "to", "kind": "array", "summary": "The recipients." })
+        );
+        let reference = catalog.reference();
+        assert!(
+            reference.contains("| `to` | array | The recipients. |"),
+            "{reference}"
+        );
+    }
+
+    /// The command line and the portal read an input as text, a number, a Boolean, or a JSON
+    /// object, so the catalog refuses an input that is a list.
+    #[test]
+    fn an_input_field_cannot_be_a_list() {
+        refuses(
+            Operation {
+                id: "a",
+                verb: "a",
+                path: "/a/{name}",
+                input: &[
+                    NAME,
+                    Field {
+                        kind: Kind::List,
+                        ..COLOR
+                    },
+                ],
+                ..set()
+            },
+            "array",
+        );
+    }
+
+    /// A provider can name only its own operations as unversioned, so a misspelled `id`, or one
+    /// that belongs to another provider, stops startup instead of leaving a check in place that
+    /// the provider meant to remove.
+    #[test]
+    fn a_provider_cannot_name_an_operation_it_does_not_declare_as_unversioned() {
+        let Err(message) = catalog_unversioned(vec![set()], &["thing-sett"]) else {
+            panic!("the catalog accepts an unknown id");
+        };
+        assert!(message.contains("'thing-sett'"), "{message}");
+        assert!(message.contains("isn't one of the operations"), "{message}");
+
+        let owner: Arc<dyn Provider> = Arc::new(Declares(vec![set()], Vec::new(), &[]));
+        let other: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), Vec::new(), &["thing-set"]));
+        let Err(message) = Catalog::new(&[owner, other]) else {
+            panic!("the catalog accepts another provider's id");
+        };
+        assert!(message.contains("'thing-set'"), "{message}");
+    }
+
+    /// A read's request never carries `If-Match`, whatever the catalog looked up for it, so a
+    /// read needs no declaration: the listing and the reference report whether an operation
+    /// takes `If-Match` with `takes_if_match()`, which is always false for a read.
+    #[test]
+    fn a_read_never_offers_if_match_even_when_its_provider_keeps_its_version() {
+        let read = Operation {
+            id: "a",
+            verb: "a",
+            method: Method::GET,
+            path: "/a/{name}",
+            input: &[NAME],
+            ..set()
+        };
+        assert!(!read.takes_if_match(true));
+        let listing = catalog(vec![vec![set(), read]])
+            .expect("a catalog that doesn't name a read as unversioned still accepts it")
+            .listing();
+        assert_eq!(listing["operations"][1]["versioned"], false);
+    }
+
+    /// The listing says, for each operation, whether it takes `If-Match`, so a client that
+    /// writes commands from it offers `--if-match` only where the command has it.
+    #[test]
+    fn the_listing_says_which_operations_keep_versions() {
+        let add = Operation {
+            id: "thing-add",
+            verb: "add",
+            method: Method::POST,
+            path: "/sample/things",
+            input: &[NAME],
+            ..set()
+        };
+        let show = Operation {
+            id: "thing-show",
+            verb: "show",
+            method: Method::GET,
+            path: "/sample/things/{name}",
+            input: &[NAME],
+            ..set()
+        };
+        let listing = catalog_unversioned(vec![set(), add, show], &["thing-add", "thing-show"])
+            .expect("the catalog is valid")
+            .listing();
+        let versioned: Vec<(&str, &Value)> = listing["operations"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|operation| {
+                (
+                    operation["verb"].as_str().expect("a verb"),
+                    &operation["versioned"],
+                )
+            })
+            .collect();
+        assert_eq!(
+            versioned,
+            [
+                ("set", &json!(true)),
+                ("add", &json!(false)),
+                ("show", &json!(false))
+            ]
+        );
+    }
+
+    /// The reference tells a reader which writes take no version check, and leaves a write that
+    /// does take one as it was.
+    #[test]
+    fn the_reference_says_when_a_write_keeps_no_versions() {
+        let add = Operation {
+            id: "thing-add",
+            verb: "add",
+            method: Method::POST,
+            path: "/sample/things",
+            input: &[NAME],
+            ..set()
+        };
+        let reference = catalog_unversioned(vec![set(), add], &["thing-add"])
+            .expect("the catalog is valid")
+            .reference();
+        let (set_section, add_section) = reference
+            .split_once("## `azure-double sample thing add`")
+            .expect("the reference has both sections");
+        let notice =
+            "- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.\n";
+        assert!(add_section.contains(notice), "{add_section}");
+        assert!(!set_section.contains("Version check"), "{set_section}");
     }
 
     #[test]
@@ -900,7 +1134,7 @@ mod tests {
                 path,
                 id: "r",
             };
-            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route]));
+            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route], &[]));
             let Err(message) = Catalog::new(&[provider]) else {
                 panic!("the catalog accepts {path}");
             };
@@ -916,7 +1150,7 @@ mod tests {
                 path,
                 id: "r",
             };
-            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route]));
+            let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route], &[]));
             if let Err(message) = Catalog::new(&[provider]) {
                 panic!("{path}: {message}");
             }

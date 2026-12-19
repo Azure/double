@@ -17,7 +17,7 @@ The artifact to evaluate, its criteria, and the evidence its author offers. Elli
 
 ## Outputs
 
-A verdict for each criterion, with the evidence that supports it, and the specific gap when a criterion isn't met. State what was checked and how, and say what could not be checked.
+A verdict for each criterion, with the evidence that supports it, and the specific gap when a criterion isn't met. When the [code instructions](../../../.github/instructions/code.instructions.md) require a `cargo xtask bench` comparison of the base and the change, assess it as they describe. A missing or incomplete comparison is always an unmet criterion. A flagged slowdown and a time over its budget are each an unmet criterion, unless the artifact meets the one exception those instructions give. State what was checked and how, and say what could not be checked.
 
 ## Tools
 

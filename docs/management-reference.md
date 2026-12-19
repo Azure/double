@@ -6,12 +6,17 @@ Each operation below is one HTTP request to a running Azure Double's portal list
 `http://127.0.0.1:7400` unless `azure-double start` printed another address, and one command that
 sends the same request. A request that reads sends its fields in the path and the query string. A
 request that changes state sends them as a JSON body with `Content-Type: application/json`. To
-change something that already exists, it sends the `etag` it last read in the `If-Match` header. A
+change something that already exists, it sends the `etag` it last read in the `If-Match` header,
+except an operation that says it keeps no versions: that one refuses the header. A
 command takes each field as an option, prints text by default, and prints the API's JSON with
 `--output json`. `docs/management.md` explains how to use them.
 
 | Command | Request | Changes state |
 | --- | --- | --- |
+| `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
+| `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
+| `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
+| `azure-double devops extension list` | `GET /api/management/devops/extensions/{organization}` | no |
 | `azure-double tenant import` | `POST /api/management/tenants` | yes |
 | `azure-double tenant list` | `GET /api/management/tenants` | no |
 | `azure-double tenant show` | `GET /api/management/tenants/{tenant}` | no |
@@ -22,20 +27,118 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double key vault configure` | `PUT /api/management/key-vault/configuration` | yes |
 | `azure-double key vault show` | `GET /api/management/key-vault/configuration` | no |
+| `azure-double mail list` | `GET /api/management/mail/{address}/messages` | no |
+| `azure-double mail show` | `GET /api/management/mail/{address}/messages/{id}` | no |
+| `azure-double mail read` | `POST /api/management/mail/{address}/messages/{id}/read` | yes |
+| `azure-double mail delete` | `DELETE /api/management/mail/{address}/messages/{id}` | yes |
+| `azure-double mail address list` | `GET /api/management/mail/addresses` | no |
+| `azure-double mail import` | `POST /api/management/mail` | yes |
+| `azure-double mail export` | `GET /api/management/mail` | no |
+| `azure-double monitor activity-log list` | `GET /api/management/monitor/activity-log` | no |
 | `azure-double fault list` | `GET /api/management/faults` | no |
 | `azure-double fault show` | `GET /api/management/faults/{name}` | no |
 | `azure-double fault set` | `PUT /api/management/faults/{name}` | yes |
 | `azure-double fault delete` | `DELETE /api/management/faults/{name}` | yes |
-| `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
-| `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
-| `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
-| `azure-double devops extension list` | `GET /api/management/devops/extensions/{organization}` | no |
 | `azure-double time show` | `GET /api/management/time` | no |
 | `azure-double time set` | `PUT /api/management/time` | yes |
 | `azure-double time stop` | `POST /api/management/time/stop` | yes |
 | `azure-double time run` | `POST /api/management/time/run` | yes |
 | `azure-double time synchronize` | `POST /api/management/time/synchronize` | yes |
+| `azure-double flag list` | `GET /api/management/flags` | no |
+| `azure-double flag show` | `GET /api/management/flags/{name}` | no |
+| `azure-double flag set` | `PUT /api/management/flags/{name}` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
+| `azure-double service show` | `GET /api/management/service` | no |
+
+## `azure-double devops scenario import`
+
+Create a local repository and pull-request fixture in an existing project, not a Git history or real Azure resource.
+
+- Request: `POST /api/management/devops/scenarios/{organization}/{projectId}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
+| `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/services/azure-devops/fixtures.md. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `projectId` | string | An existing project's ID. |
+| `repositoryId` | string | The imported repository's ID. |
+| `pullRequestId` | integer | The imported pull request's number. |
+
+## `azure-double devops scenario show`
+
+Read the current local PR fixture in the format scenario import accepts.
+
+- Request: `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
+| `--repository-id <text>` | `repositoryId` | path | string | yes | The imported repository's ID. |
+| `--pull-request-id <text>` | `pullRequestId` | path | string | yes | The imported pull request's number. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `scenario` | object | The actor, repository and current pull request, ready to import. |
+
+## `azure-double devops extension install`
+
+Install a trusted local VSIX package in memory, without contacting the Marketplace.
+
+- Request: `POST /api/management/devops/extensions/{organization}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--package <file>` | `package` | body | object | yes | A JSON object with base64 containing the original VSIX bytes. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `publisherId` | string | The VSIX publisher. |
+| `extensionId` | string | The extension ID. |
+| `version` | string | The packaged version. |
+| `displayName` | string | The extension's display name. |
+| `contributionId` | string | The qualified PR tab contribution ID. |
+| `tabName` | string | The PR tab's label. |
+| `baseUri` | string | The local base URL for the original packaged assets. |
+| `uri` | string | The local tab URL. |
+
+## `azure-double devops extension list`
+
+List the local extension packages installed in an organization.
+
+- Request: `GET /api/management/devops/extensions/{organization}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `publisherId` | string | The VSIX publisher. |
+| `extensionId` | string | The extension ID. |
+| `version` | string | The packaged version. |
+| `displayName` | string | The extension's display name. |
+| `contributionId` | string | The qualified PR tab contribution ID. |
+| `tabName` | string | The PR tab's label. |
+| `baseUri` | string | The local base URL for the original packaged assets. |
+| `uri` | string | The local tab URL. |
 
 ## `azure-double tenant import`
 
@@ -229,6 +332,193 @@ Returns one JSON object with these fields, and its `etag`:
 | --- | --- | --- |
 | `document` | object | The local vault's tenant, authority and grants. |
 
+## `azure-double mail list`
+
+List the messages in an inbox, newest first, in pages.
+
+- Request: `GET /api/management/mail/{address}/messages`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--limit <integer>` | `limit` | query | integer | no | How many messages to return, from 1 to 200. The default is 50. |
+| `--before <integer>` | `before` | query | integer | no | Return only messages with an id below this one, newest first. To read the next page, pass the smallest id the last page returned. A whole number from 1. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The message's id in its inbox, a whole number. |
+| `from` | string | The sender's email address. |
+| `to` | array | A JSON array of the email addresses in 'to'. |
+| `subject` | string | The subject line. |
+| `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
+| `read` | boolean | Whether the message is marked read. |
+| `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
+| `related` | string | The id of the Azure resource the message is about, when the sender gave one. |
+
+## `azure-double mail show`
+
+Show one message in an inbox, with its text and HTML bodies.
+
+- Request: `GET /api/management/mail/{address}/messages/{id}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The message's id in its inbox, a whole number. |
+| `from` | string | The sender's email address. |
+| `to` | array | A JSON array of the email addresses in 'to'. |
+| `cc` | array | A JSON array of the email addresses in 'cc', empty when there are none. |
+| `subject` | string | The subject line. |
+| `text` | string | The plain-text body. |
+| `html` | string | The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page. |
+| `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
+| `read` | boolean | Whether the message is marked read. |
+| `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
+| `related` | string | The id of the Azure resource the message is about, when the sender gave one. |
+
+## `azure-double mail read`
+
+Mark a message read and show it. Reading a message that is read changes nothing.
+
+- Request: `POST /api/management/mail/{address}/messages/{id}/read`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | integer | The message's id in its inbox, a whole number. |
+| `from` | string | The sender's email address. |
+| `to` | array | A JSON array of the email addresses in 'to'. |
+| `cc` | array | A JSON array of the email addresses in 'cc', empty when there are none. |
+| `subject` | string | The subject line. |
+| `text` | string | The plain-text body. |
+| `html` | string | The HTML body, when the sender gave one. It is untrusted markup: show it in a sandboxed frame or as text, never as part of the page. |
+| `receivedAt` | string | When the inbox received the message, as an RFC 3339 timestamp in UTC, read from the service clock. |
+| `read` | boolean | Whether the message is marked read. |
+| `source` | string | The emulator that sent the message, such as monitor, or seed for a message a document gave without one. |
+| `related` | string | The id of the Azure resource the message is about, when the sender gave one. |
+
+## `azure-double mail delete`
+
+Delete a message from an inbox.
+
+- Request: `DELETE /api/management/mail/{address}/messages/{id}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
+| `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double mail address list`
+
+List the addresses that have inboxes, with how many messages each holds and how many are unread.
+
+- Request: `GET /api/management/mail/addresses`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `address` | string | The inbox's address, in lowercase. |
+| `messages` | integer | How many messages the inbox holds. |
+| `unread` | integer | How many of them are unread. |
+
+## `azure-double mail import`
+
+Fill inboxes from a JSON mail document, replacing the inbox of each address it lists and leaving the others as they are.
+
+- Request: `POST /api/management/mail`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--document <file>` | `document` | body | object | yes | The inboxes as a mail document: {"inboxes": [{"address": "alex.lee@contoso.example", "messages": [{"from": "...", "subject": "...", "text": "..."}]}]}. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `inboxes` | integer | How many inboxes the document held. |
+| `messages` | integer | How many messages the document held. |
+
+## `azure-double mail export`
+
+Show every inbox as a mail document, which 'azure-double mail import' reads back.
+
+- Request: `GET /api/management/mail`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `inboxes` | array | A JSON array of every inbox with its messages. The whole reply is a mail document, so 'azure-double mail export --output json' output imports as it is, unless it is too large to import: an import takes at most 16 MiB, wrapper included, and an export that would not fit is refused with 413 TooLarge. |
+
+## `azure-double monitor activity-log list`
+
+List the Resource Manager writes as Microsoft.Insights Activity Log events, oldest first.
+
+- Request: `GET /api/management/monitor/activity-log`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--subscription-id <text>` | `subscriptionId` | query | string | no | Only events in this subscription, ignoring the case of letters. |
+| `--resource-group-name <text>` | `resourceGroupName` | query | string | no | Only events in this resource group, ignoring the case of letters. |
+| `--since <text>` | `since` | query | string | no | Only results that ended at or after this time, written as RFC 3339 such as 2030-01-02T03:04:05Z, or as a time this command shows, from year 1601 to 9999. |
+| `--until <text>` | `until` | query | string | no | Only results that ended at or before this time, written as RFC 3339 such as 2030-01-02T03:04:05Z, or as a time this command shows, from year 1601 to 9999. |
+| `--after <integer>` | `after` | query | integer | no | Only results for requests after the one with this sequence. To read the next page, pass the sequence of the last request you read, which an Activity Log event shows as properties.requestSequence. Start with 0. |
+| `--limit <integer>` | `limit` | query | integer | no | At most this many results, the oldest that match. Without it, a page holds up to 1000. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `eventTimestamp` | string | When the write ended, in UTC to a tenth of a microsecond. |
+| `level` | string | Informational for a write that succeeded, or Error for one that failed. |
+| `resourceId` | string | The ID of the resource the write named. |
+| `subscriptionId` | string | The subscription the resource is in. |
+| `resourceGroupName` | string | The resource group the resource is in, left out for a resource that has none. |
+| `correlationId` | string | The x-ms-correlation-request-id the response carried when it was a GUID, or a GUID that the monitor builds from the request's sequence. |
+| `eventDataId` | string | The event's ID, which is unique to the event. |
+| `id` | string | The event's full ID: its resource ID, its event ID, and its time in ticks. |
+| `operationId` | string | The ID of the operation the event belongs to, which equals its correlation ID. |
+| `submissionTimestamp` | string | When the event was recorded, which is the time the write ended. |
+| `operationName` | object | The operation, such as Microsoft.Storage/storageAccounts/write, as a value and a localizedValue. |
+| `status` | object | Succeeded or Failed, as a value and a localizedValue. |
+| `subStatus` | object | The reason phrase of the HTTP status, as a value and a localizedValue. |
+| `eventName` | object | The kind of event, always EndRequest, as a value and a localizedValue. |
+| `category` | object | The category of the event, always Administrative, as a value and a localizedValue. |
+| `resourceProviderName` | object | The resource provider, such as Microsoft.Storage, as a value and a localizedValue. |
+| `resourceType` | object | The resource type, such as Microsoft.Storage/storageAccounts, as a value and a localizedValue. |
+| `httpRequest` | object | The write's HTTP request, which holds only its method. |
+| `properties` | object | The HTTP status as a reason phrase in statusCode, and the request's sequence in requestSequence. |
+
 ## `azure-double fault list`
 
 List the fault rules.
@@ -329,96 +619,6 @@ Delete a fault rule at the version you read.
 
 Returns nothing (`204 No Content`).
 
-## `azure-double devops scenario import`
-
-Create a local repository and pull-request fixture in an existing project, not a Git history or real Azure resource.
-
-- Request: `POST /api/management/devops/scenarios/{organization}/{projectId}`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
-| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
-| `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/services/azure-devops/fixtures.md. |
-
-Returns one JSON object with these fields, and its `etag`:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `projectId` | string | An existing project's ID. |
-| `repositoryId` | string | The imported repository's ID. |
-| `pullRequestId` | integer | The imported pull request's number. |
-
-## `azure-double devops scenario show`
-
-Read the current local PR fixture in the format scenario import accepts.
-
-- Request: `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}`
-- Changes state: no
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
-| `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
-| `--repository-id <text>` | `repositoryId` | path | string | yes | The imported repository's ID. |
-| `--pull-request-id <text>` | `pullRequestId` | path | string | yes | The imported pull request's number. |
-
-Returns one JSON object with these fields, and its `etag`:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `scenario` | object | The actor, repository and current pull request, ready to import. |
-
-## `azure-double devops extension install`
-
-Install a trusted local VSIX package in memory, without contacting the Marketplace.
-
-- Request: `POST /api/management/devops/extensions/{organization}`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
-| `--package <file>` | `package` | body | object | yes | A JSON object with base64 containing the original VSIX bytes. |
-
-Returns one JSON object with these fields, and its `etag`:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `publisherId` | string | The VSIX publisher. |
-| `extensionId` | string | The extension ID. |
-| `version` | string | The packaged version. |
-| `displayName` | string | The extension's display name. |
-| `contributionId` | string | The qualified PR tab contribution ID. |
-| `tabName` | string | The PR tab's label. |
-| `baseUri` | string | The local base URL for the original packaged assets. |
-| `uri` | string | The local tab URL. |
-
-## `azure-double devops extension list`
-
-List the local extension packages installed in an organization.
-
-- Request: `GET /api/management/devops/extensions/{organization}`
-- Changes state: no
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
-
-Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `publisherId` | string | The VSIX publisher. |
-| `extensionId` | string | The extension ID. |
-| `version` | string | The packaged version. |
-| `displayName` | string | The extension's display name. |
-| `contributionId` | string | The qualified PR tab contribution ID. |
-| `tabName` | string | The PR tab's label. |
-| `baseUri` | string | The local base URL for the original packaged assets. |
-| `uri` | string | The local tab URL. |
-
 ## `azure-double time show`
 
 Show the service time and whether it follows the host, runs from a set instant, or is stopped.
@@ -497,6 +697,70 @@ Returns one JSON object with these fields, and its `etag`:
 | `instant` | string | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 | `mode` | string | systemSynchronized follows the host; overriddenRunning advances from a set instant; overriddenStopped stays at one instant. |
 
+## `azure-double flag list`
+
+List the feature flags: what each guards, its versions, and whether it's on.
+
+- Request: `GET /api/management/flags`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The flag's name, such as test. |
+| `description` | string | What the flag guards. |
+| `added` | string | The version that added the flag. |
+| `onByDefault` | string | The version that turned the flag on by default, absent while it's off by default. |
+| `removeBy` | string | The version by which the flag and the code it guards are removed. |
+| `on` | boolean | Whether the flag is on in this instance: true or false. |
+
+## `azure-double flag show`
+
+Show one feature flag and whether it's on.
+
+- Request: `GET /api/management/flags/{name}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The flag's name, such as test. |
+| `description` | string | What the flag guards. |
+| `added` | string | The version that added the flag. |
+| `onByDefault` | string | The version that turned the flag on by default, absent while it's off by default. |
+| `removeBy` | string | The version by which the flag and the code it guards are removed. |
+| `on` | boolean | Whether the flag is on in this instance: true or false. |
+
+## `azure-double flag set`
+
+Turn a feature flag on or off in this running instance.
+
+- Request: `PUT /api/management/flags/{name}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
+| `--on <true\|false>` | `on` | body | boolean | yes | Whether the flag is on in this instance: true or false. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | The flag's name, such as test. |
+| `description` | string | What the flag guards. |
+| `added` | string | The version that added the flag. |
+| `onByDefault` | string | The version that turned the flag on by default, absent while it's off by default. |
+| `removeBy` | string | The version by which the flag and the code it guards are removed. |
+| `on` | boolean | Whether the flag is on in this instance: true or false. |
+
 ## `azure-double request list`
 
 List the requests the listeners answered, oldest first, with what answered each.
@@ -523,3 +787,19 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+
+## `azure-double service show`
+
+Show the services that run and why, whether each optional integration is present, and the services that don't run.
+
+- Request: `GET /api/management/service`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `running` | array | The services that run, in the order they were built, each with why it started (core, asked for, or needed by a service that was asked for) and the listeners it serves in hosts. |
+| `integrations` | array | Each optional integration of a running service, and whether the service that offers it is present. |
+| `notStarted` | array | The services that are declared and don't run, each with the option that starts it. |

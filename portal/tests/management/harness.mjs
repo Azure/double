@@ -1,6 +1,7 @@
 // Runs an Azure Double executable, its generated commands, and its portal in a headless browser, so
 // a test can make the same change through each and compare what they send and what they leave.
-// Set AZURE_DOUBLE_EXAMPLE to the executable and PORTAL_BROWSER to a Chromium-based browser.
+// Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable and PORTAL_BROWSER to
+// a Chromium-based browser.
 
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -23,7 +24,7 @@ const PORT_OPTIONS = ["--portal-port", "--resource-manager-port", "--authority-p
 // Starts an instance on free ports, with any other `start` options in `options`. It stops when the
 // test ends.
 export async function startInstance(t, options = [], executable = binary) {
-  assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example executable.");
+  assert.ok(executable, "Set AZURE_DOUBLE_EXAMPLE to the azure-double-example-with-faults executable.");
   const child = spawn(executable, ["start", ...PORT_OPTIONS.flatMap((option) => [option, "0"]), ...options, "--output", "json"], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -143,11 +144,16 @@ export async function openManagement(t, portal, context) {
 
 // Fills the form for `command` with `inputs`, keyed by input name, runs it, and returns what the
 // page shows: the outcome, the result text, and the result read back as JSON. A document field is
-// a text area that holds the JSON; its file picker only fills the text area.
+// a text area that holds the JSON; its file picker only fills the text area. A boolean field is a
+// list, and its value picks the option.
 export async function portalRun(page, command, inputs) {
   const form = page.locator(`form[data-command="${command}"]`);
   for (const field of await form.locator("input:not([type=file]), textarea").all()) await field.fill("");
-  for (const [name, value] of Object.entries(inputs)) await form.locator(`[name="${name}"]`).fill(value);
+  for (const [name, value] of Object.entries(inputs)) {
+    const field = form.locator(`[name="${name}"]`);
+    if (await field.evaluate((element) => element.tagName === "SELECT")) await field.selectOption(value);
+    else await field.fill(value);
+  }
   const result = form.locator("[role=status]");
   await form.locator("button[type=submit]").click();
   await page.waitForFunction((region) => region.getAttribute("aria-busy") === "false" && region.dataset.outcome,

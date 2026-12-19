@@ -166,15 +166,18 @@ pub(crate) fn matrix(
     (out, defects)
 }
 
-/// Attributes releases only if the pinned runner carries the locked case's exact client release.
+/// Credits the locked case's client release and the runner that ran it, only if that pinned runner
+/// carries the exact release. The runner's other packages are listed apart as suite dependencies,
+/// so a row never credits a client the case didn't run with.
 fn acceptance_evidence(result: &Value, client: Option<&Value>) -> String {
     let outcome = text(result, "outcome");
     let runner = &result["runner"];
+    let name = text(runner, "name").trim();
     let image = text(runner, "image");
     let digest = image.strip_prefix("sha256:").unwrap_or(image);
     if outcome == "passed"
         && result.get("excluded").is_none()
-        && !text(runner, "name").trim().is_empty()
+        && !name.is_empty()
         && digest.len() == 64
         && digest
             .bytes()
@@ -183,9 +186,12 @@ fn acceptance_evidence(result: &Value, client: Option<&Value>) -> String {
         && let Some(client) = client
         && let Some(package) = client["name"].as_str()
         && let Some(version) = client["version"].as_str()
+        && !package.trim().is_empty()
+        && !version.trim().is_empty()
         && versions.get(package).and_then(Value::as_str) == Some(version)
-        && let Some(releases) = versions
+        && let Some(dependencies) = versions
             .iter()
+            .filter(|(other, _)| other.as_str() != package)
             .map(|(package, version)| {
                 let version = version.as_str()?;
                 (!package.trim().is_empty() && !version.trim().is_empty())
@@ -193,7 +199,15 @@ fn acceptance_evidence(result: &Value, client: Option<&Value>) -> String {
             })
             .collect::<Option<Vec<_>>>()
     {
-        return format!("passed with {}", releases.join(", "));
+        let mut evidence = format!("passed with {package} {version} on runner {name}");
+        if !dependencies.is_empty() {
+            let _ = write!(
+                evidence,
+                "; suite dependencies: {}",
+                dependencies.join(", ")
+            );
+        }
+        return evidence;
     }
     outcome.to_owned()
 }

@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyIdMethod, KeyUsagePurpose, PublicKeyData as _, SerialNumber,
+    Issuer, KeyIdMethod, KeyUsagePurpose, PublicKeyData, SerialNumber,
 };
 use ring::digest::{SHA256, digest};
 use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
@@ -28,10 +28,10 @@ pub const ROOT_FILE_NAME: &str = "installation-root.pem";
 
 /// How far before `now` certificates become valid, so a client whose clock runs slightly behind
 /// still accepts them.
-const BACKDATE: Duration = Duration::from_hours(1);
+pub(crate) const BACKDATE: Duration = Duration::from_hours(1);
 
 /// How long after `now` the root stays valid: 3,650 days.
-const ROOT_LIFETIME: Duration = Duration::from_hours(3650 * 24);
+pub(crate) const ROOT_LIFETIME: Duration = Duration::from_hours(3650 * 24);
 
 /// How long after `now` a leaf stays valid: 397 days, under the 825-day limit that Apple
 /// platforms set for every TLS server certificate, including those from roots a person adds.
@@ -283,8 +283,8 @@ impl InstallationRoot {
 /// The parts of the root's certificate that an issuer needs: its name, key identifier, and key
 /// usages. All three derive from the key, so a root loaded from its file issues the same way as
 /// the root that wrote it.
-fn issuer_params(key: &EcdsaKey) -> CertificateParams {
-    let key_identifier = key.key_identifier();
+fn issuer_params(key: &impl PublicKeyData) -> CertificateParams {
+    let key_identifier = crate::key::key_identifier(key);
     let mut name = DistinguishedName::new();
     name.push(DnType::OrganizationName, "Azure Double");
     name.push(
@@ -300,7 +300,7 @@ fn issuer_params(key: &EcdsaKey) -> CertificateParams {
 
 /// The root certificate's fields except its serial number and validity. All of them derive from
 /// the key.
-fn root_params(key: &EcdsaKey) -> CertificateParams {
+fn root_params(key: &impl PublicKeyData) -> CertificateParams {
     let mut params = issuer_params(key);
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.name_constraints = Some(name_constraints());
@@ -310,7 +310,7 @@ fn root_params(key: &EcdsaKey) -> CertificateParams {
 
 /// The names of a certificate's `TBSCertificate` fields, in order, as RFC 5280 section 4.1 lists
 /// them. The root has no unique identifiers.
-const TBS_FIELDS: [&str; 8] = [
+pub(crate) const TBS_FIELDS: [&str; 8] = [
     "version",
     "serial number",
     "signature algorithm",
@@ -325,14 +325,22 @@ const TBS_FIELDS: [&str; 8] = [
 const FREE_FIELDS: [&str; 2] = ["serial number", "validity"];
 
 /// Checks that `certificate` is a root that [`InstallationRoot::generate`] makes for `key`: each
-/// field matches the root rebuilt from the key except the serial number and validity, and `key`
-/// signed it. A change to the root's fields makes older roots fail this check.
-fn check_is_root_for(key: &EcdsaKey, certificate: &[u8]) -> Result<(), String> {
+/// field matches the root rebuilt from the public key except the serial number and validity,
+/// the serial number is one RFC 5280 allows, and `key` signed it. A change to the root's fields
+/// makes older roots fail this check.
+///
+/// The rebuilt root is signed with a new key, because only its fields are compared, and the
+/// signature algorithm in them depends only on the kind of key.
+pub(crate) fn check_is_root_for(
+    key: &impl PublicKeyData,
+    certificate: &[u8],
+) -> Result<(), String> {
     let mut params = root_params(key);
     params.serial_number = Some(SerialNumber::from(1_u64));
-    let expected = params
-        .self_signed(key)
-        .map_err(|error| format!("cannot rebuild the root for the key: {error}"))?;
+    let rebuild_failed = |error| format!("cannot rebuild the root for the key: {error}");
+    let signer = EcdsaKey::generate().map_err(rebuild_failed)?;
+    let issuer = Issuer::from_params(&params, &signer);
+    let expected = params.signed_by(key, &issuer).map_err(rebuild_failed)?;
     let (expected_tbs, expected_algorithm, _) =
         certificate_parts(expected.der()).ok_or("the rebuilt root is not DER")?;
     let (tbs, algorithm, signature) =
@@ -354,7 +362,16 @@ fn check_is_root_for(key: &EcdsaKey, certificate: &[u8]) -> Result<(), String> {
             field.encoded == expected.encoded
         };
         if !matches {
-            return Err(format!("its {name} differs from the installation root's"));
+            return Err(format!(
+                "the certificate field '{name}' differs from the installation root's"
+            ));
+        }
+        if name == "serial number" && !is_serial_number(field.contents) {
+            return Err(format!(
+                "the certificate field '{name}' isn't a positive DER INTEGER in its shortest \
+                 form of at most {MAX_SERIAL_NUMBER_LENGTH} bytes, as RFC 5280 section 4.1.2.2 \
+                 requires"
+            ));
         }
     }
     if algorithm.encoded != expected_algorithm.encoded {
@@ -365,11 +382,23 @@ fn check_is_root_for(key: &EcdsaKey, certificate: &[u8]) -> Result<(), String> {
     };
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key.der_bytes())
         .verify(tbs.encoded, signature)
-        .map_err(|ring::error::Unspecified| "the stored key did not sign it".to_owned())
+        .map_err(|ring::error::Unspecified| "its key didn't sign it".to_owned())
+}
+
+/// The longest serial number RFC 5280 section 4.1.2.2 allows, in bytes.
+const MAX_SERIAL_NUMBER_LENGTH: usize = 20;
+
+/// Whether `contents`, the contents of a DER INTEGER, is a serial number RFC 5280 section 4.1.2.2
+/// allows: positive, in the shortest form DER requires, and at most 20 bytes long.
+fn is_serial_number(contents: &[u8]) -> bool {
+    let positive = contents.first().is_some_and(|first| first & 0x80 == 0)
+        && contents.iter().any(|&byte| byte != 0);
+    let shortest = !matches!(contents, [0x00, second, ..] if second & 0x80 == 0);
+    positive && shortest && contents.len() <= MAX_SERIAL_NUMBER_LENGTH
 }
 
 /// A certificate's three parts: `tbsCertificate`, `signatureAlgorithm`, and `signatureValue`.
-fn certificate_parts(
+pub(crate) fn certificate_parts(
     certificate: &[u8],
 ) -> Option<(der::Element<'_>, der::Element<'_>, der::Element<'_>)> {
     match der::sequence(certificate)?.as_slice() {
@@ -405,7 +434,7 @@ fn pem_config() -> pem::EncodeConfig {
 }
 
 /// Uppercase hexadecimal byte pairs joined by `separator`.
-fn hex(bytes: &[u8], separator: &str) -> String {
+pub(crate) fn hex(bytes: &[u8], separator: &str) -> String {
     bytes
         .iter()
         .map(|byte| format!("{byte:02X}"))
@@ -508,18 +537,22 @@ impl Error for RootError {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     use rcgen::{BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, SerialNumber};
     use rustls::{CertificateError, Error as TlsError};
 
     use super::{
-        InstallationRoot, ROOT_FILE_NAME, RootError, issuer_params, pem_config, root_params,
+        BACKDATE, InstallationRoot, ROOT_FILE_NAME, ROOT_LIFETIME, RootError, is_serial_number,
+        issuer_params, pem_config, root_params,
     };
     use crate::key::EcdsaKey;
     #[cfg(any(unix, windows))]
     use crate::storage::StateDirectory;
-    use crate::test_support::{ScratchDirectory, now, verify_server_certificate};
+    use crate::test_support::{
+        ScratchDirectory, now, pem_text, verify_server_certificate, with_serial_number,
+    };
+    use crate::{RootCertificate, RootCertificateError};
 
     const DAY: Duration = Duration::from_hours(24);
 
@@ -527,6 +560,85 @@ mod tests {
     fn with_serial(mut params: CertificateParams) -> CertificateParams {
         params.serial_number = Some(SerialNumber::from(1_u64));
         params
+    }
+
+    #[test]
+    fn a_public_root_may_not_outlast_a_generated_root() {
+        let at = now();
+        let key = EcdsaKey::generate().unwrap();
+        let read = |extra: Duration| {
+            let mut params = with_serial(root_params(&key));
+            params.not_before = (at - BACKDATE).into();
+            params.not_after = (at + ROOT_LIFETIME + extra).into();
+            let certificate = params.self_signed(&key).unwrap();
+            RootCertificate::from_file_contents(certificate.der().as_ref(), at).map(|_| ())
+        };
+        assert_eq!(read(Duration::ZERO), Ok(()));
+        assert_eq!(
+            read(Duration::from_secs(1)),
+            Err(RootCertificateError::NotRoot(
+                "it's valid for longer than the 3650 days of a root Azure Double creates"
+                    .to_owned()
+            ))
+        );
+    }
+
+    /// A root for `key` with serial number 1, valid at `at` for as long as a generated root, as
+    /// DER.
+    fn public_root(key: &EcdsaKey, at: SystemTime) -> Vec<u8> {
+        let mut params = with_serial(root_params(key));
+        params.not_before = (at - BACKDATE).into();
+        params.not_after = (at + ROOT_LIFETIME).into();
+        params.self_signed(key).unwrap().der().to_vec()
+    }
+
+    /// A private key is found by its PEM label, not by bytes anywhere in the file, so a root whose
+    /// serial number spells `PRIVATE KEY` reads the same in PEM and in DER form.
+    #[test]
+    fn a_root_whose_serial_number_spells_private_key_reads_in_pem_and_der_form() {
+        let at = now();
+        let key = EcdsaKey::generate().unwrap();
+        let der = with_serial_number(&public_root(&key, at), b"PRIVATE KEY", &key);
+        for contents in [pem_text("CERTIFICATE", &der).into_bytes(), der.clone()] {
+            let read = RootCertificate::from_file_contents(&contents, at);
+            assert_eq!(
+                read.map(|root| root.certificate_der().to_vec()),
+                Ok(der.clone())
+            );
+        }
+        let with_key = |label: &str| {
+            let contents = pem_text("CERTIFICATE", &der) + &pem_text(label, key.pkcs8());
+            RootCertificate::from_file_contents(contents.as_bytes(), at).map(|_| ())
+        };
+        for label in ["PRIVATE KEY", "EC PRIVATE KEY", "ENCRYPTED PRIVATE KEY"] {
+            assert_eq!(
+                with_key(label),
+                Err(RootCertificateError::PrivateKey),
+                "{label}"
+            );
+        }
+        let der_and_key = [
+            der.as_slice(),
+            pem_text("PRIVATE KEY", key.pkcs8()).as_bytes(),
+        ]
+        .concat();
+        RootCertificate::from_file_contents(&der_and_key, at).unwrap_err();
+    }
+
+    /// A positive serial number of three bytes, as the CLI's fixture has, reads from a file at a
+    /// fixed time, so the check doesn't depend on the host's clock.
+    #[test]
+    fn a_root_with_a_short_positive_serial_number_reads_at_a_fixed_time() {
+        let at = now();
+        let key = EcdsaKey::generate().unwrap();
+        let der = with_serial_number(&public_root(&key, at), &[0x01, 0x02, 0x03], &key);
+        for contents in [pem_text("CERTIFICATE", &der).into_bytes(), der.clone()] {
+            let read = RootCertificate::from_file_contents(&contents, at);
+            assert_eq!(
+                read.map(|root| root.certificate_der().to_vec()),
+                Ok(der.clone())
+            );
+        }
     }
 
     /// Loads a root file that holds `key` and `certificate`.
@@ -583,14 +695,74 @@ mod tests {
         assert!(accepted.is_empty(), "{accepted:#?}");
     }
 
-    /// The serial number and validity of a stored root can be anything, so a root still loads
-    /// after the code that made it changes those.
+    /// The validity of a stored root can be anything, and its serial number any one RFC 5280
+    /// allows, so a root still loads after the code that made it changes those.
     #[test]
-    fn loads_a_stored_root_with_any_serial_number_and_validity() {
+    fn loads_a_stored_root_with_any_valid_serial_number_and_validity() {
         let key = EcdsaKey::generate().unwrap();
         let certificate = with_serial(root_params(&key)).self_signed(&key).unwrap();
         let loaded = load(&key, &certificate).unwrap();
         assert_eq!(loaded.certificate_der(), certificate.der());
+    }
+
+    /// A stored root's serial number must be one RFC 5280 section 4.1.2.2 allows, as a file's
+    /// must, so a signed root with another serial number doesn't load, and the file stays as it
+    /// was.
+    #[cfg(unix)]
+    #[test]
+    fn load_refuses_a_stored_root_whose_serial_number_is_invalid() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mut too_long = [0x01; 21];
+        too_long[0] = 0x7F;
+        for serial in [&[][..], &[0x00, 0x01], &[0x80], &[0xFF, 0x01], &too_long] {
+            let key = EcdsaKey::generate().unwrap();
+            let certificate = with_serial_number(&public_root(&key, now()), serial, &key);
+            let contents =
+                pem_text("PRIVATE KEY", key.pkcs8()) + &pem_text("CERTIFICATE", &certificate);
+            let directory = ScratchDirectory::new("root-invalid-serial");
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+            let path = directory.write(ROOT_FILE_NAME, &contents);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let loaded = InstallationRoot::load(directory.path());
+            match &loaded {
+                Err(RootError::Malformed { reason, .. }) => assert!(
+                    reason.contains("'serial number' isn't a positive DER INTEGER"),
+                    "{serial:02X?}: {reason}"
+                ),
+                other => panic!("{serial:02X?}: {other:?}"),
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+            let names: Vec<_> = std::fs::read_dir(directory.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(names, [ROOT_FILE_NAME], "{serial:02X?}");
+        }
+    }
+
+    #[test]
+    fn serial_numbers_are_positive_minimal_and_at_most_20_bytes() {
+        let mut twenty = [0x7F; 20];
+        twenty[0] = 0x01;
+        for allowed in [&[0x01][..], &[0x7F], &[0x00, 0x80], &[0x01, 0x00], &twenty] {
+            assert!(is_serial_number(allowed), "{allowed:02X?}");
+        }
+        for refused in [
+            &[][..],
+            &[0x00],
+            &[0x00, 0x01],
+            &[0x00, 0x00, 0x80],
+            &[0x80],
+            &[0xFF, 0x01],
+            &[0x01; 21],
+            &[
+                0x00, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        ] {
+            assert!(!is_serial_number(refused), "{refused:02X?}");
+        }
     }
 
     #[test]

@@ -49,7 +49,12 @@ impl Query {
                 }
                 Scope::Single | Scope::Collection => {}
             }
-            let value = decode(value)?;
+            // Translate raw filter spaces before decoding so %2B stays a literal plus.
+            let value = if name == "$filter" && value.contains('+') {
+                decode(&value.replace('+', " "))?
+            } else {
+                decode(value)?
+            };
             match name.as_str() {
                 "$select" => query.select = Some(value.split(',').map(str::to_owned).collect()),
                 "$top" => {

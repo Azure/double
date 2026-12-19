@@ -2,15 +2,13 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
-use std::sync::Arc;
 
-use azure_double_ambient::ServiceClock;
-use azure_double_provider::{CommandGroup, Provider, usage_error};
+use azure_double_provider::registry::Registry;
+use azure_double_provider::{CommandGroup, usage_error};
 
+use crate::assembly::Assembly;
 use crate::banner;
 use crate::management::Catalog;
-use crate::requests::Requests;
-use crate::time::Time;
 
 mod certificate;
 mod directory;
@@ -64,19 +62,24 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 
 const HELP_COMMAND: &str = "azure-double --help";
 
-pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io::Result<ExitCode> {
-    let requests = Arc::new(Requests::default());
-    // The service clock and request log are listed after the registered providers.
-    let providers: Vec<Arc<dyn Provider>> = providers
-        .into_iter()
-        .map(Arc::from)
-        .chain([
-            Arc::new(Time::new(clock)) as Arc<dyn Provider>,
-            Arc::clone(&requests) as Arc<dyn Provider>,
-        ])
-        .collect();
-    let catalog = match Catalog::new(&providers) {
-        Ok(catalog) => catalog,
+pub(crate) fn run(registry: Registry) -> io::Result<ExitCode> {
+    dispatch(env::args_os().skip(1), registry)
+}
+
+/// Runs the command that `args`, the arguments after the program's name, select.
+fn dispatch(mut args: impl Iterator<Item = OsString>, registry: Registry) -> io::Result<ExitCode> {
+    let option = args.next();
+    // `start` selects the services it starts, so it assembles them itself, after it reads the
+    // command line and before it binds a listener.
+    if option.as_deref().is_some_and(|command| command == "start") {
+        return start::run(args, registry);
+    }
+    let Assembly {
+        providers,
+        catalog,
+        services,
+    } = match Assembly::new(registry, &[]) {
+        Ok(assembly) => assembly,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
             return Ok(ExitCode::FAILURE);
@@ -86,19 +89,14 @@ pub(crate) fn run(clock: ServiceClock, providers: Vec<Box<dyn Provider>>) -> io:
         .iter()
         .filter_map(|provider| provider.command_group())
         .collect();
-    let mut args = env::args_os().skip(1);
-    let option = args.next();
     let help = match option.as_deref() {
         None => true,
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
-        Some(command) if command == "start" => {
-            return start::run(args, &providers, catalog, requests);
-        }
         Some(group) if group == "certificate" => return certificate::run(args),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => {
-            return portal::run(args, &providers, catalog, requests);
+            return portal::run(args, &providers, catalog, services);
         }
         Some(group) if group == "management" => {
             return management::group(&catalog, &args.collect::<Vec<OsString>>());
@@ -163,7 +161,57 @@ fn show_banner() -> io::Result<()> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{BUILT_IN_GROUPS, CAPABILITIES};
+    use std::ffi::OsString;
+    use std::sync::mpsc;
+
+    use azure_double_provider::registry::{Built, Declaration, Registry};
+    use azure_double_provider::{Call, Host, Provider, Response, Route};
+
+    use super::{BUILT_IN_GROUPS, CAPABILITIES, dispatch};
+
+    /// A provider that reports each [`Provider::serving`] call it gets.
+    struct Told(mpsc::Sender<Vec<Host>>);
+
+    impl Provider for Told {
+        fn routes(&self) -> Vec<Route> {
+            Vec::new()
+        }
+
+        fn handle(&self, _call: &Call<'_>) -> Response {
+            Response::default()
+        }
+
+        fn serving(&self, hosts: &[Host]) {
+            let _ = self.0.send(hosts.to_vec());
+        }
+    }
+
+    #[test]
+    fn a_command_that_serves_nothing_tells_no_provider_it_is_serving() {
+        for args in [
+            vec![],
+            vec!["--help"],
+            vec!["--version"],
+            vec!["start", "--help"],
+            vec!["start", "--no-such-option"],
+            vec!["portal", "--help"],
+            vec!["portal", "start", "--help"],
+            vec!["directory", "--help"],
+            vec!["no-such-command"],
+        ] {
+            let (sender, receiver) = mpsc::channel();
+            let told = Declaration::new("told", "Reports serving calls.", move |_| {
+                Ok(Built::new().provider(Box::new(Told(sender))))
+            })
+            .hosts(&[Host::Graph]);
+            let registry = Registry::new(vec![crate::assembly::clock(), told]);
+
+            let ran = dispatch(args.iter().map(OsString::from), registry);
+
+            assert!(ran.is_ok(), "{args:?}");
+            assert_eq!(receiver.try_iter().count(), 0, "{args:?}");
+        }
+    }
 
     #[test]
     fn reported_capabilities_name_built_in_groups() {

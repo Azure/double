@@ -122,7 +122,7 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     assert.equal(await current.getAttribute("aria-current"), "page");
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
-    assert.deepEqual(labels, ["Overview", "Management", "Directory", "Faults", "Azure DevOps", "About"]);
+    assert.deepEqual(labels, ["Overview", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About"]);
     const order = ["Skip to content", "Azure Double", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {
@@ -200,6 +200,21 @@ eachTheme("focus_ring_contrasts_with_its_background", async (t, theme) => {
 test("translucent_focus_outline_is_blended_before_its_contrast_is_measured", () => {
   assert.equal(contrast("rgba(0, 0, 0, 0.5)", "rgb(255, 255, 255)").toFixed(2), "3.98");
   assert.equal(contrast("rgb(0, 0, 0)", "rgb(255, 255, 255)").toFixed(2), "21.00");
+});
+
+test("translucent_background_is_blended_over_what_is_under_it", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.PORTAL_BROWSER });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const ring = "outline: 3px solid rgb(0, 0, 0); outline-offset: 2px";
+  await page.setContent(`<body style="margin: 0; background: rgb(0, 0, 0)">
+    <div style="padding: 40px; background: rgba(255, 255, 255, 0.5)"><button style="${ring}">Half</button></div>
+    <div style="padding: 40px; background: rgba(255, 255, 255, 0)"><button style="${ring}">Clear</button></div></body>`);
+  for (const [label, painted] of [["Half", "rgb(127.5, 127.5, 127.5)"], ["Clear", "rgb(0, 0, 0)"]]) {
+    await page.getByRole("button", { name: label }).focus();
+    const { edges } = await page.evaluate(readRing);
+    assert.deepEqual(edges.map(({ background }) => background), [painted, painted, painted, painted], label);
+  }
 });
 
 eachTheme("theme_follows_the_os", async (t, theme) => {

@@ -18,8 +18,13 @@ Cargo.lock text eol=lf
 *.cmd text eol=crlf
 # The executable embeds the portal build byte for byte, so checkouts keep its line endings.
 portal/dist/** -text whitespace=cr-at-eol
+portal/extensions/dist/** -text whitespace=cr-at-eol
+portal/extensions/modules/** -text whitespace=cr-at-eol
 
 # Byte-for-byte copies of advisories from rustsec/advisory-db at commit
 # 9af89d8dc6de67777f9d58b78106c8add835ea2b, trailing whitespace included.
 tests/deny-fixtures/advisory-db/** -whitespace
 tests/acceptance/key-vault/*.py text eol=lf
+# Generated files keep the bytes their generator writes, so the final newline rule skips them.
+**/packages.lock.json linguist-generated
+tests/deny-fixtures/vendor/**/.cargo-checksum.json linguist-generated

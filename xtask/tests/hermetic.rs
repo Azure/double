@@ -432,3 +432,53 @@ fn non_utf8_run_argument_reports_an_error() {
     assert!(stderr.contains("UTF-8"), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
+
+/// A new, empty directory that the test owns. Dropping it removes the directory, also when an
+/// assertion fails.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        for index in 0.. {
+            let dir = std::env::temp_dir().join(format!(
+                "xtask-hermetic-{}-{name}-{index}",
+                std::process::id()
+            ));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("could not create {}: {error}", dir.display()),
+            }
+        }
+        unreachable!("an unused directory name")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn the_newest_manifest_is_the_highest_numbered_version() {
+    let scratch = Scratch::new("versions");
+    let dir = &scratch.0;
+    assert_eq!(support::manifests::newest(dir).unwrap(), None);
+    for name in [
+        "2.json",
+        "10.json",
+        "9.json",
+        "11.json.tmp",
+        "notes.json",
+        "-1.json",
+    ] {
+        fs::write(dir.join(name), "{}").unwrap();
+    }
+    fs::create_dir(dir.join("12")).unwrap();
+    assert_eq!(
+        support::manifests::newest(dir).unwrap(),
+        Some(dir.join("10.json"))
+    );
+    support::manifests::newest(&dir.join("missing")).unwrap_err();
+}

@@ -294,6 +294,62 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     assert_eq!(body, host.as_bytes());
 }
 
+/// An operator's certificate for the wildcard `*.vault.localhost` serves every vault under the
+/// wildcard Key Vault origin, in place of the installation root's leaf, which also lists that
+/// wildcard.
+#[test]
+fn a_wildcard_host_certificate_serves_each_vault_under_a_wildcard_origin() {
+    let state = Scratch::new("wildcard-host-certificate");
+    let operator = OperatorAuthority::new();
+    let vaults = operator.issue_files(&state, "*.vault.localhost");
+    let Some(server) = Server::start_https(
+        &state,
+        &[
+            "start",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-port",
+            "0",
+            "--key-vault-origin",
+            "https://*.vault.localhost:0",
+            "--host-certificate",
+            &vaults,
+            "--output",
+            "json",
+        ],
+    ) else {
+        return;
+    };
+    let port = https_port(&server.ready["endpoints"]["keyVault"], "*.vault.localhost");
+    let trusts_operator = client(&[operator.certificate()]);
+    let trusts_installation = client(&[&export_root(&state)]);
+
+    for vault in ["contoso", "fabrikam"] {
+        let name = format!("{vault}.vault.localhost");
+        let host = format!("{name}:{port}");
+        let (status, head, body) =
+            https_request(&trusts_operator, port, &name, &host, "/example/v1.0/host")
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(status, 200, "{name}: {head}");
+        assert_eq!(body, host.as_bytes());
+        assert!(
+            https_request(
+                &trusts_installation,
+                port,
+                &name,
+                &host,
+                "/example/v1.0/host"
+            )
+            .is_err(),
+            "{name} gets the operator's wildcard certificate, not the installation leaf"
+        );
+    }
+}
+
 #[test]
 fn a_localhost_certificate_overrides_sni_but_not_the_ip_fallback() {
     let state = Scratch::new("localhost-certificate");

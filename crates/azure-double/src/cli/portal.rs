@@ -9,8 +9,7 @@ use std::sync::Arc;
 use azure_double_provider::{Host, Provider, usage_error};
 
 use crate::management::Catalog;
-use crate::requests::Requests;
-use crate::server::{self, Failure, Listener, Transport};
+use crate::server::{self, Failure, Listener, Services, Transport};
 
 const HELP: &str = "\
 Usage: azure-double portal start [--port <port>] [--output json]
@@ -32,11 +31,11 @@ pub(super) fn run(
     mut args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    requests: Arc<Requests>,
+    services: Services,
 ) -> io::Result<ExitCode> {
     match args.next() {
         Some(command) if command == "start" => {
-            return start(args, providers, catalog, requests);
+            return start(args, providers, catalog, services);
         }
         Some(flag) if flag != "--help" => {
             return usage_error("Unknown portal command or option", &flag, HELP_COMMAND);
@@ -58,7 +57,7 @@ fn start(
     mut args: impl Iterator<Item = OsString>,
     providers: &[Arc<dyn Provider>],
     catalog: Catalog,
-    requests: Arc<Requests>,
+    services: Services,
 ) -> io::Result<ExitCode> {
     let mut port = 0;
     let mut json = false;
@@ -97,7 +96,7 @@ fn start(
         vec![listener],
         providers,
         catalog,
-        requests,
+        services,
         None,
         |origins, _| {
             let url = origins.get(Host::Portal).unwrap_or_default();

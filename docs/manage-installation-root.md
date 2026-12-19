@@ -1,13 +1,13 @@
 # Manage the installation root
 
-Azure Double creates a local certificate authority for each installation, the *installation root*, to issue HTTPS server certificates for local names and addresses. Use the `azure-double certificate` commands to get the root certificate for a client or change the system trust store. Prefer [trusting the root in one shell](#trust-the-root-in-one-shell) for tests that don't need a system-wide change. The [certificates design](design/certificates.md) explains the root's name constraints.
+Azure Double creates a local certificate authority for each installation, the *installation root*, to issue HTTPS server certificates for local names and addresses. Use the `azure-double certificate` commands to get the root certificate for a client or change the system trust store. Prefer [trusting the root in one shell](#trust-the-root-in-one-shell) or [in one browser profile](#trust-the-root-in-one-browser-profile) for tests that don't need a system-wide change. The [certificates design](design/certificates.md) explains the root's name constraints.
 
 | Command | What it does | Changes a trust store |
 |---|---|---|
 | `env` | Prints shell settings that make programs started from that shell trust the root | No |
 | `export` | Prints the root certificate in PEM form, the text form that starts with `-----BEGIN CERTIFICATE-----` | No |
-| `trust` | Adds the root to the system trust store | Yes |
-| `untrust` | Removes every Azure Double root from the system trust store | Yes |
+| `trust` | Adds the root to the system trust store, or with `--browser-profile <dir>` to one browser profile | Yes |
+| `untrust` | Removes every Azure Double root from the system trust store, or with `--browser-profile <dir>` the root from one browser profile | Yes |
 | `rotate` | Replaces the root with a new one, and trusts the new root in place of the old one | Yes |
 
 The first command that needs the root creates it in the state directory: `$XDG_STATE_HOME/azure-double` when `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double` on Linux and macOS, or `%LOCALAPPDATA%\azure-double` on Windows. The [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/) says to ignore a relative `XDG_STATE_HOME`. When neither variable is an absolute path, the command says so on standard error and exits with status `1`.
@@ -53,6 +53,92 @@ exit 0
 $ openssl x509 -in azure-double-root.pem -noout -subject
 subject=O=Azure Double, CN=Azure Double Local Root D731635B
 ```
+
+## Trust the root in one browser profile
+
+Microsoft Edge on Linux doesn't read `SSL_CERT_DIR` or `NODE_EXTRA_CA_CERTS`, so `env` doesn't make a browser trust the root. `trust --browser-profile <dir>` makes one browser profile trust it instead, without root and without a system-wide change. `<dir>` is the directory the browser gets with `--user-data-dir`. The command writes the installation root to `<dir>/Default/ServerCertificate`, the profile's database of certificates a user added, and changes nothing else. The opt-in adds trust for this root to the roots the browser already trusts. It doesn't replace that trust or turn off certificate validation: the browser still validates every certificate, and the root's name constraints limit the certificates it can vouch for to localhost and its subdomains, 127.0.0.0/8, and ::1. The system trust store, the shell, and every other profile stay unchanged. These facts come from runs of Microsoft Edge 159.0.4402.55 on Linux. Chromium and other browsers built on it keep the same database, but they weren't tested.
+
+Use a new directory that only tests use, and close any browser that uses it first, because the browser reads the database only when it starts. The command never takes an option as the directory: a value after `--browser-profile` that starts with `-`, such as `--help`, is a usage error with exit status `2`, so name a directory that starts with `-` as `./-name`. The command resolves symbolic links and `..` in the directory first, then refuses, exits with status `1`, and changes nothing, not even the state directory where it keeps the installation root, for:
+
+- a `..` after a directory that doesn't exist;
+- a profile path that isn't valid UTF-8, because the printed commands couldn't name it exactly;
+- a profile in `$XDG_CONFIG_HOME`, or in `$HOME/.config` when `XDG_CONFIG_HOME` isn't an absolute path, where browsers keep the profiles people use every day;
+- a profile directory that is itself a symbolic link, even when named with a trailing `/`;
+- a `Default` directory or database that is a symbolic link;
+- a profile or `Default` directory that isn't a directory, that another user owns, or that the group or other users can write to;
+- a profile a browser is using;
+- a database that isn't a regular file, such as a named pipe;
+- a database Azure Double can't read, or one that holds certificates Azure Double didn't add;
+- a database whose Azure Double root has trust settings other than the ones Azure Double wrote, as when a person blocks the root in the browser. `trust` refuses it, and `untrust` removes it, so run `untrust` and then `trust` to trust the root again;
+- a database with a `-wal` file or a non-empty `-journal` file, which holds changes the browser hasn't finished writing.
+
+Keep the browser closed until the command exits. Just before it writes or removes the database, the command checks again for a running browser and for the `-wal` and `-journal` files, and checks that the profile directory, `Default` directory, and database are the ones it checked first. If any of that changed, as when a browser starts and writes the database, the command exits with status `1` and leaves the profile as it is. These checks catch a browser only when it starts or writes before the change, so they don't make it safe to use the profile while the command runs. If the database changes again while the command puts it back, the command keeps the newer database too, under a name that starts with `.ServerCertificate.`, and the error names that file. By then `trust` may have created the installation root in the state directory. The command creates missing directories readable only by their owner, and creates `Default` only inside the profile directory it checked, so a directory that takes the profile's place gets nothing. These examples run a debug build from the repository root as an ordinary user, with `HOME` set to `/home/dev`:
+
+```console
+$ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
+Change: Write /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, to hold only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
+Affects: Microsoft Edge started with --user-data-dir=/home/dev/edge-test accepts the certificates the installation root issues, which its name constraints limit to localhost and its subdomains, 127.0.0.0/8, and ::1, and still validates them. The system trust store and other profiles don't change.
+Undo: azure-double certificate untrust --browser-profile /home/dev/edge-test, or delete /home/dev/edge-test
+Trusted the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87 in the browser profile /home/dev/edge-test.
+$ echo "exit $?"
+exit 0
+$ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-test
+Nothing changed: the browser profile /home/dev/edge-test already trusts the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
+$ echo "exit $?"
+exit 0
+```
+
+Then start the browser with that profile, for example `microsoft-edge --user-data-dir="$HOME/edge-test" https://localhost:8443/`, or pass the directory to `launchPersistentContext` in Playwright. A profile started without the opt-in shows `NET::ERR_CERT_AUTHORITY_INVALID` for the same page when Edge doesn't already trust the root from another source, such as the system trust store.
+
+`untrust --browser-profile <dir>` removes the database, and the browser creates an empty one the next time it starts. It removes only that profile's opt-in, and doesn't remove the root from the system trust store or any other profile. Trust that comes from the system trust store is unaffected. Deleting the directory also undoes the opt-in. Its `Undo:` line prints the `trust` command only when that command writes back exactly the entry `untrust` removes: the current installation root, trusted. After `untrust` removes a root someone blocked, the line says that Azure Double can't restore the removed entry, and why. When the installation state doesn't hold the removed root, as after `rotate` or in a container without that state, the line prints `trust` with `--certificate <file>` and the fingerprint of the root the file must hold, but only if that import would accept the root: `untrust` applies the import's own checks to the removed certificate. When the import would refuse it, as for a root that has expired, the line says that Azure Double can't restore the removed entry, and why. `untrust` refuses the same profiles as `trust`, except a root whose trust settings changed, so it never removes certificates that Azure Double didn't add. These examples also show three refusals, including a profile that a running browser holds:
+
+```console
+$ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
+Change: Remove /home/dev/edge-test/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-test, which holds only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
+Affects: The browser profile /home/dev/edge-test no longer adds trust for the installation root, and Microsoft Edge started with --user-data-dir=/home/dev/edge-test creates an empty certificate database. Only this profile's opt-in is removed: trust from the system trust store is unaffected, and other profiles don't change.
+Undo: azure-double certificate trust --browser-profile /home/dev/edge-test
+Removed the Azure Double installation root from the browser profile /home/dev/edge-test.
+$ echo "exit $?"
+exit 0
+$ ./target/debug/azure-double certificate untrust --browser-profile /home/dev/edge-test
+Nothing changed: the browser profile /home/dev/edge-test holds no Azure Double installation root.
+$ echo "exit $?"
+exit 0
+$ mkdir -p /tmp/shared/Default && chmod 777 /tmp/shared/Default
+$ ./target/debug/azure-double certificate trust --browser-profile /tmp/shared
+/tmp/shared/Default isn't a directory that only you can change, so Azure Double doesn't change the browser profile. Use a new directory, or one you own that others can't write to.
+$ echo "exit $?"
+exit 1
+$ microsoft-edge --headless --user-data-dir=/tmp/busy about:blank > /dev/null 2>&1 & sleep 5
+$ ./target/debug/azure-double certificate trust --browser-profile /tmp/busy
+A browser is using the profile /tmp/busy, and reads its certificates only when it starts. Close the browser, then run this command again.
+$ echo "exit $?"
+exit 1
+$ kill $!
+$ ./target/debug/azure-double certificate trust --browser-profile /home/dev/.config/microsoft-edge
+/home/dev/.config/microsoft-edge is in /home/dev/.config, where browsers keep the profiles people use every day. Name a new directory for a browser profile only tests use.
+$ echo "exit $?"
+exit 1
+```
+
+`trust --browser-profile <dir> --certificate <file>` reads the supplied file without looking up installation state. The command never takes an option as the file: a value after `--certificate` that starts with `-`, such as `--help`, is a usage error with exit status `2`, so name a file that starts with `-` as `./-name`. It accepts exactly one certificate and no unrelated data: a PEM certificate block can have surrounding whitespace, while a DER certificate must have no extra bytes. The command rejects a file that holds a private key and installs only the public certificate.
+
+For a browser in a container without Azure Double's state, run `azure-double certificate export` where Azure Double runs, copy only the public certificate file into the container, and trust it in a disposable profile there. The certificate must be one Azure Double could have generated as an installation root. Its serial number is one RFC 5280 allows, its own key signed it, it's valid now, and it's valid no longer than a generated root. It covers only localhost and its subdomains, 127.0.0.0/8 and ::1, and only TLS server authentication. These checks cover the certificate's format and limits, not its origin: a root that someone else built with the same limits passes them too. Use a certificate exported from your own installation:
+
+```console
+$ ./target/debug/azure-double certificate export > /home/dev/root.pem
+$ echo "exit $?"
+exit 0
+$ ./target/debug/azure-double certificate trust --browser-profile /home/dev/edge-container --certificate /home/dev/root.pem
+Change: Write /home/dev/edge-container/Default/ServerCertificate, the certificate database of the browser profile /home/dev/edge-container, to hold only the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87.
+Affects: Microsoft Edge started with --user-data-dir=/home/dev/edge-container accepts the certificates the installation root issues, which its name constraints limit to localhost and its subdomains, 127.0.0.0/8, and ::1, and still validates them. The system trust store and other profiles don't change.
+Undo: azure-double certificate untrust --browser-profile /home/dev/edge-container, or delete /home/dev/edge-container
+Trusted the installation root 19:D1:BB:4C:2B:B3:AB:ED:56:D9:79:D2:99:14:9B:82:5C:19:75:45:DE:34:3A:AA:18:C8:AD:04:61:1F:CF:87 in the browser profile /home/dev/edge-container.
+$ echo "exit $?"
+exit 0
+```
+
+`untrust --browser-profile <dir>` removes the root however `trust` added it. See the [browser-profile undo rules](#trust-the-root-in-one-browser-profile) for when the command can restore a removed entry. To trust the new root after `rotate`, run `trust --browser-profile <dir>` with the installation state, or export and import the new public certificate. The option works only on Linux.
 
 ## Trust the root on the system
 

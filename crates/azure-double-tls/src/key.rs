@@ -57,8 +57,7 @@ impl EcdsaKey {
 
     /// The key identifier that certificates use to name this key.
     pub(crate) fn key_identifier(&self) -> Vec<u8> {
-        let hash = digest(&SHA256, self.der_bytes());
-        hash.as_ref()[..KEY_IDENTIFIER_LENGTH].to_vec()
+        key_identifier(self)
     }
 
     /// The key in the form rustls signs handshakes with.
@@ -67,6 +66,25 @@ impl EcdsaKey {
     ) -> Result<Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
         let pkcs8 = PrivatePkcs8KeyDer::from(self.pkcs8.clone());
         rustls::crypto::ring::sign::any_ecdsa_type(&PrivateKeyDer::Pkcs8(pkcs8))
+    }
+}
+
+/// The key identifier that certificates use to name `key`.
+pub(crate) fn key_identifier(key: &impl PublicKeyData) -> Vec<u8> {
+    let hash = digest(&SHA256, key.der_bytes());
+    hash.as_ref()[..KEY_IDENTIFIER_LENGTH].to_vec()
+}
+
+/// The public half of an ECDSA P-256 key: the uncompressed point a certificate holds.
+pub(crate) struct EcdsaPublicKey<'a>(pub(crate) &'a [u8]);
+
+impl PublicKeyData for EcdsaPublicKey<'_> {
+    fn der_bytes(&self) -> &[u8] {
+        self.0
+    }
+
+    fn algorithm(&self) -> &'static SignatureAlgorithm {
+        &PKCS_ECDSA_P256_SHA256
     }
 }
 

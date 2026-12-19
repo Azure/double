@@ -1,0 +1,5 @@
+{
+  "entries": ["catalog.js"],
+  "assets": ["catalog.css"],
+  "generate": "generate.mjs"
+}

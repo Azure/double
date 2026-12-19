@@ -57,7 +57,7 @@ PS> $LASTEXITCODE
 1
 ```
 
-**Maintainer review required** lists each changed rule file with what happened to it and the kind of rule it holds. This table is the complete list of paths the check flags. [.github/CODEOWNERS](../../../.github/CODEOWNERS) names maintainers for the same paths, so a change to this list also changes that file. Step 4 of the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md#review-the-contribution) names the same kinds of rule files in general terms for a reviewer.
+**Maintainer review required** lists each changed rule file with what happened to it and the kind of rule it holds. This table is the complete list of paths the check flags. Step 4 of the [contribution review skill](../../../.github/skills/contribution-review/SKILL.md#review-the-contribution) names the same kinds of rule files in general terms for a reviewer.
 
 | Kind | Paths |
 |---|---|
@@ -81,7 +81,7 @@ GitHub reads contributor guidelines, the code of conduct, the security policy, a
 **Code changes** has one section for each package whose program source changed. A *package* is a directory that holds a `Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, `pom.xml`, or `*.csproj` file, in either revision. Code belongs to the innermost package that contains it. The repository root is a package too, shown as "Repository root".
 
 - A file is a test when it's under a `tests`, `test`, `scenarios`, or `fixtures` directory, or when its name ends with `_test`, `_tests`, `.test`, or `.spec` before the extension, or starts with `test_`.
-- A file is documentation when it's under the top-level `docs` directory or has a `.md`, `.markdown`, `.rst`, or `.adoc` extension. Rule files never count as documentation, and neither does the root `CHANGELOG.md`: every change adds release notes there, so an entry doesn't document a package's code.
+- A file is documentation when it's under the top-level `docs` directory or has a `.md`, `.markdown`, `.rst`, or `.adoc` extension. Rule files never count as documentation, and neither does a root `CHANGELOG.md` when reviewing a repository that has one: release notes don't document a package's code.
 - A documentation file counts for a package when it's in that package or in a package that contains it. A change to the repository's own README counts for every package. A change to another package's README doesn't.
 - A test file counts for a package when it's in that package or in a package between it and the repository root. A test in the repository root package counts only for root code, so a change to root fixtures doesn't satisfy a package inside the root.
 

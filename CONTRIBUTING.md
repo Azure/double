@@ -17,11 +17,18 @@ The [README](README.md) and the [overview](docs/overview.md) link the pages for 
 | Page | What it covers |
 |---|---|
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
+| [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
+| [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
+| [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
+| [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
+| [Portal service catalog design](docs/design/portal-service-catalog.md) | The evidence and version records the portal catalog displays, and the records it refuses |
 | [State store design](docs/design/state-store.md) | Why each environment's state lives in memory, and how the state engine versions and checks every write |
+| [Simulation depth](docs/design/simulation-depth.md) | How the proposed design distinguishes simulated resource state from local execution in test results |
 | [Certificates design](docs/design/certificates.md) | How the `azure-double-tls` crate creates and stores the installation root, issues the `localhost` certificate, checks operator-supplied host certificates, and selects one for each TLS handshake |
 | [Ambient sources](docs/ambient-sources.md) | The `azure-double-ambient` sources for time, location, region, network address, and identifiers, and how to test behavior that reads them |
 | [Ambient conditions](docs/design/ambient-conditions.md) | The design for the inputs a test controls, such as time, location, and randomness |
+| [Feature flags](docs/design/feature-flags.md) | How a flag keeps functionality in preview off by default, how code declares and reads it, and the lifetime rule `cargo xtask flags` enforces |
 
 ### The factory
 
@@ -41,7 +48,7 @@ The factory design describes the intended design. It links to the code for each 
 
 | Page | What it covers |
 |---|---|
-| [Changelog](CHANGELOG.md) | The notable changes in each release, with the pull request and contributor for each entry |
+| [Release notes](https://github.com/Azure/double/releases) | The changes generated from merged pull requests for each release |
 | [Dependency policy](docs/dependency-policy.md) | The rules every dependency meets, how `cargo xtask deny` checks them, and its output |
 | [Development tasks](docs/xtask.md) | The `cargo xtask` tasks, with their output, including `cargo xtask ci`, the standard CI suite |
 | [Releases](docs/releases.md) | Release access, version preparation, the manual GitHub-only release workflow, and failure recovery |
@@ -59,13 +66,15 @@ The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `
 
 The version test starts the built executable and checks its output against the package version. The `lint-fixtures` task runs Clippy on deliberately incorrect examples outside the workspace. It checks which warnings each example produces, so a missing warning is a failure even if another example produces the same warning.
 
+The [factory prompt-check tests](factory/checks/prompts/tests/prompts/support.rs) use temporary storage for inputs and reports, not executables. They run the Cargo-built `runner` directly and link the `acceptance` stand-in beside the test executable, so the workflows can run with execution disabled in the temporary directory.
+
 The `lint-map` task compares the guideline-to-lint map in the [Rust conventions reference](.github/skills/contribution-review/references/rust-conventions.md#lints-that-decide-a-convention) with `[workspace.lints]` in [Cargo.toml](Cargo.toml). It fails, naming the lint, when the map omits a configured lint or lists one the workspace doesn't configure. It also fails, naming the source, when a link in the Source column of the review checklist in that reference also appears in the Source column of the map, because the checklist covers only the conventions no lint decides. The check reads no other checklist column. To check an edited copy of the reference, pass its path: `cargo xtask lint-map <file>`.
 
 The `deny` task runs `cargo deny check licenses bans sources advisories` against the [dependency policy](docs/dependency-policy.md) in [deny.toml](deny.toml) and prints the commit of the advisory database the check read. If a fetch changes the database during the check, the task runs the check again. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git.
 
 The task never downloads anything, so prepare the workspace before the first run:
 
-1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [.github/workflows/ci.yml](.github/workflows/ci.yml), and change both together.
+1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [xtask/ci/prepare.sh](xtask/ci/prepare.sh), and change both together.
 2. Run `cargo deny fetch db` to download the [RustSec advisory database](https://github.com/rustsec/advisory-db). The command exits with status 0.
 3. Run `cargo fetch --locked` to download every crate in `Cargo.lock`, including crates built only for other platforms. The command exits with status 0.
 
@@ -89,6 +98,8 @@ On Linux, the [CLI tests](crates/azure-double/tests/cli.rs) whose names start wi
 
 If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
 
+Run the [bind tests](crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test bind`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test.
+
 The [OpenSSL certificate tests](crates/azure-double-tls/tests/name_constraint_openssl.rs) check the installation root with the `openssl` command. They build only with the `engine` feature of `azure-double-tls`. `cargo xtask ci` compiles them for Clippy but doesn't run them. When `openssl` isn't on the `PATH`, each test fails with a panic message that starts with `could not start openssl`. To run them, run this command from the repository root:
 
 ```shell
@@ -103,12 +114,13 @@ The tests in the following table check the [certificate commands](docs/cli.md#ma
 |---|---|---|---|
 | [`certificate_env_curl`](crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
 | [`certificate_env_dotnet`](crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
+| [`certificate_browser_profile`](crates/azure-double/tests/certificate_browser_profile.rs) | `engine` | `node` 24, for `node:sqlite` | SQLite reads the database `trust --browser-profile` writes as intact and holding only the installation root, a TLS verifier that trusts only that row accepts the authority's certificate, and `trust` and `untrust` leave a database with another certificate unchanged. |
 | [`trust_store`](crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
 
-Run the first two from the repository root:
+Run the first three from the repository root:
 
 ```shell
-cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet
+cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet --test certificate_browser_profile
 ```
 
 The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time:
@@ -119,7 +131,7 @@ cargo test --locked -p azure-double --features trust-store --test trust_store --
 
 Each target prints its test totals. Check that the run reports no failed or ignored tests.
 
-See the [local portal guide](portal/README.md) to build the static assets, check them in a browser, and [check accessibility with AI-Scan](portal/README.md#check-accessibility-with-ai-scan).
+See the [local portal guide](portal/README.md) to build the static assets, check them in a browser, and [check accessibility](portal/README.md#check-accessibility).
 
 The [management reference](docs/management-reference.md) and the example provider's [management reference](crates/azure-double-provider-example/management-reference.md) are generated from the management declarations, and the `reference_page` tests fail when either is stale. After you add or change a management operation, regenerate them from the repository root and commit them with the change:
 
@@ -132,7 +144,7 @@ UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test m
 
 To run those checks against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
 
-`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. Run both after a change to the release, the installer, or what the CLI prints or serves:
+`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. On a Mac with Apple silicon, `cargo xtask package --target aarch64-apple-darwin` builds the macOS archive, as [Development tasks](docs/xtask.md#cargo-xtask-package) describes. Run both after a change to the release, the installer, or what the CLI prints or serves:
 
 ```shell
 cargo xtask package
@@ -145,13 +157,22 @@ The check prints `ok` for each of its 12 checks and exits with status 0. [Develo
 cargo test --locked -p xtask --features engine --test artifact
 ```
 
+The [`container_image`](xtask/tests/container_image.rs) test checks the [container image](docs/container-image.md) that [`container/Containerfile`](container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with `--network none` and a read-only root file system, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
+
+```shell
+cargo build --release --locked --package azure-double
+AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xtask --features engine --test container_image
+```
+
+The target reports `test result: ok. 1 passed`.
+
 After a change to the [getting-started guide](docs/getting-started.md), the release, or what a command in the guide prints, run [cargo xtask guide-check](docs/xtask.md#cargo-xtask-guide-check), which runs each command in the guide and checks that it prints what the guide shows.
 
 ## Use the dev container
 
 The [dev container](https://containers.dev/) in [.devcontainer](.devcontainer/devcontainer.json) is the supported development environment, and [Podman](https://podman.io/) is the container runtime. Its [Containerfile](.devcontainer/Containerfile) starts from an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 base image pinned by digest. It installs Git, `script`, and the C compiler and linker from the Azure Linux package repositories, then the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) with Clippy and rustfmt, and cargo-deny. The container runs as the `dev` account. To open the repository in it from Visual Studio Code, set the Dev Containers extension's `dev.containers.dockerPath` setting to `podman`; the extension then builds the image and runs `cargo fetch --locked` and `cargo deny fetch db` once after it creates the container.
 
-Provisioning and checking are separate. Building the image downloads the system packages, the toolchain, and cargo-deny. Fetching the locked crates and the advisory database into Cargo's home is the only other step that uses the network. `cargo xtask ci` then runs with the network off. The `RUST_TOOLCHAIN` argument in the Containerfile matches the channel in `rust-toolchain.toml`; when the two differ, the offline checks fail because rustup can't download the other toolchain. A Containerfile can't read its base image or build arguments from another file, so the Containerfile repeats the base image in [xtask/ci/azure-linux-image](xtask/ci/azure-linux-image), the toolchain channel, and the rustup and cargo-deny pins in the [CI workflow](.github/workflows/ci.yml). `cargo xtask dev-container-pins` fails, naming the pin, when a copy differs from its source. The workspace tests run it, so `cargo xtask ci` fails too. Change both copies in the same commit. To download crates through a mirror of crates.io, set `CARGO_REGISTRY_MIRROR` to the mirror's sparse index URL, such as `sparse+https://example.com/index/`, before opening the container, or pass it with `--build-arg` as below.
+Provisioning and checking are separate. Building the image downloads the system packages, the toolchain, and cargo-deny. Fetching the locked crates and the advisory database into Cargo's home is the only other step that uses the network. [xtask/ci/prepare.sh](xtask/ci/prepare.sh) retries the rustup and cargo-deny downloads and the advisory database fetch when the network fails. `cargo xtask ci` then runs with the network off. The `RUST_TOOLCHAIN` argument in the Containerfile matches the channel in `rust-toolchain.toml`; when the two differ, the offline checks fail because rustup can't download the other toolchain. A Containerfile can't read its base image or build arguments from another file, so the Containerfile repeats the base image in [xtask/ci/azure-linux-image](xtask/ci/azure-linux-image), the toolchain channel, and the rustup and cargo-deny pins in [xtask/ci/prepare.sh](xtask/ci/prepare.sh), the script that prepares the CI and release containers. The [Contoso Expenses sample's Containerfile](samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except cargo-deny's. `cargo xtask dev-container-pins` fails, naming the pin, when a copy differs from its source. The workspace tests run it, so `cargo xtask ci` fails too. Change a pin and its copies in the same commit; for the image, the [release guide](docs/releases.md#prepare-a-release) lists the files. To download crates through a mirror of crates.io, set `CARGO_REGISTRY_MIRROR` to the mirror's sparse index URL, such as `sparse+https://example.com/index/`, before opening the container, or pass it with `--build-arg` as below.
 
 To build the image and run the checks from a terminal, run these commands from the repository root in Bash. The workspace runs from a volume that holds a clone of the repository, so build output stays out of your working tree.
 
@@ -171,7 +192,7 @@ The second command prints `ID=azurelinux`, a `VERSION_ID` that starts with `4`, 
 
 ## Check each commit
 
-The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit and stops the commit when either check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. It builds in that clone's `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml).
+The pre-commit hook in [.githooks/pre-commit](.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit, then [cargo xtask lint --staged](docs/xtask.md#cargo-xtask-lint-content), which checks the staged files' content, such as their final newlines. It stops the commit when any check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. It builds in that clone's `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml).
 
 Git doesn't run hooks from a fresh clone. To turn on the hook for one clone, run this command from the repository root:
 
@@ -179,17 +200,17 @@ Git doesn't run hooks from a fresh clone. To turn on the hook for one clone, run
 git config core.hooksPath .githooks
 ```
 
-The setting applies only to that clone. To turn the hook off, run `git config --unset core.hooksPath`. The hook's tests in [xtask/tests/commit_hook.rs](xtask/tests/commit_hook.rs) commit in small scratch repositories inside the test run's temporary directory and never change your Git configuration. Each repository holds one crate under this workspace's lint levels and lint configuration, so the hook applies the workspace's rules without building the workspace.
+The setting applies only to that clone. To turn the hook off, run `git config --unset core.hooksPath`. The hook's tests in [xtask/tests/commit_hook.rs](xtask/tests/commit_hook.rs) commit in small scratch repositories inside the test run's temporary directory and never change your Git configuration. Each repository holds one crate under this workspace's lint levels and lint configuration, so the hook applies the workspace's rules without building the workspace. It also holds a stand-in `xtask` crate that takes the place of the content rules.
 
 ## Continuous integration
 
-The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. It runs two tasks at the same time, each in its own job: `cargo xtask ci`, the whole suite, and [cargo xtask lint](docs/xtask.md#cargo-xtask-lint), the steps of the suite that build no executable and run no test. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, or dependency-policy failure without waiting for the whole suite. Each job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
+The CI workflow runs on every pull request, whatever its base branch, and on every push to `main`. It runs two tasks at the same time, each in its own job: `cargo xtask ci`, the whole suite, and [cargo xtask lint](docs/xtask.md#cargo-xtask-lint), the steps of the suite that build no executable and run no test. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, content, or dependency-policy failure without waiting for the whole suite. Each job checks out the commit under test on an Ubuntu runner and uses Podman to run an [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 container image pinned by digest, in two stages.
 
-First, a networked container prepares everything the suite needs. As root, it installs the C compiler and linker, Git, `script`, and the `dev` account, and receives a copy of the checkout. As `dev`, it verifies the SHA-256 checksum of `rustup-init`, installs the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) and cargo-deny, and downloads the advisory database and every crate in `Cargo.lock`. Cargo downloads crates from crates.io. The `cargo xtask ci` job also installs Node.js and the portal's locked packages, which no lint step needs. The job saves the container as a local image and removes it. The workflow caches nothing between runs.
+First, a networked container prepares everything the suite needs. As root, it installs the C compiler and linker, Git, `script`, and the `dev` account, and receives a copy of the checkout. As `dev`, it verifies the SHA-256 checksum of `rustup-init`, installs the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) and cargo-deny, and downloads the advisory database and every crate in `Cargo.lock`. Cargo downloads crates from crates.io. The `cargo xtask ci` job also installs Node.js and the portal's locked packages, which no lint step needs. The `dev` home directory, which holds the toolchain, the crates, and the checkout, is a Podman volume. The volume and the container are named after the run, its attempt, and the task, and a last step removes them whether the job passes or fails. The job saves the container as a local image of the system packages and the account, and removes it. The workflow caches nothing between runs.
 
-Then a new container from that image runs with `--network none`, so its only network interface is loopback. An isolation check opens a TCP connection to `192.0.2.1`, an address reserved for documentation. It passes only when the connection fails with `Network is unreachable`, and it prints that error. The container then runs the job's task as `dev` with `CARGO_NET_OFFLINE=true`. The job fails when the isolation check or any step of its task fails, and its log shows both results.
+Then a new container from that image, with the same volume, runs with `--network none`, so its only network interface is loopback. An isolation check opens a TCP connection to `192.0.2.1`, an address reserved for documentation. It passes only when the connection fails with `Network is unreachable`, and it prints that error. The container then runs the job's task as `dev` with `CARGO_NET_OFFLINE=true`. The job fails when the isolation check or any step of its task fails, and its log shows both results.
 
-The `runtime` job runs the engine-isolation checks on the Ubuntu host with Podman, including concurrent workspace checks, then runs the workspace suite in an offline Azure Linux container. The [concurrent engine-host check](docs/hermetic-runs.md#concurrent-engine-host-check) describes its requirements and evidence.
+The `runtime` job runs the engine-isolation checks on the Ubuntu host with Podman, including concurrent workspace checks, then runs the workspace suite in an offline Azure Linux container. The failed check, failed cleanup, and concurrent worktrees jobs run only some steps, as the [isolated workspace checks](docs/hermetic-runs.md#isolated-workspace-checks) describe. The acceptance run job runs the whole suite. The [concurrent engine-host check](docs/hermetic-runs.md#concurrent-engine-host-check) describes its requirements and evidence.
 
 The workflow can only read the repository contents. Each action it uses is pinned to a full commit SHA, with its version tag in a comment. Adding a check changes only `xtask`.
 
@@ -197,7 +218,7 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 ## Releases
 
-Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version and changelog, and create a Git tag and GitHub Release.
+Maintainers use the [release workflow](docs/releases.md) to validate the source, update the version, generate release notes from merged pull requests, build the Linux and macOS release files, and create a Git tag and a GitHub Release with the files attached.
 
 ## Submitting a pull request
 
@@ -206,31 +227,21 @@ Maintainers use the [release workflow](docs/releases.md) to validate the source,
 3. Check spelling, Markdown rendering, and any links you add or change. Preview issue forms on GitHub when changing them.
 4. [Review your change with the contribution review agent](#review-your-change-with-the-contribution-review-agent), as the [pull request instructions](.github/instructions/pull-requests.instructions.md) require.
 5. Open an independent pull request against `Azure/double`'s `main` branch. In a [factory stack](docs/factory/README.md#delivering-services-in-a-pull-request-stack), target the preceding branch so reviewers see only your change. If you work from a fork, target `main`; maintainers retarget stacked pull requests. When the pull request below yours merges, retarget yours to `main` and rebase. Describe the motivation, summarize the changes, link related issues, and explain how you validated the change.
-6. Add an entry for your change under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the format its introduction describes. The [contribution review](.github/skills/contribution-review/SKILL.md#review-the-contribution) describes how reviewers check it. You know the pull request number only after you open the pull request, so add the changelog entry in a second push.
+6. Write a descriptive pull request title. The release workflow generates notes from merged pull requests; no separate changelog entry or follow-up push is required.
 
 A documentation-only contribution needs no build dependencies installed. It still needs the contribution review that the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, which also say what to do when you can't run an AI agent. Follow the repository's `.editorconfig` settings and keep Markdown prose paragraphs on one line.
 
 ### How a pull request merges
 
-An AI review decides whether a pull request needs a person. A person reviews only the cases listed below. Three things are separate: the contribution review's report, an approving review on GitHub, and permission to merge. The report is text that an agent returns. It doesn't submit a GitHub review or grant permission to merge.
+The contribution review decides whether a pull request needs a person. A pull request merges when all of these hold:
 
-A pull request may merge when all of these hold:
+- The latest contribution review names the current head and base. Either it reports `no problems found`, or every undisputed finding is fixed, and a maintainer other than the author records a decision on each disputed finding and answers each open question on the current head, then approves that head.
+- If a maintainer asked to review, that maintainer approved the current head.
+- The CLA check and the CI checks pass, and the branch is up to date with its base.
 
-- The latest [contribution review](#review-your-change-with-the-contribution-review-agent) names the pull request's current head and the base it targets. It reports `no problems found`; or it reports `ready for maintainer review`, or only disputed findings remain under **What to fix**, and a maintainer recorded a decision on the current head for each case below that applies. A push, or a rebase onto a newer base, needs a new review.
-- The CLA check, `cargo xtask ci`, `cargo xtask lint`, and each `runtime` job of [CI](.github/workflows/ci.yml) pass on the current head, and the branch is up to date with its base.
-- When the pull request changes a file that [CODEOWNERS](.github/CODEOWNERS) lists, a code owner other than the author approved the current head on GitHub.
+When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
 
-No check records the report's result or a decision in a comment, so whoever merges confirms the first condition by reading the report and the decisions in the pull request. Only people with write access to `Azure/double` can merge. A contributor without write access asks a maintainer to merge.
-
-A maintainer reviews a pull request in these cases, and records the decision on the current head:
-
-- The review reports `ready for maintainer review`, for a change to agent definitions, skills, contributor instructions, permissions, principles, or other project rules, or for an open question. CODEOWNERS names the maintainers who review rule files, and GitHub requests their review. A code owner's approving review records the decision. For an open question, the maintainer answers it in the pull request and approves.
-- The author disputes a finding that the review keeps repeating. The author lists the finding in the pull request with the reason. A maintainer decides it in a pull request comment that names the head, and approves when the finding doesn't hold.
-- A maintainer asks to review a pull request before it merges. That maintainer's approving review records the decision.
-
-A push dismisses earlier approvals, so a pull request that changes a file CODEOWNERS lists needs a code owner's approval again. CODEOWNERS follows the rule files that the [contribution-review check](docs/factory/checks/contribution-review.md) flags, so a change to that check's list of rule files also changes CODEOWNERS.
-
-The intended rules for `main` live in [.github/rulesets/protect-main.json](.github/rulesets/protect-main.json). They block deleting `main` and force pushes to it. They require a pull request, squash merges, linear history, resolved review threads, a code owner's approval for files that CODEOWNERS lists, and a branch that's up to date with `main`. They require the CLA status and the seven CI checks, and they require each CI check from the GitHub Actions app. They don't require any other approving review. The file proposes rules and doesn't change them. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) creates another ruleset, and GitHub [applies every ruleset that matches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file, or imports it and deletes the old one. `gh api repos/Azure/double/rules/branches/main` lists the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`.
+[.github/rulesets/protect-main.json](.github/rulesets/protect-main.json) holds the intended rules for `main`. It requires a pull request, squash merges, linear history, resolved review threads, the CLA check, the seven CI checks from GitHub Actions, and an up-to-date branch. It blocks deleting and force pushing `main`, and requires no approval. [Importing a ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository#importing-a-ruleset) adds a second one and GitHub [applies both](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets#about-rule-layering), so a repository admin edits the active ruleset for `main` to match the file. The file itself doesn't change the rules in effect. A stacked pull request targets another branch, so these rules apply to it only after it's retargeted to `main`. `gh api repos/Azure/double/rules/branches/main` shows the rules in effect.
 
 ## Review your change with the contribution review agent
 
@@ -246,7 +257,7 @@ git fetch origin main && base=$(git rev-parse FETCH_HEAD) && description=$(cat .
 $description"
 ```
 
-The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files. The agent can't run the changelog check this way. Run the changelog check yourself as the [contribution review](.github/skills/contribution-review/SKILL.md) describes it, with the same commit as its base, and put the command and its result in your description.
+The command fetches the target branch and names the fetched commit in the request, so the review compares against that commit and takes its rules from it, not from a local `main` that can be out of date. It stops before it starts the agent when the fetch fails or when the file is missing or empty. It grants the agent no tools and can't ask for permission, so the agent runs only the commands that Copilot CLI treats as read-only, such as `git diff` and `git show`. The command denies the tools that create and change files. The agent can't run the content rules this way. Run `cargo xtask lint-content` yourself from the repository's root, and put the command and its result in your description. It checks the rules that [cargo xtask lint-content](docs/xtask.md#cargo-xtask-lint-content) describes, offline.
 
 The command prints the report. The report's heading line is `Contribution review: <result>`, sometimes after `###`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`. A script can find that line with `grep -E '^(### )?Contribution review: '`. The heading alone doesn't say whether you can open the pull request: read the rows under **What to fix**, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) describe, and check the two commits the report names: the reviewed head is the commit you mean to push, and the base is the commit you fetched.
 
@@ -257,7 +268,7 @@ To review in a session instead:
 3. Ask for the review and name the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. The agent replies with a report headed `Contribution review: <result>`, where the result is `changes needed`, `ready for maintainer review`, or `no problems found`.
 4. Follow the [pull request instructions](.github/instructions/pull-requests.instructions.md) for the rows under **What to fix**, then start a new session and ask again.
 
-A `no problems found` result on the current head means no maintainer needs to review the pull request, unless it changes a file that CODEOWNERS lists. `ready for maintainer review` means a maintainer still needs to look at it. [How a pull request merges](#how-a-pull-request-merges) gives the whole rule.
+`no problems found` means no maintainer needs to review the pull request unless one asked to, as [how a pull request merges](#how-a-pull-request-merges) describes.
 
 ## Contributor License Agreement
 

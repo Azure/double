@@ -11,15 +11,16 @@ use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::package::{self, PACKAGE, SUMS};
+use crate::package::{self, PACKAGE, SUMS, TARGET};
+use crate::release;
 use crate::workspace_root;
 
-const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>]";
+const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>] [--version <version>]";
 /// The container engine the check runs.
 const ENGINE: &str = "podman";
 /// Azure Linux 4 core, tag `4-2026120601`, pinned by digest so every run starts from the same
@@ -41,14 +42,18 @@ const UNROUTED: &str = "azure-double-artifact-check/unrouted";
 
 type Check = Result<(), String>;
 
-/// Checks the release in `--dir`, or in `target/package` by default.
+/// Checks the release in `--dir`, or in `target/package` by default. The files and the installed
+/// CLI must have the version after `--version`, or the version of the `azure-double` package by
+/// default. A release passes the version it built, since its manifest may already name the next
+/// development version when the check runs again.
 ///
 /// # Errors
 ///
-/// Returns an error when the arguments are invalid, Podman isn't on `PATH`, a checksum doesn't
-/// match `SHA256SUMS`, the container can't start, any check fails, or cleanup fails.
+/// Returns an error when the arguments are invalid, Podman isn't on `PATH`, the files don't
+/// match `SHA256SUMS` or aren't this version's release, the container can't start, any check
+/// fails, or cleanup fails.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let dir = parse(args)?;
+    let Arguments { dir, version } = parse(args)?;
     let engine = ENGINE;
     if !Command::new(engine)
         .arg("--version")
@@ -60,23 +65,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     }
     let metadata = package::metadata()?;
     let dir = dir.unwrap_or_else(|| package::default_out_dir(&metadata));
-    let version = metadata.version;
-    let sums = fs::read_to_string(dir.join(SUMS))
-        .map_err(|error| format!("could not read {}: {error}", dir.join(SUMS).display()))?;
-    let mut files = Vec::new();
-    for name in [
-        package::installer_name(&version),
-        package::archive_name(&version),
-    ] {
-        let path = dir.join(&name);
-        let bytes = fs::read(&path)
-            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-        let hash = package::sha256_hex(&bytes);
-        if !sums.lines().any(|line| line == format!("{hash}  {name}")) {
-            return Err(format!("{name} has SHA-256 {hash}, which {SUMS} does not list").into());
-        }
-        files.push((name, bytes, hash));
-    }
+    let version = version.unwrap_or_else(|| metadata.version.clone());
+    let release = read_release(&dir, version)?;
 
     let id = run_id();
     let mut run = Run {
@@ -93,17 +83,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     writeln!(stdout, "run {id}")?;
     writeln!(stdout, "engine {engine}")?;
     writeln!(stdout, "image {IMAGE}")?;
-    for (name, _, hash) in &files {
+    for (name, _, hash) in &release.files {
         writeln!(stdout, "sha256 {hash}  {name}")?;
     }
     stdout.flush()?;
     drop(stdout);
 
-    let release = Release {
-        version,
-        files,
-        sums,
-    };
     let result = check(&mut run, &release);
     let cleanup = run.cleanup();
     let failed = result?;
@@ -115,18 +100,126 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     }
 }
 
-fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
-    let mut dir = None;
+/// The files to check and the version they must have.
+#[derive(Debug, PartialEq, Eq)]
+struct Arguments {
+    dir: Option<PathBuf>,
+    version: Option<String>,
+}
+
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
+    let mut parsed = Arguments {
+        dir: None,
+        version: None,
+    };
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(USAGE)?;
-        if flag == "--dir" && dir.is_none() {
-            dir = Some(PathBuf::from(value));
+        if flag == "--dir" && parsed.dir.is_none() {
+            parsed.dir = Some(PathBuf::from(value));
+        } else if flag == "--version" && parsed.version.is_none() {
+            let version = value
+                .into_string()
+                .map_err(|value| format!("--version {} is not UTF-8. {USAGE}", value.display()))?;
+            if !release::is_version(&version) {
+                return Err(format!(
+                    "--version must be a version such as 1.2.3, not {version:?}. {USAGE}"
+                ));
+            }
+            parsed.version = Some(version);
         } else {
             return Err(USAGE.into());
         }
     }
-    Ok(dir)
+    Ok(parsed)
+}
+
+/// Reads the release of `version` from `dir` and checks it against `SHA256SUMS`, before any
+/// container starts. `SHA256SUMS` lists every file in `dir`: the installer, the archive for
+/// [`TARGET`], and any archive of `version` for another release target. Each listed file has
+/// its listed checksum, and each archive holds the files of its target, with the same license
+/// and notices as the archive for [`TARGET`].
+fn read_release(dir: &Path, version: String) -> Result<Release, Box<dyn Error>> {
+    let sums = fs::read_to_string(dir.join(SUMS))
+        .map_err(|error| format!("could not read {}: {error}", dir.join(SUMS).display()))?;
+    let installer = package::installer_name(&version);
+    let mut known = vec![(installer.clone(), None)];
+    known.extend(
+        release::TARGETS
+            .iter()
+            .map(|target| (package::archive_name(&version, target), Some(*target))),
+    );
+    let mut listed = Vec::new();
+    for line in sums.lines() {
+        let Some((hash, name)) = line.split_once("  ").filter(|(hash, _)| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }) else {
+            return Err(format!("{SUMS} has a line that is not <sha256>  <file>: {line}").into());
+        };
+        if !known.iter().any(|(known, _)| known == name) {
+            return Err(format!(
+                "{SUMS} lists {name}, which is not a file of the release of {PACKAGE} {version}."
+            )
+            .into());
+        }
+        if listed.iter().any(|(listed, _)| listed == name) {
+            return Err(format!("{SUMS} lists {name} twice.").into());
+        }
+        listed.push((name.to_owned(), hash.to_owned()));
+    }
+    let listing =
+        fs::read_dir(dir).map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+    for entry in listing {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name != SUMS && !listed.iter().any(|(listed, _)| *listed == name) {
+            return Err(format!(
+                "{} holds {name}, which {SUMS} does not list.",
+                dir.display()
+            )
+            .into());
+        }
+    }
+    let mut files = Vec::new();
+    let mut docs: Option<package::Docs> = None;
+    for (name, target) in known {
+        let Some((_, listed_hash)) = listed.iter().find(|(listed, _)| *listed == name) else {
+            if target.is_none_or(|target| target == TARGET) {
+                return Err(format!("{SUMS} does not list {name}.").into());
+            }
+            continue;
+        };
+        let path = dir.join(&name);
+        let bytes = fs::read(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let hash = package::sha256_hex(&bytes);
+        if hash != *listed_hash {
+            return Err(format!("{name} has SHA-256 {hash}, which {SUMS} does not list").into());
+        }
+        if let Some(target) = target {
+            let shipped = package::check_archive(&name, &bytes, &version, target)?;
+            match &docs {
+                None => docs = Some(shipped),
+                Some(first)
+                    if first.license == shipped.license && first.notices == shipped.notices => {}
+                Some(_) => {
+                    return Err(format!(
+                        "{name} ships another LICENSE or THIRD-PARTY-NOTICES.txt than {}.",
+                        package::archive_name(&version, TARGET)
+                    )
+                    .into());
+                }
+            }
+        }
+        files.push((name, bytes, hash));
+    }
+    Ok(Release {
+        version,
+        files,
+        sums,
+    })
 }
 
 /// A stable hash of the workspace path followed by a fresh random value.
@@ -139,7 +232,7 @@ fn run_id() -> String {
     format!("{:08x}{:08x}", workspace.finish() >> 32, random >> 32)
 }
 
-/// The files the check installs: the installer and the archive, with their checksums.
+/// The files the check copies into the container, the installer first, with their checksums.
 struct Release {
     version: String,
     files: Vec<(String, Vec<u8>, String)>,
@@ -817,5 +910,180 @@ impl Target<'_> {
             self.loopback_only(&ports)
         })();
         self.stopping("start", &pid, result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::{test_archive, test_executable};
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    /// A new temporary directory, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "xtask-artifact-check-{}-{name}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("the directory is created");
+            Self(dir)
+        }
+
+        /// Writes a file, and returns its `SHA256SUMS` line.
+        fn write(&self, name: &str, bytes: &[u8]) -> String {
+            fs::write(self.0.join(name), bytes).expect("the file is written");
+            format!("{}  {name}\n", package::sha256_hex(bytes))
+        }
+
+        fn error(&self) -> String {
+            read_release(&self.0, "1.2.3".to_owned())
+                .err()
+                .expect("the release is refused")
+                .to_string()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn archive(target: &str, notices: &[u8]) -> Vec<u8> {
+        test_archive(
+            "1.2.3",
+            target,
+            &test_executable(target),
+            b"license",
+            notices,
+        )
+    }
+
+    #[test]
+    fn parses_the_directory_and_version() {
+        assert_eq!(
+            parse(args(&[])),
+            Ok(Arguments {
+                dir: None,
+                version: None
+            })
+        );
+        assert_eq!(
+            parse(args(&["--dir", "assets", "--version", "0.2.0"])),
+            Ok(Arguments {
+                dir: Some(PathBuf::from("assets")),
+                version: Some("0.2.0".to_owned())
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_a_version_that_is_not_one() {
+        assert_eq!(
+            parse(args(&["--version", "v0.2.0"])),
+            Err(format!(
+                "--version must be a version such as 1.2.3, not \"v0.2.0\". {USAGE}"
+            ))
+        );
+        assert_eq!(parse(args(&["--version"])), Err(USAGE.to_owned()));
+        assert_eq!(
+            parse(args(&["--version", "0.2.0", "--version", "0.2.1"])),
+            Err(USAGE.to_owned())
+        );
+    }
+
+    #[test]
+    fn reads_every_archive_that_sha256sums_lists() {
+        let scratch = Scratch::new("every");
+        let mut sums = scratch.write(
+            "azure-double-1.2.3-x86_64-unknown-linux-gnu-install.sh",
+            b"#!/bin/sh\n",
+        );
+        for target in release::TARGETS {
+            sums += &scratch.write(
+                &package::archive_name("1.2.3", target),
+                &archive(target, b"n"),
+            );
+        }
+        fs::write(scratch.0.join(SUMS), &sums).expect("the sums are written");
+
+        let release = read_release(&scratch.0, "1.2.3".to_owned()).expect("the release");
+
+        let names: Vec<&str> = release
+            .files
+            .iter()
+            .map(|(name, ..)| name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "azure-double-1.2.3-x86_64-unknown-linux-gnu-install.sh",
+                "azure-double-1.2.3-x86_64-unknown-linux-gnu.tar.gz",
+                "azure-double-1.2.3-aarch64-apple-darwin.tar.gz",
+            ]
+        );
+        assert_eq!(release.installer(), names[0]);
+        assert_eq!(release.sums, sums);
+    }
+
+    #[test]
+    fn refuses_a_file_that_is_unlisted_misnamed_changed_or_unlike_the_others() {
+        let scratch = Scratch::new("refused");
+        let installer = "azure-double-1.2.3-x86_64-unknown-linux-gnu-install.sh";
+        let linux = package::archive_name("1.2.3", TARGET);
+        let mac = package::archive_name("1.2.3", "aarch64-apple-darwin");
+        let base = scratch.write(installer, b"#!/bin/sh\n")
+            + &scratch.write(&linux, &archive(TARGET, b"n"));
+        fs::write(scratch.0.join(SUMS), &base).expect("the sums are written");
+        read_release(&scratch.0, "1.2.3".to_owned()).expect("the Linux release alone");
+
+        let unlisted = scratch.write(&mac, &archive("aarch64-apple-darwin", b"n"));
+        assert_eq!(
+            scratch.error(),
+            format!(
+                "{} holds {mac}, which {SUMS} does not list.",
+                scratch.0.display()
+            )
+        );
+
+        let other_notices = scratch.write(&mac, &archive("aarch64-apple-darwin", b"other"));
+        fs::write(scratch.0.join(SUMS), base.clone() + &other_notices).expect("the sums");
+        assert_eq!(
+            scratch.error(),
+            format!("{mac} ships another LICENSE or THIRD-PARTY-NOTICES.txt than {linux}.")
+        );
+
+        fs::write(scratch.0.join(SUMS), base.clone() + &unlisted).expect("the sums");
+        assert!(
+            scratch.error().starts_with(&format!("{mac} has SHA-256 ")),
+            "a changed archive"
+        );
+
+        fs::remove_file(scratch.0.join(&mac)).expect("the archive is removed");
+        let old = package::archive_name("1.2.2", "aarch64-apple-darwin");
+        let old_line = scratch.write(&old, b"old");
+        fs::write(scratch.0.join(SUMS), base.clone() + &old_line).expect("the sums");
+        assert_eq!(
+            scratch.error(),
+            format!(
+                "{SUMS} lists {old}, which is not a file of the release of azure-double 1.2.3."
+            )
+        );
+        fs::remove_file(scratch.0.join(&old)).expect("the archive is removed");
+
+        fs::write(
+            scratch.0.join(SUMS),
+            base.lines().next().expect("a line").to_owned() + "\n",
+        )
+        .expect("the sums");
+        fs::remove_file(scratch.0.join(&linux)).expect("the archive is removed");
+        assert_eq!(scratch.error(), format!("{SUMS} does not list {linux}."));
     }
 }

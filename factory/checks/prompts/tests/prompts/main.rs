@@ -1,7 +1,7 @@
 //! `prompts` checks each service-build step's returned evidence and runs acceptance on the
 //! evaluated package.
 //!
-//! This test binary also plays the programs around `prompts`. Copied onto `PATH` as
+//! This test binary also plays the programs around `prompts`. Linked onto `PATH` as
 //! `acceptance`, it answers the acceptance check from a script beside the suite instead of
 //! running containers; started as `<this binary> dispatch <script> <order>`, it is the runner's
 //! dispatch program and answers each agent step from a script. A plain test harness lets one
@@ -47,6 +47,10 @@ const TESTS: &[harness::Test] = &[
     (
         "every_step_fixture_passes",
         early::every_step_fixture_passes,
+    ),
+    (
+        "scope_client_version_accepts_compact_prerelease",
+        early::scope_client_version_accepts_compact_prerelease,
     ),
     ("usage_errors_exit_2", early::usage_errors_exit_2),
     (
@@ -196,6 +200,10 @@ const TESTS: &[harness::Test] = &[
     (
         "open_azure_validation_is_listed",
         late::open_azure_validation_is_listed,
+    ),
+    (
+        "malformed_open_azure_validation_id_is_escaped",
+        late::malformed_open_azure_validation_id_is_escaped,
     ),
     (
         "earned_azure_validation_is_published",
@@ -372,6 +380,14 @@ const TESTS: &[harness::Test] = &[
     (
         "coverage_credits_only_the_observed_runner",
         docs::coverage_credits_only_the_observed_runner,
+    ),
+    (
+        "coverage_credits_only_the_case_client",
+        docs::coverage_credits_only_the_case_client,
+    ),
+    (
+        "coverage_credits_no_blank_client_release",
+        docs::coverage_credits_no_blank_client_release,
     ),
     (
         "coverage_matrix_links_resolve_from_the_page",

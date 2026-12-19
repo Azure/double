@@ -9,10 +9,14 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route};
+use azure_double_provider::{
+    Ask, Authorizer, Bytes, Call, Decision, Host, Plane, Principal, Provider, Reason, Refusal,
+    Response, Route, Stage, Standard, Verdict,
+};
 
-use super::{Listener, Transport, run};
+use super::{Listener, Services, Transport, run};
 use crate::management::Catalog;
 use crate::requests::Requests;
 
@@ -103,6 +107,71 @@ fn route(id: &'static str, host: Host, path: &'static str) -> Route {
     }
 }
 
+/// A Resource Manager stand-in that asks the authorization point: `GET /guarded` hands the point
+/// a refusal that the point may override, and answers as its decision says; `GET /fresh` says
+/// whether the call's gate already holds an override before anything asked it.
+struct Guarded;
+
+impl Provider for Guarded {
+    fn routes(&self) -> Vec<Route> {
+        vec![
+            route("guarded", Host::ResourceManager, "/guarded"),
+            route("fresh", Host::ResourceManager, "/fresh"),
+        ]
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        if call.route == "fresh" {
+            return answer(StatusCode::OK, &call.gate.overridden().to_string());
+        }
+        let refusal = Refusal {
+            response: answer(StatusCode::UNAUTHORIZED, "refused"),
+            stage: Stage::Authentication,
+            accept_all: Some(Principal::accept_all(None)),
+        };
+        let decision = call.gate.decide(Ask {
+            plane: Plane::Control,
+            host: Host::ResourceManager,
+            request: call.request,
+            action: "guarded",
+            scope: call.request.uri().path(),
+            verdict: Verdict::Refused(refusal),
+        });
+        match decision {
+            Decision::Allow { principal, .. } => answer(StatusCode::OK, &principal.object_id),
+            Decision::Deny { response, .. } => response,
+        }
+    }
+}
+
+/// An authorization point that lets through every request a provider refused and offered an
+/// identity for, as the provider's refusal says, and applies the provider's verdict otherwise.
+#[derive(Debug)]
+struct Overrides;
+
+impl Authorizer for Overrides {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        match ask.verdict {
+            Verdict::Refused(Refusal {
+                stage,
+                accept_all: Some(principal),
+                ..
+            }) => Decision::Allow {
+                principal,
+                reason: Reason::AcceptAll { overridden: stage },
+            },
+            Verdict::Refused(refusal) => Decision::Deny {
+                response: refusal.response,
+                reason: Reason::Provider,
+            },
+            Verdict::Accepted(principal) => Decision::Allow {
+                principal,
+                reason: Reason::Provider,
+            },
+        }
+    }
+}
+
 fn answer(status: StatusCode, body: &str) -> Response {
     let mut response = Response::new(Bytes::copy_from_slice(body.as_bytes()));
     *response.status_mut() = status;
@@ -130,6 +199,11 @@ struct Server {
 /// Starts the server with `providers` on plain-HTTP Resource Manager and authority listeners, on
 /// a thread of its own that the test leaves running.
 fn start(providers: Vec<Arc<dyn Provider>>) -> Server {
+    start_with(providers, Arc::new(Standard))
+}
+
+/// Starts the server as [`start`] does, with `authorizer` as its authorization point.
+fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>) -> Server {
     let catalog = Catalog::new(&providers).expect("the providers declare no operations");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -150,7 +224,11 @@ fn start(providers: Vec<Arc<dyn Provider>>) -> Server {
             listeners,
             &providers,
             catalog,
-            Arc::new(Requests::default()),
+            Services {
+                service_clock: ServiceClock::new(),
+                requests: Arc::new(Requests::default()),
+                authorizer,
+            },
             None,
             ready,
         )
@@ -223,6 +301,28 @@ fn an_unrelated_request_completes_while_the_authority_is_slow() {
     assert_eq!(body.as_bytes(), Authority::KEYS);
 }
 
+/// The server gives each provider call a gate over the instance's authorization point. The
+/// standard point returns the provider's refusal as the provider wrote it, an overriding point
+/// lets the same request through as the identity the provider offered, and the override belongs
+/// to its own request, because the next call's gate is new.
+#[test]
+fn each_provider_call_gets_a_gate_over_the_instances_authorizer() {
+    let standard = start(vec![Arc::new(Guarded)]);
+    let (status, body) = get(standard.manager, "/guarded");
+    assert_eq!(
+        (status.as_str(), body.as_str()),
+        ("HTTP/1.1 401 Unauthorized", "refused")
+    );
+
+    let overriding = start_with(vec![Arc::new(Guarded)], Arc::new(Overrides));
+    let (status, body) = get(overriding.manager, "/guarded");
+    assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    assert_eq!(body, Principal::accept_all(None).object_id);
+    let (status, body) = get(overriding.manager, "/fresh");
+    assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    assert_eq!(body, "false", "a gate belongs to one request");
+}
+
 /// Every one of [`SAMPLES`] plain provider calls, each on a new connection, answers within the
 /// [`DESIRABLE`] response time, and the test prints the median, 90th percentile, and slowest.
 #[test]
@@ -251,4 +351,37 @@ fn a_plain_provider_call_answers_within_the_desirable_response_time() {
         at(100).as_micros()
     );
     assert!(at(100) < DESIRABLE, "slowest plain call took {:?}", at(100));
+}
+
+/// A provider that reports each [`Provider::serving`] call it gets.
+struct Told(mpsc::Sender<Vec<Host>>);
+
+impl Provider for Told {
+    fn routes(&self) -> Vec<Route> {
+        Vec::new()
+    }
+
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        answer(StatusCode::NOT_FOUND, "no route")
+    }
+
+    fn serving(&self, hosts: &[Host]) {
+        let _ = self.0.send(hosts.to_vec());
+    }
+}
+
+#[test]
+fn a_provider_is_told_once_which_hosts_the_server_serves_before_the_first_request() {
+    let (sender, receiver) = mpsc::channel();
+    let server = start(vec![Arc::new(Manager), Arc::new(Told(sender))]);
+
+    // The server accepts a connection only after it has told every provider.
+    let (status, _) = get(server.manager, "/plain");
+
+    assert_eq!(status, "HTTP/1.1 200 OK");
+
+    assert_eq!(
+        receiver.try_iter().collect::<Vec<_>>(),
+        [vec![Host::ResourceManager, Host::Authority]]
+    );
 }

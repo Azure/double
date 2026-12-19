@@ -43,9 +43,13 @@ A path field, such as `name`, goes in the path. A `GET` sends every other field 
 
 ### Versions and If-Match
 
-Every item that a management operation returns has an *etag*: a version number in double quotes, such as `"3"`. The API sends it in the item's `etag` field and, for a single item, in the `ETag` response header. A change to an existing item must send the version it read, in an `If-Match: "3"` header or with `--if-match 3`. If the item changed after that read, the change fails with `412 PreconditionFailed` and changes nothing, so two people or two agents never overwrite each other's work without seeing it. The error names the current version; read the item again, check it, and retry with that version.
+Every item that a management operation returns has an *etag*: a version number in double quotes, such as `"2"`. The API sends it in the item's `etag` field and, for a single item, in the `ETag` response header. A change to an existing item must send the version it read, except when changing the [service clock](#service-time) or a [declared feature flag](#feature-flags). Those items always exist, and their changes accept an omitted version.
+
+The HTTP header `If-Match: "2"` and the CLI option `--if-match 2` request the same version check. When a change sends a version and the item has changed since that read, the change fails with `412 PreconditionFailed` and changes nothing. The error names the current version; read the item again, check it, and retry with that version.
 
 A create sends no `If-Match`. If the item already exists, the request fails with `428 VersionRequired`, which names the version to send. Azure Double takes no lock: each change is checked and applied in one step.
+
+A write that keeps no versions, such as an import that only creates items or a store that returns no `etag`, names its `id` in `Provider::unversioned_operations`. The check would protect nothing there, so Azure Double offers none: the listing at `GET /api/management` says `"versioned": false`, the command has no `--if-match` option, the Management page has no **Version (if-match)** box, and the reference marks the operation with `Version check: none`. A request that sends an `If-Match` header to it, even `If-Match: *`, gets `400 InvalidInput` with no `ETag` header, and the operation doesn't run, so a sender never believes a version check guards a change that it doesn't. A read never takes `If-Match`, whether or not its `id` appears in `unversioned_operations`, so the listing always reports it as `"versioned": false` and a provider's reads need no entry there at all.
 
 ### Errors
 
@@ -81,7 +85,9 @@ A provider declares its operations in `Provider::management` and runs them in `P
 | `input` | The input fields. Each `Field` has a name, a kind, whether it's required, and a summary. |
 | `output` | `Output::Item(fields)`, `Output::List(fields)`, or `Output::Nothing`. |
 
-A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, `Kind::Document`, or `Kind::Pairs`. A document is a JSON object, such as a whole tenant. The command reads it from a file, from inline JSON when the option's value starts with `{`, or from standard input when the value is `-`. *Pairs* are names with text values, such as HTTP headers. The API takes them as a JSON object whose values are strings, and the command takes each one as `name=value` and lets the option repeat, as in `--header x-ms-a=1 --header x-ms-b=2`. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, `object`, and `object`, the JSON types they accept. Each listed input also has `repeats`: `true` when the command line takes the option once per `name=value` pair, which is so for pairs alone, and `false` otherwise. The command line refuses every other option given twice.
+A write keeps its versions unless the provider names its `id` in `Provider::unversioned_operations`, a second, additive method on `Provider` for the writes that keep none (see [Versions and If-Match](#versions-and-if-match)). Most providers don't implement it and get the default, an empty list, so every write they declare keeps versions and every existing `Operation` literal still compiles unchanged.
+
+A field's kind is `Kind::Text`, `Kind::Integer`, `Kind::Boolean`, `Kind::Document`, `Kind::Pairs`, or `Kind::List`. A document is a JSON object, such as a whole tenant. The command reads it from a file, from inline JSON when the option's value starts with `{`, or from standard input when the value is `-`. *Pairs* are names with text values, such as HTTP headers. The API takes them as a JSON object whose values are strings, and the command takes each one as `name=value` and lets the option repeat, as in `--header x-ms-a=1 --header x-ms-b=2`. A *list* is a JSON array, such as the recipients of a message. It is for output fields: the command's table of results leaves it out, the Portal's table of results shows it as one line of JSON, and the item view and `--output json` show it in full. The listing at `GET /api/management` names these kinds `string`, `integer`, `boolean`, `object`, `object`, and `array`, the JSON types they accept. Each listed input also has `repeats`: `true` when the command line takes the option once per `name=value` pair, which is so for pairs alone, and `false` otherwise. The command line refuses every other option given twice.
 
 Before `manage` runs, the server checks the input against the declaration: it refuses a missing required field, a field of the wrong kind, and a field the operation doesn't declare. `manage` returns a `Reply` or a `ManagementError`. `ManagementError::invalid_input`, `not_found`, and `stale` build the common errors; `stale` writes the `412` and `428` messages from the version the caller sent and the current one. A provider keeps its data in an `azure-double-state` `Store`, whose conditional writes give each item its version.
 
@@ -91,8 +97,12 @@ Azure Double reads every declaration when it starts. It refuses to start, and na
 - A noun doesn't start with a built-in command, such as `start` or `portal`.
 - Each `{name}` in a path is a required `Kind::Text` input field.
 - A `GET` sends no body, so every input field of a `GET` operation is in its path.
+- No input field is a `Kind::List`, because the command line and the portal can't write an array.
+- `Provider::unversioned_operations` names only the `id`s of operations that provider declares.
 - No input field takes the option of a common one, such as `--portal` or `--if-match`, and no output field is named `etag`, which Azure Double adds itself.
 - No provider declares a portal route under `/api/management`. The [example provider](../crates/azure-double-provider-example/src/manage.rs) declares five operations, and its [tests](../crates/azure-double-provider-example/tests/management.rs) check every operation through both the API and the command line.
+
+A `GET` never takes `If-Match`: a provider's `unversioned_operations` can name a `GET`'s `id`, but Azure Double ignores it there, since a read already keeps no version check to turn off, and always lists a `GET` as `"versioned": false`.
 
 After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page`, and commit [management-reference.md](management-reference.md). The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) also lists the command for the example provider's reference.
 
@@ -177,7 +187,7 @@ An application's `federatedIdentityCredentials` hold up to 20 [federated identit
 - `audiences`: exactly one audience of at most 600 characters, normally `api://AzureADTokenExchange`.
 - `description`: optional, at most 600 characters.
 
-A document that breaks one of these rules is refused with `400 InvalidInput` and a message that names the field. Microsoft Graph v1.0 reads federated identity credentials from the application's [relationship of that name](https://learn.microsoft.com/en-us/graph/api/resources/application), `/applications/{id}/federatedIdentityCredentials`, not from the application itself, so an application's `resource` form leaves them out and its `document` form keeps them. Azure Double stores the credentials; the token endpoint doesn't yet accept a federated `client_assertion`, so a workload identity federation sign-in still fails.
+A document that breaks one of these rules is refused with `400 InvalidInput` and a message that names the field. Microsoft Graph v1.0 reads federated identity credentials from the application's [relationship of that name](https://learn.microsoft.com/en-us/graph/api/resources/application), `/applications/{id}/federatedIdentityCredentials`, not from the application itself, so an application's `resource` form leaves them out and its `document` form keeps them. Azure Double stores the credentials; the token endpoint doesn't accept a federated `client_assertion`, so a workload identity federation sign-in fails.
 
 Each resource reads back in two forms. `resource` is the resource as Microsoft Graph returns it, without the values in the list above. `document` is the resource as a tenant document holds it, with those values, so a document read back with `tenant show` or edited from `document` imports the same tenant. Tenant documents hold test credentials only: never put a real password or secret in one.
 
@@ -344,7 +354,7 @@ etag     "5"
 
 `--instant` takes a UTC time written `YYYY-MM-DDTHH:MM:SSZ`, with up to three fraction digits, from `1970-01-01T00:00:00Z` through `9999-12-31T23:59:59.999Z`, and sets the clock to exactly that instant. Any other text, a fourth fraction digit, an offset such as `+00:00`, a date that doesn't exist, or an instant outside that range answers `400 InvalidInput` and leaves the clock unchanged. The API takes the same value as `{"instant":"2030-01-02T03:04:05Z"}`; `stop`, `run`, and `synchronize` take an empty object, `{}`.
 
-The clock is one item that always exists, so its commands don't need `--if-match`, unlike the other changes on this page. A harness that shares an instance with others can still send `--if-match` with the etag of its last read, and the change applies only if no one changed the clock since; otherwise it answers `412 PreconditionFailed`, as [Versions and If-Match](#versions-and-if-match) describes.
+See [Versions and If-Match](#versions-and-if-match) for how to make a clock change conditional.
 
 The service clock moves only the time Azure Double reads. It never changes the host's clock, and [released clients keep their own clocks](design/ambient-conditions.md#released-clients): an SDK still checks a token's expiry and refreshes it with its own time, and a browser checks certificates with its own. `azure-double time synchronize` removes the offset between the issuer's clock and the host's: the tokens a provider issues afterward carry `iat`, `nbf`, and `exp` measured from the host's time. It establishes nothing else: whether a client authenticates or accepts a token still depends on everything else that client checks.
 
@@ -360,6 +370,33 @@ A test that checks how a provider refuses an expired token, code, or session doe
 The [example provider](../crates/azure-double-provider-example/tests/token_lifetime.rs) checks these steps through the CLI as a lifetime check: its managed identity token is refused with `401` and `WWW-Authenticate: Bearer error="invalid_token", error_description="The token expired"` once the service time reaches its `exp`, and after `time synchronize` a new token carries `iat` and `nbf` between the host times read before and after and passes the example's lifetime check. No released client signs in, so the example checks lifetimes only. A test that needs host time to run on, such as one that also uses a released client, can set a running clock instead of a stopped one: `time set` keeps the mode it finds.
 
 A provider that issues or checks anything with a lifetime takes the shared clock as a `ServiceClock` and reads `clock.now()` wherever it would read the time, as [Providers](providers.md) and the example's `Example::with_clock` show.
+
+## Feature flags
+
+A feature flag keeps functionality in preview off until a test turns it on. Every instance has one set of flags, which [crates/azure-double-flags/src/lib.rs](../crates/azure-double-flags/src/lib.rs) declares, and each flag starts on only when the declaration says it's on by default. The `azure-double flag` commands list the flags and turn one on or off in the running instance:
+
+| Command | Route | Effect |
+|---|---|---|
+| `azure-double flag list` | `GET /api/management/flags` | Lists every flag: what it guards, its versions, and whether it's on. |
+| `azure-double flag show --name <name>` | `GET /api/management/flags/{name}` | Prints one flag. |
+| `azure-double flag set --name <name> --on <true\|false>` | `PUT /api/management/flags/{name}` | Turns the flag on or off. |
+
+```console
+$ azure-double flag list
+NAME  DESCRIPTION                                                                           ADDED  REMOVE-BY  ON     ETAG
+test  Guards no functionality. Tests and people turn it on and off to try the flag system.  0.1.0  1.0.0      false  "1"
+$ azure-double flag set --name test --on true
+name         test
+description  Guards no functionality. Tests and people turn it on and off to try the flag system.
+added        0.1.0
+removeBy     1.0.0
+on           true
+etag         "2"
+```
+
+`added` is the version that added the flag, `onByDefault` the version that turned it on by default, and `removeBy` the version by which the flag and the code it guards are removed. A flag that's off by default has no `onByDefault`. [Feature flags](design/feature-flags.md) explains how long a flag lives. The `test` flag guards no functionality, so turning it on changes nothing but the flag.
+
+The API takes the same change as `{"on":true}`. A change lasts until the instance stops, and every instance starts from the declaration. See [Versions and If-Match](#versions-and-if-match) for how to make a flag change conditional. A name that no flag has answers `404 NotFound`. The portal's [Feature flags](portal.md#feature-flags) page shows the same flags, with a switch for each.
 
 ## Request log
 
@@ -391,6 +428,10 @@ The log never records headers, bodies, tokens, or credentials.
 
 A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
 
+### Read the Activity Log
+
+`azure-double monitor activity-log list` lists the Resource Manager writes in the request log as Microsoft.Insights Activity Log events, oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
+
 ### Choose the entries
 
 Every option narrows the list, and they combine:
@@ -421,7 +462,7 @@ azure-double start --request-log requests.jsonl
 
 When a client fails against Azure Double, start with the request log:
 
-1. Run `azure-double request list --status 501`. An `unrouted` entry there is a request for a path that Azure Double doesn't serve. Its host, method, and path show whether the client sent it to the wrong listener or used a route that isn't emulated yet. `--status 405` lists the requests whose method the route doesn't accept.
+1. Run `azure-double request list --status 501`. An `unrouted` entry there is a request for a path that Azure Double doesn't serve. Its host, method, and path show whether the client sent it to the wrong listener or used a route that Azure Double doesn't emulate. `--status 405` lists the requests whose method the route doesn't accept.
 2. Look for the client's requests at all. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS.
 3. Check `answeredBy` on the errors. A `fault:<name>` entry came from a fault rule that's still set; `azure-double fault list` shows it.
 4. Compare `api-version` with the versions the provider serves, and `time` with the client's own log, to match each failure to its request.

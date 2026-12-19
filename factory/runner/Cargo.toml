@@ -19,6 +19,10 @@ path = "src/copilot.rs"
 name = "runner"
 path = "src/runner.rs"
 
+[[bin]]
+name = "app-input"
+path = "src/app_input.rs"
+
 [[test]]
 name = "copilot"
 path = "tests/copilot/main.rs"
@@ -29,6 +33,12 @@ harness = false
 name = "dispatch"
 path = "tests/dispatch/main.rs"
 # The test binary is also the stand-in dispatch program, so it has its own entry point.
+harness = false
+
+[[test]]
+name = "app_inventory"
+path = "tests/app_inventory/main.rs"
+# The test binary is also the stand-in Bicep compiler, so it has its own entry point.
 harness = false
 
 [dependencies]

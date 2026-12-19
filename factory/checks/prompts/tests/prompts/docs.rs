@@ -161,11 +161,13 @@ pub(crate) fn coverage_credits_only_the_observed_runner() {
     for (id, evidence) in [
         (
             "dotnet-only",
-            "passed with Azure.Core 1.64.0, Azure.Security.KeyVault.Secrets 4.12.0",
+            "passed with Azure.Security.KeyVault.Secrets 4.12.0 on runner dotnet-secrets; \
+             suite dependencies: Azure.Core 1.64.0",
         ),
         (
             "python-only",
-            "passed with azure-core 1.41.0, azure-keyvault-secrets 4.12.0",
+            "passed with azure-keyvault-secrets 4.12.0 on runner python-secrets; \
+             suite dependencies: azure-core 1.41.0",
         ),
         ("wrong-runner", "passed"),
         ("wrong-version", "passed"),
@@ -175,6 +177,127 @@ pub(crate) fn coverage_credits_only_the_observed_runner() {
         ("failed", "failed"),
     ] {
         let expected = format!("| `{id}` | Supported | Required. Acceptance: {evidence}. |");
+        assert!(
+            matrix.lines().any(|line| line == expected),
+            "{expected}\n{matrix}"
+        );
+    }
+}
+
+/// A row credits only its case's client release and the runner that ran it. Other packages on that
+/// runner, including another service client, are listed as suite dependencies, not as SDKs the
+/// case ran with.
+pub(crate) fn coverage_credits_only_the_case_client() {
+    let tree = Tree::new("docs-case-client");
+    let shared = json!({
+        "name": "dotnet-keyvault",
+        "image": format!("sha256:{}", "b".repeat(64)),
+        "versions": {
+            "Azure.Core": "1.64.0",
+            "Azure.Security.KeyVault.Keys": "4.8.0",
+            "Azure.Security.KeyVault.Secrets": "4.12.0"
+        }
+    });
+    let alone = json!({
+        "name": "python-secrets",
+        "image": shared["image"],
+        "versions": {"azure-keyvault-secrets": "4.12.0"}
+    });
+    let acceptance = json!({
+        "clients": [&shared, &alone],
+        "scenarios": [
+            {"id": "secret-set", "outcome": "passed", "runner": &shared},
+            {"id": "key-create", "outcome": "passed", "runner": &shared},
+            {"id": "secret-get", "outcome": "passed", "runner": &alone}
+        ]
+    });
+    let cases = [
+        ("secret-set", "Azure.Security.KeyVault.Secrets", "4.12.0"),
+        ("key-create", "Azure.Security.KeyVault.Keys", "4.8.0"),
+        ("secret-get", "azure-keyvault-secrets", "4.12.0"),
+    ];
+    let scenarios = json!({"scenarios": cases.map(|(id, package, version)| json!({
+        "locked": true, "required": true,
+        "case": {"id": id, "client": {"name": package, "version": version}}
+    }))});
+    let build =
+        json!({"scenarios": cases.map(|(id, _, _)| json!({"id": id, "status": "implemented"}))});
+    let (code, matrix) = generated(
+        &tree,
+        &[
+            ("write-and-validate-scenarios", &scenarios),
+            ("build-the-fake", &build),
+            ("run-acceptance", &acceptance),
+        ],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    for (id, evidence) in [
+        (
+            "secret-set",
+            "passed with Azure.Security.KeyVault.Secrets 4.12.0 on runner dotnet-keyvault; \
+             suite dependencies: Azure.Core 1.64.0, Azure.Security.KeyVault.Keys 4.8.0",
+        ),
+        (
+            "key-create",
+            "passed with Azure.Security.KeyVault.Keys 4.8.0 on runner dotnet-keyvault; \
+             suite dependencies: Azure.Core 1.64.0, Azure.Security.KeyVault.Secrets 4.12.0",
+        ),
+        (
+            "secret-get",
+            "passed with azure-keyvault-secrets 4.12.0 on runner python-secrets",
+        ),
+    ] {
+        let expected = format!("| `{id}` | Supported | Required. Acceptance: {evidence}. |");
+        assert!(
+            matrix.lines().any(|line| line == expected),
+            "{expected}\n{matrix}"
+        );
+    }
+}
+
+/// A case whose client name or version is blank credits no release, even when the runner reports
+/// the same blank entry; the row shows only the outcome.
+pub(crate) fn coverage_credits_no_blank_client_release() {
+    let tree = Tree::new("docs-blank-client");
+    let image = format!("sha256:{}", "c".repeat(64));
+    let blank_package = json!({
+        "name": "dotnet-secrets",
+        "image": image,
+        "versions": {"": "4.12.0", "Azure.Core": "1.64.0"}
+    });
+    let blank_version = json!({
+        "name": "python-secrets",
+        "image": image,
+        "versions": {"azure-keyvault-secrets": " ", "azure-core": "1.41.0"}
+    });
+    let acceptance = json!({
+        "clients": [&blank_package, &blank_version],
+        "scenarios": [
+            {"id": "blank-package", "outcome": "passed", "runner": &blank_package},
+            {"id": "blank-version", "outcome": "passed", "runner": &blank_version}
+        ]
+    });
+    let cases = [
+        ("blank-package", "", "4.12.0"),
+        ("blank-version", "azure-keyvault-secrets", " "),
+    ];
+    let scenarios = json!({"scenarios": cases.map(|(id, package, version)| json!({
+        "locked": true, "required": true,
+        "case": {"id": id, "client": {"name": package, "version": version}}
+    }))});
+    let build =
+        json!({"scenarios": cases.map(|(id, _, _)| json!({"id": id, "status": "implemented"}))});
+    let (code, matrix) = generated(
+        &tree,
+        &[
+            ("write-and-validate-scenarios", &scenarios),
+            ("build-the-fake", &build),
+            ("run-acceptance", &acceptance),
+        ],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    for (id, _, _) in cases {
+        let expected = format!("| `{id}` | Supported | Required. Acceptance: passed. |");
         assert!(
             matrix.lines().any(|line| line == expected),
             "{expected}\n{matrix}"

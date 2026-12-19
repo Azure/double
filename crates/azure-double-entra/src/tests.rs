@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use azure_double_provider::{
-    Bytes, Origins,
+    Bytes, Gate, Origins,
     http::{
         Request,
         header::{CONTENT_TYPE, LOCATION},
@@ -25,22 +25,22 @@ fn post(entra: &Entra, route: &'static str, uri: &str, body: String) -> Response
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Bytes::from(body))
         .expect("request");
-    entra.handle(&Call {
+    entra.handle(&Call::new(
         route,
-        params: &[("tenant", TENANT.to_owned())],
-        request: &request,
-        origins: &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
-    })
+        &[("tenant", TENANT.to_owned())],
+        &request,
+        &Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]),
+        &Gate::standard(),
+    ))
 }
 
-#[test]
-fn authorization_code_expires_after_one_minute() {
+fn scenario(enabled: bool) -> (Entra, ServiceClock, String, String) {
     let directory = Arc::new(Directory::new());
     let password = opaque().expect("synthetic password");
     let document = json!({
         "organization": {"id": TENANT, "verifiedDomains": [{"name": "tenant.example"}]},
         "users": [{"id": USER, "userPrincipalName": "member@tenant.example",
-            "userType": "Member", "accountEnabled": true,
+            "displayName": "Alice Example", "userType": "Member", "accountEnabled": enabled,
             "passwordProfile": {"password": password}}],
         "applications": [{"id": CLIENT, "appId": CLIENT,
             "publicClient": {"redirectUris": [CALLBACK]}}],
@@ -65,6 +65,47 @@ fn authorization_code_expires_after_one_minute() {
         encode(CALLBACK),
         encode("api://synthetic/read openid offline_access")
     );
+    (entra, clock, uri, password)
+}
+
+fn page(entra: &Entra, uri: &str) -> String {
+    let request = Request::builder().uri(uri).body(Bytes::new()).expect("get");
+    let params = [("tenant", TENANT.to_owned())];
+    let origins = Origins::new(vec![(Host::Authority, "https://localhost/".to_owned())]);
+    let gate = Gate::standard();
+    let response = entra.handle(&Call::new("authorize", &params, &request, &origins, &gate));
+    assert_eq!(response.status(), StatusCode::OK);
+    String::from_utf8(response.body().to_vec()).expect("page")
+}
+
+#[test]
+fn picker_posts_one_enabled_account_without_a_password() {
+    let (entra, _, uri, password) = scenario(true);
+    let html = page(&entra, &uri);
+    assert!(html.contains("Alice Example") && !html.contains(&password));
+    let choice = "path=pick&username=member%40tenant.example";
+    let response = post(
+        &entra,
+        "authorize",
+        &format!("{uri}&state=abc"),
+        choice.into(),
+    );
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let location = response.headers()[LOCATION].to_str().expect("callback");
+    assert!(location.starts_with(&format!("{CALLBACK}?code=")) && location.ends_with("&state=abc"));
+
+    let (disabled, _, uri, _) = scenario(false);
+    let empty = page(&disabled, &uri);
+    assert!(empty.contains("No enabled test accounts") && !empty.contains("Alice Example"));
+    let rejected = post(&disabled, "authorize", &uri, choice.into());
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert!(!rejected.headers().contains_key(SET_COOKIE));
+}
+
+#[test]
+fn authorization_code_expires_after_one_minute() {
+    let (entra, clock, uri, password) = scenario(true);
+    let issued = UNIX_EPOCH + Duration::from_hours(500_000);
     let codes: Vec<_> = (0..2)
         .map(|_| {
             let response = post(
@@ -108,4 +149,84 @@ fn authorization_code_expires_after_one_minute() {
             }
         }
     }
+}
+
+#[test]
+fn a_tenant_takes_the_waiting_spare_key_and_keeps_it() {
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    spare::tests::fill(&mut entra.spare);
+    let waiting = entra.spare.kid().expect("a spare key waits");
+
+    let first = entra.key("tenant-a").expect("a signing key");
+    let again = entra.key("tenant-a").expect("a signing key");
+    let other = entra.key("tenant-b").expect("a signing key");
+
+    assert_eq!(first.jwk()["kid"], waiting);
+    assert_eq!(again.jwk()["kid"], waiting);
+    assert_ne!(other.jwk()["kid"], waiting);
+}
+
+#[test]
+fn serving_the_authority_starts_generating_a_spare_key() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+
+    entra.serving(&[Host::Portal, Host::Authority]);
+
+    assert!(!entra.spare.is_empty());
+}
+
+#[test]
+fn creating_the_authority_or_serving_other_hosts_starts_no_spare_key() {
+    let entra = Entra::new(Arc::new(Directory::new()));
+    assert!(entra.spare.is_empty());
+
+    entra.serving(&[Host::Portal, Host::Graph]);
+
+    assert!(entra.spare.is_empty());
+}
+
+#[test]
+fn a_tenant_that_asks_while_the_spare_key_is_generated_generates_its_own_at_once() {
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    let release = spare::tests::held(&entra.spare);
+
+    // The fill can't finish until the release, so the request finishes first only if it doesn't
+    // wait. It runs on its own thread, and the release always comes, so a regression fails the
+    // test instead of hanging it. Both threads are joined before anything is checked, so a
+    // failed check never leaves either one running.
+    let (finished, released, own) = std::thread::scope(|scope| {
+        let (done, request_done) = std::sync::mpsc::channel();
+        let entra = &entra;
+        let request = scope.spawn(move || {
+            let key = entra.key("tenant-a");
+            done.send(()).expect("the test waits for the request");
+            key
+        });
+        let finished = request_done.recv_timeout(Duration::from_secs(30)).is_ok();
+        let released = release.send(());
+        let own = request.join();
+        (finished, released, own)
+    });
+    spare::tests::finish(&mut entra.spare);
+    released.expect("the fill waits for the release");
+    let own = own
+        .expect("the request thread finishes")
+        .expect("a signing key");
+    assert!(finished, "the request waited for the spare key's fill");
+    let waiting = entra.spare.kid().expect("the fill left a spare key");
+    assert_ne!(own.jwk()["kid"], waiting);
+    assert_eq!(
+        entra.key("tenant-b").expect("a signing key").jwk()["kid"],
+        waiting
+    );
+}
+
+#[test]
+fn a_tenant_that_takes_the_spare_key_starts_the_next_one() {
+    let mut entra = Entra::new(Arc::new(Directory::new()));
+    spare::tests::fill(&mut entra.spare);
+
+    entra.key("tenant-a").expect("a signing key");
+
+    assert!(!entra.spare.is_empty(), "no next spare key was started");
 }

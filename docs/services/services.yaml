@@ -34,7 +34,7 @@ services:
     aliases: []
     provider_crate: azure-double-arm
     paths:
-      - crates/azure-double/src/arm.rs
+      - crates/azure-double-arm/src/lib.rs
       - crates/azure-double/src/arm/**
       - docs/services/arm/**
       - tests/acceptance/arm/**

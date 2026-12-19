@@ -188,9 +188,11 @@ The command checks the current `HEAD` commit; commit the desired changes before 
 
 To fetch crates from a registry mirror instead of crates.io, set `DOUBLE_CARGO_CONFIG` to the path of a Cargo configuration file on the host. Provisioning copies that file into its container as the `dev` user's Cargo configuration after it installs the system packages and before it installs the Rust toolchain and fetches the crates. After the fetch, provisioning deletes the file and links the fetched registry index, cache, and source directories under the crates.io registry name, so the checks can resolve the locked crates without network access. The acceptance container starts from that provisioned image and doesn't have the file.
 
-Cargo runs one compiler job at a time in the acceptance container, which keeps two concurrent checks within 8 GB of memory. On a host with more memory, set `DOUBLE_CI_BUILD_JOBS` to the number of jobs to run at once. The CI workflow sets it to 4 for a job that runs one check and to 2 for the job that runs two at once.
+A test that checks the run's containers, exit status, and cleanup sets [`DOUBLE_TEST_CI_STEPS`](xtask.md#cargo-xtask-ci) to the steps it needs. The command checks the names before it starts the run and passes them to the acceptance container as `cargo xtask ci --steps`. Plain `cargo xtask ci` ignores the variable. The tests of a failed check and a failed cleanup run only `fmt`. The `single_runtime_acceptance` test, which the acceptance run job runs, unsets the variable and runs the whole suite.
 
-The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. When every check passes, the last check line is `all 10 steps passed`. The output below comes from a test that sets `RUSTDOC=/bin/false` in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test`, `lint-fixtures` and `lint-map` output:
+Cargo runs one compiler job at a time in the acceptance container, which uses the least memory. No memory threshold is measured. To run more jobs at once on a host with memory to spare, set `DOUBLE_CI_BUILD_JOBS`. The CI workflow sets it to 4 for a job that runs one check and to 2 for the job that runs two at once, on runners with 16 GB of memory.
+
+The command prints the run ID first, then the provisioning output, an inspection line for the acceptance container that ends with its network mode, `none`, and the output of each check. With `DOUBLE_TEST_CI_STEPS` unset, the run checks the whole suite, and when every check passes, the last check line is `all 11 steps passed`. The output below comes from a run of the suite without the `content` step, so it lists 10 steps and no `content` line. It comes from a run with `RUSTDOC=/bin/false` set in the acceptance container, so the `test` and `doc` checks fail. The command then exits with status 1, and cleanup leaves no container, image, network, or volume with the run's label. The output is shortened after the run ID and inside the `test`, `lint-fixtures` and `lint-map` output:
 
 ```console
 Run ID: e985723df5e4c636-1e78cdd763af283f
@@ -229,7 +231,7 @@ ok notices
 
 The concurrent test runs two isolated workspace checks against the same commit and verifies that their containers overlap without sharing run-owned names, ports, or manifests. It also checks that sentinel resources and selected host configuration remain unchanged.
 
-Run this test on a Linux engine host with Podman, Bash, Git, `jq`, `ss`, `timeout`, and GNU core utilities. The pinned image from [`xtask/ci/azure-linux-image`](../xtask/ci/azure-linux-image) must be present locally; if it is absent, pull that image before running the test. The host must have at least 8 GB of available memory for both checks and the sentinel; an 8 GB total-memory allocation does not establish that 8 GB is available.
+Run this test on a Linux engine host with Podman, Bash, Git, `jq`, `ss`, `timeout`, and GNU core utilities. The pinned image from [`xtask/ci/azure-linux-image`](../xtask/ci/azure-linux-image) must be present locally; if it is absent, pull that image before running the test. Both checks and the sentinel run at once. The CI runtime job runs this test on a [GitHub-hosted](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories) `ubuntu-24.04` runner, which has 16 GB of memory in a public repository. The memory a local run needs isn't measured. If it fails on a smaller host, use the CI runtime job.
 
 ```sh
 export DOUBLE_TEST_RUNTIME=podman
@@ -238,4 +240,4 @@ podman image exists "$DOUBLE_TEST_IMAGE" || podman pull "$DOUBLE_TEST_IMAGE"
 cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture
 ```
 
-The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. On hosts that cannot supply the required available memory, use the CI runtime job instead.
+The test starts two detached worktrees from the current `HEAD`, runs both acceptance checks through Podman, and reports their manifests and observed resources. Each check runs only the `fmt` and `doc` steps, because the test checks that the runs stay apart, and the `doc` step runs long enough for both containers to overlap.

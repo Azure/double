@@ -1,0 +1,15 @@
+@page
+@{
+    ViewData["Title"] = "Welcome";
+}
+<p class="eyebrow">Contoso Finance</p>
+<h1>Expense reports without the paperwork.</h1>
+<p class="lead">Sign in with your Contoso work account to continue.</p>
+@if (User.Identity?.IsAuthenticated == true)
+{
+    <a class="button button-primary" href="/account">Go to your account</a>
+}
+else
+{
+    <a class="button button-primary" href="/signin" data-testid="sign-in">Sign in with your work account</a>
+}

@@ -2,7 +2,7 @@
 
 Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who test an application with Azure Double. It says what the emulators are and links each user page and each service. People who change Azure Double start from the [contribution guide](../CONTRIBUTING.md#documentation-for-contributors).
 
-[Supported functionality](supported-functionality.md) lists each emulated service and its status.
+[Why Azure Double?](motivation.md) explains why the project pairs local emulators with a factory that checks their behavior. [Supported functionality](supported-functionality.md) lists each emulated service and its status.
 
 The [README](../README.md) shows how to install Azure Double and start it, and carries the warning that it is for development and testing only.
 
@@ -13,11 +13,13 @@ An emulator is a stateful local fake of one Azure service. Tests reach it throug
 | Page | What it covers |
 |---|---|
 | [Get started](getting-started.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
+| [Run in a container](container-image.md) | Build and run the local container image, export its root certificate, and import a tenant |
 | [CLI guide](cli.md) | Find the task you need: [install or build the CLI](install-cli.md), [check a tenant document](check-tenant-document.md), [manage the installation root](manage-installation-root.md), or [read CLI output](cli-output.md) |
 | [Start Azure Double](start-azure-double.md) | The listeners that `azure-double start` runs, their default ports, and the options that change them |
 | [Manage Azure Double](management.md) | The management API and the commands it generates: how a person, a script, or an agent reads and changes tenants, fault rules, and the service time and reads the request log, how a provider declares its operations, and who may call them |
 | [Management reference](management-reference.md) | Every management command with its HTTP request, options, and output, generated from the declarations |
-| [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, each action paired with its matching command |
+| [Mail](mail.md) | The fake email system: why it speaks no mail protocol, how a provider sends a message to per-address inboxes through the Rust `Mailbox`, and what the mailbox covers on the five surfaces |
+| [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, and the Feature flags page that turns functionality in preview on or off, each action paired with its matching command |
 
 ### Services
 
@@ -25,10 +27,19 @@ Each emulated service has a page for test authors. It lists the operations the e
 
 | Page | What it covers |
 |---|---|
-| [Microsoft Entra ID authority](services/entra/README.md) | HTTPS sign-in, application tokens, signing keys, and local protocol tests |
+| [Microsoft Entra ID authority](services/entra/README.md) | [Pick a local test account](services/entra/README.md#local-sign-in), HTTPS sign-in, application tokens, signing keys, and local protocol tests |
+| [Azure Resource Manager](services/arm/README.md) | Discover local service endpoints when registering a cloud with the Azure CLI |
 | [Microsoft Graph](services/graph/README.md) | Directory reads, membership checks, and released-client coverage |
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
-| [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows, PR fixtures, and local extension hosting |
+| [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
+
+### Samples
+
+Each sample is a small app that runs against Azure Double with released Azure clients. Its page walks through its dev container from a clean clone to a working app.
+
+| Page | What it covers |
+|---|---|
+| [Contoso Expenses](samples/contoso-dotnet.md) | An [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/) app that signs a user in and out with [Microsoft.Identity.Web](https://learn.microsoft.com/en-us/entra/msal/dotnet/microsoft-identity-web/) and shows the signed-in account, started with one command in its dev container |
 
 ## Project scope
 

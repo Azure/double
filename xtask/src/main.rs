@@ -2,9 +2,13 @@
 
 mod ai_scan;
 mod artifact_check;
+mod bench;
 mod ci;
+mod content;
+mod contoso_sample;
 mod deny;
 mod dev_container;
+mod flags;
 mod guide_check;
 mod lint_fixtures;
 mod lint_map;
@@ -29,21 +33,44 @@ Tasks:
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and PORTAL_BROWSER
   artifact-check Install the release in a clean Azure Linux 4 container with
-                 Podman and check the CLI and each listener.
-                 --dir <directory>
+                 Podman and check the CLI and each listener, and check
+                 every archive against SHA256SUMS.
+                 --dir <directory>, --version <version>
+  bench          Time the startup and requests of an optimized azure-double
+                 and the state store's operations, and print a summary.
+                 --exe <path> times another build, --samples <count> sets
+                 the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  contoso-sample Sign both users in to the Contoso Expenses sample in
+                 Microsoft Edge and check Adele's sign-out, then check that
+                 startup stops on a busy port or a missing package, with
+                 Podman, offline.
+                 --browser-image <image> --sample-image <image>
+                 [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, match the files CI reads them from
+                 Check that the version pins in .devcontainer/Containerfile and
+                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
+                 <file>, and the release workflow's container match the files
+                 CI reads them from
+  flags [<root>] Check the feature flags against the workspace version and
+                 the code that reads them, in this workspace or the one at
+                 <root>; docs/design/feature-flags.md has the rules
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  lint           Run the lint steps of ci, which build no executable and run
-                 no test: fmt, clippy, doc, lint-fixtures, lint-map, and deny
+  lint [--staged]
+                 Run the lint steps of ci, which build no executable and run
+                 no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
+                 and deny. --staged runs only the content rules, on the files
+                 staged for the next commit
+  lint-content [--staged]
+                 Check that text files end with a newline, the wording of the
+                 documentation, and that each script is on the allowed list,
+                 in the tracked files, or with --staged in the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -55,7 +82,10 @@ Tasks:
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
   package        Build the release installer, archive, and SHA256SUMS in
-                 target/package, or in --out-dir <directory>
+                 target/package, or in --out-dir <directory>.
+                 --target aarch64-apple-darwin builds only the macOS archive
+                 and SHA256SUMS, and --include <directory> --built-from
+                 <commit> adds it to the Linux build
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -67,16 +97,23 @@ fn main() -> ExitCode {
     let result = match task.as_ref().and_then(|task| task.to_str()) {
         Some("ai-scan") => ai_scan::run(),
         Some("artifact-check") => artifact_check::run(args),
+        Some("bench") => bench::run(args),
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }
+        Some("contoso-sample") => return contoso_sample::run(args),
         Some("deny") => deny::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {
             (containerfile, None) => dev_container::run(containerfile.as_deref().map(Path::new)),
             (_, Some(_)) => Err(USAGE.into()),
         },
+        Some("flags") => match (args.next(), args.next()) {
+            (root, None) => flags::run(root.as_deref().map(Path::new)),
+            (_, Some(_)) => Err(USAGE.into()),
+        },
         Some("guide-check") => guide_check::run(args),
         Some("lint") => ci::lint(args),
+        Some("lint-content") => content::run(args),
         Some("lint-fixtures") => lint_fixtures::run(),
         Some("lint-map") => match (args.next(), args.next()) {
             (reference, None) => lint_map::run(reference.as_deref().map(Path::new)),

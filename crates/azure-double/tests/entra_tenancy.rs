@@ -111,6 +111,72 @@ fn a_single_tenant_client_cannot_sign_in_other_tenants_members() {
 }
 
 #[test]
+fn organizations_explains_an_unregistered_redirect_only_for_document_navigation() {
+    check_unregistered_redirect("organizations");
+}
+
+#[test]
+fn common_explains_an_unregistered_redirect_only_for_document_navigation() {
+    check_unregistered_redirect("common");
+}
+
+fn check_unregistered_redirect(alias: &str) {
+    let server = Server::start();
+    let path = Server::authorize(alias, CLIENT, &[]).replace(
+        &form(&[("redirect_uri", CALLBACK)]),
+        &form(&[("redirect_uri", "http://127.0.0.1:5381/unregistered")]),
+    );
+    let protocol = send(&server.authority, "GET", &path, "", &[]);
+    assert_eq!(protocol.status, 400);
+    assert_eq!(protocol.header("location"), None);
+    assert_eq!(protocol.header("content-type"), Some("application/json"));
+    assert_eq!(protocol.json()["error"], "invalid_request");
+
+    let fetched = send(
+        &server.authority,
+        "GET",
+        &path,
+        "",
+        &[("Sec-Fetch-Dest", "empty")],
+    );
+    assert_eq!(fetched.status, 400);
+    assert_eq!(fetched.header("location"), None);
+    assert_eq!(fetched.header("content-type"), Some("application/json"));
+    assert_eq!(fetched.json()["error"], "invalid_request");
+
+    let page = send(
+        &server.authority,
+        "GET",
+        &path,
+        "",
+        &[("Sec-Fetch-Dest", "document")],
+    );
+    assert_eq!(page.status, 400);
+    assert_eq!(page.header("location"), None);
+    assert_eq!(
+        page.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(
+        page.body
+            .contains(r#"<p role="alert">The redirect URI is not registered.</p>"#)
+    );
+    assert!(page.body.contains(REGISTRATION));
+
+    let submitted = send(
+        &server.authority,
+        "POST",
+        &path,
+        &form(&[("username", "member@contoso.example")]),
+        &[("Sec-Fetch-Dest", "document")],
+    );
+    assert_eq!(submitted.status, 400);
+    assert_eq!(submitted.header("location"), None);
+    assert_eq!(submitted.header("content-type"), Some("application/json"));
+    assert_eq!(submitted.json()["error"], "invalid_request");
+}
+
+#[test]
 fn client_info_names_the_home_account_only_when_the_client_asks() {
     let server = Server::start();
     let home = json!({"uid":MEMBER,"utid":HOME});
@@ -164,8 +230,61 @@ fn form_post_carries_client_info_beside_the_code() {
 #[test]
 fn a_guest_signs_in_at_the_inviting_tenant_with_its_home_account() {
     let server = Server::start();
-    let home = json!({"uid":GUEST_ACCOUNT,"utid":GUEST_HOME});
     let callback = server.sign_in_by_name(HOME, &[("client_info", "1")], GUEST_NAME);
+    check_guest(&server, &callback);
+}
+
+#[test]
+fn picking_a_guest_preserves_its_home_account() {
+    let server = Server::start();
+    let path = Server::authorize(HOME, CLIENT, &[("client_info", "1")]);
+    let page = send(&server.authority, "GET", &path, "", &[]);
+    assert_eq!(page.status, 200);
+    let guest = "guest_fabrikam.example#EXT#@contoso.example";
+    assert!(
+        page.body
+            .contains(&format!(r#"name="username" value="{guest}""#))
+    );
+    let choice = posted(&page.body, "path").expect("picker action");
+    let body = form(&[("path", &choice), ("username", guest)]);
+    let callback = send(&server.authority, "POST", &path, &body, &[]);
+    check_guest(&server, &callback);
+}
+
+#[test]
+fn picking_a_guest_requires_a_matching_home_and_aliases_offer_the_home_member() {
+    let server = Server::start();
+    for (tenant, guest) in [
+        (GUEST_HOME, "member_contoso.example#EXT#@fabrikam.example"),
+        ("common", "guest_fabrikam.example#EXT#@contoso.example"),
+        (
+            "organizations",
+            "guest_fabrikam.example#EXT#@contoso.example",
+        ),
+    ] {
+        let path = Server::authorize(tenant, CLIENT, &[("client_info", "1")]);
+        let page = send(&server.authority, "GET", &path, "", &[]);
+        assert_eq!(page.status, 200);
+        let body = form(&[("path", "pick"), ("username", guest)]);
+        let refused = send(&server.authority, "POST", &path, &body, &[]);
+        assert_eq!(refused.status, 400);
+        assert!(refused.header("location").is_none());
+        assert!(refused.header("set-cookie").is_none());
+        assert!(!page.body.contains(guest));
+        assert!(page.body.contains(GUEST_NAME));
+        let body = form(&[("path", "pick"), ("username", GUEST_NAME)]);
+        let callback = send(&server.authority, "POST", &path, &body, &[]);
+        assert_eq!(callback.status, 302);
+        let location = callback.header("location").expect("callback");
+        assert_eq!(
+            account(&json!(parameter(location, "client_info"))),
+            json!({"uid":GUEST_ACCOUNT,"utid":GUEST_HOME})
+        );
+    }
+}
+
+fn check_guest(server: &Server, callback: &authority::Answer) {
+    let home = json!({"uid":GUEST_ACCOUNT,"utid":GUEST_HOME});
     assert_eq!(callback.status, 302, "{}", callback.body);
     let location = callback.header("location").expect("callback");
     assert!(location.starts_with(CALLBACK), "{location}");

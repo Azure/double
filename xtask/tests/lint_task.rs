@@ -1,17 +1,26 @@
 //! `cargo xtask lint` runs the lint steps of `cargo xtask ci`, in the same order and with the
-//! same commands, and takes no arguments.
+//! same commands. Its only argument is `--staged`, which `xtask/tests/lint_content.rs` tests.
 //!
 //! Each test gives the task a Cargo that doesn't exist, so every step fails to start and no
 //! check runs. The task still prints the command of each step it tries.
 
 use std::process::{Command, Output};
 
-const LINT_STEPS: [&str; 6] = ["fmt", "clippy", "doc", "lint-fixtures", "lint-map", "deny"];
+const LINT_STEPS: [&str; 7] = [
+    "fmt",
+    "clippy",
+    "doc",
+    "lint-fixtures",
+    "lint-map",
+    "content",
+    "deny",
+];
 
 fn xtask(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args(args)
         .env("CARGO", "nonexistent-cargo-for-lint-test")
+        .env_remove("DOUBLE_TEST_CI_STEPS")
         .output()
         .expect("the xtask executable starts")
 }
@@ -37,7 +46,9 @@ fn lint_runs_only_the_lint_steps_in_order() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("6 of 6 steps failed: fmt, clippy, doc, lint-fixtures, lint-map, deny"),
+        stderr.contains(
+            "7 of 7 steps failed: fmt, clippy, doc, lint-fixtures, lint-map, content, deny"
+        ),
         "{stderr}"
     );
 }
@@ -47,7 +58,7 @@ fn lint_runs_each_step_with_the_command_ci_runs() {
     let ci = step_lines(&xtask(&["ci"]));
     let lint = step_lines(&xtask(&["lint"]));
 
-    assert_eq!(ci.len(), 10, "{ci:?}");
+    assert_eq!(ci.len(), 11, "{ci:?}");
     assert_eq!(lint.len(), LINT_STEPS.len(), "{lint:?}");
     let shared: Vec<&String> = ci.iter().filter(|line| lint.contains(line)).collect();
     assert_eq!(shared, lint.iter().collect::<Vec<_>>());

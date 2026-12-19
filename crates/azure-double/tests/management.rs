@@ -7,9 +7,32 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+#[path = "support/markdown_tables.rs"]
+mod markdown_tables;
+
 /// The management operations this build declares, as the HTTP route and the command each one
-/// produces: directory, Key Vault, fault provider, DevOps, service time, and request log.
-const DECLARED: [(&str, &str, &str); 24] = [
+/// produces, in registry order followed by the platform management operations.
+const DECLARED: [(&str, &str, &str); 36] = [
+    (
+        "POST",
+        "/api/management/devops/scenarios/{organization}/{projectId}",
+        "devops scenario import",
+    ),
+    (
+        "GET",
+        "/api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+        "devops scenario show",
+    ),
+    (
+        "POST",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension install",
+    ),
+    (
+        "GET",
+        "/api/management/devops/extensions/{organization}",
+        "devops extension list",
+    ),
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -48,30 +71,38 @@ const DECLARED: [(&str, &str, &str); 24] = [
         "/api/management/key-vault/configuration",
         "key vault show",
     ),
+    (
+        "GET",
+        "/api/management/mail/{address}/messages",
+        "mail list",
+    ),
+    (
+        "GET",
+        "/api/management/mail/{address}/messages/{id}",
+        "mail show",
+    ),
+    (
+        "POST",
+        "/api/management/mail/{address}/messages/{id}/read",
+        "mail read",
+    ),
+    (
+        "DELETE",
+        "/api/management/mail/{address}/messages/{id}",
+        "mail delete",
+    ),
+    ("GET", "/api/management/mail/addresses", "mail address list"),
+    ("POST", "/api/management/mail", "mail import"),
+    ("GET", "/api/management/mail", "mail export"),
+    (
+        "GET",
+        "/api/management/monitor/activity-log",
+        "monitor activity-log list",
+    ),
     ("GET", "/api/management/faults", "fault list"),
     ("GET", "/api/management/faults/{name}", "fault show"),
     ("PUT", "/api/management/faults/{name}", "fault set"),
     ("DELETE", "/api/management/faults/{name}", "fault delete"),
-    (
-        "POST",
-        "/api/management/devops/scenarios/{organization}/{projectId}",
-        "devops scenario import",
-    ),
-    (
-        "GET",
-        "/api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
-        "devops scenario show",
-    ),
-    (
-        "POST",
-        "/api/management/devops/extensions/{organization}",
-        "devops extension install",
-    ),
-    (
-        "GET",
-        "/api/management/devops/extensions/{organization}",
-        "devops extension list",
-    ),
     ("GET", "/api/management/time", "time show"),
     ("PUT", "/api/management/time", "time set"),
     ("POST", "/api/management/time/stop", "time stop"),
@@ -81,7 +112,11 @@ const DECLARED: [(&str, &str, &str); 24] = [
         "/api/management/time/synchronize",
         "time synchronize",
     ),
+    ("GET", "/api/management/flags", "flag list"),
+    ("GET", "/api/management/flags/{name}", "flag show"),
+    ("PUT", "/api/management/flags/{name}", "flag set"),
     ("GET", "/api/management/requests", "request list"),
+    ("GET", "/api/management/service", "service show"),
 ];
 
 fn run(args: &[&str]) -> Output {
@@ -142,6 +177,38 @@ fn reference_page() {
             "the reference page shows {command}"
         );
     }
+}
+
+/// Every row of every table in the generated reference has as many cells as its header, as
+/// GitHub splits them, so an option such as `--on <true|false>` keeps its row's columns.
+#[test]
+fn reference_tables_keep_their_columns() {
+    let output = run(&["management", "reference"]);
+    assert_eq!(output.status.code(), Some(0));
+    let generated = String::from_utf8(output.stdout).expect("UTF-8");
+
+    let uneven = markdown_tables::uneven_rows(&generated);
+
+    assert!(uneven.is_empty(), "{uneven:#?}");
+}
+
+/// The table check splits cells on a `|` even inside a code span, and not on an escaped `\|`.
+#[test]
+fn table_cells_split_as_github_splits_them() {
+    let page = "\
+| Option | Description |
+| --- | --- |
+| `--on <true\\|false>` | Turns it on. |
+
+| Option | Description |
+| --- | --- |
+| `--on <true|false>` | Turns it on. |
+";
+
+    assert_eq!(
+        markdown_tables::uneven_rows(page),
+        ["2 columns, 3 cells: | `--on <true|false>` | Turns it on. |"]
+    );
 }
 
 /// A loopback address where nothing listens, so a command that gets past its options fails to

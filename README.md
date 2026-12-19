@@ -14,7 +14,7 @@
 
 **Local test doubles for Azure applications.**
 
-Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints.
+Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints. For more details on its motivation, see [Why Azure Double?](docs/motivation.md).
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
@@ -22,12 +22,12 @@ The name comes from *test doubles*: substitutes for a dependency during testing.
 
 ## Installation
 
-Azure Double has no published release. Build and install it from its source code on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 with an x86-64 processor. On another Linux distribution, install the same packages with its package manager. On Windows, build in the [Azure Linux 4 dev container](CONTRIBUTING.md#use-the-dev-container).
+Azure Double has no published release. Build and install it from its source code on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 with an x86-64 processor. On another version of Azure Linux or another Linux distribution, install the same packages with its package manager. On Windows, build in the [Azure Linux 4 dev container](CONTRIBUTING.md#use-the-dev-container).
 
 1. Install Git, the C compiler and linker that Rust uses, and curl. Then install [rustup](https://rustup.rs/), which installs Rust, and put its commands on the `PATH` of this terminal:
 
    ```bash
-   sudo tdnf install -y git gcc curl
+   sudo dnf install -y git gcc curl
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
    . "$HOME/.cargo/env"
    ```
@@ -96,6 +96,7 @@ To use Azure Double from your own application, open the [guide of the service](d
 
 | Page | What it covers |
 |---|---|
+| [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, and prior art |
 | [Get started](docs/getting-started.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Supported functionality](docs/supported-functionality.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
 | [Services](docs/overview.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
@@ -104,6 +105,7 @@ To use Azure Double from your own application, open the [guide of the service](d
 | [Manage Azure Double](docs/management.md) | Read and change tenants, fault rules, and the service time, and read the request log, from a command, a script, or an agent |
 | [Management reference](docs/management-reference.md) | Every management command with its HTTP request, options, and output |
 | [Portal](docs/portal.md) | The local web page that shows status and changes what the services hold |
+| [Samples](docs/overview.md#samples) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
 | [Overview](docs/overview.md) | What the emulators are, the project's scope, and every user page |
 
 ## Contributing

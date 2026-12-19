@@ -16,6 +16,10 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use socket2::{Domain, Protocol, Socket, Type};
+
+#[path = "../../azure-double/tests/support/markdown_tables.rs"]
+mod markdown_tables;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
@@ -42,8 +46,8 @@ struct Step {
     body: Option<&'static str>,
 }
 
-/// Uses every management operation the plain example binary declares, and leaves one item behind.
-const STEPS: [Step; 13] = [
+/// Uses every management operation the plain example binary declares and leaves one item behind.
+const STEPS: [Step; 19] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -127,6 +131,14 @@ const STEPS: [Step; 13] = [
         if_match: None,
         body: None,
     },
+    // The Activity Log lists no event: no Resource Manager write has happened.
+    Step {
+        args: &["monitor", "activity-log", "list"],
+        method: "GET",
+        path: "/api/management/monitor/activity-log",
+        if_match: None,
+        body: None,
+    },
     // Each instance keeps its own service clock, which `steady_time` compares.
     Step {
         args: &["time", "stop"],
@@ -163,6 +175,51 @@ const STEPS: [Step; 13] = [
         if_match: None,
         body: Some("{}"),
     },
+    // Every instance starts each flag from its declaration, so both instances list the same flags.
+    Step {
+        args: &["flag", "list"],
+        method: "GET",
+        path: "/api/management/flags",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &["flag", "set", "--name", "test", "--on", "true"],
+        method: "PUT",
+        path: "/api/management/flags/test",
+        if_match: None,
+        body: Some(r#"{"on":true}"#),
+    },
+    Step {
+        args: &["flag", "show", "--name", "test"],
+        method: "GET",
+        path: "/api/management/flags/test",
+        if_match: None,
+        body: None,
+    },
+    Step {
+        args: &[
+            "flag",
+            "set",
+            "--name",
+            "test",
+            "--on",
+            "false",
+            "--if-match",
+            "2",
+        ],
+        method: "PUT",
+        path: "/api/management/flags/test",
+        if_match: Some("\"2\""),
+        body: Some(r#"{"on":false}"#),
+    },
+    Step {
+        args: &["service", "show"],
+        method: "GET",
+        path: "/api/management/service",
+        if_match: None,
+        body: None,
+    },
 ];
 
 /// Each declared operation works over HTTP alone, and its command prints, with `--output json`,
@@ -172,6 +229,11 @@ fn api_without_portal_or_cli() {
     let api = Server::start();
     let cli = Server::start();
     let declared = declared_commands(&api);
+    assert_eq!(
+        declared_commands(&cli),
+        declared,
+        "both instances declare the same"
+    );
     let mut exercised = BTreeSet::new();
     for step in &STEPS {
         let answer = api.call(step.method, step.path, step.if_match, step.body);
@@ -205,7 +267,7 @@ fn api_without_portal_or_cli() {
     let listed = api.call("GET", "/api/management/example/items", None, None);
     assert_eq!(
         listed.json(),
-        json!([{ "name": "alpha", "value": "green", "etag": "\"2\"" }])
+        json!([{ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" }])
     );
 }
 
@@ -513,7 +575,7 @@ fn actionable_errors() {
     let item = server.call("GET", "/api/management/example/items/alpha", None, None);
     assert_eq!(
         item.json(),
-        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+        json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
     );
 }
 
@@ -583,8 +645,8 @@ fn documents_come_from_a_file_or_standard_input() {
     assert_eq!(
         listed.json(),
         json!([
-            { "name": "delta", "value": "teal", "etag": "\"1\"" },
-            { "name": "gamma", "value": "gold", "etag": "\"2\"" },
+            { "name": "delta", "value": "teal", "tags": ["teal"], "etag": "\"1\"" },
+            { "name": "gamma", "value": "gold", "tags": ["gold"], "etag": "\"2\"" },
         ])
     );
 
@@ -638,7 +700,7 @@ fn conditional_write() {
     let read = server.call("GET", alpha, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "alpha", "value": "green", "etag": "\"2\"" })
+        json!({ "name": "alpha", "value": "green", "tags": ["green"], "etag": "\"2\"" })
     );
 
     // The command line first, then HTTP, both from version 3.
@@ -664,7 +726,7 @@ fn conditional_write() {
     let read = server.call("GET", beta, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "beta", "value": "two", "etag": "\"4\"" })
+        json!({ "name": "beta", "value": "two", "tags": ["two"], "etag": "\"4\"" })
     );
 
     // Eight writers race from the same read version, and exactly one wins.
@@ -702,6 +764,89 @@ fn conditional_write() {
     let read = server.call("GET", gamma, None, None);
     assert_eq!(read.json()["value"], format!("writer-{}", winners[0]));
     assert_eq!(read.json()["etag"], "\"6\"");
+}
+
+/// An operation that keeps no versions says so, and offers no check it can't honor: the listing
+/// marks it, its command and its help leave `--if-match` out, and a request that sends
+/// `If-Match` to it, even `*`, gets `400 InvalidInput` that names the operation and changes
+/// nothing. An operation that does keep versions, and each read, are marked the other way.
+#[test]
+fn an_operation_without_versions_takes_no_if_match() {
+    let server = Server::start();
+    let listed = operations(&server);
+    for operation in &listed {
+        let command = operation["command"].as_str().expect("a command");
+        let versioned = operation["versioned"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{command} says whether it keeps versions"));
+        if operation["changesState"] == false {
+            assert!(!versioned, "{command} reads, so it takes no If-Match");
+        }
+    }
+    let without_versions: Vec<&str> = listed
+        .iter()
+        .filter(|operation| operation["changesState"] == true && operation["versioned"] == false)
+        .map(|operation| operation["command"].as_str().expect("a command"))
+        .collect();
+    assert_eq!(without_versions, ["azure-double example item import"]);
+    let versioned: Vec<&str> = listed
+        .iter()
+        .filter(|operation| operation["versioned"] == true)
+        .map(|operation| operation["command"].as_str().expect("a command"))
+        .collect();
+    assert!(versioned.contains(&"azure-double example item set"));
+    assert!(versioned.contains(&"azure-double example item delete"));
+
+    // The help of the command that keeps no versions leaves the option out; the help of one
+    // that keeps them offers it.
+    let help =
+        String::from_utf8(run(&["example", "item", "import", "--help"]).stdout).expect("UTF-8");
+    assert!(!help.contains("--if-match"), "{help}");
+    let help = String::from_utf8(run(&["example", "item", "set", "--help"]).stdout).expect("UTF-8");
+    assert!(help.contains("--if-match <etag>"), "{help}");
+
+    // The command refuses the option as it refuses any option it doesn't have.
+    let output = server.run(&[
+        "example",
+        "item",
+        "import",
+        "--items",
+        r#"{"zeta":"ash"}"#,
+        "--if-match",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        stderr.starts_with("Unexpected argument \"--if-match\". "),
+        "{stderr}"
+    );
+
+    // The API refuses the header, whatever it holds, before it creates anything.
+    let items = "/api/management/example/items";
+    for header in ["\"1\"", "1", "*"] {
+        let answer = server.call(
+            "POST",
+            items,
+            Some(header),
+            Some(r#"{"items":{"zeta":"ash"}}"#),
+        );
+        assert_eq!(answer.status, 400, "{header}: {}", answer.text());
+        assert_eq!(answer.header("etag"), None, "{header}");
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput", "{header}");
+        let message = answer.json()["error"]["message"].clone();
+        assert!(
+            message.as_str().is_some_and(|text| text
+                .starts_with("'azure-double example item import' keeps no versions")
+                && text.contains("takes no If-Match")),
+            "{header}: {message}"
+        );
+    }
+    let read = server.call("GET", items, None, None);
+    assert_eq!(read.json(), json!([]), "a refused request changed nothing");
+    let created = server.call("POST", items, None, Some(r#"{"items":{"zeta":"ash"}}"#));
+    assert_eq!(created.status, 200, "{}", created.text());
 }
 
 /// Runs `azure-double example item set` from the version `if_match`.
@@ -863,7 +1008,7 @@ fn other_origins_refused() {
     let read = server.call("GET", alpha, None, None);
     assert_eq!(
         read.json(),
-        json!({ "name": "alpha", "value": "blue", "etag": "\"1\"" })
+        json!({ "name": "alpha", "value": "blue", "tags": ["blue"], "etag": "\"1\"" })
     );
     own_pages_get_through(port, alpha);
 }
@@ -990,8 +1135,9 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The plain example declares five provider operations and five service-clock operations and one request-log operation.
-    assert_eq!(operations(&server).len(), 11);
+    // The example and service clock declare five operations each, flags declare three, and the
+    // request log, Activity Log, and service report each declare one.
+    assert_eq!(operations(&server).len(), 16);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();
@@ -1057,6 +1203,19 @@ fn reference_page() {
     assert_eq!(printed, server.call("GET", PREFIX, None, None).json());
 }
 
+/// Every row of every table in the generated reference has as many cells as its header, as
+/// GitHub splits them, so an option such as `--on <true|false>` keeps its row's columns.
+#[test]
+fn reference_tables_keep_their_columns() {
+    let output = run(&["management", "reference"]);
+    assert_eq!(output.status.code(), Some(0));
+    let generated = String::from_utf8(output.stdout).expect("UTF-8");
+
+    let uneven = markdown_tables::uneven_rows(&generated);
+
+    assert!(uneven.is_empty(), "{uneven:#?}");
+}
+
 /// Without `--output json`, a command prints text for a person: one line for each field of an
 /// item, or a table of a list.
 #[test]
@@ -1073,7 +1232,7 @@ fn commands_print_text_by_default() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).expect("UTF-8"),
-        "name   alpha\nvalue  blue\netag   \"1\"\n"
+        "name   alpha\nvalue  blue\netag   \"1\"\n\ntags:\n  [\n    \"blue\"\n  ]\n"
     );
     let output = server.run(&[
         "example",
@@ -1146,7 +1305,7 @@ fn help_lists_the_generated_commands() {
 /// A command with no running instance to call says how to start one.
 #[test]
 fn a_command_without_a_running_instance_says_how_to_start_one() {
-    let url = unused_portal();
+    let (_reservation, url) = unused_portal();
     let output = run(&["example", "item", "list", "--portal", &url]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).expect("UTF-8");
@@ -1260,29 +1419,37 @@ fn run_with(bin: &str, args: &[&str]) -> Output {
         .expect("azure-double-example starts")
 }
 
-/// A fixed block below the OS ephemeral range, so no `bind(0)` anywhere in this process can ever
-/// be handed a number from it.
-static NEXT_UNUSED_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(10_000);
+/// Reserves an OS-assigned loopback port until the returned socket is dropped.
+/// The socket never listens, so the real CLI gets connection refused.
+fn unused_portal() -> (Socket, String) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))
+        .expect("create the portal reservation socket");
+    socket
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .expect("reserve an ephemeral loopback port");
+    let address = socket
+        .local_addr()
+        .expect("read the reserved address")
+        .as_socket()
+        .expect("an IPv4 socket address");
+    (socket, format!("http://{address}/"))
+}
 
-/// The portal address of a port nothing listens on, as before the first start.
-///
-/// A plain `bind(0)` then `drop` races every other test (in this process or a concurrent one)
-/// that binds an ephemeral port: the OS can hand the just-freed number straight back out before
-/// the command under test gets to it. Drawing from a fixed block this test binary owns alone
-/// removes that race instead of relying on timing.
-fn unused_portal() -> String {
-    let port = NEXT_UNUSED_PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Confirm the port is actually free (an earlier run's process could in principle still be
-    // holding it, however briefly) and release it immediately: nothing else in this binary will
-    // ever be handed this exact port number afterwards, for the reasons above.
-    drop(
-        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|error| {
-            panic!(
-                "port {port}, reserved for this process alone, is somehow already in use: {error}"
-            )
-        }),
+#[test]
+fn unused_portal_stays_reserved_without_listening() {
+    let (_reservation, url) = unused_portal();
+    let address: SocketAddr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .parse()
+        .expect("a loopback socket address in the portal URL");
+    let bind = std::net::TcpListener::bind(address);
+    assert!(
+        matches!(&bind, Err(error) if error.kind() == std::io::ErrorKind::AddrInUse),
+        "the fixture must still own its advertised address: {bind:?}"
     );
-    format!("http://127.0.0.1:{port}/")
+    let error = TcpStream::connect(address).expect_err("the reservation must not listen");
+    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
 }
 
 /// An instance started by a test, with the JSON object from its first line. Dropping it kills

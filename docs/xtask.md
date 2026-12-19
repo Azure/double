@@ -16,32 +16,59 @@ Tasks:
   ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
                  the portal's npm packages, and PORTAL_BROWSER
   artifact-check Install the release in a clean Azure Linux 4 container with
-                 Podman and check the CLI and each listener.
-                 --dir <directory>
+                 Podman and check the CLI and each listener, and check
+                 every archive against SHA256SUMS.
+                 --dir <directory>, --version <version>
+  bench          Time the startup and requests of an optimized azure-double
+                 and the state store's operations, and print a summary.
+                 --exe <path> times another build, --samples <count> sets
+                 the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  contoso-sample Sign both users in to the Contoso Expenses sample in
+                 Microsoft Edge and check Adele's sign-out, then check that
+                 startup stops on a busy port or a missing package, with
+                 Podman, offline.
+                 --browser-image <image> --sample-image <image>
+                 [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, match the files CI reads them from
+                 Check that the version pins in .devcontainer/Containerfile and
+                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
+                 <file>, and the release workflow's container match the files
+                 CI reads them from
+  flags [<root>] Check the feature flags against the workspace version and
+                 the code that reads them, in this workspace or the one at
+                 <root>; docs/design/feature-flags.md has the rules
   guide-check    Run each command in docs/getting-started.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  lint           Run the lint steps of ci, which build no executable and run
-                 no test: fmt, clippy, doc, lint-fixtures, lint-map, and deny
+  lint [--staged]
+                 Run the lint steps of ci, which build no executable and run
+                 no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
+                 and deny. --staged runs only the content rules, on the files
+                 staged for the next commit
+  lint-content [--staged]
+                 Check that text files end with a newline, the wording of the
+                 documentation, and that each script is on the allowed list,
+                 in the tracked files, or with --staged in the staged files
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
                  Check that the guideline-to-lint map in the contribution-review
                  Rust reference, or in <file>, lists exactly the lints in
-                 [workspace.lints] and cites no source the review checklist cites
+                 [workspace.lints] and that no link in the review checklist's
+                 Source column also appears in the map's Source column
   notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
                  from the portal's notices and the dependency graph.
                  --check fails when either committed file is stale
   package        Build the release installer, archive, and SHA256SUMS in
-                 target/package, or in --out-dir <directory>
+                 target/package, or in --out-dir <directory>.
+                 --target aarch64-apple-darwin builds only the macOS archive
+                 and SHA256SUMS, and --include <directory> --built-from
+                 <commit> adds it to the Linux build
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -52,9 +79,9 @@ exit 1
 
 ## cargo xtask ai-scan
 
-This task checks every [portal](portal.md) page in the light, dark, and contrast themes with AI-Scan, the Accessibility Insights command line scanner. It builds `azure-double`, starts the portal on a free loopback port, and runs the portal's `ai-scan.mjs`. It needs Node.js, the portal's npm packages, and `PORTAL_BROWSER` set to a Chromium-based browser such as Microsoft Edge. The [portal README](../portal/README.md#check-accessibility-with-ai-scan) describes the report it writes and the review it leaves for a person.
+This task checks every [portal](portal.md) page in the light, dark, and high contrast themes. It builds `azure-double` and runs the portal's `ai-scan.mjs`, which starts the portal on a free loopback port and uses Playwright and axe-core. It needs Node.js, the portal's npm packages, and `PORTAL_BROWSER` set to a Chromium-based browser such as Microsoft Edge. The [portal README](../portal/README.md#check-accessibility) describes the report and the review it leaves for a person.
 
-The task prints the AI-Scan and axe-core versions and one line per page and theme. Each line counts the page's failures and names the rules that AI-Scan couldn't decide and that need manual review. When every page passes, the task exits with status 0. This run is shortened in the build output and between the first and last page:
+The task prints the axe-core version and one line per page and theme. Each line counts the page's failures and names the checks that need manual review. When every page passes, the task exits with status 0. This run is shortened in the build output and between the first and last page:
 
 ```console
 $ cargo xtask ai-scan
@@ -62,7 +89,7 @@ $ cargo xtask ai-scan
      Running `target/debug/xtask ai-scan`
 ...
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.24s
-AI-Scan 3.5.0 with axe-core 4.11.3
+Portal accessibility check with axe-core 4.11.3
 light /: 0 failures; needs review: color-contrast
 ...
 high contrast /index.html: 0 failures; needs review: color-contrast
@@ -70,7 +97,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-When a page has a failure, a page can't be opened, or AI-Scan reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
+When a page has a violation, a page can't be opened, or the scanner reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
 
 The portal's scanner tests serve local fixtures with an image that has no alternative text and a page that returns an HTTP error. They require the `image-alt` violation in every theme and status 1 from the same summary check the command uses. A separate test starts `node ai-scan.mjs` with a missing browser and requires its process to exit with status 1 and record scanner errors.
 
@@ -78,7 +105,9 @@ The portal's scanner tests serve local fixtures with an image that has no altern
 
 This task checks a release the way a user installs it. It runs the pinned Azure Linux 4 core image unchanged in a container with no network, no source tree, no compiler, no `tar` or `gzip`, and no container-engine socket, and adds a `dev` account with the home directory a new account gets. It copies in the files that [cargo xtask package](#cargo-xtask-package) wrote, installs them as the [install section of the CLI guide](cli.md#install-the-cli) describes, and checks the installed CLI and every listener that `azure-double start` runs. [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) holds the image digest and the checks.
 
-The task reads the files from `target/package`, or from the directory after `--dir`. It first checks each file's SHA-256 against `SHA256SUMS`, and stops before it creates a container when one doesn't match. It runs Podman from `PATH`, and stops before it reads the files when Podman isn't there. It pulls the image by digest only when Podman doesn't have it.
+The task reads the files from `target/package`, or from the directory after `--dir`. The files and the installed CLI must have the version of the `azure-double` package, or the version after `--version`, such as `--version 1.2.3`. `--version` checks a release whose version differs from the manifest's, such as a release checked again after the manifest moved to the next development version. The task runs Podman from `PATH`, and stops before it reads the files when Podman isn't there. It pulls the image by digest only when Podman doesn't have it.
+
+Before it creates a container, the task checks the files against `SHA256SUMS`, and stops when they don't match. `SHA256SUMS` must list every other file in the directory, and only files of the version: the installer and the Linux archive, which the task requires, and the archive of each other target in [xtask/src/release.rs](../xtask/src/release.rs) that the directory holds. Each file must have the SHA-256 that `SHA256SUMS` lists. Each archive must hold exactly the files that [cargo xtask package](#cargo-xtask-package) writes for its target, and the same `LICENSE` and `THIRD-PARTY-NOTICES.txt` as the Linux archive. The task reads only the start of each executable: its file signature and CPU field must name a 64-bit Mach-O file for arm64 for macOS, or an ELF file for x86-64 for Linux. It doesn't run the macOS executable. Every tar header's checksum must match its bytes, as a standard `tar` reader requires. The container runs only the Linux files, but the task copies every file into it, so the `archive` check covers them all.
 
 Each check prints `ok <check>` or `FAILED <check>: <reason>`. The task runs every check even after one fails, and exits with status 1 when any check fails.
 
@@ -125,11 +154,86 @@ $ echo "exit $?"
 exit 0
 ```
 
-The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. They build only with the `engine` feature of `xtask`:
+The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. One of them also packs a stand-in macOS archive with GNU `tar`, around a file with an arm64 Mach-O header, adds it with `cargo xtask package --include <directory> --built-from <commit>`, and checks the result with `--version` while a stand-in for Cargo reports the next version as the manifest's. That test needs a working tree that matches `HEAD`. They build only with the `engine` feature of `xtask`. CI runs them in its `runtime (release artifacts)` job, which prepares an x86-64 Azure Linux 4 container with [xtask/ci/prepare.sh](../xtask/ci/prepare.sh) like the `cargo xtask` jobs, and checks each cached crate archive against its `Cargo.lock` checksum. It then runs the tests offline in that container with no network, as `dev`. The container has the Podman remote client, and reaches the runner's Podman through a socket. `artifact-check` runs its checks in the pinned Azure Linux 4 image with no network:
 
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
 ```
+
+## cargo xtask bench
+
+This task is a measurement tool. It builds `azure-double` with the release profile, the build that ships, and times how fast it starts and answers requests. It also times the [state store](design/state-store.md)'s operations. It takes each measurement the number of times `--samples` sets, 100 by default, and prints one row per measurement with the median, the 90th percentile, the minimum, and the maximum. It doesn't compare a timing with a budget. It exits with status 1 only when a measurement can't be taken, and never because a measurement is slow. A measurement can't be taken when the executable doesn't start, or doesn't print a ready line that ends with a line terminator and lists its listeners within 10 seconds; when importing a fictional tenant fails; when a request gets no complete response within 10 seconds, or gets an incomplete response or an unexpected status; when the release build or the benchmark's build fails; or when the store benchmark fails a check of its results, exits with an error, or prints other rows than one of each per sample.
+
+| Measurement | What it times |
+|---|---|
+| `startup: ready line` | Starting `azure-double start --output json` with each default listener's port set to `0`, until its whole ready line, with the line terminator, arrives |
+| `startup: first response` | The same start, through parsing the ready line and sending `GET /api/status`, until the portal closes the connection after its response, which answers 200 |
+| `request: portal status` | `GET /api/status` on the portal, which answers 200 |
+| `request: authority OpenID configuration` | `GET /<tenant>/v2.0/.well-known/openid-configuration` on the authority for a fictional tenant the task imports first, which answers 200 |
+| `request: authority signing keys` | `GET /<tenant>/discovery/v2.0/keys` on the authority for that tenant, after one untimed request for the same keys, which answers 200 |
+| `request: Graph without a token` | `GET /v1.0/users` on [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) without a token, which answers 401 |
+| `request: Key Vault without a token` | `GET /secrets/sample-secret?api-version=7.5` on [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) without a token, which answers 401 |
+| `request: Resource Manager without a route` | `GET /` on [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), which no provider routes, so it answers 501 |
+| `request: authority signing keys, first for a new tenant` | The first `GET /<tenant>/discovery/v2.0/keys` for a fictional tenant the task imports just before it, which answers 200 |
+| `store: put` | One write to a store holding 1,000 entries of 1 KiB |
+| `store: get` | One read from that store |
+| `store: snapshot` | Taking a snapshot of that store |
+| `store: restore after one write` | Restoring that snapshot after one write |
+| `store: reset` | Emptying the store of its 1,000 entries |
+
+Each request opens a new connection on loopback and sends `Connection: close`. A timed request includes connecting, sending the request, and reading the whole response until the listener closes the connection, and the time ends at that close. The task accepts a response only when it is complete: its body is as long as its `Content-Length` declares, or ends with the last chunk of a chunked body, any trailer fields, and the empty line after them, with nothing after that line, or the response declares neither and ends when the connection closes. The task also checks the status, so a row never times an incomplete response or an error the request wasn't meant to get. A request that gets no complete response in 10 seconds fails the task. The startup rows start a new process for each sample. Both startup rows start their time as the task starts the process. The ready line row ends when the ready line's terminator arrives, so it excludes parsing the line's JSON. The first response row includes parsing that JSON to find the portal's port, connecting, and sending the request, and ends when the portal closes the connection. Neither row includes checking the response's framing and status after that close. The request rows share one running process, which takes one sample of each request in turn, so the slower first requests after the process starts fall in the first sample of every row, not only in the first row's samples. Before the first sample, the task requests the tenant's signing keys once without timing it, so whatever work the first request for a tenant's keys does, the `request: authority signing keys` row never includes it. The `request: authority signing keys, first for a new tenant` row runs in a process of its own and imports a new tenant before each sample. It times the first request for that tenant's keys, and doesn't show whether the executable creates the tenant's signing key during that request or earlier.
+
+The store rows come from the `store` benchmark in [crates/azure-double-state/benches/store.rs](../crates/azure-double-state/benches/store.rs). `cargo bench --no-run` builds it with optimizations, and the task then runs it. The benchmark uses one store for the whole run. Each sample loads the 1,000 entries into it again before it times the five operations, so every sample after the first refills the store that the previous sample reset. Reset doesn't rewind the store's version counter, so the versions keep increasing from sample to sample. The benchmark drops the snapshot before it times the reset, so the reset frees the entries rather than leaving the snapshot holding them. The rows time the `Store` type in the benchmark's own process. They don't time a request to a running `azure-double`, so they don't show how long the packaged executable takes to reset or restore its state.
+
+The benchmark checks each result outside the timed intervals: the put stores its value at the version it returns, the read returns the loaded value, the snapshot holds every entry with its value, the write before the restore changes its entry, the restore brings that entry back, and the reset leaves no entry. When a check fails, the benchmark exits with an error before it prints that sample's timings, and the task fails without printing a summary. The task also fails unless each sample prints the five rows once each, in the order of the table, and the benchmark prints exactly the number of samples it was asked for. A `--samples` count too large for the task to count its rows is an argument error, which the task reports before it builds or starts anything.
+
+The timer is the platform's monotonic clock, read through Rust's `std::time::Instant`. Its resolution depends on the platform. On the Apple silicon machine that printed the following output, it advances in steps of about 42 ns, which is why readings such as 42 ns, 83 ns, and 125 ns repeat. A reading of 0 ns means that the operation finished within one step, not that it costs nothing.
+
+To time another build, such as one from another branch, pass its executable with `--exe <path>`. `--exe` changes only the startup and request rows. The store rows always come from the checkout the task runs in, whose store benchmark the task still builds. To compare the store rows of two revisions, run the task in a checkout of each.
+
+The following output comes from a run on macOS 27 on an Apple silicon Mac, at the commit that added this output, with 20 samples after the release executable and the benchmark were already built. A first run also compiles them:
+
+```console
+$ cargo xtask bench --samples 20
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask bench --samples 20`
+    Finished `release` profile [optimized] target(s) in 0.05s
+    Finished `bench` profile [optimized] target(s) in 0.04s
+benchmark                                                samples     median        p90        min        max
+startup: ready line                                           20    2.17 ms    3.04 ms    1.77 ms  106.79 ms
+startup: first response                                       20    2.54 ms    3.50 ms    2.12 ms  107.60 ms
+request: portal status                                        20   118.5 µs   204.4 µs    86.3 µs   278.0 µs
+request: authority OpenID configuration                       20   142.1 µs   206.3 µs   102.2 µs   249.2 µs
+request: authority signing keys                               20   142.9 µs   203.1 µs   102.0 µs   236.6 µs
+request: Graph without a token                                20   146.0 µs   214.2 µs   102.1 µs   247.9 µs
+request: Key Vault without a token                            20   159.6 µs   246.5 µs   105.8 µs   288.0 µs
+request: Resource Manager without a route                     20   119.5 µs   172.3 µs    84.6 µs   196.1 µs
+request: authority signing keys, first for a new tenant       20   39.52 ms   99.03 ms   13.09 ms  134.13 ms
+store: put                                                    20     9.9 µs    10.5 µs     9.5 µs    12.7 µs
+store: get                                                    20     125 ns     250 ns      83 ns     334 ns
+store: snapshot                                               20      42 ns      42 ns       0 ns      83 ns
+store: restore after one write                                20     5.6 µs     6.1 µs     5.3 µs     6.2 µs
+store: reset                                                  20    37.9 µs    38.7 µs    37.4 µs    40.5 µs
+$ echo "exit $?"
+exit 0
+```
+
+Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. [Compare two revisions](#compare-two-revisions) describes how to compare them. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
+
+The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end against a debug build and checks its 14 rows. Another reads the request log of the `azure-double` it times and checks that the tenant's signing keys were requested once, with status 200, before the first timed round. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
+
+### Compare two revisions
+
+This comparison shows whether a change makes a row slower than the base revision. The [code instructions](../.github/instructions/code.instructions.md) ask for it when a change touches startup, a provider's request path, or the state store, and only a slowdown that it flags calls for a fix.
+
+1. Use one idle machine, and keep it idle through every run. For a pull request, use an Azure Linux 4 environment with the pinned toolchain.
+2. Run the task in a checkout of each revision, because `--exe` changes only the startup and request rows. Use the same options in every run.
+3. Run the task five times in each checkout, alternating between them and starting with the base: base, change, base, change, and so on. Each run prints one median for each row.
+4. Compare a row only when both revisions measure the same workload for it. Each checkout defines its own workloads, so the same command and row name can measure different work, such as when the change edits a benchmark's fixture or requests. Mark such a row as not comparable, say what differs, and flag no slowdown for it.
+5. Flag a slowdown for a comparable row when each of the change's five medians is slower than each of the base's five medians. A single run of each revision, or the spread within one run, flags no slowdown.
+6. Report the ten outputs in the order they ran, with both commit SHAs and the commands that produced them. When no row exercises the changed path, say so.
+
+The comparison doesn't check a timing against a budget.
 
 ## cargo xtask ci
 
@@ -141,7 +245,7 @@ The `portal-assets` step needs Node.js on `PATH` and the portal's locked package
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all ten steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all eleven steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -191,18 +295,76 @@ $ echo "exit $?"
 exit 1
 ```
 
+The tests of the [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) check the run's containers, exit status, and cleanup, so they run only some steps. They set `DOUBLE_TEST_CI_STEPS` to step names separated by commas and run `cargo xtask ci --runtime podman`. The isolated run checks the names before it starts and passes them to the acceptance container as `cargo xtask ci --steps`, which runs only those steps, in suite order. Spaces around a name are ignored. It first prints how many it runs, and when one step passes it ends with `the 1 step passed`. A name that isn't a step or an empty name fails the task before it runs a step, and the error lists the step names. A value that isn't Unicode fails with `DOUBLE_TEST_CI_STEPS takes step names, and its value isn't Unicode`. Plain `cargo xtask ci` ignores the variable and runs the whole suite, so a shell that still has it set can't shorten an ordinary run. This output is shortened inside the `doc` step:
+
+```console
+$ cargo xtask ci --steps fmt,doc
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running `target/debug/xtask ci --steps fmt,doc`
+Runs 2 of 11 steps.
+==> fmt: cargo fmt --all -- --check
+ok fmt
+==> doc: cargo doc --workspace --no-deps --locked
+...
+ok doc
+all 2 steps passed
+$ DOUBLE_TEST_CI_STEPS=docs cargo xtask ci --runtime podman
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask ci --runtime podman`
+DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, deny, portal-assets, notices; not 'docs'
+$ echo "exit $?"
+exit 1
+```
+
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
-To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`, with `DOUBLE_TEST_CI_STEPS` unset so that it runs the whole suite. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+
+## cargo xtask contoso-sample
+
+This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance/contoso-dotnet-sample/README.md). It runs the sample's one command, `contoso-expenses-sample`, in the sample's dev container image, signs both fictional users in through Microsoft Edge in the portal check image, and checks Adele's sign-out, in one Podman pod with no network. Then it starts the sample in two more offline pods, one with port 5000 busy and one without a prepared package, and checks that each start stops with an error that names the cause. The test's README describes how to build both images, what the browser checks, and each outcome. [xtask/src/contoso_sample.rs](../xtask/src/contoso_sample.rs) holds the runner.
+
+```shell
+cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--output-directory <directory>]
+```
+
+Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. A relative `--output-directory` is resolved to an absolute path before Podman mounts it. The task exits with status 0 when every check passes and Podman confirms that the run's pods and volume are gone. It exits with 1 (`FAIL`) when a check fails and Podman confirms the cleanup. It exits with 2 (`ERROR`) when it can't verify the result, including when `podman run` exits with a status other than the one the browser checks recorded, or when Podman doesn't confirm the cleanup; if a check also failed, the `ERROR` line gives both reasons. `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser or startup checks.
+
 ## cargo xtask deny
 
-This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it.
+This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it. The task runs cargo-deny with `--color never`, because it reads cargo-deny's log. The output has no colors, even when `CARGO_TERM_COLOR` asks for them.
 
 ## cargo xtask dev-container-pins
 
-The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in the [CI workflow](../.github/workflows/ci.yml). To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except `CARGO_DENY_VERSION`, with the image on each of its `FROM` lines, and the task checks it too. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of either Containerfile, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with `samples/contoso-dotnet/.devcontainer/Containerfile` has the sample's pins; any other copy has the dev container's.
 
-When every pin matches, the task prints one `ok:` line with the number of pins and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
+The checker reads every `FROM` regardless of casing or indentation. Write each one on a single line as `FROM [--platform=<platform>] <image> [AS <stage>]`; the checker reports a finding for unsupported `FROM` forms. When every pin matches, the task prints one `ok:` line for each Containerfile with the number of pins, one that confirms that the release image matches, and exits with status 0. Otherwise it prints each finding and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfiles, so a mismatch also fails the `test` step of `cargo xtask ci`.
+
+## cargo xtask flags
+
+This task checks the [feature flag](design/feature-flags.md) declaration in [crates/azure-double-flags](../crates/azure-double-flags) against the workspace version and the code that reads each flag. It runs every check that the design's [lifetime rule](design/feature-flags.md#the-lifetime-rule) and [stale references](design/feature-flags.md#stale-references) sections describe. To check another folder laid out like the workspace, pass its path: `cargo xtask flags <root>`. The task then reads the workspace version from `<root>/crates/azure-double/Cargo.toml` and the Rust sources under `<root>/crates`, and checks them against the declaration it was built with.
+
+When every check passes, the task prints one `ok:` line and exits with status 0:
+
+```console
+$ cargo xtask flags
+...
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.15s
+     Running `target/debug/xtask flags`
+ok: workspace version 0.1.0, declared flags: 1, flag reads: 0; no flag is at its remove-by version, and every read names a declared flag
+```
+
+Otherwise it prints one line for each finding and exits with status 1. In this run, `/tmp/flags-example/crates/azure-double/Cargo.toml` sets the version `1.0.0`, and `/tmp/flags-example/crates/azure-double/src/main.rs` reads a flag that the declaration doesn't have:
+
+```console
+$ cargo xtask flags /tmp/flags-example
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running `target/debug/xtask flags /tmp/flags-example`
+flag test: the workspace version 1.0.0 is at or past its remove-by version 1.0.0, so remove the flag and the code it guards
+crates/azure-double/src/main.rs:2: reads the flag preview, which FLAGS in crates/azure-double-flags doesn't declare
+```
+
+The `flags` tests run the task on the workspace, so a finding also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask guide-check
 
@@ -272,11 +434,39 @@ but the command printed
 ```
 ## cargo xtask lint
 
-This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
+This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
 
-The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all six steps pass, the last line is `all 6 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1. The task takes no arguments.
+The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all seven steps pass, the last line is `all 7 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
 
-The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, or dependency-policy failure without waiting for the whole suite.
+`cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](../CONTRIBUTING.md#check-each-commit) runs it.
+
+The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, content, or dependency-policy failure without waiting for the whole suite.
+
+## cargo xtask lint-content
+
+This task checks rules about the repository's text content. It lists every file that Git tracks, in the repository that contains the current directory, and reads each file that a rule covers, as the working tree holds it. With `--staged`, it lists only the files staged for the next commit and reads them as the index holds them, so unstaged edits don't change the result. It uses no network, so it runs in the offline CI lint job. It prints one line per finding, with the file, the line, and the fix, then a summary line. It exits with status 1 when it finds a problem, and with status 0 otherwise.
+
+The task reports a text file that doesn't end with a newline when [.editorconfig](../.editorconfig) sets `insert_final_newline = true` for it. With `--staged`, it reads `.editorconfig` and `.gitattributes` as the index holds them. The last section of `.editorconfig` that matches the file's name and sets the property decides, and `unset` there means no newline is required. Property names and values ignore case. The task supports the section forms `*`, `?`, and one `{a,b}` group without `/`, and fails on any other form rather than guess what it matches. The rules read the contents of regular files only, and skip symbolic links and submodules. The script rule also matches a symbolic link by its name, without reading its target. They also skip a path that isn't UTF-8, which Git allows, because they name files as text. The final newline rule skips an empty file, a file with a NUL byte, and a file whose [.gitattributes](../.gitattributes) entry sets `-text`, `-whitespace`, or `linguist-generated`. Those attributes mark binary files, byte-for-byte copies, and files that a tool writes, such as NuGet's `packages.lock.json`. The task reads them as `git check-attr` does, so `.git/info/attributes`, a personal attributes file, and the system one count too. A setting there can skip a file in the hook that CI still checks.
+
+The wording rules apply to the pages that the [documentation instructions](../.github/instructions/documentation.instructions.md) cover: Markdown under `docs/`, each `README.md`, `CONTRIBUTING.md`, and `AGENTS.md`, except files under a `fixtures` folder, which hold test data. They skip fenced code blocks, inline code, and lines that start with `>`, and read the rest of each line, including link targets and HTML comments. A line fails when it has:
+
+- One of the words `yet`, `currently`, `for now`, or `today`, in any case. The documentation instructions say to describe the product as it is, in present tense, and not to describe temporary conditions.
+- A sentence that opens with `There is`, `There's`, or `There are`, which the [contribution review](../.github/skills/contribution-review/SKILL.md#review-the-contribution) lists among the writing rules.
+- A curly quote, which the same writing rules exclude.
+
+The script rule reports a script that isn't on the list in [xtask/src/content/scripts.rs](../xtask/src/content/scripts.rs). A path is a script when it has one of the extensions `.sh`, `.bash`, `.zsh`, `.ksh`, `.csh`, `.fish`, `.ps1`, `.psm1`, `.psd1`, `.cmd`, or `.bat`, in upper or lower case, even as a symbolic link. A regular file without an extension is also a script when its first line starts with `#!`. A name whose only dot is its first character, such as `.sh` or `.gitignore`, has no extension. The rule reads the first line of such a file only when it's a regular file, and reads neither a symbolic link nor its target. The list holds each allowed script and its reason; [AGENTS.md](../AGENTS.md#conventions) says when a file may be a script. The full check, without `--staged`, also reports a listed script that Git no longer tracks, so the list shrinks when a script goes. It does this only when Git tracks the list's own file, `xtask/src/content/scripts.rs`, so it applies to this repository. The staged check sees only the staged files, so it doesn't report a listed script that's gone.
+
+In this run, a staged page doesn't end with a newline, so the staged check fails:
+
+```console
+$ cargo xtask lint --staged
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask lint --staged`
+error: docs/scratch.md:2: The file doesn't end with a newline, which .editorconfig requires. Add one after the last line.
+The staged files break the content rules in 1 place.
+$ echo "exit $?"
+exit 1
+```
 
 ## cargo xtask lint-fixtures
 The [lint policy](architecture.md#lint-policy) works only while each lint in it still fires. This task proves that it does. It runs Clippy with the workspace lint configuration on the [lint fixtures](../tests/lint-fixtures), a crate of deliberately incorrect code outside the workspace. Each fixture file names every lint it expects on its own `// expect-lint:` line. The task fails when Clippy reports a different set for any file, so a missing lint is a failure even when another file produces the same lint.
@@ -347,11 +537,11 @@ Wrote THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt: 23 Rust crates listed
 
 ## cargo xtask package
 
-This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and target that [xtask/src/release.rs](../xtask/src/release.rs) names, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
+This task builds the release of `azure-double` for `x86_64-unknown-linux-gnu`, the package and first target that [xtask/src/release.rs](../xtask/src/release.rs) lists, and writes three files to `target/package`, or to the directory after `--out-dir`: the installer, the `tar.gz` archive, and `SHA256SUMS`. The [install section of the CLI guide](cli.md#install-the-cli) describes the files and how to install them. [xtask/src/package.rs](../xtask/src/package.rs) writes them.
 
-The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates yet, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache.
+The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
-The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task prints `SHA256SUMS`, then the output directory:
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. Use a new or empty `--out-dir` for another version, another target, or `--include`. The task prints `SHA256SUMS`, then the output directory:
 
 ```console
 $ cargo xtask package --out-dir target/package
@@ -362,6 +552,25 @@ ff6026cfbf665845922fa8454e905cd409766c762d82b18973656cc5ca452ca7  azure-double-0
 56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
 target/package
 ```
+
+`--target aarch64-apple-darwin` builds for the other target that `release.rs` lists, and writes only the macOS `tar.gz` archive and `SHA256SUMS`. Run it on a Mac with Apple silicon, since the task sets up no cross compiler. `--target x86_64-unknown-linux-gnu` is the same as no `--target`. The archive holds the same files under a folder named like the archive. An unknown target stops the task before it builds:
+
+```console
+$ cargo xtask package --target aarch64-apple-darwin --out-dir target/package-macos
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.64s
+     Running `target/debug/xtask package --target aarch64-apple-darwin --out-dir target/package-macos`
+    Finished `release` profile [optimized] target(s) in 3.57s
+09ad1b241f6b313c6d47914d7cc3cedb2caad26a5877bf9150231f9e1d23e303  azure-double-0.1.0-aarch64-apple-darwin.tar.gz
+target/package-macos
+$ cargo xtask package --target riscv64gc-unknown-linux-gnu
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask package --target riscv64gc-unknown-linux-gnu`
+--target must be one of x86_64-unknown-linux-gnu, aarch64-apple-darwin, not riscv64gc-unknown-linux-gnu.
+$ echo "exit $?"
+exit 1
+```
+
+`--include <directory> --built-from <commit>` adds the archives that other machines built to the Linux build. The two options go together, and only for the Linux target. Before it builds, the task fails unless the working tree matches the current commit, with no changed, staged, or untracked file that Git doesn't ignore, and no file marked assume-unchanged or skip-worktree in the index, because Cargo builds the working tree. Keep the included and output directories outside the checkout, or in an ignored directory such as `target`. The task also fails unless the current commit differs from `<commit>`, the full SHA of a commit in the repository's object format, only in what release preparation changes: the version of `azure-double` in its manifest, [crates/azure-double/Cargo.toml](../crates/azure-double/Cargo.toml), and in its own `[[package]]` entry in `Cargo.lock`. `<commit>` must name a commit. Another changed file, another changed line in those two files, or a changed file mode fails the task, and the error names each one. Then the directory must hold this version's archive for each other target, and no other `.tar.gz` file. Each archive must hold exactly the files this task writes for its target, with an executable whose file signature and CPU field match the target, as [cargo xtask artifact-check](#cargo-xtask-artifact-check) describes, and the same `LICENSE` and `THIRD-PARTY-NOTICES.txt` as this build. The task copies the archives into the output directory, and `SHA256SUMS` lists every other file it writes. [cargo xtask artifact-check](#cargo-xtask-artifact-check) checks all of them.
 
 ## cargo xtask portal-assets
 

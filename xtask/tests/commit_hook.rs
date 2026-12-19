@@ -3,15 +3,46 @@
 //! Each test commits in its own small repository inside the test run's temporary
 //! directory. The repository holds one crate under this workspace's lint levels
 //! and lint configuration, so the hook applies the workspace's rules without
-//! building the workspace. Only that repository's configuration enables the
-//! hook, so the contributor's own Git configuration never changes.
+//! building the workspace. It also holds a stand-in `xtask` crate that takes
+//! the place of the content rules, which `xtask/tests/lint_content.rs` tests,
+//! so the hook's tests build no real task. Only that repository's
+//! configuration enables the hook, so the contributor's own Git configuration
+//! never changes.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
-const PASSED: &str = "pre-commit: rustfmt and Clippy passed";
+const PASSED: &str = "pre-commit: rustfmt, Clippy, and the content rules passed";
+
+/// What the stand-in `xtask` prints, with its arguments.
+const STAND_IN: &str = "stand-in xtask: lint --staged";
+
+/// A staged file that makes the stand-in `xtask` fail.
+const FAIL_CONTENT: &str = "content-rules-fail";
+
+/// The stand-in `xtask`, which prints its arguments. It fails when its current
+/// directory holds [`FAIL_CONTENT`], or when that directory isn't the
+/// repository's root, which holds `.git` and the staged copy doesn't.
+const XTASK: &str = "//! Stands in for the workspace's development tasks.\n\
+                     \n\
+                     use std::io::{self, Write};\n\
+                     use std::path::Path;\n\
+                     use std::process::ExitCode;\n\
+                     \n\
+                     fn main() -> ExitCode {\n    \
+                         let args: Vec<String> = std::env::args().skip(1).collect();\n    \
+                         let _ = writeln!(io::stderr(), \"stand-in xtask: {}\", args.join(\" \"));\n    \
+                         if !Path::new(\".git\").exists() {\n        \
+                             let _ = writeln!(io::stderr(), \"stand-in xtask: not at the root\");\n        \
+                             ExitCode::FAILURE\n    \
+                         } else if Path::new(\"content-rules-fail\").exists() {\n        \
+                             ExitCode::FAILURE\n    \
+                         } else {\n        \
+                             ExitCode::SUCCESS\n    \
+                         }\n\
+                     }\n";
 
 /// Where the small repository keeps its one crate.
 const MEMBER: &str = "crates/azure-double";
@@ -46,7 +77,9 @@ impl ScratchClone {
         fs::create_dir_all(member.join("tests")).expect("the member's tests are created");
         clone.write(
             "Cargo.toml",
-            &format!("[workspace]\nmembers = [\"{MEMBER}\"]\nresolver = \"3\"\n\n{shared}"),
+            &format!(
+                "[workspace]\nmembers = [\"{MEMBER}\", \"xtask\"]\nresolver = \"3\"\n\n{shared}"
+            ),
         );
         clone.write(
             &format!("{MEMBER}/Cargo.toml"),
@@ -57,6 +90,13 @@ impl ScratchClone {
             &format!("{MEMBER}/src/lib.rs"),
             "//! A crate to commit into.\n",
         );
+        fs::create_dir_all(clone.dir.join("xtask/src")).expect("the stand-in xtask is created");
+        clone.write(
+            "xtask/Cargo.toml",
+            "[package]\nname = \"xtask\"\nversion = \"0.0.0\"\nedition.workspace = true\n\
+             publish.workspace = true\n\n[lints]\nworkspace = true\n",
+        );
+        clone.write("xtask/src/main.rs", XTASK);
         clone.write(".gitignore", "/target\n");
         for file in ["clippy.toml", "rustfmt.toml", "rust-toolchain.toml"] {
             fs::copy(root.join(file), clone.dir.join(file)).expect("the configuration is copied");
@@ -249,9 +289,27 @@ fn hook_accepts_clean_change() {
         text.contains(PASSED),
         "the hook didn't report its checks:\n{text}"
     );
+    assert!(
+        text.contains(STAND_IN),
+        "the hook didn't run the content rules:\n{text}"
+    );
     assert_ne!(clone.head(), before);
     let committed = clone.git_ok(["show", "--name-only", "--format=", "HEAD"]);
     assert_eq!(committed, "crates/azure-double/tests/length.rs\n");
+}
+
+#[test]
+fn hook_stops_when_the_content_rules_fail() {
+    let clone = ScratchClone::new("content");
+    let before = clone.head();
+
+    let output = clone.commit(FAIL_CONTENT, "");
+
+    let text = text(&output);
+    assert!(!output.status.success(), "the commit succeeded:\n{text}");
+    assert!(text.contains(STAND_IN), "{text}");
+    assert!(!text.contains(PASSED), "{text}");
+    assert_eq!(clone.head(), before);
 }
 
 #[test]
@@ -285,6 +343,67 @@ fn hook_checks_staged_content() {
     assert_eq!(committed, format!("{path}\n"));
     assert_eq!(clone.git_ok(["show", &format!("HEAD:{path}")]), CLEAN);
     assert_eq!(clone.read(path), LOCKED);
+
+    // An unstaged toolchain file that no toolchain matches changes nothing.
+    // Without RUSTUP_TOOLCHAIN, which `cargo test` sets, rustup reads the file.
+    let staged = clone.head();
+    let other = "crates/azure-double/tests/other.rs";
+    clone.write("rust-toolchain.toml", "[toolchain]\nchannel = \"0.0.0\"\n");
+    clone.write(other, CLEAN);
+    clone.git_ok(["add", other]);
+    let output = clone
+        .commit_command()
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .output()
+        .expect("git commit starts");
+    let accepted = text(&output);
+    assert!(output.status.success(), "the commit failed:\n{accepted}");
+    assert!(accepted.contains(STAND_IN), "{accepted}");
+    assert_ne!(clone.head(), staged);
+}
+
+/// With `CARGO_BUILD_TARGET` set, even to the host, Cargo puts the task under a
+/// directory named for the target. The hook runs the task that Cargo reports,
+/// not an older one in `target/pre-commit/debug`.
+#[cfg(unix)]
+#[test]
+fn hook_runs_the_task_it_builds_for_a_configured_target() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let clone = ScratchClone::new("build-target");
+    let rustc = Command::new("rustc")
+        .arg("-vV")
+        .current_dir(&clone.dir)
+        .output()
+        .expect("rustc starts");
+    assert!(rustc.status.success(), "{}", text(&rustc));
+    let host = String::from_utf8(rustc.stdout)
+        .expect("rustc prints UTF-8")
+        .lines()
+        .find_map(|line| line.strip_prefix("host: ").map(str::to_owned))
+        .expect("rustc names its host");
+    let stale = clone.dir.join("target/pre-commit/debug/xtask");
+    fs::create_dir_all(stale.parent().expect("the task has a directory"))
+        .expect("the build directory is created");
+    fs::write(&stale, "#!/bin/sh\necho 'stale xtask' >&2\nexit 1\n")
+        .expect("the stale task is written");
+    fs::set_permissions(&stale, fs::Permissions::from_mode(0o755))
+        .expect("the stale task is executable");
+    let before = clone.head();
+    clone.write("crates/azure-double/tests/length.rs", CLEAN);
+    clone.git_ok(["add", "crates/azure-double/tests/length.rs"]);
+
+    let output = clone
+        .commit_command()
+        .env("CARGO_BUILD_TARGET", &host)
+        .output()
+        .expect("git commit starts");
+
+    let text = text(&output);
+    assert!(output.status.success(), "the commit failed:\n{text}");
+    assert!(text.contains(STAND_IN), "{text}");
+    assert!(!text.contains("stale xtask"), "{text}");
+    assert_ne!(clone.head(), before);
 }
 
 /// Names the entries in `dir`, or none when it doesn't exist.

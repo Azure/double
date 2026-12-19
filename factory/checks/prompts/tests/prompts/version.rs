@@ -4,7 +4,7 @@
 //! 23.1.1 at 2022-09-01.
 use crate::{
     support::{Checked, Tree, checked, repo},
-    walk::install_runner,
+    walk::build_runner,
 };
 use serde_json::{Value, json};
 use std::{
@@ -122,8 +122,7 @@ pub(crate) fn check(tree: &Tree, step: &str, output: &Value, inputs: &[(&str, &V
 /// no path completes without the candidate run and the coverage record.
 pub(crate) fn version_update_workflow_is_valid() {
     let tree = tree("version-valid");
-    install_runner(&tree.root.join("bin"));
-    let out = Command::new("runner")
+    let out = Command::new(build_runner())
         .args(["validate", "--workflow", WORKFLOW])
         .env("PATH", tree.path())
         .env_remove("FACTORY_RUNNER_MINUTE")

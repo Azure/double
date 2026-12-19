@@ -29,6 +29,9 @@ const pages = [
   ["faults.html", "Faults",
     `<p>Rules that answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, so you can test how your app retries.</p>
       ${status}`, "faults"],
+  ["flags.html", "Feature flags",
+    `<p>Flags that keep functionality in preview off until you turn it on. Functionality in preview is experimental: it can change or go away in any release.</p>
+      ${status}`, "flags"],
   ["devops.html", "Azure DevOps",
     `<p>Local pull requests and real packaged extensions. This is Azure Double's extension host, not the Azure DevOps website or Marketplace.</p>
       <div id="devops-app"></div>`, "devops"],
@@ -52,7 +55,14 @@ const write = (name, text) => writeFile(new URL(name, dist), lf(text));
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 const bundle = { absWorkingDir: fileURLToPath(root), bundle: true, minify: true, legalComments: "external", format: "iife" };
-await build({ ...bundle, entryPoints: ["@fluentui/web-components/link/define.js"], outfile: fileURLToPath(new URL("navigation.js", dist)) });
+// navigation.js defines the Fluent UI components the pages use, the link for the Workspace links
+// and the switch for the Feature flags page, in one bundle so they share one component runtime.
+// Every page loads it before it draws.
+const components = ["link", "switch"].map((name) => `import "@fluentui/web-components/${name}/define.js";\n`).join("");
+await build({
+  ...bundle, stdin: { contents: components, resolveDir: fileURLToPath(root), sourcefile: "components.js" },
+  outfile: fileURLToPath(new URL("navigation.js", dist)),
+});
 const scripts = pages.filter((page) => page[3]).map(([, , , script]) => `pages/${script}.js`);
 await build({ ...bundle, entryPoints: scripts, outdir: fileURLToPath(dist), target: "es2022" });
 await write("shell.css", themeCss() + await readFile(new URL("shell.css", root), "utf8"));
@@ -71,3 +81,4 @@ for (const [file, title, content, script] of pages) {
     .replace("{{content}}", content);
   await write(file, html);
 }
+if (!distOverride) await import("./extensions/build.mjs");
