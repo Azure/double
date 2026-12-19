@@ -176,8 +176,12 @@ fn check_is_root(certificate: &[u8], now: SystemTime) -> Result<(), String> {
         )
         .ok_or("its validity can't be read")?;
     let (not_before, not_after) = validity;
-    if now < not_before || now > not_after {
-        return Err("it isn't valid now".to_owned());
+    if now < not_before {
+        let (date, time) = utc(not_before);
+        return Err(format!("it isn't valid until {date}T{time}Z"));
+    }
+    if now > not_after {
+        return Err(format!("it expired on {}", utc(not_after).0));
     }
     match not_after.duration_since(not_before) {
         Ok(lifetime) if lifetime <= BACKDATE + ROOT_LIFETIME => Ok(()),
@@ -186,6 +190,20 @@ fn check_is_root(certificate: &[u8], now: SystemTime) -> Result<(), String> {
             ROOT_LIFETIME.as_secs() / 86_400
         )),
     }
+}
+
+/// The UTC date, as `YYYY-MM-DD`, and time of day, as `HH:MM:SS`, of `instant`.
+fn utc(instant: SystemTime) -> (String, String) {
+    let at = time::OffsetDateTime::from(instant);
+    (
+        format!(
+            "{:04}-{:02}-{:02}",
+            at.year(),
+            u8::from(at.month()),
+            at.day()
+        ),
+        format!("{:02}:{:02}:{:02}", at.hour(), at.minute(), at.second()),
+    )
 }
 
 /// Reads an X.509 `Time` from its DER tag `tag` and value `contents`.
@@ -256,12 +274,16 @@ mod tests {
         let day = Duration::from_hours(24);
         assert_eq!(at(now() - Duration::from_hours(1)), Ok(()));
         assert_eq!(at(now() + 3650 * day), Ok(()));
-        let invalid = Err(RootCertificateError::NotRoot(
-            "it isn't valid now".to_owned(),
-        ));
+        let invalid = |reason: &str| Err(RootCertificateError::NotRoot(reason.to_owned()));
         let second = Duration::from_secs(1);
-        assert_eq!(at(now() - Duration::from_hours(1) - second), invalid);
-        assert_eq!(at(now() + 3650 * day + second), invalid);
+        assert_eq!(
+            at(now() - Duration::from_hours(1) - second),
+            invalid("it isn't valid until 2027-01-15T07:00:00Z")
+        );
+        assert_eq!(
+            at(now() + 3650 * day + second),
+            invalid("it expired on 2037-01-12")
+        );
     }
 
     #[test]

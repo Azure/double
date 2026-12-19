@@ -41,6 +41,8 @@ enum Value<'a> {
 pub(super) struct Certificate {
     /// Its SHA-256 hash, in lowercase hexadecimal.
     pub(super) hash: String,
+    /// The certificate in DER form, or nothing when its row doesn't hold it as a blob.
+    pub(super) der: Vec<u8>,
     /// Whether its trust settings are exactly the ones Azure Double writes, which mark it
     /// trusted with no other setting.
     pub(super) trusted: bool,
@@ -292,6 +294,10 @@ pub(super) fn read(file: &[u8]) -> Result<Contents, &'static str> {
         };
         contents.certificates.push(Certificate {
             hash: String::from_utf8_lossy(hash).into_owned(),
+            der: match fields.get(1) {
+                Some(Value::Blob(der)) => der.to_vec(),
+                _ => Vec::new(),
+            },
             trusted: fields.get(2) == Some(&Value::Blob(TRUSTED)),
         });
     }
@@ -407,6 +413,7 @@ mod tests {
             Ok(Contents {
                 certificates: vec![Certificate {
                     hash: HASH.to_owned(),
+                    der: vec![0x30; 600],
                     trusted: true,
                 }],
                 azure_double_root: Some(HASH.to_owned()),
@@ -424,6 +431,7 @@ mod tests {
             contents.certificates,
             [Certificate {
                 hash: HASH.to_owned(),
+                der: vec![0x30; 600],
                 trusted: false,
             }]
         );

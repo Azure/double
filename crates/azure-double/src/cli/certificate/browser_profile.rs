@@ -13,7 +13,7 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as 
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 
-use azure_double_tls::{InstallationRoot, RootCertificate};
+use azure_double_tls::{InstallationRoot, RootCertificate, RootCertificateError};
 use rustix::fs::{
     AtFlags, CWD, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, statat, unlinkat,
 };
@@ -193,7 +193,8 @@ pub(super) fn untrust(state: Option<&Path>, profile: &Path) -> io::Result<ExitCo
 /// exactly the entry removed, or why no command does. `trust` writes a root trusted, so it
 /// can't restore another setting. It writes the installation root in `state`, so when that
 /// isn't the removed root, only `--certificate` with a file that holds the removed root restores
-/// it.
+/// it, and only if the file import accepts that root now: it refuses an expired root, for
+/// example. The check is the import's own, at the same clock.
 fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) -> String {
     let old = fingerprint(&removed.hash);
     if !removed.trusted {
@@ -208,11 +209,22 @@ fn restore(state: Option<&Path>, profile: &Path, removed: &sqlite::Certificate) 
             "azure-double certificate trust --browser-profile {}",
             shell_word(profile)
         ),
-        _ => format!(
-            "azure-double certificate trust --browser-profile {} --certificate <file>, where \
-             <file> holds the root {old}",
-            shell_word(profile)
-        ),
+        _ => match RootCertificate::from_file_contents(&removed.der, now()) {
+            Ok(_) => format!(
+                "azure-double certificate trust --browser-profile {} --certificate <file>, \
+                 where <file> holds the root {old}",
+                shell_word(profile)
+            ),
+            Err(problem) => format!(
+                "Azure Double can't restore the removed entry: the installation state doesn't \
+                 hold the root {old}, and trust --certificate refuses a file that holds it, \
+                 because {}.",
+                match problem {
+                    RootCertificateError::NotRoot(reason) => reason,
+                    other => other.to_string(),
+                }
+            ),
+        },
     }
 }
 
