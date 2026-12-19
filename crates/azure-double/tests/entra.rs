@@ -2,6 +2,8 @@
 
 #[path = "support/authority.rs"]
 mod authority;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use std::ops::Deref;
 

@@ -1,6 +1,6 @@
 # Start Azure Double
 
-`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). Before any listener starts, the command imports each tenant document given with [`--seed` or `AZURE_DOUBLE_SEED`](#load-tenants-at-start). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 ## Default ports
 
@@ -41,7 +41,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. Port `0` chooses a different port on each run.
+For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. When `start` imports [seeds](#load-tenants-at-start), `tenants` lists them. Port `0` chooses a different port on each run.
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
@@ -52,7 +52,7 @@ Selecting the Azure DevOps listener adds `endpoints.devOps`. In default plain-HT
 
 ## Fix startup errors
 
-The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the option that moves that listener to standard error, and exits with status `1`. In this run, another `azure-double start` already uses the default ports:
+The command binds every listener before it prints anything. If one can't bind, it closes the listeners it already bound, writes the reason and the option that moves that listener to standard error, and exits with status `1`. A [seed](#load-tenants-at-start) that can't be imported also exits with status `1`, before any listener starts. In this run, another `azure-double start` already uses the default ports:
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --authority-port 0 --graph-port 0
@@ -61,11 +61,94 @@ $ echo "exit $?"
 exit 1
 ```
 
-An unknown option, a missing value, an invalid port, two listeners given the same port other than `0`, or an output format other than `json` exits with status `2`, as other [usage errors](cli.md#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
+An unknown option, a missing value, an invalid port, two listeners given the same port other than `0`, an output format other than `json`, or an empty `--seed` value exits with status `2`, as other [usage errors](cli.md#usage-errors) do. Run `azure-double start --help` to list the options. The defaults count, so `--graph-port 7400` clashes with the portal:
 
 ```text
 --portal-port and --graph-port both choose port "7400". Run 'azure-double start --help' for usage.
 ```
+
+## Load tenants at start
+
+`--seed <document>` gives a [tenant document](management.md#tenants) that `start` imports before any listener starts, so the first request to the sign-in authority finds the tenant. Repeat `--seed` to import more than one document. `start` imports them in the order given, so a later document with the same organization ID replaces an earlier one. The banner lists each seeded tenant, its authority address, and the users who can sign in to it. Those users are the ones whose `accountEnabled` is `true`, whose `userPrincipalName` isn't empty, and whose `userType` is `Member`, or `Guest` with a password in the document; the list leaves out every other user. Under the users, the banner prints the `changes` that [`tenant import`](management.md#tenants) prints: each field the import stores in another form than the document gives it. It prints nothing there when the tenant holds the document as given. This run starts with the fictional Contoso tenant that the directory's tests use, whose import changes its certificate and its member addresses:
+
+```console
+$ ./target/debug/azure-double start --seed crates/azure-double-directory/tests/seed/contoso.json
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   http://localhost:7401/
+  Sign-in authority  http://localhost:7402/
+  Microsoft Graph    http://localhost:7403/
+  Key Vault          http://localhost:7404/
+
+Seeded tenants and the users who can sign in to them:
+
+  Contoso Harness
+    Tenant     96105bea-7666-4165-8e4e-220407addb9b
+    Authority  http://localhost:7402/96105bea-7666-4165-8e4e-220407addb9b
+    Users      alex.admin@contoso.example
+               gina.guest_fabrikam.example#EXT#@contoso.example
+               nora.nested@contoso.example
+               riley.reader@contoso.example
+    changes:
+      {
+        "applications[0].keyCredentials[0].customKeyIdentifier": "added",
+        "applications[0].keyCredentials[0].key": "changed",
+        "groups[0].members@odata.bind[0]": "changed",
+        "groups[0].members@odata.bind[1]": "changed",
+        "groups[1].members@odata.bind[0]": "changed",
+        "groups[2].members@odata.bind[0]": "changed",
+        "groups[2].members@odata.bind[1]": "changed",
+        "groups[3].members@odata.bind[0]": "changed"
+      }
+
+...
+Press Ctrl+C to stop.
+```
+
+With `--output json`, `tenants` lists the same tenants, each with its `tenant` ID, `displayName`, `authority` address, `users` array, and `changes` object. `changes` has the shape that `tenant import --output json` gives it, and is `{}` when the tenant holds the document as given. The banner, like the [management commands](management.md), shows a control character in a seeded name as an escape such as `\n` or `\u{1b}`, so a name can't add a row to the banner or act on the terminal. `--output json` gives each name as the seed does.
+
+From another terminal, `tenant list` shows the seeded tenant while `start` runs:
+
+```console
+$ ./target/debug/azure-double tenant list
+TENANT                                DISPLAY-NAME     USERS  GROUPS  APPLICATIONS  SERVICE-PRINCIPALS  APP-ROLE-ASSIGNMENTS  OAUTH2-PERMISSION-GRANTS  SUBSCRIPTIONS  ETAG
+96105bea-7666-4165-8e4e-220407addb9b  Contoso Harness  4      4       2             3                   2                     1                         0              "1"
+```
+
+Without `--seed`, `start` imports the documents that the `AZURE_DOUBLE_SEED` environment variable lists, in order. Separate them as `PATH` separates folders: with `:` on Linux and macOS, and `;` on Windows. Set the variable once, for example in a shell profile or a dev container's environment, and each `start` imports the same tenants. Any `--seed` replaces the variable for that run instead of adding to it. When the variable is unset or empty, `start` imports no seed:
+
+```console
+$ export AZURE_DOUBLE_SEED=crates/azure-double-directory/tests/seed/contoso.json
+$ ./target/debug/azure-double start
+Azure Double is running on this machine. It never stands in for Azure in production.
+...
+Seeded tenants and the users who can sign in to them:
+
+  Contoso Harness
+...
+Press Ctrl+C to stop.
+```
+
+A seed passes the same checks as `azure-double tenant import`, with these differences:
+
+- A seed replaces a tenant that has the same ID without `--if-match`.
+- The 16 MiB limit on a management request's body doesn't apply.
+- An error gives the seed file's path.
+- `start` reports the changes the import makes in the banner, under the tenant, and in the tenant's `changes` in `tenants` with `--output json`, instead of in an import reply.
+
+A seed that can't be read or imported stops `start` before any listener starts. Standard error gives the seed, the problem, and how to start without the seed: take it out of `--seed`, or out of `AZURE_DOUBLE_SEED` when the variable lists it. The command exits with status `1`. A problem with a field gives the field's path and may quote the field's value, unless the field holds a password or a client secret. For example, when the seed doesn't exist:
+
+```console
+$ ./target/debug/azure-double start --seed missing.json
+Azure Double can't import the seed missing.json. The file can't be read. Check that it exists and that you can read it. To start without it, take it out of --seed.
+$ echo "exit $?"
+exit 1
+```
+
+`start` imports seeds into the tenant store of the `directory` service. When no service that starts keeps tenants, such as when `--service` names only services that don't need the directory, `start` refuses a seed the same way and says to leave it out.
+
+Azure Double keeps its tenants in memory, so they last only until it stops. Each `start` imports its seeds again, so give the same `--seed` to each `start`, or set `AZURE_DOUBLE_SEED` once.
 
 ## Run the managed identity listener
 

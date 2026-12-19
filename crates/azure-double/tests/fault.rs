@@ -5,6 +5,9 @@
 //! The throttling error's shape comes from Microsoft Graph's throttling guidance:
 //! <https://learn.microsoft.com/en-us/graph/throttling#sample-response>.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -1023,7 +1026,7 @@ impl Server {
         }
         args.extend(extra);
         args.extend(["--output", "json"]);
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

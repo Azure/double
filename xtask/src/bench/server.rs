@@ -121,14 +121,15 @@ struct Instance {
 }
 
 impl Instance {
-    /// Starts the executable and waits for its ready line.
+    /// Starts the executable without a seed and waits for its ready line.
     fn start(executable: &Path) -> Result<Self, Box<dyn Error>> {
         let mut command = Command::new(executable);
         command
             .arg("start")
             .args(["--portal-port", "0", "--resource-manager-port", "0"])
             .args(["--authority-port", "0", "--graph-port", "0"])
-            .args(["--key-vault-port", "0", "--output", "json"]);
+            .args(["--key-vault-port", "0", "--output", "json"])
+            .env_remove("AZURE_DOUBLE_SEED");
         Self::ready(command, READY_LIMIT)
     }
 

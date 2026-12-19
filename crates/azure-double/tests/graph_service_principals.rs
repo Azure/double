@@ -17,6 +17,8 @@ mod authority;
     reason = "these tests need only the process and its commands"
 )]
 mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
 use authority::{Answer, CertificateKey, form, parameter, random, send};
 use base64::{

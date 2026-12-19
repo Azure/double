@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handles, Registry};
@@ -24,6 +25,8 @@ pub(crate) struct Assembly {
     pub(crate) catalog: Catalog,
     /// The core services every request reaches.
     pub(crate) services: Core,
+    /// The tenant store, when a service that starts keeps one.
+    pub(crate) directory: Option<Arc<Directory>>,
 }
 
 /// The declaration of the service clock, which every instance starts. It is core, so no selection
@@ -58,6 +61,7 @@ impl Assembly {
             .handles()
             .get(&CLOCK)
             .ok_or("Azure Double's service clock didn't start.")?;
+        let directory = running.handles().get(&DIRECTORY);
         let (started, roster) = running.into_parts();
         let providers: Vec<Arc<dyn Provider>> = started
             .into_iter()
@@ -79,6 +83,7 @@ impl Assembly {
             providers,
             catalog,
             services,
+            directory,
         })
     }
 }

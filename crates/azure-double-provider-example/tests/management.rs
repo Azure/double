@@ -4,6 +4,9 @@
 //! `azure-double` adds its providers, and uses it over HTTP and through the generated commands, as
 //! a person or an agent does.
 
+#[path = "../../azure-double/tests/support/unseeded.rs"]
+mod unseeded;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -1477,7 +1480,7 @@ impl Server {
             args.extend([option, "0"]);
         }
         args.extend(["--output", "json"]);
-        let mut child = Command::new(bin)
+        let mut child = unseeded::command(bin)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

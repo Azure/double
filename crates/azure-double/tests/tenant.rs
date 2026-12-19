@@ -3,6 +3,9 @@
 //! through the commands and over HTTP, changes it at the version it read, and checks that every
 //! refusal says what to do.
 
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -658,7 +661,7 @@ impl Server {
             args.extend([option, "0"]);
         }
         args.extend(["--output", "json"]);
-        let mut child = Command::new(BIN)
+        let mut child = unseeded::command(BIN)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
