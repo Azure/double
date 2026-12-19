@@ -405,6 +405,28 @@
     },
     {
       "case": {
+        "id": "https-authority-metadata",
+        "kind": "positive",
+        "initial_state": "An empty vault, a fresh .NET client with an empty challenge cache, and a test issuer that serves its discovery document and jwks_uri over HTTPS with a certificate that chains to the test issuer's root.",
+        "action": "Change the vault configuration's authority to the test issuer's HTTPS metadata origin. Then set a secret through SecretClient using the released credential flow, and get it.",
+        "expected_result": "The vault reads the issuer's discovery document and signing keys over HTTPS, trusting the issuer's root only because the product started with --trust-root naming it. The authenticated SET returns 200, and GET returns the supplied value.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-18",
+          "content": "The Microsoft identity platform serves an OpenID configuration document at a publicly accessible HTTPS endpoint, whose jwks_uri names the authority's public signing keys at an HTTPS URL."
+        },
+        "comparison_rules": "Compare the SET status and the replayed synthetic value exactly. Do not lock the number of discovery or key requests, which depends on the vault's metadata cache. Keep bearer bytes only in process memory; retain no token or key material.",
+        "api_version": "2026-04-01",
+        "conditions": "Use secret-version-lifecycle conditions with Azure.Identity 1.21.0 and Azure.Core 1.64.0, except that this case switches the authority to the issuer's HTTPS metadata origin. AZURE_DOUBLE_AUTHORITY_ROOT is unset, and the vault configuration names no certificate: the product's --trust-root is the only trust for the issuer's root. The client's own transport trust is unchanged.",
+        "client": {
+          "name": "Azure.Security.KeyVault.Secrets",
+          "version": "4.12.0"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "advanced-authorization-evidence",
         "kind": "state-transition",
         "initial_state": "Independent synthetic nested-group, group-overage and inherited-RBAC fixtures, without a direct secret permission grant.",

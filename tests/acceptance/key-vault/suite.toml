@@ -24,6 +24,7 @@ required = [
     "dotnet-refuses-http-authentication",
     "python-https-and-http-authentication",
     "purge-protection-preserves-recovery",
+    "https-authority-metadata",
 ]
 
 [excluded]

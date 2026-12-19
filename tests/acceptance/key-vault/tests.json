@@ -56,6 +56,9 @@
   "purge-protection-preserves-recovery": [
     "tests/acceptance/key-vault/dotnet/Scenarios.cs::test_dotnet_purge_protection_preserves_recovery"
   ],
+  "https-authority-metadata": [
+    "tests/acceptance/key-vault/dotnet/Scenarios.cs::test_https_authority_certificate"
+  ],
   "advanced-authorization-evidence": [],
   "api-version-rejection-details": [],
   "authority-key-selection-and-audience-alias": []
