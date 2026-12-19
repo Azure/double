@@ -31,6 +31,10 @@ name = "ci_concurrent"
 required-features = ["engine"]
 
 [[test]]
+name = "input_cache_engine"
+required-features = ["engine"]
+
+[[test]]
 name = "artifact"
 path = "tests/artifact.rs"
 required-features = ["engine"]

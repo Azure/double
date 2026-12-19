@@ -28,41 +28,64 @@ system_key() {
 }
 
 fill_system() {
-    local packages
+    local packages cache_dir
     mapfile -t packages < <(system_packages)
     mkdir -p /out/packages
-    tdnf install -y --downloadonly --downloaddir /out/packages "${packages[@]}"
+    # Downloads what `tdnf install` would install here, so the cache holds the same packages that
+    # a run with a network installs.
+    cache_dir=$(mktemp -d)
+    tdnf install -y --downloadonly --setopt=cachedir="$cache_dir" --setopt=keepcache=True "${packages[@]}"
+    find "$cache_dir" -name '*.rpm' -exec cp -t /out/packages {} +
+    rm -r "$cache_dir"
     system_key > /out/key
 }
 
 # Installs the packages that fill-system downloaded for this image, with every repository off,
-# then checks that each system package is installed.
+# then checks that each system package is installed. The cache's list only names the downloads;
+# each package must carry a valid signature from a key that the image keeps in /etc/pki/rpm-gpg,
+# where its repositories' settings find their keys.
 restore_system() {
-    local index downloads sum file rpms packages package
+    local index downloads sum file rpms packages package keys key checked
     index=$cache/system/$(system_key)
     [[ -f $index ]] || missing "the system packages of this image" system
     downloads=$(mktemp -d)
     while read -r sum file; do
+        if [[ $file != *.rpm || $file == */* || $file == .* ]]; then
+            echo "The input cache's list of system packages names $file, which isn't a package file." >&2
+            exit 1
+        fi
         [[ -f $cache/sha256/$sum ]] || missing "system package $file" system
         cp "$cache/sha256/$sum" "$downloads/$file"
         echo "$sum  $downloads/$file" | sha256sum --check --strict --quiet
     done < "$index"
+    keys=(/etc/pki/rpm-gpg/*)
+    for key in "${keys[@]}"; do
+        if [[ -f $key ]]; then
+            rpmkeys --import "$key"
+        fi
+    done
     rpms=("$downloads"/*.rpm)
     if [[ -e ${rpms[0]} ]]; then
+        for file in "${rpms[@]}"; do
+            checked=$(rpmkeys --checksig -- "$file" 2>&1) || checked+=" (failed)"
+            if [[ $checked != *": digests signatures OK" ]]; then
+                echo "The input cache's system package ${file##*/} doesn't carry a valid signature from the image's repositories: ${checked#*: }. Fill the cache again with cargo xtask input-cache <directory> system." >&2
+                exit 1
+            fi
+        done
         tdnf install -y --disablerepo='*' "${rpms[@]}"
     fi
     rm -r "$downloads"
     mapfile -t packages < <(system_packages)
     for package in "${packages[@]}"; do
-        rpm -q "$package" >/dev/null || missing "system package $package" system
+        rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
     done
 }
 
-# Unpacks each crate that Cargo.lock pins into a directory source and points crates.io at it.
-# Cargo checks each crate against the checksum in Cargo.lock, which .cargo-checksum.json repeats.
+# Checks each crate archive that Cargo.lock pins against its checksum there, then unpacks them into
+# a directory source and points crates.io at it.
 restore_crates() {
-    local source=$HOME/.cargo/input-cache line name="" version="" sum
-    mkdir -p "$source"
+    local source=$HOME/.cargo/input-cache line name="" version="" sum actual crates=() crate
     # Parsed in bash because the images have no awk.
     while IFS= read -r line; do
         case $line in
@@ -71,15 +94,60 @@ restore_crates() {
             'version = "'*) version=${line#*\"} version=${version%\"} ;;
             'checksum = "'*)
                 sum=${line#*\"} sum=${sum%\"}
-                [[ -f $cache/sha256/$sum ]] || missing "crate $name $version" crates
-                mkdir "$source/$name-$version"
-                tar xzf "$cache/sha256/$sum" -C "$source/$name-$version" --strip-components=1
-                printf '{"files":{},"package":"%s"}' "$sum" > "$source/$name-$version/.cargo-checksum.json"
+                crates+=("$name $version $sum")
                 ;;
         esac
     done < Cargo.lock
+    # Every archive matches Cargo.lock before any is unpacked.
+    for crate in "${crates[@]}"; do
+        read -r name version sum <<< "$crate"
+        [[ -f $cache/sha256/$sum ]] || missing "crate $name $version" crates
+        actual=$(sha256sum < "$cache/sha256/$sum")
+        if [[ ${actual%% *} != "$sum" ]]; then
+            echo "The input cache's archive of crate $name $version doesn't match the checksum in Cargo.lock. Fill the cache again with cargo xtask input-cache <directory> crates." >&2
+            exit 1
+        fi
+    done
+    mkdir -p "$source"
+    for crate in "${crates[@]}"; do
+        read -r name version sum <<< "$crate"
+        mkdir "$source/$name-$version"
+        tar xzf "$cache/sha256/$sum" -C "$source/$name-$version" --strip-components=1
+        cargo_checksums "$source/$name-$version" "$sum" > "$source/$name-$version/.cargo-checksum.json"
+    done
     printf '[source.crates-io]\nreplace-with = "input-cache"\n\n[source.input-cache]\ndirectory = "%s"\n' \
         "$source" > "$HOME/.cargo/config.toml"
+}
+
+# Prints the .cargo-checksum.json of the unpacked crate in $1, as `cargo vendor` writes it: the
+# SHA-256 of each file, which Cargo checks before it builds the crate, and the archive's, $2.
+cargo_checksums() {
+    local dir=$1 sums entry path first=true
+    local -a files=()
+    sums=$(mktemp)
+    (
+        shopt -s globstar dotglob nullglob
+        cd "$dir"
+        for path in **; do
+            if [[ -f $path && ! -L $path && $path != .cargo-checksum.json ]]; then
+                files+=("$path")
+            fi
+        done
+        if ((${#files[@]} > 0)); then
+            sha256sum --zero -- "${files[@]}"
+        fi
+    ) > "$sums"
+    printf '{"files":{'
+    while IFS= read -r -d '' entry; do
+        path=${entry#*  }
+        path=${path//\\/\\\\}
+        path=${path//\"/\\\"}
+        [[ $first == true ]] || printf ','
+        first=false
+        printf '"%s":"%s"' "$path" "${entry%%  *}"
+    done < "$sums"
+    rm "$sums"
+    printf '},"package":"%s"}' "$2"
 }
 
 # Points each locked npm package that installs on this machine at its tarball in the cache, so
@@ -89,6 +157,7 @@ restore_npm() {
     mkdir -p "$tarballs"
     node - "$cache" "$tarballs" portal/package-lock.json <<'EOF' || exit 1
 const fs = require("fs");
+const crypto = require("crypto");
 const [cache, tarballs, path] = process.argv.slice(2);
 const lock = JSON.parse(fs.readFileSync(path, "utf8"));
 const cpu = { x64: "x64", arm64: "arm64" }[process.arch] ?? process.arch;
@@ -99,6 +168,7 @@ const installs = (limit, value) => {
   return allowed.length === 0 || allowed.includes(value);
 };
 const missing = [];
+const corrupt = [];
 let count = 0;
 for (const [key, entry] of Object.entries(lock.packages)) {
   if (!entry.integrity || entry.link || entry.inBundle) continue;
@@ -110,12 +180,21 @@ for (const [key, entry] of Object.entries(lock.packages)) {
     missing.push(`npm package ${name}@${entry.version}`);
     continue;
   }
+  const bytes = fs.readFileSync(blob);
+  if (crypto.createHash(algorithm).update(bytes).digest("base64") !== digest) {
+    corrupt.push(`${name}@${entry.version}`);
+    continue;
+  }
   const tarball = `${tarballs}/${count++}.tgz`;
-  fs.copyFileSync(blob, tarball);
+  fs.writeFileSync(tarball, bytes);
   entry.resolved = `file:${tarball}`;
 }
 if (missing.length > 0) {
   console.error(`The input cache lacks ${missing.join(", ")}. Fill it with cargo xtask input-cache <directory> npm while a network is available.`);
+  process.exit(1);
+}
+if (corrupt.length > 0) {
+  console.error(`The input cache's tarball of npm package ${corrupt.join(", ")} doesn't match the integrity in portal/package-lock.json. Fill the cache again with cargo xtask input-cache <directory> npm.`);
   process.exit(1);
 }
 fs.writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`);
@@ -166,7 +245,7 @@ provision_packages() {
     cargo metadata --offline --locked --format-version 1 >/dev/null
 }
 
-# xtask/tests/provision_script.rs sources the script to test its functions, so the steps run only
+# xtask/tests/input_cache.rs sources the script to test its functions, so the steps run only
 # when the script runs as a program.
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
     return 0

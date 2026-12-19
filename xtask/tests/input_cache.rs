@@ -37,9 +37,13 @@ impl Scratch {
     }
 
     fn write(&self, name: &str, text: &str) {
+        self.write_bytes(name, text.as_bytes());
+    }
+
+    fn write_bytes(&self, name: &str, bytes: &[u8]) {
         let file = self.path(name);
         fs::create_dir_all(file.parent().expect("a file has a folder")).expect("folder");
-        fs::write(&file, text).expect("the file is written");
+        fs::write(&file, bytes).expect("the file is written");
     }
 }
 
@@ -157,6 +161,58 @@ fn cargo_builds_offline_from_the_crates_the_cache_restores() {
     assert!(built.status.success(), "{}", text(&built.stderr));
 }
 
+/// An archive whose bytes don't match Cargo.lock is refused, by name, before any crate is unpacked.
+#[test]
+fn restoring_refuses_an_archive_that_doesnt_match_cargo_lock() {
+    let scratch = Scratch::new("restore-corrupt");
+    let sum = pack_tiny(&scratch);
+    workspace(&scratch, &sum);
+    let mut bytes = fs::read(scratch.path("tiny-1.0.0.crate")).expect("the crate");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    scratch.write_bytes(&format!("cache/sha256/{sum}"), &bytes);
+    let output = provision(&scratch, "restore_crates");
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "The input cache's archive of crate tiny 1.0.0 doesn't match the checksum in Cargo.lock."
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !scratch.path("home/.cargo/input-cache").exists(),
+        "a crate was unpacked: {stderr}"
+    );
+}
+
+/// The restored crate lists each file's checksum, so Cargo refuses a file changed after unpacking.
+#[test]
+fn cargo_refuses_a_restored_crate_whose_files_changed() {
+    let scratch = Scratch::new("restore-changed");
+    let sum = pack_tiny(&scratch);
+    workspace(&scratch, &sum);
+    fs::create_dir_all(scratch.path("cache/sha256")).expect("the cache folder");
+    fs::copy(
+        scratch.path("tiny-1.0.0.crate"),
+        scratch.path(&format!("cache/sha256/{sum}")),
+    )
+    .expect("the crate is cached");
+    let output = provision(&scratch, "restore_crates");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    scratch.write(
+        "home/.cargo/input-cache/tiny-1.0.0/src/lib.rs",
+        "pub const TINY: u8 = 2;\n",
+    );
+    let built = command(&scratch, env!("CARGO"))
+        .args(["build", "--offline", "--locked"])
+        .output()
+        .expect("cargo runs");
+    let stderr = text(&built.stderr);
+    assert!(!built.status.success(), "{stderr}");
+    assert!(stderr.contains("src/lib.rs"), "{stderr}");
+}
+
 #[test]
 fn restoring_names_the_crate_the_cache_lacks() {
     let scratch = Scratch::new("restore-missing");
@@ -202,18 +258,18 @@ fn filling_names_the_crate_the_configured_source_lacks_and_asks_no_other_registr
     );
 }
 
-/// The SHA-512 of `present tarball`, in the base64 of an npm integrity and in hex.
+/// The SHA-512 of `present tarball` and of `absent tarball`, in the base64 of an npm integrity
+/// and in hex.
 const PRESENT_SHA512: &str =
     "43cy9YuC5SW5hZjuoNQgKGaxeK+AUTLZk70pPRZ3ujmw8mQAPwB2QCRUoewZaoaDhlTp7SqmjizuuuFtmeJ2lQ==";
 const PRESENT_HEX: &str = "e37732f58b82e525b98598eea0d4202866b178af805132d993bd293d1677ba39b0f264003f0076402454a1ec196a86838654e9ed2aa68e2ceebae16d99e27695";
+const ABSENT_SHA512: &str =
+    "0VSUBMY9KKlT+8OuZkxZN5Hmw3WyzFuovtxBnvkscadmp8Gif++32UZBWwNfYrywIG07jVT4aotsp0IOhmGlbw==";
+const ABSENT_HEX: &str = "d1549404c63d28a953fbc3ae664c593791e6c375b2cc5ba8bedc419ef92c71a766a7c1a27fefb7d946415b035f62bcb0206d3b8d54f86a8b6ca7420e8661a56f";
 
-/// The cache restores the npm packages that install on Linux and names each one it lacks.
-#[test]
-fn restoring_npm_packages_names_the_package_the_cache_lacks() {
-    let scratch = Scratch::new("npm");
-    scratch.write(&format!("cache/sha512/{PRESENT_HEX}"), "present tarball");
-    // Sixty-four bytes of 1 and of 2, which no cached package has.
-    let absent = format!("sha512-{}AQ==", "AQEB".repeat(21));
+/// Writes a portal lockfile with `present`, `absent`, and a package for another OS.
+fn npm_lock(scratch: &Scratch) {
+    // Sixty-four bytes of 2, which no cached package has.
     let other = format!("sha512-{}Ag==", "AgIC".repeat(21));
     scratch.write(
         "app/portal/package-lock.json",
@@ -225,7 +281,10 @@ fn restoring_npm_packages_names_the_package_the_cache_lacks() {
                     "version": "1.0.0",
                     "integrity": format!("sha512-{PRESENT_SHA512}"),
                 },
-                "node_modules/absent": { "version": "2.0.0", "integrity": absent },
+                "node_modules/absent": {
+                    "version": "2.0.0",
+                    "integrity": format!("sha512-{ABSENT_SHA512}"),
+                },
                 "node_modules/other-os": {
                     "version": "3.0.0",
                     "os": ["darwin"],
@@ -235,6 +294,14 @@ fn restoring_npm_packages_names_the_package_the_cache_lacks() {
         })
         .to_string(),
     );
+}
+
+/// The cache restores the npm packages that install on Linux and names each one it lacks.
+#[test]
+fn restoring_npm_packages_names_the_package_the_cache_lacks() {
+    let scratch = Scratch::new("npm");
+    scratch.write(&format!("cache/sha512/{PRESENT_HEX}"), "present tarball");
+    npm_lock(&scratch);
     let output = provision(&scratch, "restore_npm");
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
@@ -243,10 +310,7 @@ fn restoring_npm_packages_names_the_package_the_cache_lacks() {
         "{stderr}"
     );
 
-    scratch.write(
-        &format!("cache/sha512/{}", "01".repeat(64)),
-        "absent tarball",
-    );
+    scratch.write(&format!("cache/sha512/{ABSENT_HEX}"), "absent tarball");
     let output = provision(&scratch, "restore_npm");
     assert!(output.status.success(), "{}", text(&output.stderr));
     let lock: serde_json::Value = serde_json::from_str(
@@ -265,5 +329,29 @@ fn restoring_npm_packages_names_the_package_the_cache_lacks() {
         lock["packages"]["node_modules/other-os"]
             .get("resolved")
             .is_none()
+    );
+}
+
+/// A cached tarball whose bytes don't match the lockfile's integrity is refused, by name, and the
+/// lockfile keeps its registry URLs.
+#[test]
+fn restoring_npm_packages_refuses_a_tarball_that_doesnt_match_the_lockfile() {
+    let scratch = Scratch::new("npm-corrupt");
+    scratch.write(&format!("cache/sha512/{PRESENT_HEX}"), "present tarball");
+    scratch.write(&format!("cache/sha512/{ABSENT_HEX}"), "corrupt tarball");
+    npm_lock(&scratch);
+    let before = fs::read_to_string(scratch.path("app/portal/package-lock.json")).expect("lock");
+    let output = provision(&scratch, "restore_npm");
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "The input cache's tarball of npm package absent@2.0.0 doesn't match the integrity"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(scratch.path("app/portal/package-lock.json")).expect("lock"),
+        before
     );
 }
