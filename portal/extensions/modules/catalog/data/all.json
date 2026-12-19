@@ -45,7 +45,7 @@
         "tests/acceptance/graph/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 22,
+        "requiredScenarios": 28,
         "passedRecorded": 0,
         "clients": [
           "Microsoft.Graph 5.99.0",
@@ -132,6 +132,48 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "servicePrincipals.servicePrincipal.ListServicePrincipal",
+          "name": "servicePrincipals.servicePrincipal.ListServicePrincipal",
+          "request": "GET /v1.0/servicePrincipals",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "servicePrincipals.servicePrincipal.GetServicePrincipal",
+          "name": "servicePrincipals.servicePrincipal.GetServicePrincipal",
+          "request": "GET /v1.0/servicePrincipals/{servicePrincipal-id}",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "servicePrincipals.servicePrincipal.GetServicePrincipalByAppId",
+          "name": "servicePrincipals.servicePrincipal.GetServicePrincipalByAppId",
+          "request": "GET /v1.0/servicePrincipals(appId='{appId}')",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-get?view=graph-rest-1.0",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -472,7 +514,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0#http-request",
+          "source": "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/directoryobject-getmembergroups.md#http-request",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -642,6 +684,71 @@
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "lookup-service-principal-by-name",
+          "name": "Lookup service principal by name",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "follow-service-principal-continuations-page-size-filtered-to",
+          "name": "follow-service-principal-continuations: page size, filtered total and continuation",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-service-principal-by-id",
+          "name": "Read service principal by id",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-service-principal-by-app-id",
+          "name": "Read service principal by app id",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "read-missing-service-principal-app-id",
+          "name": "Read missing service principal app id",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/microsoft/SharePoint-Embedded-VS-Code-Extension/blob/b93365a6f4cf265bae2c7697689f41d33f9b332e/src/services/Graph/ApplicationService.ts#L806-L813",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
