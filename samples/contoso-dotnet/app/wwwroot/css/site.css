@@ -14,6 +14,8 @@ body { margin: 0; line-height: 1.5; }
 .brand { align-items: center; color: var(--ink); display: flex; font-size: 1.1rem; font-weight: 600; gap: 0.6rem; text-decoration: none; }
 .brand-mark { background: var(--brand); border-radius: 8px; color: #fff; display: inline-grid; height: 2rem; place-items: center; width: 2rem; }
 .button { border: 1px solid var(--line); border-radius: 6px; color: var(--ink); display: inline-block; font-weight: 600; padding: 0.45rem 1rem; text-decoration: none; }
+button.button { appearance: none; background: none; cursor: pointer; font: inherit; font-weight: 600; line-height: inherit; margin: 0; }
+.sign-out { margin: 0; }
 .button-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
 .page { margin: 0 auto; max-width: 960px; padding: 2.5rem 2rem; }
 .eyebrow { color: var(--brand); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em; margin: 0; text-transform: uppercase; }

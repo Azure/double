@@ -14,7 +14,9 @@
         <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">C</span>Contoso Expenses</a>
         @if (User.Identity?.IsAuthenticated == true)
         {
-            <a class="button" href="/signout" data-testid="sign-out">Sign out</a>
+            <form class="sign-out" method="post" action="/signout" asp-antiforgery="true">
+                <button class="button" type="submit" data-testid="sign-out">Sign out</button>
+            </form>
         }
     </header>
     <main class="page">

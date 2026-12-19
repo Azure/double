@@ -2,7 +2,10 @@
 // Azure Double's sign-in page, and checks the account that the app shows from the ID token. The
 // approver selects her account in the sign-in page's account picker and then signs out; the
 // employee opens Use a password in the same browser session, selects the account, and enters the
-// run's password. The script prints one line per check and exits with status 1 unless all 16 pass.
+// run's password. Before the approver signs out, the script checks that neither a GET of the sign-out
+// address nor a POST without the form's antiforgery token signs her out, and that the sign-out
+// control posts the form with its token. The script prints one line per check and exits with
+// status 1 unless all 19 pass.
 //
 // Edge keeps certificate validation on. The script opts a fresh profile in to the sample's exported
 // public root with azure-double certificate trust --browser-profile, checks that Edge rejects the
@@ -46,8 +49,9 @@ try {
   changeProfileTrust("untrust", profile);
   await expectUntrusted(profile, "after removal");
 }
-const ok = failed === 0 && passed === 16;
-console.log(ok ? `All ${passed} checks passed.` : `${failed} checks failed and ${passed} of 16 passed.`);
+const checks = 19;
+const ok = failed === 0 && passed === checks;
+console.log(ok ? `All ${passed} checks passed.` : `${failed} checks failed and ${passed} of ${checks} passed.`);
 process.exitCode = ok ? 0 : 1;
 
 function newProfile(name) {
@@ -161,11 +165,41 @@ async function approver(page) {
   if (!await signIn(page, user, "approver-sign-in", "pick", pick)) return;
   await expectAccount(page, "approver", "Adele Vance", user);
 
+  // A top-level GET of the sign-out address, as a link or another page's redirect makes, and a
+  // POST without the form's antiforgery token, as another site's form makes, leave her signed in.
+  // The GET opens in its own tab, as a link on another page would. The browser shows its own
+  // error page for the refused method, which page.goto reports as an error, so the check reads
+  // the response itself.
+  const tab = await page.context().newPage();
+  const getResponse = tab.waitForResponse((response) =>
+    response.url() === `${app}/signout` && response.request().method() === "GET");
+  await tab.goto(`${app}/signout`).catch((error) => {
+    if (!String(error).includes("ERR_HTTP_RESPONSE_CODE_FAILURE")) throw error;
+  });
+  const get = await getResponse;
+  await tab.close();
+  if (!await stillSignedIn(page, "get-sign-out-keeps-session", `GET ${app}/signout returned ${get?.status() ?? "no response"}`)) return false;
+  const post = await page.request.post(`${app}/signout`, { form: {}, maxRedirects: 0 });
+  if (!await stillSignedIn(page, "untokened-sign-out-keeps-session", `POST ${app}/signout without the antiforgery token returned ${post.status()}`)) return false;
+
   // Signing out ends the app's session and the sign-in page's, so the account page sends the user
   // back to the sign-in page rather than signing her straight back in.
-  await page.click("[data-testid=sign-out]");
-  await page.waitForURL((url) => url.href.startsWith(app), { timeout: 30_000 });
-  await page.waitForSelector("[data-testid=sign-in]", { timeout: 15_000 });
+  const signOuts = [];
+  const recordSignOut = (request) => {
+    if (request.url() === `${app}/signout`) signOuts.push(request);
+  };
+  page.on("request", recordSignOut);
+  try {
+    await page.click("[data-testid=sign-out]");
+    await page.waitForURL((url) => url.href.startsWith(app), { timeout: 30_000 });
+    await page.waitForSelector("[data-testid=sign-in]", { timeout: 15_000 });
+  } finally {
+    page.off("request", recordSignOut);
+  }
+  const [signOut] = signOuts;
+  const token = new URLSearchParams(signOut?.postData() ?? "").get("__RequestVerificationToken");
+  expect("sign-out-posts-token", signOuts.length === 1 && signOut.method() === "POST" && !!token,
+    `the sign-out control sent ${signOuts.map((request) => `${request.method()} ${request.url()}`).join("; ") || "nothing"}${token ? "" : ", without an antiforgery token"}`);
   await page.goto(`${app}/account`);
   return atSignInPage(page, "sign-out-ends-session");
 }
@@ -189,6 +223,19 @@ async function employee(page) {
   if (await signIn(page, user, "employee-sign-in", "password", usePassword)) {
     await expectAccount(page, "employee", "Alex Wilber", user);
   }
+}
+
+// Opens the account page and passes when it still shows Adele's account, without a new sign-in.
+// Returns whether it passed.
+async function stillSignedIn(page, id, request) {
+  await page.goto(`${app}/account`);
+  const name = page.url() === `${app}/account` ? await text(page, "[data-testid=account-name]") : "(not the account page)";
+  if (name === "Adele Vance") {
+    pass(id, `${request}, and the account page still shows Adele Vance`);
+    return true;
+  }
+  fail(id, `${request}, and then the browser is at ${page.url()}, showing ${name}`);
+  return false;
 }
 
 async function atSignInPage(page, id) {

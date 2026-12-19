@@ -60,7 +60,7 @@ Port forwarding doesn't make a host browser accept the installation root. For a 
 
 3. The runner opts in to trust for a new Edge profile only. It puts the app and Edge in the same pod with only loopback, so `http://localhost:5000` and `https://localhost:7402` reach the same app and authority in both containers. After startup, the sample container runs `azure-double certificate export`. The browser container gets only the exported public certificate, read-only, and passes it to `azure-double certificate trust --browser-profile` with `--certificate`. It doesn't receive the signing key, installation state, or either home directory. If the export is missing or unusable, or the browser image doesn't support the required command, the run stops.
 
-   Edge keeps certificate validation enabled. It must reject the certificate before opt-in and in a second profile, then allow both sign-ins in the opted-in profile. `All 16 checks passed.` means the sign-ins and trust checks succeed, including rejection after `certificate untrust --browser-profile`. A certificate error during sign-in is a failure; don't bypass validation. The runner then starts the sample twice more, once with port 5000 busy and once without one of its prepared packages, and checks that each start stops with an error that names the cause.
+   Edge keeps certificate validation enabled. It must reject the certificate before opt-in and in a second profile, then allow both sign-ins in the opted-in profile. `All 19 checks passed.` means the sign-ins, sign-out and trust checks succeed, including rejection after `certificate untrust --browser-profile`. A certificate error during sign-in is a failure; don't bypass validation. The runner then starts the sample twice more, once with port 5000 busy and once without one of its prepared packages, and checks that each start stops with an error that names the cause.
 
 The runner is headless. No window opens on the host. The illustrations below show the fictional account sequence it checks, not a separate host-browser setup.
 
@@ -74,7 +74,7 @@ Select **Adele Vance** (2). Azure Double's [local sign-in page](../services/entr
 
 ![The local account picker with the fictional Adele Vance account marked 2.](../images/contoso-expenses-pick-account.png)
 
-Check Adele's name, `adele.vance@contoso.example`, and the tenant ID (3). Select **Sign out** (4). This ends both the app session and the sign-in session and takes you back to the home page.
+Check Adele's name, `adele.vance@contoso.example`, and the tenant ID (3). Select **Sign out** (4). This ends both the app session and the sign-in session and takes you back to the home page. **Sign out** submits a form with an antiforgery token, so a link or another site can't sign you out.
 
 ![The fictional account details for Adele Vance marked 3 and the Sign out control marked 4.](../images/contoso-expenses-account-and-sign-out.png)
 
