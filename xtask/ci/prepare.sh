@@ -45,7 +45,7 @@ system() {
 download() {
   curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
     --connect-timeout 20 --speed-limit 1 --speed-time 60 --retry 5 --retry-all-errors \
-    --output "$2" "$1"
+    --output "$2" "$1" || return
   echo "$3  $2" | sha256sum --check --strict
 }
 
@@ -113,14 +113,18 @@ tools() {
 # ring and aws-lc-sys compile C code. Rust's musl target brings musl's libc.a but not its headers,
 # and the build machine's GNU C headers don't match musl, so the cc crate needs musl-gcc, which
 # compiles against musl's own headers. Azure Linux has no musl package, so this builds it from
-# the signed release source, pinned by checksum. It builds for the machine's architecture, and
+# the release source, pinned by checksum. When the download from musl.libc.org or its checksum
+# fails, it downloads the same file from Debian's archive, which keeps musl's release tarball as
+# its original source; the checksum proves the bytes are musl's. It builds for the machine's architecture, and
 # the cc crate finds it on PATH under the name x86_64-linux-musl-gcc or aarch64-linux-musl-gcc.
 musl() {
   local home=${CARGO_HOME:-$HOME/.cargo}
   local arch build
   arch=$(machine)
   build=$(mktemp -d)
-  download "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" "$build/musl.tar.gz" "$MUSL_SHA256"
+  download "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" "$build/musl.tar.gz" "$MUSL_SHA256" ||
+    download "https://deb.debian.org/debian/pool/main/m/musl/musl_$MUSL_VERSION.orig.tar.gz" \
+      "$build/musl.tar.gz" "$MUSL_SHA256"
   tar xzf "$build/musl.tar.gz" -C "$build"
   (
     cd "$build/musl-$MUSL_VERSION"
