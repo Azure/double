@@ -1,9 +1,10 @@
 //! The synthetic tenant and token helpers the Microsoft Graph integration tests share.
 //!
-//! The base tenant holds one member, a confidential client the member has consented to, a second
-//! client with no Microsoft Graph role, and Microsoft Graph's service principal with no
-//! application roles. A test adds the applications, roles, and cases only it needs before the
-//! tenant is imported, so each ID here means the same thing in every test that uses it.
+//! The base tenant holds one member, a confidential client that the tenant grants Microsoft
+//! Graph's delegated `User.Read` for all users, a second client with no Microsoft Graph role, and
+//! Microsoft Graph's service principal with no application roles. A test adds the applications,
+//! roles, and cases only it needs before the tenant is imported, so each ID here means the same
+//! thing in every test that uses it.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::digest;
