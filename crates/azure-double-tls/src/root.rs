@@ -625,6 +625,22 @@ mod tests {
         assert!(RootCertificate::from_file_contents(&der_and_key, at).is_err());
     }
 
+    /// A positive serial number of three bytes, as the CLI's fixture has, reads from a file at a
+    /// fixed time, so the check doesn't depend on the host's clock.
+    #[test]
+    fn a_root_with_a_short_positive_serial_number_reads_at_a_fixed_time() {
+        let at = now();
+        let key = EcdsaKey::generate().unwrap();
+        let der = with_serial_number(&public_root(&key, at), &[0x01, 0x02, 0x03], &key);
+        for contents in [pem_text("CERTIFICATE", &der).into_bytes(), der.clone()] {
+            let read = RootCertificate::from_file_contents(&contents, at);
+            assert_eq!(
+                read.map(|root| root.certificate_der().to_vec()),
+                Ok(der.clone())
+            );
+        }
+    }
+
     /// Loads a root file that holds `key` and `certificate`.
     fn load(key: &EcdsaKey, certificate: &Certificate) -> Result<InstallationRoot, RootError> {
         let key = pem::Pem::new("PRIVATE KEY", key.pkcs8());

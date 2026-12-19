@@ -1685,11 +1685,10 @@ fn trust_with_a_browser_profile_refuses_a_root_whose_serial_number_isnt_valid() 
         )
     };
 
-    // The same root with a valid serial number is trusted, so only the serial number differs.
-    let control = home.join("control");
-    let output = trust(&control, &[0x01, 0x02, 0x03]);
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-
+    // The serial number is checked before the validity, so each refusal below names the serial
+    // number whatever the host's clock says. The same root with a valid serial number is accepted
+    // at a fixed time by `a_root_with_a_short_positive_serial_number_reads_at_a_fixed_time` in
+    // crates/azure-double-tls/src/root.rs, so only the serial number differs.
     let mut accepted = Vec::new();
     for (name, serial) in INVALID_SERIAL_NUMBERS {
         let (profile, before) = trusted_profile(name);
