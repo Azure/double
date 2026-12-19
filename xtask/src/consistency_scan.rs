@@ -3,27 +3,32 @@
 //! finding.
 //!
 //! The scan is deterministic: each rule in [`RULES`] names a job from the
-//! building blocks catalog in `docs/architecture.md` and the literal code that
-//! does it. A rule covers only code, build, or test infrastructure where the
-//! ways behave differently or invite a bug, and where choosing one way needs a
-//! maintainer. Documentation that repeats a fact, and wording or style, are
-//! never a rule: the change that edits the fact updates its documentation in
-//! review. No rule proposes a check that compares file text; a guard is a
-//! behavior test or a code-analysis lint.
+//! building blocks catalog in `docs/architecture.md` and how to find the code
+//! that does it. A rule covers only code, build, or test infrastructure where
+//! the ways behave differently or invite a bug, and where choosing one way
+//! needs a maintainer. Documentation that repeats a fact, and wording or
+//! style, are never a rule: the change that edits the fact updates its
+//! documentation in review. No rule proposes a check that compares file text;
+//! a guard is a behavior test or a code-analysis lint.
+//!
+//! The scan reads the files of the commit at `HEAD`, not the working tree, so
+//! each link in an issue points at the line the scan read.
 //!
 //! An issue carries a hidden marker with its rule's name. The scan never opens
 //! a second issue for a marker that any issue labeled `audit` holds, open or
 //! closed, so a maintainer who closes an issue has decided it, and the scan
 //! doesn't raise it again.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::str::FromStr as _;
 
+use proc_macro2::{TokenStream, TokenTree};
 use serde_json::Value;
 
 use crate::{succeeded, workspace_root};
@@ -36,6 +41,19 @@ const DEFAULT_REPOSITORY: &str = "Azure/double";
 
 const LABELS: [&str; 2] = ["audit", "needs human decision"];
 
+/// The number of issues the scan asks GitHub for on each page of the list.
+const PAGE: usize = 100;
+
+/// How a rule finds the places that do its job.
+#[derive(Debug)]
+pub(crate) enum Finds {
+    /// A line outside a comment that holds one of these texts.
+    Text(&'static [&'static str]),
+    /// A Rust function definition with this name, found in the tokens, so a
+    /// comment or a string that holds the name isn't a place.
+    RustFunction(&'static str),
+}
+
 /// One job that the code does in several ways, and how to find each way.
 #[derive(Debug)]
 pub(crate) struct Rule {
@@ -44,8 +62,8 @@ pub(crate) struct Rule {
     pub(crate) name: &'static str,
     /// The job, as a phrase that follows "Choose one way to".
     pub(crate) job: &'static str,
-    /// Literal text that marks a place doing the job.
-    pub(crate) patterns: &'static [&'static str],
+    /// How to find a place doing the job.
+    pub(crate) finds: Finds,
     /// Whether the rule reads a file, by its path from the repository root.
     pub(crate) covers: fn(&str) -> bool,
     /// The issue that already asks a maintainer to choose, if any.
@@ -60,7 +78,7 @@ pub(crate) const RULES: [Rule; 3] = [
     Rule {
         name: "json-response",
         job: "build a JSON response",
-        patterns: &["fn json_response("],
+        finds: Finds::RustFunction("json_response"),
         covers: |path| rust_source(path) && !test_code(path),
         tracked: None,
         why: "Each copy chooses its own headers, so the fakes answer with different cache and \
@@ -72,7 +90,7 @@ pub(crate) const RULES: [Rule; 3] = [
     Rule {
         name: "azure-error-body",
         job: "build an Azure error body",
-        patterns: &["\"error\":{", "\"error\": {"],
+        finds: Finds::Text(&["\"error\":{", "\"error\": {"]),
         covers: |path| rust_source(path) && !test_code(path),
         tracked: None,
         why: "Each place writes the `code` and `message` fields by hand, so a body can leave out \
@@ -84,7 +102,7 @@ pub(crate) const RULES: [Rule; 3] = [
     Rule {
         name: "browser-launch",
         job: "launch the portal test browser",
-        patterns: &["chromium.launch("],
+        finds: Finds::Text(&["chromium.launch("]),
         covers: |path| {
             [".js", ".mjs", ".cjs", ".ts"]
                 .iter()
@@ -147,13 +165,16 @@ pub(crate) enum Status {
     New,
 }
 
+/// Runs the GitHub CLI with some arguments and returns its standard output.
+type Gh<'a> = dyn FnMut(&[&str]) -> Result<String, Box<dyn Error>> + 'a;
+
 /// Runs the scan, and with `--file-issues`, opens an issue for each new
 /// finding.
 ///
 /// # Errors
 ///
-/// Returns an error when an argument is unknown, Git can't list the files, or
-/// the GitHub CLI fails.
+/// Returns an error when an argument is unknown, Git can't read the commit,
+/// or the GitHub CLI fails.
 pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let mut args = args.into_iter();
     let file_issues = match (args.next(), args.next()) {
@@ -161,81 +182,82 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dy
         (Some(flag), None) if flag == "--file-issues" => true,
         _ => return Err(USAGE.into()),
     };
-    let root = workspace_root();
     let repository =
         std::env::var("GITHUB_REPOSITORY").unwrap_or_else(|_| DEFAULT_REPOSITORY.to_owned());
-    let commit = succeeded(
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["rev-parse", "HEAD"])
-            .output()?,
-        "git rev-parse HEAD",
-    )?;
-    let commit = commit.trim();
-    let paths = succeeded(
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["ls-files", "-z"])
-            .output()?,
-        "git ls-files",
-    )?;
-    let findings = scan(
-        &RULES,
-        paths.split('\0').filter(|path| !path.is_empty()),
-        |path| fs::read_to_string(root.join(path)).ok(),
-    );
-    let issues = if file_issues {
-        audit_issues(&gh(
-            &repository,
-            &[
-                "issue",
-                "list",
-                "--label",
-                LABELS[0],
-                "--state",
-                "all",
-                "--limit",
-                "1000",
-                "--json",
-                "number,body",
-            ],
-        )?)?
-    } else {
-        Vec::new()
+    let mut gh = |args: &[&str]| {
+        let output = Command::new("gh")
+            .args(args)
+            .output()
+            .map_err(|error| format!("could not run gh: {error}"))?;
+        succeeded(output, &format!("gh {} {}", args[0], args[1]))
     };
-    let mut out = io::stdout().lock();
+    execute(
+        &RULES,
+        workspace_root(),
+        &repository,
+        file_issues.then_some(&mut gh as &mut Gh<'_>),
+        &mut io::stdout().lock(),
+    )
+}
+
+/// Scans the commit at `HEAD` in `root` and reports each finding to `out`.
+/// With `gh`, looks up the audit issues and opens an issue for each new
+/// finding; without it, checks no issues and opens none.
+fn execute(
+    rules: &[Rule],
+    root: &Path,
+    repository: &str,
+    mut gh: Option<&mut Gh<'_>>,
+    out: &mut dyn Write,
+) -> Result<(), Box<dyn Error>> {
+    let commit = git(root, &["rev-parse", "HEAD"])?;
+    let commit = commit.trim();
+    let paths = git(root, &["ls-tree", "-r", "-z", "--name-only", commit])?;
+    let paths: Vec<&str> = paths
+        .split('\0')
+        .filter(|path| !path.is_empty() && rules.iter().any(|rule| (rule.covers)(path)))
+        .collect();
+    let contents = read_commit(root, commit, &paths)?;
+    let findings = scan(rules, paths.iter().copied(), |path| {
+        contents.get(path).cloned()
+    });
+    let issues = match gh.as_mut() {
+        Some(gh) => audit_issues(repository, &mut **gh)?,
+        None => Vec::new(),
+    };
     for finding in &findings {
-        let status = status(finding, &issues);
         let summary = format!(
             "{}: {} places in {} files",
             finding.rule.name,
             finding.places.len(),
             finding.files()
         );
-        match status {
-            Status::Tracked(number) => writeln!(out, "{summary}, tracked by #{number}")?,
-            Status::Filed(number) => writeln!(out, "{summary}, already filed as #{number}")?,
-            Status::New if file_issues => {
-                let url = gh(
-                    &repository,
-                    &[
-                        "issue",
-                        "create",
-                        "--title",
-                        &title(finding.rule),
-                        "--body",
-                        &body(finding, &repository, commit),
-                        "--label",
-                        LABELS[0],
-                        "--label",
-                        LABELS[1],
-                    ],
-                )?;
+        match (status(finding, &issues), gh.as_mut()) {
+            (Status::Tracked(number), _) => writeln!(out, "{summary}, tracked by #{number}")?,
+            (Status::Filed(number), _) => {
+                writeln!(out, "{summary}, already filed as #{number}")?;
+            }
+            (Status::New, Some(gh)) => {
+                let url = gh(&[
+                    "issue",
+                    "create",
+                    "--repo",
+                    repository,
+                    "--title",
+                    &title(finding.rule),
+                    "--body",
+                    &body(finding, repository, commit),
+                    "--label",
+                    LABELS[0],
+                    "--label",
+                    LABELS[1],
+                ])?;
                 writeln!(out, "{summary}, filed as {}", url.trim())?;
             }
-            Status::New => writeln!(out, "{summary}, new; --file-issues files it")?,
+            (Status::New, None) => writeln!(
+                out,
+                "{summary}, not checked against audit issues; --file-issues checks and files it"
+            )?,
         }
     }
     if findings.is_empty() {
@@ -244,9 +266,71 @@ pub(crate) fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dy
     Ok(())
 }
 
-/// Finds, for each rule, the lines in the files it covers that hold one of its
-/// patterns, and keeps a rule whose places span more than one file. A line
-/// that starts a comment is not a place.
+fn git(root: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    succeeded(
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()?,
+        &format!("git {}", args[0]),
+    )
+}
+
+/// Reads each path's contents at `commit` through one `git cat-file --batch`.
+/// A file that isn't UTF-8 has no contents.
+fn read_commit(
+    root: &Path,
+    commit: &str,
+    paths: &[&str],
+) -> Result<HashMap<String, String>, Box<dyn Error>> {
+    let mut input = String::new();
+    for path in paths {
+        let _ = writeln!(input, "{commit}:{path}");
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("git cat-file has no input")?;
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output()?;
+    writer
+        .join()
+        .map_err(|_panic| "writing to git cat-file panicked")??;
+    let output = output
+        .status
+        .success()
+        .then_some(output.stdout)
+        .ok_or_else(|| format!("git cat-file failed with {}", output.status))?;
+    let mut contents = HashMap::new();
+    let mut rest = output.as_slice();
+    for path in paths {
+        let end = rest
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or("git cat-file ended early")?;
+        let header = std::str::from_utf8(&rest[..end])?;
+        rest = &rest[end + 1..];
+        if header.ends_with(" missing") {
+            continue;
+        }
+        let size: usize = header.rsplit(' ').next().unwrap_or_default().parse()?;
+        let blob = rest.get(..size).ok_or("git cat-file ended early")?;
+        if let Ok(text) = std::str::from_utf8(blob) {
+            contents.insert((*path).to_owned(), text.to_owned());
+        }
+        rest = rest.get(size + 1..).unwrap_or_default();
+    }
+    Ok(contents)
+}
+
+/// Finds, for each rule, the places in the files it covers that do its job,
+/// and keeps a rule whose places span more than one file.
 pub(crate) fn scan<'a, 'p>(
     rules: &'a [Rule],
     paths: impl IntoIterator<Item = &'p str>,
@@ -260,18 +344,14 @@ pub(crate) fn scan<'a, 'p>(
             let mut places = Vec::new();
             for path in paths.iter().filter(|path| (rule.covers)(path)) {
                 let Some(text) = read(path) else { continue };
-                for (index, line) in text.lines().enumerate() {
-                    let code = line.trim_start();
-                    if code.starts_with("//") || code.starts_with("/*") || code.starts_with('*') {
-                        continue;
-                    }
-                    if rule.patterns.iter().any(|pattern| code.contains(pattern)) {
-                        places.push(Place {
-                            path: (*path).to_owned(),
-                            line: index + 1,
-                        });
-                    }
-                }
+                let lines = match rule.finds {
+                    Finds::Text(patterns) => text_lines(&text, patterns),
+                    Finds::RustFunction(name) => function_lines(&text, name),
+                };
+                places.extend(lines.into_iter().map(|line| Place {
+                    path: (*path).to_owned(),
+                    line,
+                }));
             }
             let finding = Finding { rule, places };
             (finding.files() > 1).then_some(finding)
@@ -279,11 +359,72 @@ pub(crate) fn scan<'a, 'p>(
         .collect()
 }
 
-/// Reads the number and body of each issue in the GitHub CLI's JSON list.
-pub(crate) fn audit_issues(json: &str) -> Result<Vec<(u64, String)>, Box<dyn Error>> {
+/// The lines, counted from 1, that hold one of `patterns` and don't start a
+/// comment.
+fn text_lines(text: &str, patterns: &[&str]) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let code = line.trim_start();
+            !(code.starts_with("//") || code.starts_with("/*") || code.starts_with('*'))
+                && patterns.iter().any(|pattern| code.contains(pattern))
+        })
+        .map(|(index, _)| index + 1)
+        .collect()
+}
+
+/// The lines, counted from 1, where Rust source defines a function named
+/// `name`. Source that doesn't tokenize has none.
+fn function_lines(source: &str, name: &str) -> Vec<usize> {
+    fn walk(tokens: TokenStream, name: &str, lines: &mut Vec<usize>) {
+        let mut after_fn = false;
+        for token in tokens {
+            if let TokenTree::Group(group) = &token {
+                walk(group.stream(), name, lines);
+            }
+            if let TokenTree::Ident(ident) = &token
+                && after_fn
+                && *ident == name
+            {
+                lines.push(ident.span().start().line);
+            }
+            after_fn = matches!(&token, TokenTree::Ident(word) if *word == "fn");
+        }
+    }
+    let mut lines = Vec::new();
+    if let Ok(tokens) = TokenStream::from_str(source) {
+        walk(tokens, name, &mut lines);
+    }
+    lines
+}
+
+/// Lists every issue labeled `audit`, in any state, page by page until a page
+/// comes back short, and returns each one's number and body.
+fn audit_issues(repository: &str, gh: &mut Gh<'_>) -> Result<Vec<(u64, String)>, Box<dyn Error>> {
+    let mut issues = Vec::new();
+    for page in 1.. {
+        let list = gh(&[
+            "api",
+            &format!(
+                "repos/{repository}/issues?labels={}&state=all&per_page={PAGE}&page={page}",
+                LABELS[0]
+            ),
+        ])?;
+        let page = parse_issues(&list)?;
+        let short = page.len() < PAGE;
+        issues.extend(page);
+        if short {
+            break;
+        }
+    }
+    Ok(issues)
+}
+
+/// Reads the number and body of each issue in a JSON list from GitHub.
+fn parse_issues(json: &str) -> Result<Vec<(u64, String)>, Box<dyn Error>> {
     let list: Value = serde_json::from_str(json)?;
     list.as_array()
-        .ok_or("gh issue list did not return a list")?
+        .ok_or("GitHub did not return a list of issues")?
         .iter()
         .map(|issue| {
             let number = issue["number"]
@@ -373,24 +514,18 @@ pub(crate) fn body(finding: &Finding<'_>, repository: &str, commit: &str) -> Str
     )
 }
 
-fn gh(repository: &str, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let output = Command::new("gh")
-        .args(args)
-        .args(["--repo", repository])
-        .output()
-        .map_err(|error| format!("could not run gh: {error}"))?;
-    succeeded(output, &format!("gh {} {}", args[0], args[1]))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::fs;
+    use std::path::PathBuf;
+
+    use serde_json::json;
 
     const RULE: Rule = Rule {
         name: "sample",
         job: "do the sample job",
-        patterns: &["fn sample("],
+        finds: Finds::Text(&["fn sample("]),
         covers: |path| rust_source(path) && !test_code(path),
         tracked: None,
         why: "The copies differ.",
@@ -409,6 +544,107 @@ mod tests {
             tree.get(path).cloned()
         })
     }
+
+    /// Makes a Git repository that commits `entries`, in a directory of its
+    /// own for the test `name`.
+    fn repository(name: &str, entries: &[(&str, &str)]) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("consistency-scan-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        write(&root, entries);
+        git(&root, &["init", "-q"]).unwrap();
+        git(&root, &["add", "."]).unwrap();
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=Scan",
+                "-c",
+                "user.email=scan@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "start",
+            ],
+        )
+        .unwrap();
+        root
+    }
+
+    fn write(root: &Path, entries: &[(&str, &str)]) {
+        for (path, text) in entries {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+    }
+
+    /// A stand-in for the GitHub CLI that keeps the issues it creates and
+    /// lists them, closed, on the pages that follow `before`.
+    struct StandIn {
+        before: Vec<Value>,
+        created: Vec<(Vec<String>, String)>,
+    }
+
+    impl StandIn {
+        fn new(before: Vec<Value>) -> Self {
+            Self {
+                before,
+                created: Vec::new(),
+            }
+        }
+
+        fn gh(&mut self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+            match args {
+                ["api", path] => {
+                    let page: usize = path.rsplit("page=").next().unwrap().parse()?;
+                    let mut all = self.before.clone();
+                    for (index, (_, body)) in self.created.iter().enumerate() {
+                        all.push(json!({
+                            "number": 1000 + index,
+                            "state": "closed",
+                            "body": body,
+                        }));
+                    }
+                    let page: Vec<Value> =
+                        all.into_iter().skip((page - 1) * PAGE).take(PAGE).collect();
+                    Ok(Value::Array(page).to_string())
+                }
+                ["issue", "create", rest @ ..] => {
+                    let body = rest.iter().position(|arg| *arg == "--body").unwrap();
+                    self.created.push((
+                        args.iter().map(|arg| (*arg).to_owned()).collect(),
+                        rest[body + 1].to_owned(),
+                    ));
+                    Ok(format!(
+                        "https://github.com/Azure/double/issues/{}\n",
+                        999 + self.created.len()
+                    ))
+                }
+                _ => Err(format!("unexpected gh {args:?}").into()),
+            }
+        }
+    }
+
+    fn execute_with(rules: &[Rule], root: &Path, stand_in: Option<&mut StandIn>) -> String {
+        let mut out = Vec::new();
+        match stand_in {
+            Some(stand_in) => {
+                let mut gh = |args: &[&str]| stand_in.gh(args);
+                execute(rules, root, "Azure/double", Some(&mut gh), &mut out).unwrap();
+            }
+            None => execute(rules, root, "Azure/double", None, &mut out).unwrap(),
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    const TWO_PLACES: [(&str, &str); 2] = [
+        ("crates/a/src/lib.rs", "fn sample() {}\n"),
+        ("crates/b/src/lib.rs", "fn sample() {}\n"),
+    ];
 
     #[test]
     fn a_job_done_in_two_files_is_a_finding_with_each_place() {
@@ -448,54 +684,143 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_or_open_issue_with_the_marker_stops_a_second_issue() {
-        let tree = files(&[
-            ("crates/a/src/lib.rs", "fn sample() {}\n"),
-            ("crates/b/src/lib.rs", "fn sample() {}\n"),
+    fn the_json_response_rule_finds_definitions_and_not_its_own_rule() {
+        let rules = std::slice::from_ref(&RULES[0]);
+        let mut tree = files(&[
+            ("crates/a/src/lib.rs", "pub(crate) fn json_response() {}\n"),
+            (
+                "xtask/src/consistency_scan.rs",
+                include_str!("consistency_scan.rs"),
+            ),
         ]);
-        let findings = run_scan(&[RULE], &tree);
-        let issues = audit_issues(
-            r#"[{"number":7,"body":"other"},{"number":9,"body":"text\n<!-- consistency-scan: sample -->\n"}]"#,
-        )
-        .unwrap();
-        assert_eq!(status(&findings[0], &issues), Status::Filed(9));
-        assert_eq!(status(&findings[0], &issues[..1]), Status::New);
+        assert!(run_scan(rules, &tree).is_empty());
+        tree.insert(
+            "crates/b/src/lib.rs".into(),
+            "mod x {\n    fn json_response() {}\n}\n".into(),
+        );
+        assert_eq!(
+            run_scan(rules, &tree)[0].places,
+            [
+                Place {
+                    path: "crates/a/src/lib.rs".into(),
+                    line: 1
+                },
+                Place {
+                    path: "crates/b/src/lib.rs".into(),
+                    line: 2
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tracked_rule_names_its_issue() {
         let tracked = Rule {
             tracked: Some(325),
             ..RULE
         };
-        let findings = run_scan(std::slice::from_ref(&tracked), &tree);
+        let findings = run_scan(std::slice::from_ref(&tracked), &files(&TWO_PLACES));
         assert_eq!(status(&findings[0], &[]), Status::Tracked(325));
-    }
-
-    #[test]
-    fn a_filed_issue_is_found_again_on_the_next_run() {
-        let tree = files(&[
-            ("crates/a/src/lib.rs", "fn sample() {}\n"),
-            ("crates/b/src/lib.rs", "fn sample() {}\n"),
-        ]);
-        let findings = run_scan(&[RULE], &tree);
-        let filed = body(&findings[0], "Azure/double", "abc");
-        assert_eq!(status(&findings[0], &[(12, filed)]), Status::Filed(12));
     }
 
     #[test]
     fn every_rule_finds_its_job_in_two_source_files() {
         for rule in &RULES {
-            let pattern = rule.patterns[0];
+            let place = match rule.finds {
+                Finds::Text(patterns) => patterns[0].to_owned(),
+                Finds::RustFunction(name) => format!("fn {name}() {{}}"),
+            };
             let (a, b) = if rule.name == "browser-launch" {
                 ("portal/a.mjs", "portal/b.mjs")
             } else {
                 ("crates/a/src/lib.rs", "crates/b/src/lib.rs")
             };
-            let tree = files(&[(a, pattern), (b, pattern)]);
-            let findings = scan(
-                std::slice::from_ref(rule),
-                tree.keys().map(String::as_str),
-                |path| tree.get(path).cloned(),
+            let tree = files(&[(a, &place), (b, &place)]);
+            assert_eq!(
+                run_scan(std::slice::from_ref(rule), &tree).len(),
+                1,
+                "{}",
+                rule.name
             );
-            assert_eq!(findings.len(), 1, "{}", rule.name);
         }
+    }
+
+    #[test]
+    fn the_scan_files_one_issue_and_none_on_the_next_run_after_it_is_closed() {
+        let root = repository("rerun", &TWO_PLACES);
+        let unchecked = execute_with(&[RULE], &root, None);
+        assert!(
+            unchecked.contains("not checked against audit issues"),
+            "{unchecked}"
+        );
+
+        let mut stand_in = StandIn::new(Vec::new());
+        let first = execute_with(&[RULE], &root, Some(&mut stand_in));
+        let second = execute_with(&[RULE], &root, Some(&mut stand_in));
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(stand_in.created.len(), 1);
+        let (args, body) = &stand_in.created[0];
+        for expected in ["--repo", "Azure/double", "audit", "needs human decision"] {
+            assert!(
+                args.iter().any(|arg| arg == expected),
+                "{expected}: {args:?}"
+            );
+        }
+        assert!(body.contains("<!-- consistency-scan: sample -->"));
+        assert!(
+            first.contains("filed as https://github.com/Azure/double/issues/1000"),
+            "{first}"
+        );
+        assert!(second.contains("already filed as #1000"), "{second}");
+    }
+
+    #[test]
+    fn an_issue_beyond_the_first_page_stops_a_second_issue() {
+        let root = repository("pages", &TWO_PLACES);
+        let mut before: Vec<Value> = (1..=PAGE)
+            .map(|number| json!({"number": number, "body": "other"}))
+            .collect();
+        before.push(json!({
+            "number": 1 + PAGE,
+            "state": "closed",
+            "body": "<!-- consistency-scan: sample -->",
+        }));
+        let mut stand_in = StandIn::new(before);
+        let out = execute_with(&[RULE], &root, Some(&mut stand_in));
+        fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(stand_in.created, Vec::<(Vec<String>, String)>::new());
+        assert!(
+            out.contains(&format!("already filed as #{}", 1 + PAGE)),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_issue_links_to_the_lines_of_the_commit_not_the_working_tree() {
+        let root = repository("worktree", &TWO_PLACES);
+        let commit = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        write(
+            &root,
+            &[
+                ("crates/a/src/lib.rs", "\n\nfn sample() {}\n"),
+                ("crates/c/src/lib.rs", "fn sample() {}\n"),
+            ],
+        );
+        let mut stand_in = StandIn::new(Vec::new());
+        execute_with(&[RULE], &root, Some(&mut stand_in));
+        fs::remove_dir_all(&root).unwrap();
+
+        let body = &stand_in.created[0].1;
+        let blob = format!("https://github.com/Azure/double/blob/{}", commit.trim());
+        assert!(
+            body.contains(&format!("({blob}/crates/a/src/lib.rs#L1)")),
+            "{body}"
+        );
+        assert!(!body.contains("#L3"), "{body}");
+        assert!(!body.contains("crates/c"), "{body}");
+        assert!(body.contains("2 places in 2 files"), "{body}");
     }
 
     #[test]
