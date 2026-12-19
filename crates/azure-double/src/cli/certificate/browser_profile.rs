@@ -13,7 +13,7 @@ use std::process::{self, ExitCode};
 
 use azure_double_tls::InstallationRoot;
 use rustix::fs::{
-    AtFlags, CWD, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, unlinkat,
+    AtFlags, CWD, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, statat, unlinkat,
 };
 use rustix::io::Errno;
 
@@ -27,6 +27,9 @@ const DATABASE: &str = "Default/ServerCertificate";
 
 /// The database file's name in the profile's `Default` directory.
 const DATABASE_NAME: &str = "ServerCertificate";
+
+/// The file a running browser keeps in the profile directory.
+const MARKER: &str = "SingletonLock";
 
 pub(super) fn trust(state: &Path, profile: &Path) -> io::Result<ExitCode> {
     let checked = match database(profile) {
@@ -294,33 +297,68 @@ fn database(profile: &Path) -> Result<Checked, String> {
         }
     }
     let directories = [private(&profile)?, private(&profile.join("Default"))?];
-    if fs::symlink_metadata(profile.join("SingletonLock")).is_ok() {
-        return Err(format!(
-            "A browser is using the profile {}, and reads its certificates only when it starts. \
-             Close the browser, then run this command again.",
-            profile.display()
-        ));
+    if fs::symlink_metadata(profile.join(MARKER)).is_ok() {
+        return Err(in_use(&profile));
     }
     let sibling = |suffix: &str| {
         let mut name = database.as_os_str().to_owned();
         name.push(suffix);
         PathBuf::from(name)
     };
-    let journal = sibling("-journal");
     if fs::metadata(sibling("-wal")).is_ok()
-        || fs::metadata(&journal).is_ok_and(|metadata| metadata.len() > 0)
+        || fs::metadata(sibling("-journal")).is_ok_and(|metadata| metadata.len() > 0)
     {
-        return Err(format!(
-            "{} has changes the browser hasn't finished writing. Start and close the browser \
-             with this profile, then run this command again.",
-            database.display()
-        ));
+        return Err(unfinished(&database));
     }
     Ok(Checked {
         profile,
         database,
         directories,
     })
+}
+
+fn in_use(profile: &Path) -> String {
+    format!(
+        "A browser is using the profile {}, and reads its certificates only when it starts. \
+         Close the browser, then run this command again.",
+        profile.display()
+    )
+}
+
+fn unfinished(database: &Path) -> String {
+    format!(
+        "{} has changes the browser hasn't finished writing. Start and close the browser with \
+         this profile, then run this command again.",
+        database.display()
+    )
+}
+
+/// Checks again, in the open profile directory `top` and its open `Default` directory just
+/// before the change, that no browser uses the profile and that the database has no journal,
+/// since a browser may have started after the first check. It narrows the time in which a
+/// browser that starts goes unnoticed, but can't close it, so the browser must stay closed until
+/// the command exits.
+fn still_unused(checked: &Checked, top: &File, default: &File) -> Result<(), String> {
+    let found = |directory: &File, name: &str, flags| match statat(directory, name, flags) {
+        Ok(stat) => Ok(Some(stat.st_size)),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(format!(
+            "Cannot read {}: {}",
+            checked.profile.display(),
+            io::Error::from(error)
+        )),
+    };
+    if found(top, MARKER, AtFlags::SYMLINK_NOFOLLOW)?.is_some() {
+        return Err(in_use(&checked.profile));
+    }
+    let wal = format!("{DATABASE_NAME}-wal");
+    let journal = format!("{DATABASE_NAME}-journal");
+    if found(default, &wal, AtFlags::empty())?.is_some()
+        || found(default, &journal, AtFlags::empty())?.is_some_and(|size| size > 0)
+    {
+        return Err(unfinished(&checked.database));
+    }
+    Ok(())
 }
 
 /// The identity of `path`, or `None` when it doesn't exist. Refuses `path` when it exists and
@@ -462,7 +500,8 @@ fn write_database(
 ) -> Result<(), String> {
     let cannot_write =
         |error: io::Error| format!("Cannot write {}: {error}", checked.database.display());
-    let directory = default_directory(checked)?;
+    let (top, directory) = default_directory(checked)?;
+    still_unused(checked, &top, &directory)?;
     match publish(&directory, contents, expected) {
         Ok(true) => Ok(()),
         Ok(false) => Err(changed(&checked.database)),
@@ -472,7 +511,8 @@ fn write_database(
 
 /// Removes the database of `checked` if it is still the version `expected` that was read.
 fn remove_database(checked: &Checked, expected: Version) -> Result<(), String> {
-    let directory = default_directory(checked)?;
+    let (top, directory) = default_directory(checked)?;
+    still_unused(checked, &top, &directory)?;
     match remove(&directory, expected) {
         Ok(true) => Ok(()),
         Ok(false) => Err(changed(&checked.database)),
@@ -504,13 +544,13 @@ fn changed(database: &Path) -> String {
     )
 }
 
-/// The profile's open `Default` directory. It refuses a directory that isn't the one checked
+/// The open profile directory and its open `Default` directory. It refuses a directory that isn't the one checked
 /// before, and creates each directory that didn't exist then, readable only by its owner.
 ///
 /// A directory that didn't exist is created only by this call, so one that appeared in the
 /// meantime is refused, and `Default` is created inside the profile directory opened and
 /// verified first, so nothing is created in a profile that took the checked one's place.
-fn default_directory(checked: &Checked) -> Result<File, String> {
+fn default_directory(checked: &Checked) -> Result<(File, File), String> {
     let [profile, default] = checked.directories;
     let path = checked.profile.join("Default");
     if profile.is_none() {
@@ -520,7 +560,8 @@ fn default_directory(checked: &Checked) -> Result<File, String> {
     if default.is_none() {
         create_directory(&top, &path)?;
     }
-    open_directory(Some(&top), &path, default)
+    let default = open_directory(Some(&top), &path, default)?;
+    Ok((top, default))
 }
 
 /// Creates the profile directory `path`, and the directories above it that don't exist.
