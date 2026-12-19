@@ -5,6 +5,7 @@ mod artifact_check;
 mod bench;
 mod ci;
 mod content;
+mod contoso_sample;
 mod deny;
 mod dev_container;
 mod flags;
@@ -41,13 +42,20 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  contoso-sample Sign both users in to the Contoso Expenses sample in
+                 Microsoft Edge and check Adele's sign-out, then check that
+                 startup stops on a busy port or a missing package, with
+                 Podman, offline.
+                 --browser-image <image> --sample-image <image>
+                 [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, and the release workflow's container match
-                 the files CI reads them from
+                 Check that the version pins in .devcontainer/Containerfile and
+                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
+                 <file>, and the release workflow's container match the files
+                 CI reads them from
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
@@ -93,6 +101,7 @@ fn main() -> ExitCode {
         Some("ci") => {
             return ci::run(args).unwrap_or_else(|error| fail(&*error));
         }
+        Some("contoso-sample") => return contoso_sample::run(args),
         Some("deny") => deny::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {
             (containerfile, None) => dev_container::run(containerfile.as_deref().map(Path::new)),

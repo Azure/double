@@ -1,0 +1,80 @@
+# The Contoso Expenses sample's dev container: Azure Linux 4 with the .NET 10 SDK, and Azure Double and
+# the sample's launcher, contoso-expenses-sample, built from this checkout. It runs as the dev account.
+#
+# The build context is the repository root, which devcontainer.json names. Building the image is the
+# only step that uses the network: it downloads the system packages, the Rust toolchain and crates
+# that build Azure Double and the launcher, and the app's NuGet packages. The launcher then works
+# offline: it restores the app only from the packages the image prepared.
+#
+# CARGO_REGISTRY_MIRROR, optional, is a sparse index URL, such as sparse+https://example.com/index/,
+# of a crates.io mirror that the Azure Double build uses. NUGET_SOURCE, optional, is a NuGet v3 feed
+# URL, such as https://example.com/v3/index.json, that the app's restore uses in place of nuget.org.
+# Each one is set only in a file that exists for its own build step.
+
+# Both stages start from the Azure Linux 4 image that xtask/ci/azure-linux-image pins. The build
+# stage installs the Rust toolchain with the pins of the repository's dev container,
+# .devcontainer/Containerfile, and builds both programs.
+FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5 AS azure-double
+ARG CARGO_REGISTRY_MIRROR=
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG RUST_TOOLCHAIN=1.100.1
+ENV PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN tdnf install -y ca-certificates curl gcc glibc-devel \
+    && tdnf clean all \
+    && curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --output /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum --check --strict \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
+    && rm /tmp/rustup-init
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo .cargo
+COPY crates crates
+COPY factory factory
+COPY xtask xtask
+COPY portal/dist portal/dist
+COPY samples/contoso-dotnet/launcher samples/contoso-dotnet/launcher
+RUN --mount=type=cache,id=contoso-dotnet-sample-azl-cargo-registry,target=/root/.cargo/registry \
+    . /etc/os-release && test "$ID" = azurelinux && test "$VERSION_ID" = 4.0 \
+    && if [ -n "$CARGO_REGISTRY_MIRROR" ]; then \
+        printf '[source.mirror]\nregistry = "%s"\n\n[source.crates-io]\nreplace-with = "mirror"\n' \
+            "$CARGO_REGISTRY_MIRROR" > /root/.cargo/config.toml; \
+    fi \
+    && cargo build --locked --release -j 4 -p azure-double -p contoso-expenses-sample \
+    && rm -f /root/.cargo/config.toml \
+    && cp target/release/azure-double target/release/contoso-expenses-sample / \
+    && rm -rf target
+
+FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+ARG NUGET_SOURCE=
+
+# The base image defines no PATH, so the image sets the whole search path.
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1
+
+# The workspace directory belongs to dev, so a volume mounted there does too.
+RUN . /etc/os-release && test "$ID" = azurelinux && test "$VERSION_ID" = 4.0 \
+    && tdnf install -y dotnet-sdk-10.0 aspnetcore-runtime-10.0 ca-certificates curl openssl sed shadow-utils \
+    && tdnf clean all \
+    && useradd --create-home --uid 1000 --shell /bin/bash dev \
+    && install -d -o dev -g dev /workspaces /workspaces/double
+
+COPY --from=azure-double /azure-double /contoso-expenses-sample /usr/local/bin/
+
+USER dev
+WORKDIR /home/dev
+
+# Restores the app's packages into the dev account's NuGet cache, exactly as its lock file pins
+# them, so the launcher restores and builds the app with no network.
+COPY --chown=dev:dev samples/contoso-dotnet/app/ContosoExpenses.csproj samples/contoso-dotnet/app/packages.lock.json restore/
+RUN cd restore \
+    && if [ -n "$NUGET_SOURCE" ]; then \
+        printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <clear />\n    <add key="source" value="%s" />\n  </packageSources>\n</configuration>\n' \
+            "$NUGET_SOURCE" > nuget.config; \
+    fi \
+    && dotnet restore --locked-mode \
+    && cd .. && rm -rf restore \
+    && azure-double --version && dotnet --version && command -v contoso-expenses-sample

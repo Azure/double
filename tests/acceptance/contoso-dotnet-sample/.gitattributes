@@ -1,0 +1,3 @@
+# The Linux containers read these files. LF on every platform keeps browser/checks.mjs as Linux
+# reads it.
+* text eol=lf

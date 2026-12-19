@@ -513,6 +513,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "contoso-expenses-sample"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

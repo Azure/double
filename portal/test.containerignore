@@ -7,6 +7,12 @@
 !factory
 !factory/**
 !xtask
+!samples
+samples/*
+!samples/contoso-dotnet
+samples/contoso-dotnet/*
+!samples/contoso-dotnet/launcher
+!samples/contoso-dotnet/launcher/**
 !THIRD-PARTY-NOTICES.txt
 !docs
 !docs/**

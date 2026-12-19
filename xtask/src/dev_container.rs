@@ -1,14 +1,15 @@
-//! Compares the version pins in the dev container's Containerfile, and the release
-//! workflow's container image, with the files CI and releases read them from.
+//! Compares the version pins in the dev container's Containerfile and in the
+//! sample's Containerfile, and the release workflow's container image, with the
+//! files CI and releases read them from.
 //!
 //! A Containerfile can't read another file for its `FROM` image or its build
 //! arguments, so it repeats these values. Each copy must match its source:
 //!
 //! | Containerfile pin | Source |
 //! |---|---|
-//! | `FROM` | `xtask/ci/azure-linux-image` |
+//! | `FROM`, on every `FROM` line | `xtask/ci/azure-linux-image` |
 //! | `RUST_TOOLCHAIN` | `channel` in `rust-toolchain.toml` |
-//! | `RUSTUP_VERSION`, `RUSTUP_SHA256`, `CARGO_DENY_VERSION` | The variables of `xtask/ci/prepare.sh` |
+//! | `RUSTUP_VERSION`, `RUSTUP_SHA256`, and in the dev container `CARGO_DENY_VERSION` | The variables of `xtask/ci/prepare.sh` |
 //!
 //! The release workflow's `container` input can't read a file either, so it
 //! repeats `xtask/ci/azure-linux-image` too.
@@ -16,25 +17,42 @@
 use std::error::Error;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use toml::Table;
 use yaml_rust2::YamlLoader;
 
 use crate::workspace_root;
 
-/// The Containerfile, relative to the workspace root.
-const CONTAINERFILE: &str = ".devcontainer/Containerfile";
+/// Each Containerfile, relative to the workspace root, with the build arguments
+/// that the prepare script sets as variables of the same name. The first is the
+/// dev container's; the sample doesn't install cargo-deny.
+const CONTAINERFILES: [(&str, &[&str]); 2] = [
+    (
+        ".devcontainer/Containerfile",
+        &["RUSTUP_VERSION", "RUSTUP_SHA256", "CARGO_DENY_VERSION"],
+    ),
+    (
+        "samples/contoso-dotnet/.devcontainer/Containerfile",
+        &["RUSTUP_VERSION", "RUSTUP_SHA256"],
+    ),
+];
 const IMAGE: &str = "xtask/ci/azure-linux-image";
 const TOOLCHAIN: &str = "rust-toolchain.toml";
 const SCRIPT: &str = "xtask/ci/prepare.sh";
 const RELEASE: &str = ".github/workflows/release.yml";
 
-/// Build arguments that the prepare script sets as variables of the same name.
-const SCRIPT_PINS: [&str; 3] = ["RUSTUP_VERSION", "RUSTUP_SHA256", "CARGO_DENY_VERSION"];
+/// The contents of the files that the pins come from.
+struct Sources {
+    image: String,
+    toolchain: String,
+    script: String,
+}
 
-/// Checks the pins in `containerfile`, or in the workspace's Containerfile when
-/// `None`, and prints a summary.
+/// Checks the pins in each workspace Containerfile, or only in `containerfile`,
+/// and the release workflow's container, and prints a summary. `containerfile`
+/// has the pins of the workspace Containerfile whose path it ends with, or else
+/// of the dev container's.
 ///
 /// # Errors
 ///
@@ -42,22 +60,44 @@ const SCRIPT_PINS: [&str; 3] = ["RUSTUP_VERSION", "RUSTUP_SHA256", "CARGO_DENY_V
 /// source, or an error when a file can't be read.
 pub fn run(containerfile: Option<&Path>) -> Result<(), Box<dyn Error>> {
     let root = workspace_root();
-    let path = containerfile.map_or_else(|| root.join(CONTAINERFILE), Path::to_path_buf);
-    let (pins, findings) = check(
-        &read(&path)?,
-        &read(&root.join(IMAGE))?,
-        &read(&root.join(TOOLCHAIN))?,
-        &read(&root.join(SCRIPT))?,
+    let checks: Vec<(PathBuf, &[&str])> = match containerfile {
+        None => CONTAINERFILES
+            .iter()
+            .map(|(relative, pins)| (root.join(relative), *pins))
+            .collect(),
+        Some(path) => {
+            let pins = CONTAINERFILES
+                .iter()
+                .filter(|(relative, _)| path.ends_with(relative))
+                .max_by_key(|(relative, _)| relative.len())
+                .map_or(CONTAINERFILES[0].1, |(_, pins)| *pins);
+            vec![(path.to_path_buf(), pins)]
+        }
+    };
+    let sources = Sources {
+        image: read(&root.join(IMAGE))?,
+        toolchain: read(&root.join(TOOLCHAIN))?,
+        script: read(&root.join(SCRIPT))?,
+    };
+
+    let mut findings = Vec::new();
+    let mut summaries = Vec::new();
+    for (path, script_pins) in checks {
+        let file = path.display().to_string();
+        let (count, found) = check(&file, &read(&path)?, script_pins, &sources)?;
+        findings.extend(found);
+        summaries.push(format!(
+            "ok: the {count} pins in {file} match their sources"
+        ));
+    }
+    findings.extend(release_container(
         &read(&root.join(RELEASE))?,
-    )?;
+        sources.image.trim(),
+    ));
+    summaries.push(format!("ok: the container in {RELEASE} matches {IMAGE}"));
 
     if findings.is_empty() {
-        writeln!(
-            io::stdout(),
-            "ok: the {} pins in {} and the container in {RELEASE} match their sources",
-            pins,
-            path.display()
-        )?;
+        writeln!(io::stdout(), "{}", summaries.join("\n"))?;
         Ok(())
     } else {
         Err(format!(
@@ -69,22 +109,21 @@ pub fn run(containerfile: Option<&Path>) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Compares the Containerfile's pins and the release workflow's container image
-/// with their sources, given as file contents. Returns the number of Containerfile
-/// pins and one finding for each copy that is missing or differs.
+/// Compares the pins in `containerfile`, the contents of the Containerfile at
+/// `file`, with their sources. Returns the number of pins and one finding for
+/// each copy that is missing or differs.
 fn check(
+    file: &str,
     containerfile: &str,
-    image: &str,
-    toolchain: &str,
-    script: &str,
-    workflow: &str,
+    script_pins: &[&str],
+    sources: &Sources,
 ) -> Result<(usize, Vec<String>), Box<dyn Error>> {
     let mut expected = vec![
-        ("FROM", IMAGE, Some(image.trim().to_owned())),
-        ("RUST_TOOLCHAIN", TOOLCHAIN, channel(toolchain)?),
+        ("FROM", IMAGE, Some(sources.image.trim().to_owned())),
+        ("RUST_TOOLCHAIN", TOOLCHAIN, channel(&sources.toolchain)?),
     ];
-    for name in SCRIPT_PINS {
-        expected.push((name, SCRIPT, script_variable(script, name)?));
+    for &name in script_pins {
+        expected.push((name, SCRIPT, script_variable(&sources.script, name)?));
     }
 
     let mut findings = Vec::new();
@@ -93,12 +132,23 @@ fn check(
             findings.push(format!("{name}: {source} doesn't set this pin"));
             continue;
         };
-        let actual = if *name == "FROM" {
-            single(
-                containerfile
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("FROM ")),
-            )
+        let actual: Result<Vec<&str>, usize> = if *name == "FROM" {
+            let mut images = Vec::new();
+            for (index, line) in containerfile
+                .trim_start_matches('\u{feff}')
+                .lines()
+                .enumerate()
+            {
+                match from_image(line) {
+                    Ok(Some(image)) => images.push(image),
+                    Ok(None) => {}
+                    Err(()) => findings.push(format!(
+                        "FROM: {file}:{}: expected FROM [--platform=<platform>] <image> [AS <stage>] on one line",
+                        index + 1
+                    )),
+                }
+            }
+            Ok(images)
         } else {
             let prefix = format!("ARG {name}=");
             single(
@@ -106,26 +156,28 @@ fn check(
                     .lines()
                     .filter_map(|line| line.strip_prefix(prefix.as_str())),
             )
+            .map(|actual| actual.into_iter().collect())
         };
         match actual {
-            Ok(Some(actual)) if actual.trim() == value => {}
-            Ok(Some(actual)) => findings.push(format!(
-                "{name}: the Containerfile sets {}, but {source} sets {value}",
-                actual.trim()
+            Ok(actual) if actual.is_empty() => findings.push(format!(
+                "{name}: {file} doesn't set this pin; {source} sets {value}"
             )),
-            Ok(None) => findings.push(format!(
-                "{name}: the Containerfile doesn't set this pin; {source} sets {value}"
-            )),
-            Err(count) => findings.push(format!(
-                "{name}: the Containerfile sets this pin {count} times"
-            )),
+            Ok(actual) => findings.extend(
+                actual
+                    .into_iter()
+                    .filter(|actual| actual.trim() != value)
+                    .map(|actual| {
+                        format!(
+                            "{name}: {file} sets {}, but {source} sets {value}",
+                            actual.trim()
+                        )
+                    }),
+            ),
+            Err(count) => findings.push(format!("{name}: {file} sets this pin {count} times")),
         }
     }
-
-    findings.extend(release_container(workflow, image.trim()));
     Ok((expected.len(), findings))
 }
-
 /// Returns a finding unless the release workflow's `jobs.release.with.container`
 /// input is `image`.
 fn release_container(workflow: &str, image: &str) -> Option<String> {
@@ -144,6 +196,43 @@ fn release_container(workflow: &str, image: &str) -> Option<String> {
         None => Some(format!(
             "container: {RELEASE} doesn't set jobs.release.with.container; {IMAGE} sets {image}"
         )),
+    }
+}
+
+/// Reads a single-line FROM instruction, independent of instruction and AS casing.
+fn from_image(line: &str) -> Result<Option<&str>, ()> {
+    let mut fields = line.split_ascii_whitespace();
+    let Some(instruction) = fields.next() else {
+        return Ok(None);
+    };
+    if let Some(prefix) = instruction.strip_suffix(['\\', '`'])
+        && !prefix.is_empty()
+        && "FROM"
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    {
+        return Err(());
+    }
+    if !instruction.eq_ignore_ascii_case("FROM") {
+        return Ok(None);
+    }
+    if line.trim_end().ends_with(['\\', '`']) {
+        return Err(());
+    }
+    let mut image = fields.next().ok_or(())?;
+    if image
+        .strip_prefix("--platform=")
+        .is_some_and(|platform| !platform.is_empty())
+    {
+        image = fields.next().ok_or(())?;
+    }
+    if image.starts_with("--") {
+        return Err(());
+    }
+    match (fields.next(), fields.next(), fields.next()) {
+        (None, None, None) => Ok(Some(image)),
+        (Some(alias), Some(_), None) if alias.eq_ignore_ascii_case("AS") => Ok(Some(image)),
+        _ => Err(()),
     }
 }
 
@@ -186,7 +275,7 @@ fn script_variable(script: &str, name: &str) -> Result<Option<String>, Box<dyn E
 
 #[cfg(test)]
 mod tests {
-    use super::{check, release_container};
+    use super::{Sources, check, release_container};
 
     const IMAGE: &str = "mcr.microsoft.com/azurelinux/core:4@sha256:1111";
     const OTHER: &str = "mcr.microsoft.com/azurelinux/core:4@sha256:2222";
@@ -202,27 +291,20 @@ mod tests {
     fn check_reports_a_release_image_mismatch() {
         let root = crate::workspace_root();
         let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("readable");
-        let image = read(super::IMAGE);
-        let workflow = read(super::RELEASE).replace(image.trim(), OTHER);
-        let (_, matching) = check(
-            &read(super::CONTAINERFILE),
-            &image,
-            &read(super::TOOLCHAIN),
-            &read(super::SCRIPT),
-            &read(super::RELEASE),
-        )
-        .expect("the workspace's files parse");
+        let sources = Sources {
+            image: read(super::IMAGE),
+            toolchain: read(super::TOOLCHAIN),
+            script: read(super::SCRIPT),
+        };
+        let image = sources.image.trim();
+        let (file, pins) = super::CONTAINERFILES[0];
+        let (_, matching) =
+            check(file, &read(file), pins, &sources).expect("the workspace's files parse");
         assert_eq!(matching, Vec::<String>::new());
-        let (_, findings) = check(
-            &read(super::CONTAINERFILE),
-            &image,
-            &read(super::TOOLCHAIN),
-            &read(super::SCRIPT),
-            &workflow,
-        )
-        .expect("the workspace's files parse");
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].starts_with("container: ") && findings[0].contains(OTHER));
+        assert_eq!(release_container(&read(super::RELEASE), image), None);
+        let workflow = read(super::RELEASE).replace(image, OTHER);
+        let finding = release_container(&workflow, image).expect("a finding");
+        assert!(finding.starts_with("container: ") && finding.contains(OTHER));
     }
 
     #[test]

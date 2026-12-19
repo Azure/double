@@ -1,0 +1,21 @@
+{
+  "name": "Contoso Expenses sample",
+  "build": {
+    "dockerfile": "Containerfile",
+    "context": "../../..",
+    "args": {
+      "CARGO_REGISTRY_MIRROR": "${localEnv:CARGO_REGISTRY_MIRROR}",
+      "NUGET_SOURCE": "${localEnv:NUGET_SOURCE}"
+    }
+  },
+  "runArgs": ["--userns=keep-id"],
+  "containerUser": "dev",
+  "remoteUser": "dev",
+  "workspaceMount": "source=${localWorkspaceFolder}/../..,target=/workspaces/double,type=bind",
+  "workspaceFolder": "/workspaces/double/samples/contoso-dotnet",
+  "forwardPorts": [5000, 7402],
+  "portsAttributes": {
+    "5000": { "label": "Contoso Expenses", "onAutoForward": "notify" },
+    "7402": { "label": "Microsoft Entra ID sign-in", "onAutoForward": "silent" }
+  }
+}

@@ -25,13 +25,20 @@ Tasks:
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
                  and name each step that fails
+  contoso-sample Sign both users in to the Contoso Expenses sample in
+                 Microsoft Edge and check Adele's sign-out, then check that
+                 startup stops on a busy port or a missing package, with
+                 Podman, offline.
+                 --browser-image <image> --sample-image <image>
+                 [--output-directory <directory>]
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile,
-                 or in <file>, and the release workflow's container match
-                 the files CI reads them from
+                 Check that the version pins in .devcontainer/Containerfile and
+                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
+                 <file>, and the release workflow's container match the files
+                 CI reads them from
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
@@ -312,15 +319,26 @@ exit 1
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
 To run the same checks inside an isolated container, use `cargo xtask ci --runtime podman`, with `DOUBLE_TEST_CI_STEPS` unset so that it runs the whole suite. It provisions the pinned image and dependencies before running the check list without network access or host mounts. The [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) section describes this command.
+
+## cargo xtask contoso-sample
+
+This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance/contoso-dotnet-sample/README.md). It runs the sample's one command, `contoso-expenses-sample`, in the sample's dev container image, signs both fictional users in through Microsoft Edge in the portal check image, and checks Adele's sign-out, in one Podman pod with no network. Then it starts the sample in two more offline pods, one with port 5000 busy and one without a prepared package, and checks that each start stops with an error that names the cause. The test's README describes how to build both images, what the browser checks, and each outcome. [xtask/src/contoso_sample.rs](../xtask/src/contoso_sample.rs) holds the runner.
+
+```shell
+cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--output-directory <directory>]
+```
+
+Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. A relative `--output-directory` is resolved to an absolute path before Podman mounts it. The task exits with status 0 when every check passes and Podman confirms that the run's pods and volume are gone. It exits with 1 (`FAIL`) when a check fails and Podman confirms the cleanup. It exits with 2 (`ERROR`) when it can't verify the result, including when `podman run` exits with a status other than the one the browser checks recorded, or when Podman doesn't confirm the cleanup; if a check also failed, the `ERROR` line gives both reasons. `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser or startup checks.
+
 ## cargo xtask deny
 
 This task checks every crate in `Cargo.lock` against the [dependency policy](dependency-policy.md) in [deny.toml](../deny.toml). To check another manifest against the same policy, add `--manifest-path <path to Cargo.toml>` after `deny`. The policy page shows its output and the tests that cover it. The task runs cargo-deny with `--color never`, because it reads cargo-deny's log. The output has no colors, even when `CARGO_TERM_COLOR` asks for them.
 
 ## cargo xtask dev-container-pins
 
-The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of the Containerfile, pass its path: `cargo xtask dev-container-pins <file>`.
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except `CARGO_DENY_VERSION`, with the image on each of its `FROM` lines, and the task checks it too. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. CI's own jobs read the image from the file. To check an edited copy of either Containerfile, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with `samples/contoso-dotnet/.devcontainer/Containerfile` has the sample's pins; any other copy has the dev container's.
 
-When every pin matches, the task prints one `ok:` line with the number of Containerfile pins, confirms that the release image matches, and exits with status 0. Otherwise it prints one line for each pin that is missing or differs, naming the pin and both values, and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfile, so a mismatch also fails the `test` step of `cargo xtask ci`.
+The checker reads every `FROM` regardless of casing or indentation. Write each one on a single line as `FROM [--platform=<platform>] <image> [AS <stage>]`; the checker reports a finding for unsupported `FROM` forms. When every pin matches, the task prints one `ok:` line for each Containerfile with the number of pins, one that confirms that the release image matches, and exits with status 0. Otherwise it prints each finding and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfiles, so a mismatch also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask flags
 
