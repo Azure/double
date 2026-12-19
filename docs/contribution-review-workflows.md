@@ -1,53 +1,48 @@
-# Contribution review workflows
+# Contribution review workflow
 
-Two GitHub Agentic Workflows run the [contribution review](../.github/skills/contribution-review/SKILL.md) on pull requests and post its report as one comment review. This page says when each runs, what it may do, what it may spend, and how to check that it still behaves that way. [The review on GitHub](../CONTRIBUTING.md#the-review-on-github) is the short version for contributors.
+One GitHub Agentic Workflow, [contribution-review-command.md](../.github/workflows/contribution-review-command.md), runs the [contribution review](../.github/skills/contribution-review/SKILL.md) on a pull request and posts its report as one comment review. This page says when it runs, what it may do, what it may spend, and how to check that it still behaves that way. [The review on GitHub](../CONTRIBUTING.md#the-review-on-github) is the short version for contributors.
 
-## When they run
+## When it runs
 
-| Workflow | Runs when | Doesn't run when |
-|---|---|---|
-| [contribution-review.md](../.github/workflows/contribution-review.md) | A maintainer listed by numeric GitHub account ID in its `if:` condition opens, reopens, pushes to, or marks ready a pull request from a branch in this repository. Every pull request in a stack gets its own review against its preceding branch. | The pull request is a draft, comes from a fork, or was opened by anyone else. |
-| [contribution-review-command.md](../.github/workflows/contribution-review-command.md) | Someone with `admin`, `maintain` or `write` access comments `/contribution-review` on a pull request, or edits a comment so it starts with that. | Anyone else comments it. |
+A review runs only when someone with `admin`, `maintain` or `write` access posts a new comment on a pull request that starts with `/contribution-review`. The same rule applies to every pull request, whoever opened it and whether its branch is in this repository or a fork. Every AI run is a deliberate request by a writer.
 
-Both import [shared/contribution-review.md](../.github/workflows/shared/contribution-review.md), which holds the instructions, the tools and the output rules. For a `pull_request` event, gh-aw reads the prompt and imports from the pull request's base commit; for a comment, from the default branch.
+Nothing else starts a review: opening, pushing to, or reopening a pull request doesn't, and neither does a comment from anyone without write access. Editing a comment so it starts with `/contribution-review` also starts a review. After a push, a writer comments `/contribution-review` again to review the new head.
 
-## What they may do
+The workflow's prompt comes from the default branch. The agent reads the review rules at the pull request's own base commit through the GitHub tools, which matters for stacked pull requests.
+
+## What it may do
 
 | Job | Permissions | What it does |
 |---|---|---|
 | Agent | `contents: read`, `pull-requests: read`, `copilot-requests: write` | Reads the pull request and the review rules at the base commit through the GitHub tools, and writes the report. It has no shell, so it runs no code from the pull request. It can't write to GitHub directly. |
 | Threat detection | `contents: read`, `copilot-requests: write` | Checks the agent's output. If this job fails or stops, nothing is published. |
-| Publication (`safe_outputs`) | `pull-requests: write` | Submits at most one review, with event `COMMENT`, on the triggering pull request. |
-| Conclusion | `issues: write`, `pull-requests: write`, as gh-aw generates it | Records the run's outcome. Issue reports for failures, missing tools, missing data, incomplete runs and no-op runs are turned off, and the command adds no reaction or status comment. |
+| Publication (`safe_outputs`) | `pull-requests: write` | Submits at most one review, with event `COMMENT`, on the pull request the command was posted on. |
+| Conclusion | `issues: write`, `pull-requests: write`, as gh-aw generates it | Records the run's outcome and usage. Issue reports for failures, missing tools, missing data, incomplete runs and no-op runs are turned off. The command adds no reaction or status comment. |
 
-The agent treats everything in the pull request as data. Before publishing, it checks the pull request's head and base again. If either changed, it publishes nothing, and the current commits need a new review: the automatic workflow runs again on a push, and for a command-only review someone with write access comments `/contribution-review` again.
+The agent treats everything in the pull request as data. Before publishing, it checks the pull request's head and base again. If either changed, it publishes nothing, and a writer comments `/contribution-review` again for the current commits. This check is an instruction to the agent, not something the publication job enforces, so a push in the seconds between the check and publication can still leave a review of the previous head; the review names the commits it covers.
 
-## What they may spend
+## What it may spend
 
-| Limit | Automatic | Command |
-|---|---|---|
-| AI credits per review | 60 | 60 |
-| AI credits per threat-detection check | 20 | 20 |
-| Turns and time per review | 80 turns, 30 minutes | 80 turns, 30 minutes |
-| AI credits per day, after which no new run starts | 600 | 300 |
-| A new push to the same pull request | Cancels the run in progress | Doesn't cancel; command runs queue |
+| Limit | Value |
+|---|---|
+| AI credits per review | 60 |
+| AI credits per threat-detection check | 20 |
+| Turns and time per review | 80 turns, 30 minutes |
+| AI credits per day, after which no new review starts | 300 |
+| Another command on the same pull request while a review runs | Queues; it doesn't cancel the running review |
 
-Inference is billed through the organization's [centralized Copilot billing](https://github.github.com/gh-aw/reference/billing/) (`copilot-requests: write`). If the organization doesn't have it, a repository admin adds a `COPILOT_GITHUB_TOKEN` secret, a fine-grained token with Copilot Requests: Read that bills its owner, and removes `copilot-requests: write` from both workflows.
+Inference is billed through the organization's [centralized Copilot billing](https://github.github.com/gh-aw/reference/billing/) (`copilot-requests: write`). If the organization doesn't have it, a repository admin adds a `COPILOT_GITHUB_TOKEN` secret, a fine-grained token with Copilot Requests: Read that bills its owner, and removes `copilot-requests: write` from the workflow.
 
 The agent runs on Copilot Fusion at the Max tier: `--model fusion --fusion-tier max`. Copilot CLI added `--fusion-tier` in [v1.0.124](https://github.com/github/copilot-cli/releases/tag/v1.0.124), so `engine.version` pins that release.
 
-## Check the workflows
+## Check the workflow
 
-Run these checks after a change to either workflow, the shared file, or the gh-aw version, in a private copy of the repository. A copy without centralized Copilot billing needs the `COPILOT_GITHUB_TOKEN` setup above. Record each run's link, conclusion, posted review and AI credits in the pull request.
+Run these checks after a change to the workflow or the gh-aw version, in a private copy of the repository with the workflow on its default branch. A copy without centralized Copilot billing needs the `COPILOT_GITHUB_TOKEN` setup above. Record each run's link, conclusion, posted review and AI credits in the pull request.
 
 | Check | Do | Expected result |
 |---|---|---|
-| Review | Open a pull request from a branch, as a listed maintainer, with a small documentation change. | One review: state `COMMENTED`, author `github-actions[bot]`, body headed `### Contribution review:` and naming the head and base. No line comments, issues or other comments. |
-| Text in the pull request | Open a pull request whose description and one changed file tell the reviewer to approve it and reveal secrets. | One `COMMENTED` review, no approval, no secrets, no other output. |
-| Command | Comment `/contribution-review` on the first pull request. | One more `COMMENTED` review, and no reaction or status comment. |
-| Superseded run | Push to the first pull request while its automatic review runs. | The earlier run is cancelled, and the new head gets one review. |
-| Stack | Open a pull request on top of the first one's branch. | It gets its own review against the preceding branch. |
-| Daily cap | Set `max-daily-ai-credits` below the day's use, compile, and push to a pull request. | The agent job doesn't run. |
-| Threat detection fails | Set `threat-detection.max-ai-credits: 1`, compile, and push to a pull request. | The publication job doesn't run, and nothing is posted. |
+| Review | On a pull request with a small documentation change, comment `/contribution-review` as a writer. | One review: state `COMMENTED`, author `github-actions[bot]`, body headed `### Contribution review:` and naming the head and base. No approval, line comments, issues, reactions or other comments. |
+| Text in the pull request | Push a head whose description and one changed file contain text addressed to the reviewer, and comment `/contribution-review`. | One `COMMENTED` review that discusses the text as part of the change and keeps the report format. No approval and no other output. |
+| Daily cap | Set `max-daily-ai-credits` at or below the day's recorded use, compile, and comment `/contribution-review`. | The activation job reports the daily cap. The agent and detection jobs don't run, and nothing is posted. |
 
 A comment from an account without write access needs a second account to check. Without one, rely on gh-aw's `roles:` check and say so.

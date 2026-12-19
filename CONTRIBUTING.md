@@ -272,14 +272,11 @@ To review in a session instead:
 
 ### The review on GitHub
 
-Two [GitHub Agentic Workflows](https://github.github.com/gh-aw/) run the same review on GitHub. Each posts the report as one comment review from `github-actions[bot]`, with no line comments. They never approve or request changes; a maintainer decides, as [how a pull request merges](#how-a-pull-request-merges) describes. [Contribution review workflows](docs/contribution-review-workflows.md) describes what each one does and how to check it.
-
-- [contribution-review.md](.github/workflows/contribution-review.md) runs when a listed maintainer opens, reopens, pushes to, or marks ready a pull request from a branch in this repository, including every pull request in a stack. Reopening or marking ready can review the same commit again.
-- [contribution-review-command.md](.github/workflows/contribution-review-command.md) runs when someone with write access comments `/contribution-review` on a pull request, or edits a comment to start with it. That's how other contributors' pull requests get the review: it runs only when a maintainer asks, so opening or updating a pull request can't spend the project's AI budget. After a new push, someone with write access asks again.
+A [GitHub Agentic Workflow](https://github.github.com/gh-aw/), [contribution-review-command.md](.github/workflows/contribution-review-command.md), runs the same review on GitHub when someone with write access comments `/contribution-review` on a pull request. The same rule applies to every pull request, including maintainers' and forks'; nothing runs automatically, so opening or updating a pull request can't spend the project's AI budget. After a new push, someone with write access asks again. The workflow posts the report as one comment review from `github-actions[bot]`, with no line comments. It never approves or requests changes; a maintainer decides, as [how a pull request merges](#how-a-pull-request-merges) describes. [Contribution review workflow](docs/contribution-review-workflows.md) describes what it does, what it may spend, and how to check it.
 
 If you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to comment `/contribution-review` on the draft and after each push.
 
-After you edit either workflow or [shared/contribution-review.md](.github/workflows/shared/contribution-review.md), install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw`, then `gh aw version`), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` files with it.
+After you edit the workflow, install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw`, then `gh aw version`), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` file with it.
 
 ## Contributor License Agreement
 
