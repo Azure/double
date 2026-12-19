@@ -8,10 +8,11 @@ import test from "node:test";
 import { themes } from "../../launch.mjs";
 import { contrast, readRing } from "../focus.mjs";
 import { TENANT, resetDirectory, seed, startWithContent } from "./directory.mjs";
+import { cli } from "./harness.mjs";
 import { browserIn, openPage, press, settled } from "./pages.mjs";
 
 const axeSource = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
-const PAGES = ["management.html", "directory.html", "faults.html"];
+const PAGES = ["management.html", "directory.html", "faults.html", "flags.html"];
 const COLLECTIONS = ["Users", "Groups", "Applications", "Service principals", "App role assignments", "Permission grants", "Subscriptions",
   "Tenant settings"];
 
@@ -49,7 +50,7 @@ async function tabThrough(page, theme, file, within = "body") {
     }
   }
   const missed = await page.evaluate((selector) => [...document.querySelector(selector).querySelectorAll(
-    "a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex='-1']), fluent-link[href]",
+    "a[href], button, input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex='-1']), fluent-link[href], fluent-switch",
   )].filter((element) => !element.disabled && !element.closest("[inert]") && element.checkVisibility() && !("reached" in element.dataset))
     .map((element) => element.outerHTML.slice(0, 100)), within);
   return [...failures, ...missed.map((html) => `${theme} ${file}: never reached ${html}`)];
@@ -159,6 +160,15 @@ test("axe_finds_nothing_after_each_interaction", async (t) => {
       found.push(...await axe(directory, `${theme} directory.html after a delete`));
       const faults = (await openPage(t, instance.portal, "faults.html", context)).page;
       found.push(...await axe(faults, `${theme} faults.html`));
+      const flags = (await openPage(t, instance.portal, "flags.html", context)).page;
+      const toggle = flags.getByRole("switch", { name: "test", exact: true });
+      await press(flags, toggle);
+      found.push(...await axe(flags, `${theme} flags.html after a change`));
+      // The command line changes the flag, so the page's next change is at an old version and refused.
+      const set = await cli(["flag", "set", "--name", "test", "--on", "false"], instance.portal);
+      assert.equal(set.code, 0, set.stderr);
+      await press(flags, toggle);
+      found.push(...await axe(flags, `${theme} flags.html after a refused change`));
       assert.deepEqual(found, []);
     });
   }

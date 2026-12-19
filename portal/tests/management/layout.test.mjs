@@ -93,7 +93,7 @@ test("tables_keep_words_whole_and_scroll_by_keyboard", async (t) => {
   const context = await browserIn(t);
   const problems = [];
   for (const width of WIDTHS) {
-    for (const file of ["management.html", "directory.html", "faults.html"]) {
+    for (const file of ["management.html", "directory.html", "faults.html", "flags.html"]) {
       const where = `${width}px ${file}`;
       const { page } = await openPage(t, instance.portal, file, context);
       await page.setViewportSize({ width, height: 900 });

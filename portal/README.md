@@ -4,7 +4,7 @@ This folder holds the source of the Azure Double portal. Its static pages and ru
 
 ## Build and open the portal
 
-The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components and design tokens, the build tools, Playwright, and the axe-core accessibility engine. The build bundles the link component locally. Opening the built files needs no package registry or CDN; live runtime status is available when the executable serves the portal.
+The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web components and design tokens, the build tools, Playwright, and the axe-core accessibility engine. The build bundles the link and switch components locally. Opening the built files needs no package registry or CDN; live runtime status is available when the executable serves the portal.
 
 1. From `portal`, run `npm ci --ignore-scripts --no-audit` using your configured package registry. npm installs the locked packages into `portal/node_modules` and exits with status 0.
 2. Run `cargo xtask portal-assets` from the workspace root, or `npm run build` from `portal`. The build writes the pages, the bundled link script, the status script, the styles, and the notices to `portal/dist`. The repository tracks these outputs because `azure-double` embeds them at compile time. Rebuild and include `portal/dist` whenever the portal sources change.
@@ -23,6 +23,8 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    directory.js
    faults.html
    faults.js
+   flags.html
+   flags.js
    index.html
    management.html
    management.js
@@ -41,7 +43,7 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
 
 The `azure-double portal start` command serves these same files from the executable and provides the local status endpoint. The [CLI guide](../docs/cli.md#start-the-portal) describes its loopback address, readiness output, and shutdown behavior.
 
-The portal uses `@fluentui/web-components` for link behavior and styling instead of maintaining its own implementation of the Fluent component. At build time, `esbuild` bundles the link and its imports into one local script without shipping the whole component library. The test driver, `playwright-core`, sends real keystrokes and reads the browser's accessibility tree without installing another browser. Neither build tool ships in the portal.
+The portal uses `@fluentui/web-components` for link and switch behavior and styling instead of maintaining its own implementation of the Fluent components. At build time, `esbuild` bundles the link, the switch, and their imports into one local script, `navigation.js`, without shipping the whole component library. The test driver, `playwright-core`, sends real keystrokes and reads the browser's accessibility tree without installing another browser. Neither build tool ships in the portal.
 
 What installed providers add to the portal lives in [`extensions`](extensions), apart from the pages. `cargo xtask portal-assets` builds only `portal/dist` and leaves extension files untouched. `npm run build` also builds the host into `extensions/dist` and provider modules into `extensions/modules`. `npm run check:extensions-dist` checks both sets of extension files and `npm run test:extensions` runs the extension tests in a real browser. The [portal extension host design](../docs/design/portal-extension-host.md) describes the contract.
 
@@ -71,6 +73,7 @@ Each test starts a real executable on free loopback ports and drives the built p
 - **Management** builds a form from every declared operation. Changing an item on the page and then with the matching `azure-double` command gives the same result, and every request the page sends matches an operation and a command in the reference table.
 - **Directory** imports the seed tenant, then edits its settings, users with passwords, a guest from another tenant, nested groups, groups that share a name, applications with redirect URIs and a certificate, and a service principal with an app role assignment and consent. Each change is sent as a resource in its published Microsoft Graph shape.
 - **Faults** creates, changes, and deletes a Microsoft Graph throttling rule, and shows why a rule is refused.
+- **Feature flags** checks that the table matches what the API lists, reads each switch's and Refresh's description when it has focus, and uses Tab and Space to turn `test` on and off and read it back through the CLI. It holds responses to check that writes and Refresh do not overlap, and checks that after a failed readback only a successful Refresh clears the refusal and enables editing.
 - **Azure DevOps** opens a local pull request, installs the [synthetic VSIX](../docs/services/azure-devops/evidence.md#verify-the-browser-workflow), and checks that its tab runs before and after a reload.
 - **Accessibility** presses Tab through every page in the light, dark, and high contrast themes and fails if a control can't be reached or its focus outline has less than 3:1 contrast with the color behind it. It runs axe after each change a page makes, and the accessibility scanner also checks pages that hold the seed tenant and a fault rule, writing its reports to `ai-scan-report/with-content`.
 

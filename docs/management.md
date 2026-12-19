@@ -396,7 +396,7 @@ etag         "2"
 
 `added` is the version that added the flag, `onByDefault` the version that turned it on by default, and `removeBy` the version by which the flag and the code it guards are removed. A flag that's off by default has no `onByDefault`. [Feature flags](design/feature-flags.md) explains how long a flag lives. The `test` flag guards no functionality, so turning it on changes nothing but the flag.
 
-The API takes the same change as `{"on":true}`. A change lasts until the instance stops, and every instance starts from the declaration. See [Versions and If-Match](#versions-and-if-match) for how to make a flag change conditional. A name that no flag has answers `404 NotFound`.
+The API takes the same change as `{"on":true}`. A change lasts until the instance stops, and every instance starts from the declaration. See [Versions and If-Match](#versions-and-if-match) for how to make a flag change conditional. A name that no flag has answers `404 NotFound`. The portal's [Feature flags](portal.md#feature-flags) page shows the same flags, with a switch for each.
 
 ## Request log
 
