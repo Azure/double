@@ -35,6 +35,12 @@ path = "tests/dispatch/main.rs"
 # The test binary is also the stand-in dispatch program, so it has its own entry point.
 harness = false
 
+[[test]]
+name = "app_inventory"
+path = "tests/app_inventory/main.rs"
+# The test binary is also the stand-in Bicep compiler, so it has its own entry point.
+harness = false
+
 [dependencies]
 azure-double-ambient = { path = "../../crates/azure-double-ambient" }
 serde = { version = "1.0.230", features = ["derive"] }
