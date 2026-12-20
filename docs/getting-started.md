@@ -1,12 +1,12 @@
 # Getting Started
 
-The [README](../README.md#usage) starts Azure Double in a container and signs in with the bundled Azure CLI. This page covers what to do next.
+The [README](../README.md#usage) starts Azure Double in a container and signs in with the Azure CLI from Microsoft's container image. This page covers what to do next.
 
-![Terminal recording of the README's Installation block downloading and starting the latest build, then the first two Usage commands and the Bash block below signing in with the Azure CLI on the same machine, which lists the subscription Contoso Test. No user data shown.](images/getting-started.gif)
+![Terminal recording of the README's Installation block downloading and starting the latest build, then its Usage block adding the fictional tenant and signing in with the Azure CLI from Microsoft's image, which lists the subscription Contoso Test. No user data shown.](images/getting-started.gif)
 
 ## Run Other Azure CLI Commands
 
-The last command of the README's Usage prints the subscription `Contoso Test`. Run it again with other `az` arguments after `--`. `--accept-local-authority` accepts that the runner turns off the client's instance discovery, and with it authority validation, inside the container only. [Run a client scenario](cli.md#run-a-client-scenario) explains the runner, native commands, and network isolation.
+The last command of the README's Usage prints the subscription `Contoso Test`. To run other `az` commands, replace `az account list --output table` at the end of its `sh -c` script with your own, such as `az account show`. The block turns off instance discovery, which turns off authority validation, in the throwaway container only (see [Instance discovery](services/entra/README.md#instance-discovery)).
 
 ## Use an Azure CLI on Your Machine
 

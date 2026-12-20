@@ -59,7 +59,6 @@ cargo xtask artifact-check
 The check prints `ok` for each check that passes and exits with status 0 when all of them pass: 12 for the local build, plus one per distribution for a static build. [Development tasks](xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](../xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with Podman, and fail when Podman isn't on the `PATH`:
 
 ```shell
-cargo xtask image --prepare
 cargo test --locked -p xtask --features engine --test artifact
 ```
 
@@ -68,7 +67,6 @@ cargo test --locked -p xtask --features engine --test artifact
 The [`container_image`](../xtask/tests/container_image.rs) test checks the [container image](container-image.md) that [`container/Containerfile`](../container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with `--network none` and a read-only root file system, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
 
 ```shell
-cargo xtask image --prepare
 cargo build --release --locked --package azure-double
 AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xtask --features engine --test container_image
 ```

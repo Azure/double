@@ -1,6 +1,6 @@
 # Run Azure Double in a Container
 
-Azure Double runs in a container image built on Azure Linux 4 core, with its Linux executable and the released [Azure CLI](https://learn.microsoft.com/cli/azure/). [Usage](../README.md#usage) shows how to run the bundled client without installing it on the host.
+Azure Double runs in a container image built on Azure Linux 4 core from the one Linux executable.
 
 The image needs no network when it runs, runs as a non-root user, and works with a read-only root file system.
 
@@ -9,9 +9,10 @@ The image needs no network when it runs, runs as a non-root user, and works with
 [`container/Containerfile`](../container/Containerfile) has these instructions:
 
 ```dockerfile
-# cargo xtask image passes the runtime prepared by cargo xtask image --prepare.
-ARG AZURE_DOUBLE_RUNTIME
-FROM ${AZURE_DOUBLE_RUNTIME}
+# AZURE_LINUX_IMAGE has no default: cargo xtask image passes the image that
+# xtask/ci/azure-linux-image names.
+ARG AZURE_LINUX_IMAGE
+FROM ${AZURE_LINUX_IMAGE}
 
 COPY --chmod=0755 azure-double /usr/local/bin/azure-double
 ENV XDG_STATE_HOME=/tmp
@@ -23,8 +24,8 @@ CMD ["start", "--bind", "0.0.0.0", "--portal-bind", "0.0.0.0", "--resource-manag
 
 Each line is there for a reason:
 
-- `FROM` uses the prepared runtime: the pinned Azure Linux 4 core, the pinned Python package, and the official Azure CLI archive checked against its SHA-256. The runtime keeps the archive's license and notices and the RPM licenses, and adds the license texts of two Python packages that the archive ships without one. `cargo xtask image` fails when another package of the Azure CLI has no license text. With Azure CLI 2.94.1 the runtime is about 514 MB, which makes the release image about 525 MB uncompressed. The release image before the client was about 90 MB. It includes a shell, `cat`, `stat` and `curl`. The checks below use the shell's `/dev/tcp` for plain HTTP, and `curl` for HTTPS.
-- `COPY` puts the executable in `/usr/local/bin` with mode `0755`. This final file-system layer adds only that executable.
+- `FROM` pins the Azure Linux 4 core image by tag and digest, so a rebuild starts from the same layers. The image holds a shell, `cat`, `stat` and `curl`. The checks below use the shell's `/dev/tcp` for plain HTTP, and `curl` for HTTPS.
+- `COPY` puts the executable in `/usr/local/bin` with mode `0755`. The image adds no other file.
 - `ENV XDG_STATE_HOME=/tmp` moves the installation root, where Azure Double keeps its state, to `/tmp/azure-double`. The default location is under the user's home directory, which is read-only or absent in a container. Podman mounts a writable memory file system on `/tmp` when the root file system is read-only, so the state has a place to live. It lasts as long as the container, and removing the container removes it.
 - `USER 65532:65532` runs the executable as an unprivileged user and group, so the process has no root rights in the container.
 - `EXPOSE` documents the portal's port, 7400, and the four ports that serve the emulated services: 7401 Resource Manager, 7402 sign-in authority, 7403 Microsoft Graph and 7404 Key Vault.
@@ -57,26 +58,26 @@ podman run -d --name double --read-only --pull=never -p 127.0.0.1:7400-7404:7400
 
 `--pull=never` makes the command fail rather than contact a registry if the image isn't loaded.
 
-## Build the Image
+## Build the image
 
-Prepare the client runtime with network access, then package the executable and build the final image offline:
+Stage the Linux x86-64 executable in an empty folder and build from it:
 
-```shell
-cargo xtask image --prepare
-cargo xtask package --target x86_64-unknown-linux-musl
-cargo xtask image
-cargo xtask artifact-check
-podman load --input <image-archive>
+```console
+$ mkdir context
+$ cp target/release/azure-double context/
+$ podman build --network none --build-arg AZURE_LINUX_IMAGE="$(cat xtask/ci/azure-linux-image)" --file container/Containerfile --tag azure-double context
+...
+Successfully tagged localhost/azure-double:latest
 ```
 
-Use `aarch64-unknown-linux-musl` on an arm64 engine. Replace `<image-archive>` with the path to the saved `*-linux-amd64.tar.gz` or `*-linux-arm64.tar.gz` image that the task lists. The build and artifact checker remove their image tags, so load this archive before running it. [The image task](xtask.md#cargo-xtask-image) describes the runtime cache and checks. The final build uses `--network none --pull=never`, so a missing prepared runtime fails with instructions instead of downloading anything.
+`--build-arg` passes the base image that [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) names. The Containerfile has no default, so a build without it fails at its `FROM` line. `--network none` is optional, and it shows that the build needs nothing beyond the base image.
 
-## Run the Image
+## Run the image
 
-Run it with a read-only root file system and publish the portal and the four service ports on the loopback address of the host. Replace `<image-reference>` with the complete reference that `cargo xtask image` prints, such as `localhost/azure-double:0.1.0`:
+Run it with a read-only root file system and publish the portal and the four service ports on the loopback address of the host:
 
-```shell
-podman run --detach --name double --read-only --pull=never --publish 127.0.0.1:7400-7404:7400-7404 "<image-reference>"
+```console
+$ podman run --detach --name double --read-only --publish 127.0.0.1:7400-7404:7400-7404 azure-double
 ```
 
 Naming `127.0.0.1` keeps the ports reachable from the host only. A `--publish` without a host address, or with `0.0.0.0`, exposes the portal and the sign-in authority, Microsoft Graph, Key Vault and Resource Manager emulators to every machine that reaches the host, and any of those machines can call them, so publish on a wider address only on purpose.
@@ -175,7 +176,7 @@ users                   4
 ...
 ```
 
-Reading the document from standard input works too: `podman exec -i double azure-double tenant import --document /dev/stdin < contoso.json`. A tenant that already exists needs the version you read, and the command says so: it answers `VersionRequired` and shows the `--if-match` value to send. A new container starts without the tenant, so import it again after you replace the container. Pasting the quickstart on the same container again reports that the seed directory and the tenant exist, then runs the client as before. The [management guide](management.md) describes the other management commands.
+Reading the document from standard input works too: `podman exec -i double azure-double tenant import --document /dev/stdin < contoso.json`. A tenant that already exists needs the version you read, and the command says so: it answers `VersionRequired` and shows the `--if-match` value to send. The [management guide](management.md) describes the other management commands.
 
 ## The behavior test
 

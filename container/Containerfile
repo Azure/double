@@ -1,6 +1,7 @@
-# cargo xtask image passes the runtime prepared by cargo xtask image --prepare.
-ARG AZURE_DOUBLE_RUNTIME
-FROM ${AZURE_DOUBLE_RUNTIME}
+# AZURE_LINUX_IMAGE has no default: cargo xtask image passes the image that
+# xtask/ci/azure-linux-image names.
+ARG AZURE_LINUX_IMAGE
+FROM ${AZURE_LINUX_IMAGE}
 
 COPY --chmod=0755 azure-double /usr/local/bin/azure-double
 ENV XDG_STATE_HOME=/tmp

@@ -2,10 +2,8 @@
 //! executable, and runs it as a user of the image would, with no network.
 //!
 //! The test needs Podman on `PATH` and a Linux x86-64 `azure-double` executable that
-//! `AZURE_DOUBLE_LINUX_BINARY` names, and fails without either. The final build and the
-//! container use no network. Before them, the test runs `cargo xtask image --prepare`, which
-//! downloads the Azure CLI and installs its Python package only when Podman holds no runtime for
-//! the current inputs.
+//! `AZURE_DOUBLE_LINUX_BINARY` names, and fails without either. Neither the build nor the
+//! container uses the network.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -131,19 +129,11 @@ fn build(resources: &Resources) {
         "{} does not exist",
         containerfile.display()
     );
-    let prepared = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["image", "--prepare"])
-        .output()
-        .expect("the image task starts");
-    assert!(
-        prepared.status.success(),
-        "prepare the runtime before the offline test: {}",
-        text(&prepared.stderr)
-    );
-    let base = format!("AZURE_DOUBLE_RUNTIME={}", text(&prepared.stdout).trim());
+    let base = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
+        .expect("the pinned image");
+    let base = format!("AZURE_LINUX_IMAGE={}", base.trim());
     podman_ok(&[
         "build",
-        "--pull=never",
         "--network",
         "none",
         "--build-arg",
