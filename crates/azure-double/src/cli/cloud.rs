@@ -463,8 +463,12 @@ fn change(request: &Request, environment: &Environment) -> io::Result<ExitCode> 
 /// The registration of the cloud the instance whose portal is at `url` serves, which its
 /// `/api/status` reports from the same origins `start` prints.
 pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
-    running_cloud(url, "so azure-double cloud register changed nothing", "register")
-        .map(|(_, registration)| registration)
+    running_cloud(
+        url,
+        "so azure-double cloud register changed nothing",
+        "register",
+    )
+    .map(|(_, registration)| registration)
 }
 
 /// The `/api/status` report of the instance whose portal is at `url`, and the registration of

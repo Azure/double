@@ -243,6 +243,28 @@ fn json_settings_name_only_the_running_instance_and_public_identities() {
     };
     assert_eq!(settings["rootTrust"]["shell"], shell);
 
+    assert_azure_cli(&settings, name, resource_manager, authority);
+    assert_azure_powershell(&settings, name, resource_manager);
+    assert_sdks(&settings, resource_manager);
+
+    let mut found = Vec::new();
+    strings(&settings, &mut found);
+    for text in &found {
+        assert_no_public_host(text);
+        assert_no_security_switch(text);
+    }
+    assert!(
+        !state
+            .join("azure-double")
+            .join("cloud-registration.json")
+            .exists(),
+        "settings registers nothing"
+    );
+}
+
+/// The Azure CLI entry sets the instance-discovery switch with main's note and registers and
+/// selects the cloud with argument arrays.
+fn assert_azure_cli(settings: &Value, name: &str, resource_manager: &str, authority: &str) {
     let azure_cli = &settings["clients"]["azureCli"];
     assert_eq!(
         azure_cli["environment"]["AZURE_CORE_INSTANCE_DISCOVERY"],
@@ -277,7 +299,11 @@ fn json_settings_name_only_the_running_instance_and_public_identities() {
         commands[1],
         serde_json::json!(["az", "cloud", "set", "--name", name])
     );
+}
 
+/// The Azure PowerShell entry adds the environment, signs in without reading tenants, and reads
+/// subscriptions at an api-version Resource Manager serves.
+fn assert_azure_powershell(settings: &Value, name: &str, resource_manager: &str) {
     let powershell: Vec<&str> = settings["clients"]["azurePowerShell"]["commands"]
         .as_array()
         .expect("commands")
@@ -302,7 +328,11 @@ fn json_settings_name_only_the_running_instance_and_public_identities() {
         .as_str()
         .expect("a note");
     assert!(note.contains("GET /tenants"), "{note}");
+}
 
+/// Each SDK snippet names the instance and the public audience, and states the instance-discovery
+/// gap.
+fn assert_sdks(settings: &Value, resource_manager: &str) {
     let scope = "https://management.core.windows.net/.default";
     for sdk in ["dotnet", "python", "javascript", "java", "go"] {
         let entry = &settings["clients"][sdk];
@@ -315,17 +345,6 @@ fn json_settings_name_only_the_running_instance_and_public_identities() {
         let gap = entry["gap"].as_str().expect("a gap");
         assert!(gap.contains("instance discovery"), "{sdk}: {gap}");
     }
-
-    let mut found = Vec::new();
-    strings(&settings, &mut found);
-    for text in &found {
-        assert_no_public_host(text);
-        assert_no_security_switch(text);
-    }
-    assert!(
-        !state.join("azure-double").join("cloud-registration.json").exists(),
-        "settings registers nothing"
-    );
 }
 
 #[test]
@@ -380,7 +399,10 @@ fn text_settings_print_the_shell_line_and_each_client() {
             "expected a section {heading:?}:\n{output}"
         );
     }
-    assert!(output.contains("turns off authority validation"), "{output}");
+    assert!(
+        output.contains("turns off authority validation"),
+        "{output}"
+    );
     assert_no_security_switch(&output);
 }
 

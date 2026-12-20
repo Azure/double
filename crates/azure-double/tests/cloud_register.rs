@@ -977,32 +977,9 @@ fn setting_variables(value: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-#[test]
-fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
-    let homes = Homes::new(&directory("cloud-settings-clients"));
-    let instance = start(&homes);
-    let settings: Value = serde_json::from_str(&homes.azure_double(&[
-        "cloud",
-        "settings",
-        "--portal",
-        instance.endpoint("portal"),
-        "--output",
-        "json",
-    ]))
-    .expect("the settings are JSON");
-
-    // Root trust for one shell: the command the settings name, run as they give it.
-    let trust: Vec<&str> = settings["rootTrust"]["command"]
-        .as_array()
-        .expect("an argument array")
-        .iter()
-        .map(setting)
-        .collect();
-    assert_eq!(trust[0], "azure-double");
-    let exports = homes.azure_double(&trust[1..]);
-    let directories = exported(&exports, "SSL_CERT_DIR");
-
-    // The Azure CLI: the settings' environment, then its commands, as the settings give them.
+/// Runs the Azure CLI with the settings' environment and commands as the settings give them,
+/// then signs in and reads the subscription.
+fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings: &Value) {
     let mut variables = setting_variables(&settings["environment"]);
     variables.extend(setting_variables(
         &settings["clients"]["azureCli"]["environment"],
@@ -1065,6 +1042,34 @@ fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
         &variables,
     );
     assert_eq!(read.trim(), SUBSCRIPTION);
+}
+
+#[test]
+fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
+    let homes = Homes::new(&directory("cloud-settings-clients"));
+    let instance = start(&homes);
+    let settings: Value = serde_json::from_str(&homes.azure_double(&[
+        "cloud",
+        "settings",
+        "--portal",
+        instance.endpoint("portal"),
+        "--output",
+        "json",
+    ]))
+    .expect("the settings are JSON");
+
+    // Root trust for one shell: the command the settings name, run as they give it.
+    let trust: Vec<&str> = settings["rootTrust"]["command"]
+        .as_array()
+        .expect("an argument array")
+        .iter()
+        .map(setting)
+        .collect();
+    assert_eq!(trust[0], "azure-double");
+    let exports = homes.azure_double(&trust[1..]);
+    let directories = exported(&exports, "SSL_CERT_DIR");
+
+    the_printed_azure_cli_settings_read_the_subscription(&homes, &settings);
 
     // Azure PowerShell: the environment it adds, the test's own service principal sign-in with
     // the switch the settings' sign-in line gives, and the read the settings print.

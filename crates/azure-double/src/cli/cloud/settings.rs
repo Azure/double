@@ -71,8 +71,12 @@ pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<Ex
             return Ok(ExitCode::FAILURE);
         }
     };
-    let root_bundle = state_directory(environment)
-        .map(|state| state.join(CERTIFICATE_FILE_NAME).to_string_lossy().into_owned());
+    let root_bundle = state_directory(environment).map(|state| {
+        state
+            .join(CERTIFICATE_FILE_NAME)
+            .to_string_lossy()
+            .into_owned()
+    });
     let settings = Settings {
         portal,
         addressing: status["addressing"].as_str().unwrap_or("localhost"),
@@ -256,10 +260,7 @@ impl Settings<'_> {
                 }
             }
         };
-        section(
-            "Root trust, for one shell:",
-            &[ROOT_TRUST_SHELL.to_owned()],
-        );
+        section("Root trust, for one shell:", &[ROOT_TRUST_SHELL.to_owned()]);
         section(
             "Environment, for every client:",
             &assignments(self.environment()),
@@ -332,8 +333,7 @@ mod tests {
 
     #[test]
     fn an_argument_a_shell_reads_specially_is_quoted() {
-        let command = ["az", "--name", "it's", "a b", "https://localhost:7401/"]
-            .map(str::to_owned);
+        let command = ["az", "--name", "it's", "a b", "https://localhost:7401/"].map(str::to_owned);
         assert_eq!(
             shell_command(&command),
             "az --name 'it'\\''s' 'a b' https://localhost:7401/"
