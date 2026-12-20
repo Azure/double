@@ -161,13 +161,7 @@ fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock
     let id = call.param("subscriptionId").unwrap_or_default();
     // An unauthenticated challenge names the tenant that holds the subscription, so a client can
     // sign in to it; when no tenant holds it the challenge names `common`.
-    let owner = || {
-        directory
-            .tenants()
-            .into_iter()
-            .find(|tenant| tenant.resource(Collection::Subscriptions, id).is_some())
-            .map_or_else(|| "common".to_owned(), |tenant| tenant.id().to_owned())
-    };
+    let owner = || holder(directory, id).unwrap_or_else(|| "common".to_owned());
     let verified = match authorize(call, directory, clock, owner) {
         Ok(verified) => verified,
         Err(refused) => return refused,
@@ -257,17 +251,7 @@ fn shape(subscription: &serde_json::Map<String, Value>, version: &str) -> Value 
 /// Returns the one `api-version` the request sends when it is one of [`SUBSCRIPTION_VERSIONS`],
 /// or refuses the request.
 fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
-    let query = call.request.uri().query().unwrap_or_default();
-    // A field named `api-version` counts with or without a value: `api-version` alone sends
-    // an empty one.
-    let versions: Vec<&str> = query
-        .split('&')
-        .filter_map(|field| match field.split_once('=') {
-            Some(("api-version", value)) => Some(value),
-            None if field == "api-version" => Some(""),
-            _ => None,
-        })
-        .collect();
+    let versions = api_versions(call.request.uri().query().unwrap_or_default());
     if versions.is_empty() {
         return Err(gateway(
             StatusCode::BAD_REQUEST,
@@ -290,6 +274,30 @@ fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
                 ),
             )
         })
+}
+
+/// The values of the `api-version` fields in `query`, in the order sent. A field named
+/// `api-version` counts with or without a value: `api-version` alone sends an empty one. Every
+/// Resource Manager operation reads its version this way and decides for itself what a missing,
+/// repeated or unsupported version gets.
+fn api_versions(query: &str) -> Vec<&str> {
+    query
+        .split('&')
+        .filter_map(|field| match field.split_once('=') {
+            Some(("api-version", value)) => Some(value),
+            None if field == "api-version" => Some(""),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The ID of the tenant that holds the subscription `id`, if a tenant does.
+fn holder(directory: &Directory, id: &str) -> Option<String> {
+    directory
+        .tenants()
+        .into_iter()
+        .find(|tenant| tenant.resource(Collection::Subscriptions, id).is_some())
+        .map(|tenant| tenant.id().to_owned())
 }
 
 /// Azure's answer to a token from one tenant for a subscription that `owner` holds. The
@@ -500,6 +508,50 @@ mod tests {
         assert_eq!(
             document["suffixes"]["keyVaultDns"],
             "vault.azure-double.localhost:7404"
+        );
+    }
+
+    /// Each `api-version` field counts once, in order; a bare field sends an empty value, and a
+    /// field whose name only starts with `api-version` or is percent-encoded doesn't count.
+    #[test]
+    fn api_version_fields_are_read_one_way() {
+        assert_eq!(super::api_versions(""), Vec::<&str>::new());
+        assert_eq!(
+            super::api_versions("api-version=2022-12-01"),
+            ["2022-12-01"]
+        );
+        assert_eq!(super::api_versions("api-version"), [""]);
+        assert_eq!(super::api_versions("api-version="), [""]);
+        assert_eq!(
+            super::api_versions("api-version=a&x=1&api-version=b"),
+            ["a", "b"]
+        );
+        assert_eq!(
+            super::api_versions("api-versions=a&api%2Dversion=b&x=api-version"),
+            Vec::<&str>::new()
+        );
+    }
+
+    /// The holder of a subscription is the tenant whose store has it, and no tenant otherwise.
+    #[test]
+    fn the_holder_is_the_tenant_with_the_subscription() {
+        let directory = azure_double_directory::Directory::new();
+        let document = serde_json::json!({
+            "organization": {"id": "11111111-1111-4111-8111-111111111111",
+                "displayName": "Contoso", "verifiedDomains": [{"name": "contoso.example"}]},
+            "subscriptions": [{"subscriptionId": "aaaaaaaa-0000-4000-8000-000000000001",
+                "displayName": "First"}]
+        });
+        directory
+            .import(document.as_object().expect("an object"), None)
+            .expect("the tenant imports");
+        assert_eq!(
+            super::holder(&directory, "aaaaaaaa-0000-4000-8000-000000000001").as_deref(),
+            Some("11111111-1111-4111-8111-111111111111")
+        );
+        assert_eq!(
+            super::holder(&directory, "cccccccc-0000-4000-8000-000000000004"),
+            None
         );
     }
 
