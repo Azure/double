@@ -124,23 +124,7 @@ pub(crate) fn build(
     for id in cases.keys().filter(|id| !seen.contains(*id)) {
         defects.push(defect("scenario-missing", *id));
     }
-    let implemented: BTreeSet<&str> = items(build, "scenarios")
-        .iter()
-        .filter(|entry| text(entry, "status") == "implemented")
-        .map(|entry| text(entry, "id"))
-        .collect();
-    for unresolved in items(build, "unresolved") {
-        for id in items(unresolved, "scenarios").iter().filter_map(Value::as_str) {
-            if implemented.contains(id) {
-                defects.push(defect(
-                    "unresolved-implemented",
-                    format!("{}: {id}", text(unresolved, "requirement")),
-                ));
-            } else if !cases.contains_key(id) {
-                defects.push(defect("unknown-scenario", id));
-            }
-        }
-    }
+    defects.extend(unresolved(build, &cases));
     for (test, ids) in citing.iter().filter(|(_, ids)| ids.len() > 1) {
         let ids: Vec<&str> = ids.iter().copied().collect();
         defects.push(defect(
@@ -150,6 +134,30 @@ pub(crate) fn build(
     }
     if text(&build["package"], "result") != "passed" && !review {
         defects.push(defect("package-failed", text(&build["package"], "command")));
+    }
+    defects
+}
+
+/// A requirement the build lists as `unresolved` names only scenarios that exist and that the
+/// build leaves not implemented.
+fn unresolved(build: &Value, cases: &BTreeMap<&str, &Value>) -> Vec<Defect> {
+    let implemented: BTreeSet<&str> = items(build, "scenarios")
+        .iter()
+        .filter(|entry| text(entry, "status") == "implemented")
+        .map(|entry| text(entry, "id"))
+        .collect();
+    let mut defects = Vec::new();
+    for item in items(build, "unresolved") {
+        for id in items(item, "scenarios").iter().filter_map(Value::as_str) {
+            if implemented.contains(id) {
+                defects.push(defect(
+                    "unresolved-implemented",
+                    format!("{}: {id}", text(item, "requirement")),
+                ));
+            } else if !cases.contains_key(id) {
+                defects.push(defect("unknown-scenario", id));
+            }
+        }
     }
     defects
 }
