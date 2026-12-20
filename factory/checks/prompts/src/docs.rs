@@ -459,6 +459,7 @@ pub(crate) fn check<'v>(
     }
     defects.extend(screenshots(docs, root, doc, &page_links, inputs[0]));
     defects.extend(link_rules(docs, root, doc, &page_links, registry));
+    defects.extend(crate::operations::page(root, &page));
     let overview = read(root, "docs/overview.md").unwrap_or_default();
     if !links(&overview)
         .iter()

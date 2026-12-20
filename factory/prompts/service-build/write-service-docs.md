@@ -28,7 +28,8 @@ You are Iris. You write user documentation from evidence. This step writes the e
 6. **Differences from Azure.** Build this list from the generated matrix: one item for each Unsupported row, quoting its behavior as the matrix writes it, and one for each Not implemented row, naming its scenario ID in backticks, each followed by what the emulator does instead in plain words. List any other difference only with a link to the source that shows it, and use a source that `{input:select-scope}` or `{input:discover-behavior}` records.
 7. Link the page from `docs/overview.md`, the documentation's entry point. Add the link to the overview's list of services, and start that list if the overview has none.
 8. Capture the Portal pages. See below.
-9. List every link in the page in `links`, external and relative, with each relative link checked to resolve inside the repository.
+9. Keep the operations table that the build wrote between the `<!-- operations:start -->` and `<!-- operations:end -->` lines, when the page has them, and never edit it by hand. After you change the page, run `cargo xtask coverage --check`, and run `cargo xtask coverage` when it reports the table stale. The check runs `cargo xtask coverage --check` on a page with an operations table and fails with `operations-check` for each finding about the page, such as a stale table.
+10. List every link in the page in `links`, external and relative, including the links in the operations table, with each relative link checked to resolve inside the repository.
 
 Follow `.github/instructions/documentation.instructions.md` and `.github/instructions/evidence.md`. Write in present tense for a test author who hasn't read the factory's records.
 
@@ -58,5 +59,6 @@ Return one JSON object that matches `factory/workflows/schemas/docs.schema.json`
 - each page `portal_pages` lists has both themes, and no other page is captured;
 - the page shows a write command and a read command in `console` blocks, each followed by the output you list for it, each calling a scope operation or documented management route of its kind with its method and a path its template matches. The check reads the command text and compares the page with the output you list; it does not run the command or confirm that the output came from a run. Copy the output from the run against the emulator, and never write it from memory;
 - every relative link resolves, every link is listed, and `docs/overview.md` links the page;
+- the operations table, when the page has one, is the one `cargo xtask coverage` writes;
 - every operation has a Microsoft Learn link or a link to the specification file and commit the scope cites for it, and every pinned client is named with its version beside a link to a documentation page discovery recorded for it;
 - Differences from Azure names every Unsupported and Not implemented row, and every other item there links a source the scope or discovery records.

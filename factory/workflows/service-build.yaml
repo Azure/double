@@ -68,7 +68,8 @@ steps:
   # 4. Build the fake against the locked scenarios. A wrong expectation holds for scenario
   # review; the build never edits an expectation. The build changes only its service's paths in
   # docs/services/services.yaml (including its provider crate if declared at the build's base)
-  # and the shared files each `--shared` gives: files every service build may change.
+  # and the shared files each `--shared` gives: files every service build may change. It may
+  # also change its own `spec` pin in the registry and its own entry in docs/services/specs.json.
   - id: build-the-fake
     kind: agent
     agent: Rowan
