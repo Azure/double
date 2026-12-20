@@ -1,0 +1,59 @@
+name = "managed-identity"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools@sha256:d2f14b32a719b61deb28b7955c464090d49fc3943e07fd84874e0b8e99019d02"
+hosts = ["localhost"]
+addresses = ["169.254.169.254"]
+ready_seconds = 90
+required = [
+    "imds-system-assigned",
+    "imds-user-assigned-client-id",
+    "app-service-system-assigned",
+    "app-service-wrong-header",
+    "imds-token-accepted-by-key-vault",
+    "python-imds-system-assigned",
+    "python-imds-user-assigned-client-id",
+    "python-app-service-system-assigned",
+    "python-app-service-wrong-header",
+]
+
+[excluded]
+"imds-missing-metadata-header" = "A request without the Metadata: true header is one no released client sends, so no client test can show it. The platform's refusal is covered by its own tests with a raw HTTP call. Source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token"
+"az-login-identity" = "az login --identity signs in with the host's managed identity, and Azure CLI lists subscriptions through Azure Resource Manager when it signs in (docs/services/arm/README.md). That needs a registered cloud, the Resource Manager HTTPS listener, a tenant with a subscription and a Resource Manager service principal, and an Azure CLI client image, which this suite doesn't run. Source: https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-managed-identity"
+"user-assigned-identity-resource" = "Creating, reading, listing and deleting Microsoft.ManagedIdentity/userAssignedIdentities through Azure Resource Manager needs resource groups, which Azure Double doesn't serve yet. A user-assigned identity is assigned to the host through the management API instead. Source: https://learn.microsoft.com/en-us/rest/api/managedidentity/user-assigned-identities"
+"imds-user-assigned-object-id-and-resource-id" = "Selecting a user-assigned identity by object_id or msi_res_id needs the identity's principal and resource IDs from its Azure Resource Manager resource, which this suite doesn't build. The client_id selector is required. Source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token"
+
+[product]
+ready = 7400
+args = [
+    "start",
+    "--authority-port", "0",
+    "--managed-identity-origin", "http://169.254.169.254",
+    "--managed-identity-header", "synthetic-identity-header-0001",
+    "--key-vault-origin", "https://*.vault.azure-double.localhost:0",
+    "--output", "json",
+]
+
+[[client]]
+name = "dotnet-identity"
+image = "localhost/managed-identity-3:client-dotnet"
+results = "/tmp/results-dotnet.json"
+args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
+env = { IDENTITY_HEADER = "synthetic-identity-header-0001" }
+versions = { "Azure.Identity" = "1.21.0", "Microsoft.Identity.Client" = "4.93.0", "Azure.Security.KeyVault.Secrets" = "4.12.0" }
+version_command = ["dotnet", "/acceptance/bin/ManagedIdentityAcceptance.dll", "--versions"]
+
+[[client]]
+name = "python-identity"
+image = "localhost/managed-identity-3:client-python"
+results = "/tmp/results-python.json"
+args = ["--client", "python", "--results", "/tmp/results-python.json"]
+env = { IDENTITY_HEADER = "synthetic-identity-header-0001" }
+versions = { "azure-identity" = "1.27.1", "msal" = "1.40.0" }
+version_command = ["/locked/bin/python", "-c", '''
+from importlib.metadata import version
+import sys
+
+for name in sys.argv[1:]:
+    print(version(name))
+''']

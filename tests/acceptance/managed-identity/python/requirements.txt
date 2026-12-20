@@ -1,0 +1,4 @@
+azure-identity==1.27.1
+msal==1.40.0
+pyjwt==2.15.1
+cryptography==51.0.1
