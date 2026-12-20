@@ -22,6 +22,10 @@ const PACKAGES: &str = "nodejs24 nodejs24-npm";
 struct Scratch(PathBuf);
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new() -> Self {
         let base = env::temp_dir();
         for attempt in 0.. {
@@ -106,6 +110,10 @@ impl Drop for Container {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn image() -> String {
     env::var("DOUBLE_TEST_IMAGE").expect("set DOUBLE_TEST_IMAGE to the pinned Azure Linux image")
 }

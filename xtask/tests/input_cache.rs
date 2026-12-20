@@ -19,6 +19,10 @@ const SCRIPT: &str = "xtask/ci/provision.sh";
 struct Scratch(PathBuf);
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         let base = std::env::temp_dir();
         for attempt in 0.. {
@@ -110,6 +114,10 @@ fn workspace(scratch: &Scratch, sum: &str) {
 }
 
 /// A command with `HOME` and `CARGO_HOME` in the scratch folder, run in the workspace.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn command(scratch: &Scratch, program: impl AsRef<std::ffi::OsStr>) -> Command {
     let rustup = std::env::var_os("RUSTUP_HOME").unwrap_or_else(|| {
         Path::new(&std::env::var_os("HOME").expect("HOME is set"))
