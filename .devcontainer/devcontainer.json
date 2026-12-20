@@ -1,11 +1,13 @@
 {
   "name": "Azure Double",
+  "initializeCommand": ["git", "-c", "alias.dev-container-build-args=!sh xtask/ci/build-args.sh > .devcontainer/build-args", "dev-container-build-args"],
   "build": {
     "dockerfile": "Containerfile",
     "context": ".",
     "args": {
       "CARGO_REGISTRY_MIRROR": "${localEnv:CARGO_REGISTRY_MIRROR}"
-    }
+    },
+    "options": ["--build-arg-file", "${localWorkspaceFolder}/.devcontainer/build-args"]
   },
   "runArgs": ["--userns=keep-id"],
   "containerUser": "dev",

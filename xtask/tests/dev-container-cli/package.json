@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "The Dev Containers CLI that the dev_container_cli test opens the dev containers with.",
+  "devDependencies": {
+    "@devcontainers/cli": "0.93.0"
+  }
+}

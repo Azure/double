@@ -77,11 +77,11 @@ The script checks each download against its pinned checksum and stops at the fir
 
    The first command below loads the `env` file from its default place. If you set `XDG_DATA_HOME` for step 3, run the command that step 3 printed last instead.
 
-   ```shell
+   ```bash
    . "${XDG_DATA_HOME:-$HOME/.local/share}/azure-double/env"
    export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
    podman pull "$(cat xtask/ci/azure-linux-image)"
-   podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
+   podman build --build-arg-file <(sh xtask/ci/build-args.sh) -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
    ```
 
 5. In the same shell, run the check's sample suite, whose product, clients, and tools come from the pinned Azure Linux image and the tools image of step 4. It prints `accepted` last and exits 0:
@@ -289,9 +289,9 @@ cargo test --locked -p factory-acceptance-check --bin acceptance-tools --test to
 
 The other tests start real containers, so they need a running Podman engine, the pinned image that the fixtures name, and the tools image built from [Containerfile](Containerfile). They run only with the `engine` feature.
 
-```console
+```bash
 podman pull mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
-podman build -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
+podman build --build-arg-file <(sh xtask/ci/build-args.sh) -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 

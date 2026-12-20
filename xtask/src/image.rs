@@ -120,6 +120,7 @@ fn build_and_save(
     fs::write(context.join("azure-double"), executable)?;
     let containerfile = workspace_root().join("container/Containerfile");
     let platform = format!("linux/{}", package::image_arch(target));
+    let base = format!("AZURE_LINUX_IMAGE={}", crate::azure_linux_image());
     let saved = context.join("image.tar");
     let (Some(containerfile), Some(context_path), Some(saved_path)) =
         (containerfile.to_str(), context.to_str(), saved.to_str())
@@ -132,6 +133,8 @@ fn build_and_save(
         "none",
         "--platform",
         &platform,
+        "--build-arg",
+        &base,
         "--file",
         containerfile,
         "--tag",

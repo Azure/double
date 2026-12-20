@@ -43,10 +43,11 @@ Tasks:
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile and
+                 Check that the rustup and cargo-deny pins in
+                 .devcontainer/Containerfile and
                  samples/contoso-dotnet/.devcontainer/Containerfile, or in
-                 <file>, and the release workflow's container match the files
-                 CI reads them from
+                 <file>, match xtask/ci/prepare.sh, and that the release
+                 workflow names one rust-crate-release revision
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
@@ -166,7 +167,7 @@ $ cargo xtask artifact-check --dir target/package-arm64
 run c0e45d157e3add39
 engine podman
 arch aarch64
-image mcr.microsoft.com/azurelinux/core@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+image mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
 sha256 55906effb976ebfa78e7d7dc8ca59db672e923474367d7a317e6e45562c82488  azure-double-0.1.0-aarch64-unknown-linux-musl-install.sh
 sha256 7892812b48d5fb12c5a716c6f33308b7307d3df72cdaeb5a2b8b39097604b4f6  azure-double-0.1.0-aarch64-unknown-linux-musl.tar.gz
 ok environment
@@ -385,9 +386,9 @@ This task checks every crate in `Cargo.lock` against the [dependency policy](dep
 
 ## cargo xtask dev-container-pins
 
-The [dev container's Containerfile](../.devcontainer/Containerfile) repeats five pins, because a Containerfile can't read its base image or build arguments from another file. This task compares each copy with its source. The `FROM` image must match [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image), `RUST_TOOLCHAIN` must match `channel` in [rust-toolchain.toml](../rust-toolchain.toml), and `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION` must match the variables of the same names in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except `CARGO_DENY_VERSION`, with the image on each of its `FROM` lines, and the task checks it too. The task also checks the `container` input of the [release workflow](../.github/workflows/release.yml) against xtask/ci/azure-linux-image, because that input can't read a file. It checks that the workflow names one rust-crate-release revision in the release job's `uses:` line and `tool-ref` input and in the source job's `RCR_REF`, and a unit test runs the same checks on the workspace's files, so `cargo xtask ci` fails when they differ. CI's own jobs read the image from the file. To check an edited copy of either Containerfile, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with `samples/contoso-dotnet/.devcontainer/Containerfile` has the sample's pins; any other copy has the dev container's.
+The [dev container's Containerfile](../.devcontainer/Containerfile) repeats three pins of [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), which prepares the CI and release containers: `RUSTUP_VERSION`, `RUSTUP_SHA256`, and `CARGO_DENY_VERSION`. This task compares each copy with the variable of the same name in the script. The [Contoso Expenses sample's Containerfile](../samples/contoso-dotnet/.devcontainer/Containerfile) repeats the same pins except `CARGO_DENY_VERSION`, and the task checks it too. Neither file has a copy of its base image or Rust toolchain: both are build arguments with no default, which [xtask/ci/build-args.sh](../xtask/ci/build-args.sh) reads from [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) and [rust-toolchain.toml](../rust-toolchain.toml). The task also checks that the [release workflow](../.github/workflows/release.yml) names one rust-crate-release revision in the release job's `uses:` line and `tool-ref` input and in the source job's `RCR_REF`. To check an edited copy of either Containerfile, pass its path: `cargo xtask dev-container-pins <file>`. A copy whose path ends with `samples/contoso-dotnet/.devcontainer/Containerfile` has the sample's pins; any other copy has the dev container's.
 
-The checker reads every `FROM` regardless of casing or indentation. Write each one on a single line as `FROM [--platform=<platform>] <image> [AS <stage>]`; the checker reports a finding for unsupported `FROM` forms. When every pin matches, the task prints one `ok:` line for each Containerfile with the number of pins, one that confirms that the release image matches, and exits with status 0. Otherwise it prints each finding and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfiles, so a mismatch also fails the `test` step of `cargo xtask ci`.
+When every pin matches, the task prints one `ok:` line for each Containerfile with the number of pins, one that confirms that the release tool revisions match, and exits with status 0. Otherwise it prints each finding and exits with status 1. The `dev_container` tests run the task on the workspace's Containerfiles, so a mismatch also fails the `test` step of `cargo xtask ci`.
 
 ## cargo xtask flags
 

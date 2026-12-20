@@ -4,11 +4,11 @@ This test runs the [Contoso Expenses sample](../../../samples/contoso-dotnet) th
 
 The browser runs in the portal check image, the [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) image that [portal/Containerfile.test](../../../portal/Containerfile.test) builds with the portal's locked `playwright-core` and a checksum-verified Microsoft Edge. Build it once as the [portal README](../../../portal/README.md#check-the-built-pages) describes. Then build the sample's image from the repository root with the sample's [Containerfile](../../../samples/contoso-dotnet/.devcontainer/Containerfile), which compiles Azure Double from the checkout and takes several minutes:
 
-```sh
-podman build --file samples/contoso-dotnet/.devcontainer/Containerfile --tag localhost/contoso-dotnet-sample:test .
+```bash
+podman build --build-arg-file <(sh xtask/ci/build-args.sh) --file samples/contoso-dotnet/.devcontainer/Containerfile --tag localhost/contoso-dotnet-sample:test .
 ```
 
-To download crates through a crates.io mirror or packages from a NuGet feed other than nuget.org, add `--build-arg CARGO_REGISTRY_MIRROR=<sparse index URL>` or `--build-arg NUGET_SOURCE=<NuGet v3 feed URL>`, as the Containerfile describes. Run the test from the repository root with both images' names. [cargo xtask contoso-sample](../../../docs/xtask.md#cargo-xtask-contoso-sample) is the runner:
+[xtask/ci/build-args.sh](../../../xtask/ci/build-args.sh) prints the base image from [xtask/ci/azure-linux-image](../../../xtask/ci/azure-linux-image) and the Rust toolchain from [rust-toolchain.toml](../../../rust-toolchain.toml), which the Containerfile takes as build arguments with no default. To download crates through a crates.io mirror or packages from a NuGet feed other than nuget.org, add `--build-arg CARGO_REGISTRY_MIRROR=<sparse index URL>` or `--build-arg NUGET_SOURCE=<NuGet v3 feed URL>`, as the Containerfile describes. Run the test from the repository root with both images' names. [cargo xtask contoso-sample](../../../docs/xtask.md#cargo-xtask-contoso-sample) is the runner:
 
 ```sh
 cargo xtask contoso-sample --browser-image "$image" --sample-image localhost/contoso-dotnet-sample:test

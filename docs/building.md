@@ -94,7 +94,7 @@ These commands are for Azure Linux 4. On another version of Azure Linux or anoth
    cd ~/double
    ```
 
-The repository asks for Rust 1.100.1 in `rust-toolchain.toml`, and the first `cargo` command in the `double` folder installs that version.
+The repository names its Rust version as the `channel` in `rust-toolchain.toml`, and the first `cargo` command in the `double` folder installs that version.
 
 ## Install
 
@@ -102,7 +102,7 @@ To run a published build in a container, follow [Installation](../README.md#inst
 
 ### Install on Linux
 
-1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs Rust 1.100.1, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path:
+1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs the Rust version in `rust-toolchain.toml`, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path:
 
    ```bash runnable build copy=target/package
    cargo xtask package
@@ -130,7 +130,7 @@ To run a published build in a container, follow [Installation](../README.md#inst
 
 ### Install on Windows
 
-1. Build and install Azure Double. `cargo install` builds it and copies `azure-double.exe` to `.cargo\bin` in your home folder, which rustup put on `PATH`. It starts with a `warning:` that `rust-toolchain.toml` overrides your default toolchain. That's expected, because the repository needs Rust 1.100.1, so don't follow its hint to use `cargo +stable install`. The first run installs Rust 1.100.1, downloads the libraries, and takes several minutes. It ends with an `Installed package` line:
+1. Build and install Azure Double. `cargo install` builds it and copies `azure-double.exe` to `.cargo\bin` in your home folder, which rustup put on `PATH`. It starts with a `warning:` that `rust-toolchain.toml` overrides your default toolchain. That's expected, because the repository needs the Rust version in `rust-toolchain.toml`, so don't follow its hint to use `cargo +stable install`. The first run installs that version, downloads the libraries, and takes several minutes. It ends with an `Installed package` line:
 
    ```powershell windows
    cargo install --locked --path crates/azure-double

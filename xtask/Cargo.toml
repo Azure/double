@@ -40,6 +40,10 @@ path = "tests/artifact.rs"
 required-features = ["engine"]
 
 [[test]]
+name = "dev_container_cli"
+required-features = ["engine"]
+
+[[test]]
 name = "container_image"
 path = "tests/container_image.rs"
 required-features = ["engine"]

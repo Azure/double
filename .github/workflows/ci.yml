@@ -171,7 +171,7 @@ jobs:
               *) echo "Isolation check failed: $probe"; exit 1 ;;
             esac
             podman version
-            cargo +1.100.1 test --offline --locked -p xtask --features engine --test artifact -- --nocapture --test-threads=1
+            cargo test --offline --locked -p xtask --features engine --test artifact -- --nocapture --test-threads=1
         run: |
           # The container reaches the runner's rootless engine through a socket that this step
           # serves. The container's dev account maps to another host user, so the socket is
@@ -209,6 +209,7 @@ jobs:
           - { name: failed check, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_check_preserves_failure_and_removes_resources' }
           - { name: failed cleanup, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_cleanup_makes_a_passing_check_fail' }
           - { name: concurrent worktrees, jobs: 2, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture --test-threads=1' }
+          - { name: dev container CLI, jobs: 4, command: 'node --version && npm ci --prefix xtask/tests/dev-container-cli --no-audit --no-fund && DOUBLE_TEST_DEVCONTAINER_CLI="$PWD/xtask/tests/dev-container-cli/node_modules/.bin/devcontainer" cargo test --locked -p xtask --features engine --test dev_container_cli -- --nocapture' }
           - { name: input cache, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test input_cache_engine -- --nocapture --test-threads=1' }
     env:
       DOUBLE_TEST_RUNTIME: podman
@@ -248,12 +249,13 @@ jobs:
       - name: Build the portal check image
         run: |
           podman pull "$(cat xtask/ci/azure-linux-image)"
-          podman build --pull=never -f .devcontainer/Containerfile \
+          sh xtask/ci/build-args.sh > "$RUNNER_TEMP/build-args"
+          podman build --pull=never --build-arg-file "$RUNNER_TEMP/build-args" -f .devcontainer/Containerfile \
             -t localhost/double-portal-toolchain .devcontainer
           image="localhost/portal-check:$(git rev-parse --short HEAD)"
           echo "PORTAL_CHECK_IMAGE=$image" >> "$GITHUB_ENV"
           podman build --pull=never --ignorefile portal/test.containerignore \
-            -f portal/Containerfile.test \
+            --build-arg-file "$RUNNER_TEMP/build-args" -f portal/Containerfile.test \
             -t "$image" .
 
       - name: Check the built portal pages and management browser tests

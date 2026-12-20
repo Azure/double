@@ -62,8 +62,6 @@ use shell::{Container, Shell};
 const USAGE: &str = "Usage: cargo xtask guide-check [<guide>]";
 /// The guide the task checks when no path is given, relative to the workspace root.
 const GUIDE: &str = "docs/building.md";
-/// Azure Linux 4 core, tag `4-2026120601`, the image `.github/workflows/ci.yml` pins.
-const MACHINE_IMAGE: &str = "mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5";
 /// Azure CLI 2.94.1, the release that the CLI guide cites for `az cloud register`.
 const AZURE_CLI_IMAGE: &str = "mcr.microsoft.com/azure-cli:2.94.1@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a";
 const HOME: &str = "/home/dev";
@@ -99,7 +97,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "run {}", run.id)?;
     writeln!(stdout, "guide {shown}")?;
-    writeln!(stdout, "image {MACHINE_IMAGE}")?;
+    writeln!(stdout, "image {}", crate::azure_linux_image())?;
     if steps.iter().any(|step| {
         matches!(
             step,
@@ -148,7 +146,7 @@ fn walk(
     steps: &[Step],
     out: &mut impl Write,
 ) -> Result<(), Box<dyn Error>> {
-    let machine = Container::start(run, "machine", MACHINE_IMAGE, "none")?;
+    let machine = Container::start(run, "machine", crate::azure_linux_image(), "none")?;
     machine.add_dev()?;
     let mut terminal = machine.login()?;
     let mut build = None;

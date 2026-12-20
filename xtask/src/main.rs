@@ -66,10 +66,11 @@ Tasks:
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
-                 Check that the version pins in .devcontainer/Containerfile and
+                 Check that the rustup and cargo-deny pins in
+                 .devcontainer/Containerfile and
                  samples/contoso-dotnet/.devcontainer/Containerfile, or in
-                 <file>, and the release workflow's container match the files
-                 CI reads them from
+                 <file>, match xtask/ci/prepare.sh, and that the release
+                 workflow names one rust-crate-release revision
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
@@ -183,6 +184,11 @@ fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the xtask crate sits in the workspace root")
+}
+
+/// The pinned Azure Linux 4 image that `xtask/ci/azure-linux-image` names.
+fn azure_linux_image() -> &'static str {
+    include_str!("../ci/azure-linux-image").trim()
 }
 
 #[expect(
