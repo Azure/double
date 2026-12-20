@@ -183,9 +183,9 @@ class Cases(unittest.TestCase):
         self.client = self.make_client()
         self.addCleanup(self.client.close)
 
-    def start_product(self, origin, state, host_certificate=None, sign_in=False):
-        """Start the product with its Key Vault listener at `origin` and its state in `state`, and
-        return its endpoints and its exported root."""
+    def start_product(self, origin, state, host_certificate=None, sign_in=False, options=()):
+        """Start the product with its Key Vault listener at `origin`, its state in `state` and any
+        other start `options`, and return its endpoints and its exported root."""
         binary = os.environ.get("AZURE_DOUBLE_BIN", "azure-double")
         env = dict(os.environ, XDG_STATE_HOME=state)
         env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
@@ -195,7 +195,7 @@ class Cases(unittest.TestCase):
                    "--key-vault-origin", origin]
         if host_certificate is not None:
             command += ["--host-certificate", host_certificate]
-        command += ["--trust-root", str(self.issuer_root)]
+        command += [*options, "--trust-root", str(self.issuer_root)]
         # The certificate cases sign in at the product's own authority, so only they start it.
         services = ["key-vault", "authority"] if sign_in else ["key-vault"]
         for service in services:
@@ -793,6 +793,52 @@ class Cases(unittest.TestCase):
         with self.assertRaises(Exception):
             http_client.get_secret("sample-secret")
         self.assertFalse(any(call["authenticated"] for call in self.observer.calls))
+
+    def test_python_challenge_at_a_vault_name(self):
+        """The configured vault at `<vault>.vault.<suffix>` challenges for
+        `https://vault.<suffix>:<port>`, as a public vault at `<vault>.vault.azure.net` challenges
+        for `https://vault.azure.net`, under the default with a wildcard Key Vault origin and under
+        Azure Double's own cloud. The released client keeps its default challenge-resource
+        verification and requests a token for that resource from the test issuer, then sets and
+        reads a secret."""
+        for suffix, options in [
+            ("azure-double.localhost", []),
+            ("team.localhost", ["--addressing", "named", "--name-suffix", "team.localhost"]),
+        ]:
+            with self.subTest(suffix=suffix):
+                state = tempfile.mkdtemp(prefix=f"{suffix}-", dir=self.scratch.name)
+                endpoints, root = self.start_product(
+                    f"https://*.vault.{suffix}:0", state, options=options)
+                port = urlparse(endpoints["keyVault"]).port
+                self.assertEqual(endpoints["keyVault"], f"https://*.vault.{suffix}:{port}/")
+                trust = str(Path(state) / "public-roots.pem")
+                Path(trust).write_text(
+                    root + self.issuer_root.read_text(encoding="ascii"), encoding="ascii")
+                with local_session() as http:
+                    http.verify = trust
+                    response = http.post(endpoints["portal"] + "api/management/tenants",
+                                         json={"document": self.tenant}, timeout=10)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    response = http.put(
+                        endpoints["portal"] + "api/management/key-vault/configuration",
+                        json={"document": dict(self.configuration, vaultName="contoso")},
+                        timeout=10)
+                    self.assertEqual(response.status_code, 200, response.text)
+                resource = f"https://vault.{suffix}:{port}"
+                vault = f"https://contoso.vault.{suffix}:{port}/"
+                observer = Observe(trust)
+                with SecretClient(vault, self.credential, connection_verify=trust,
+                                  transport=observer) as client:
+                    client.set_secret("sample-secret", "synthetic-vault-name")
+                    read = client.get_secret("sample-secret")
+                self.assertEqual(read.value, "synthetic-vault-name")
+                self.assertTrue(read.id.startswith(vault + "secrets/sample-secret/"), read.id)
+                challenges = [call["challenge"] for call in observer.calls if call["status"] == 401]
+                self.assertTrue(challenges)
+                for challenge in challenges:
+                    self.assertIn(f'resource="{resource}"', challenge)
+                stats = self.http.get(self.authority + "stats", timeout=10).json()
+                self.assertIn(f"{resource}/.default", stats["scopes"])
 
     def test_python_delete_recover_polling(self):
         for status in [404, 403]:
