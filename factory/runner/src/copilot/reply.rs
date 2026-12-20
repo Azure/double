@@ -1,4 +1,5 @@
-//! The result at the end of an agent's reply: the JSON object the step's output keeps, or the
+//! The result at the end of an agent's reply: the JSON object the step's output keeps, the
+//! `reply-asks-question` reason when the reply ends by asking the operator a question, or the
 //! `reply-not-json` reason when the reply ends in JSON that doesn't parse.
 use super::brief;
 use serde_json::Value;
@@ -7,22 +8,54 @@ use std::{fs, path::Path};
 /// The reason this program gives when the agent's reply has no result it can keep.
 const NOT_JSON: &str = "reply-not-json";
 
+/// The reason this program gives when the agent's reply ends with a question. A run is
+/// unattended, so no one answers, and a result the agent still asks about isn't settled.
+const QUESTION: &str = "reply-asks-question";
+
 /// Writes the JSON object that ends the agent's reply to `output`, as the agent wrote it.
 pub(super) fn keep(reply: &str, output: &Path) -> Result<(), String> {
-    let object =
-        result(reply).map_err(|why| format!("{NOT_JSON}: {why}, so the step has no output"))?;
-    fs::write(output, format!("{object}\n"))
+    let found = result(reply);
+    if let Some(question) = asks(reply, found.as_ref().ok().map(|&(_, end)| end)) {
+        return Err(format!(
+            "{QUESTION}: the reply ends with a question, `{question}`, and no one answers \
+             during a run, so the step has no output; decide from the step's inputs and \
+             instructions, and end the reply with the step's result"
+        ));
+    }
+    let (start, end) =
+        found.map_err(|why| format!("{NOT_JSON}: {why}, so the step has no output"))?;
+    fs::write(output, format!("{}\n", &reply[start..end]))
         .map_err(|error| format!("cannot write `{}`: {error}", output.display()))
 }
 
-/// The JSON object that ends the reply, such as the result after an agent's working notes, or
+/// The last sentence of the reply's closing text when that text ends with `?`. The closing text
+/// is what follows the result that ends at `end`, or the whole reply when it has no result.
+fn asks(reply: &str, end: Option<usize>) -> Option<String> {
+    let closing = reply[end.unwrap_or(0)..]
+        .trim_end()
+        .trim_end_matches('`')
+        .trim_end();
+    if !closing.ends_with('?') {
+        return None;
+    }
+    let line = closing.lines().last().unwrap_or(closing);
+    let asked = &line[..line.len() - 1];
+    let start = [". ", "! ", "? "]
+        .iter()
+        .filter_map(|stop| asked.rfind(stop).map(|at| at + stop.len()))
+        .max()
+        .unwrap_or(0);
+    Some(brief(line[start..].trim()))
+}
+
+/// Where the JSON object that ends the reply starts and ends, such as the result after an agent's working notes, or
 /// inside a fenced block. The search tries each `{` in turn. An object that parses is kept as
 /// the latest result found, and the search goes on after it, so an object nested in it never
 /// stands in for it. A `{` whose value doesn't parse is skipped with everything [`skip`] counts
 /// as part of it. When the last such `{` comes after the last object, or the object found is
 /// followed by the rest of a larger value, the reply ends in JSON that doesn't parse, and the
 /// error says where.
-fn result(reply: &str) -> Result<&str, String> {
+fn result(reply: &str) -> Result<(usize, usize), String> {
     let mut found = None;
     let mut broken = None;
     let mut at = 0;
@@ -57,7 +90,7 @@ fn result(reply: &str) -> Result<&str, String> {
             &after[..1]
         ));
     }
-    Ok(&reply[start..end])
+    Ok((start, end))
 }
 
 /// How many bytes of `text`, which starts with a `{` whose value doesn't parse, belong to that

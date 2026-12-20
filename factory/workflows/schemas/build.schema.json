@@ -59,6 +59,20 @@
       }
     },
     "tests": { "$ref": "common.schema.json#/$defs/cited" },
+    "unresolved": {
+      "description": "Each requirement the use case states whose scenarios stay open because no source settles them: no documentation, released client source at a pinned commit, or recorded exchange with the real service. The build leaves those scenarios not implemented, and the published results list each one in the pull request description.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["requirement", "scenarios", "reason"],
+        "properties": {
+          "requirement": { "description": "The requirement's ID in the scope.", "$ref": "common.schema.json#/$defs/id" },
+          "scenarios": { "description": "The scenarios left open for it, each not implemented.", "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/id" } },
+          "reason": { "description": "The evidence that would settle it.", "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
     "documentation": { "$ref": "common.schema.json#/$defs/texts" },
     "package": {
       "type": "object",

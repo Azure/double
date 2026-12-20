@@ -7,7 +7,9 @@
 //! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
 //! can spend, and then the AI credits the call used as the step's spending. A reply
 //! Copilot printed after its logs say it dropped events from the reply's stream gives no
-//! output, and the call fails as `reply-incomplete`. A prompt too long for a command line goes
+//! output, and the call fails as `reply-incomplete`. A run is unattended, so a reply that ends
+//! with a question, with or without a result before it, gives no output, and the call fails as
+//! `reply-asks-question` with the question. A prompt too long for a command line goes
 //! to `prompt/prompt.md` beside the order, which the agent may read, and Copilot gets a short
 //! prompt that points to it; the report then names the file as `prompt`. An order it refuses
 //! before Copilot starts reports

@@ -71,7 +71,7 @@ steps:
   - id: build-the-fake
     kind: agent
     agent: Rowan
-    inputs: [write-and-validate-scenarios, discover-behavior, target-base]
+    inputs: [write-and-validate-scenarios, discover-behavior, select-scope, target-base]
     output_schema: schemas/build.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "5", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock]
     transitions:
@@ -125,11 +125,12 @@ steps:
     limits: { attempts: 3, minutes: 90, spending: 15 }
     after_interruption: { mode: rerun }
 
-  # 8. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps.
+  # 8. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps,
+  # including each requirement the use case states that the build leaves unresolved.
   - id: publish-results
     kind: agent
     agent: Sage
-    inputs: [select-scope, write-and-validate-scenarios, check-and-repair, run-acceptance, write-service-docs, target-base]
+    inputs: [select-scope, write-and-validate-scenarios, build-the-fake, check-and-repair, run-acceptance, write-service-docs, target-base]
     output_schema: schemas/service-result.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "5", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}"]
     transitions: { success: complete, failure: publish-results }
