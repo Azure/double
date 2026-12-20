@@ -92,7 +92,8 @@ pub(crate) struct Branch {
     pub(crate) to: String,
     /// Makes the branch a route back: `to` reads this step's output as an input named after
     /// this step, answers the array at `when`, and the run returns here when it passes. The
-    /// number is how many times the step may route back in a run, all its route backs together.
+    /// number is how many times the step may route back in a run, all its route backs together,
+    /// so every route back on a step sets the same number.
     pub(crate) route_back: Option<u32>,
 }
 

@@ -273,6 +273,14 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<
             findings.push(format!("transition to unknown step `{to}`"));
         }
     }
+    let limits: BTreeSet<u32> = rules.branches.iter().filter_map(|b| b.route_back).collect();
+    if limits.len() > 1 {
+        let limits: Vec<String> = limits.iter().map(u32::to_string).collect();
+        findings.push(format!(
+            "its route backs share one limit, but set `route_back` to {}",
+            limits.join(", ")
+        ));
+    }
     for branch in &rules.branches {
         if let Some(limit) = branch.route_back {
             if limit == 0 {

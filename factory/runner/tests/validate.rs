@@ -400,6 +400,29 @@ fn validate_rejects_a_route_back_to_a_step_not_read() {
     );
 }
 
+/// The route back limit belongs to the step, so its route back branches can't set different
+/// limits: with `1` on one and `3` on the other, a result asking both would let the first run
+/// again under the second's limit.
+#[test]
+fn validate_rejects_different_route_back_limits_on_one_step() {
+    let mut workflow = service_build();
+    reads(&mut workflow, "build-the-fake", "discover-behavior");
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "check-and-repair",
+        "failure": "build-the-fake",
+        "branches": [
+            {"when": "/artifacts", "to": "write-and-validate-scenarios", "route_back": 1},
+            {"when": "/artifacts", "to": "discover-behavior", "route_back": 3},
+        ],
+    });
+    let error = rejected(&Scratch::new("route-back-limits").validate(&workflow));
+    assert!(
+        error.contains("step `build-the-fake`")
+            && error.contains("its route backs share one limit, but set `route_back` to 1, 3"),
+        "{error}"
+    );
+}
+
 /// Runs the validator on edited fixture text and returns the findings it must report.
 fn text_rejected(label: &str, text: &str) -> String {
     rejected(&Scratch::new(label).validate_text(text))

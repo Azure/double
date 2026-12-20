@@ -115,6 +115,10 @@ const TESTS: &[harness::Test] = &[
         late::scenario_waiting_for_evidence_may_stay_unimplemented,
     ),
     (
+        "question_without_a_waiting_scenario_keeps_the_package_failure",
+        late::question_without_a_waiting_scenario_keeps_the_package_failure,
+    ),
+    (
         "routed_back_questions_need_an_answer_or_a_gap",
         early::routed_back_questions_need_an_answer_or_a_gap,
     ),

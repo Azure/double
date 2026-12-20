@@ -67,7 +67,7 @@
                 "properties": {
                   "when": { "type": "string", "pattern": "^/", "description": "A JSON pointer to a boolean in the checked output, or to an array for a route back. The branch is taken when the value is true or a non-empty array." },
                   "to": { "$ref": "#/$defs/target" },
-                  "route_back": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "Makes the branch a route back: the target step reads this step's output as an input named after this step, answers the array at `when`, and the run returns to this step when it passes. When a result chooses several route backs, their targets run in workflow order before the run returns. The number is how many times this step may route back in a run, all its route backs counted together, and a result that chooses several counts once." }
+                  "route_back": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "Makes the branch a route back: the target step reads this step's output as an input named after this step, answers the array at `when`, and the run returns to this step when it passes. When a result chooses several route backs, their targets run in workflow order before the run returns. The number is how many times this step may route back in a run, all its route backs counted together, and a result that chooses several counts once. Every route back on a step sets the same number." }
                 }
               }
             }

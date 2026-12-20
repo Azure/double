@@ -40,8 +40,9 @@ fn named_test(test: &str) -> bool {
 /// contract, every scenario left unimplemented also says why and cites a location discovery read.
 /// A scenario that names a token validator names a client discovery recorded. A requirement the
 /// build lists as `unresolved` names only scenarios the build leaves not implemented. A scenario a
-/// question in `needs_evidence` names waits for the answer, so it may stay unimplemented, and
-/// the package may fail while the build waits.
+/// question in `needs_evidence` names waits for the answer, so it may stay unimplemented. The
+/// package may fail while the build waits only when a question names a scenario that exists and
+/// that the build leaves not implemented; a question with no such scenario waits for nothing.
 pub(crate) fn build(
     build: &Value,
     scenarios: Option<&Value>,
@@ -143,7 +144,36 @@ pub(crate) fn build(
             format!("{test}: {}", ids.join(", ")),
         ));
     }
-    if text(&build["package"], "result") != "passed" && !review && asked.is_empty() {
+    defects.extend(package(build, review, &asked, &cases));
+    defects
+}
+
+/// A defect for each scenario a question names that doesn't exist, and `package-failed` when the
+/// package fails outside a review and no question names a scenario that exists and that the build
+/// leaves not implemented.
+fn package(
+    build: &Value,
+    review: bool,
+    asked: &[&Value],
+    cases: &BTreeMap<&str, &Value>,
+) -> Vec<Defect> {
+    let named = || {
+        asked
+            .iter()
+            .flat_map(|question| items(question, "scenarios"))
+            .filter_map(Value::as_str)
+    };
+    let open = |id: &str| {
+        items(build, "scenarios")
+            .iter()
+            .any(|entry| text(entry, "id") == id && text(entry, "status") != "implemented")
+    };
+    let waiting = named().any(|id| cases.contains_key(id) && open(id));
+    let mut defects: Vec<Defect> = named()
+        .filter(|id| !cases.contains_key(id))
+        .map(|id| defect("unknown-scenario", id))
+        .collect();
+    if text(&build["package"], "result") != "passed" && !review && !waiting {
         defects.push(defect("package-failed", text(&build["package"], "command")));
     }
     defects
