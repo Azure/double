@@ -1,23 +1,24 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
-//! reads before sign-in, and the subscription reads, `Subscriptions_List` and `Subscriptions_Get`.
+//! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
+//! and the tenant list, `Tenants_List`.
 
 use std::sync::Arc;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_bearer::{self as bearer, Checked};
-use azure_double_directory::{Collection, DIRECTORY, Directory};
+use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{Call, Host, Origins, Provider, Response, Route};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-/// Declares the Resource Manager provider. It needs the tenant store, where it reads
+/// Declares the Resource Manager provider. It needs the tenant store, where it reads tenants and
 /// subscriptions, and the service clock, which checks token lifetimes.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new(
         "arm",
-        "Azure Resource Manager cloud metadata and subscription reads.",
+        "Azure Resource Manager cloud metadata, subscription reads and the tenant list.",
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
@@ -29,10 +30,11 @@ pub fn declaration() -> Declaration {
     .hosts(&[Host::ResourceManager])
 }
 
-/// Serves the cloud metadata document and the subscription reads at the Resource Manager listener.
+/// Serves the cloud metadata document, the subscription reads and the tenant list at the Resource
+/// Manager listener.
 ///
-/// It reads subscriptions from the shared `directory` and checks token lifetimes on the
-/// instance's service `clock`.
+/// It reads tenants and subscriptions from the shared `directory` and checks token lifetimes on
+/// the instance's service `clock`.
 #[derive(Debug)]
 pub struct ResourceManager {
     directory: Arc<Directory>,
@@ -56,6 +58,7 @@ impl Provider for ResourceManager {
         match call.route {
             "subscriptions" => return list_subscriptions(call, &self.directory, &self.clock),
             "subscription" => return get_subscription(call, &self.directory, &self.clock),
+            "tenants" => return list_tenants(call, &self.directory, &self.clock),
             _ => {}
         }
         let query = call.request.uri().query().unwrap_or_default();
@@ -108,10 +111,10 @@ fn metadata(origins: &Origins) -> Option<Value> {
     Some(document)
 }
 
-/// The api-versions the subscription reads accept, newest first, as a refusal lists them. The
-/// Azure CLI sends 2022-12-01. Azure PowerShell's Az.Accounts sends 2021-01-01, and 2016-06-01
-/// when Resource Manager refuses that.
-const SUBSCRIPTION_VERSIONS: [&str; 3] = ["2022-12-01", "2021-01-01", "2016-06-01"];
+/// The api-versions the subscription reads and the tenant list accept, newest first, as a refusal
+/// lists them. The Azure CLI sends 2022-12-01. Azure PowerShell's Az.Accounts sends 2021-01-01,
+/// and 2016-06-01 when Resource Manager refuses that, for both operations.
+const VERSIONS: [&str; 3] = ["2022-12-01", "2021-01-01", "2016-06-01"];
 
 /// The `Subscription` properties that the 2016-06-01 model doesn't have, so a read or list at
 /// that version leaves them out.
@@ -184,6 +187,79 @@ fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock
     wrong_tenant(call, &verified, &owner)
 }
 
+/// `GET /tenants` (`Tenants_List`, api-versions 2022-12-01, 2021-01-01 and 2016-06-01).
+///
+/// The caller's token passes the same checks as for [`list_subscriptions`], with a challenge at
+/// `common`. The answer lists one tenant, the token's verified tenant, as [`describe`] gives it
+/// for the requested version, in one page with no `nextLink`. A guest's other tenants aren't
+/// listed.
+fn list_tenants(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Response {
+    let verified = match authorize(call, directory, clock, || "common".to_owned()) {
+        Ok(verified) => verified,
+        Err(refused) => return refused,
+    };
+    let version = match check_version(call) {
+        Ok(version) => version,
+        Err(refused) => return refused,
+    };
+    json_response(
+        StatusCode::OK,
+        &json!({ "value": [describe(&verified.tenant, version)] }),
+    )
+}
+
+/// A tenant in the `TenantIdDescription` model of `version`. Every version has `id` and
+/// `tenantId`. The 2022-12-01 and 2021-01-01 models add the `Home` category, since the token
+/// signs in to this tenant, and the organization's properties that the store holds:
+/// `displayName`, `countryLetterCode` as `countryCode`, `country`, `tenantType`, the
+/// `verifiedDomains` names as `domains`, and the default one as `defaultDomain`. A property the
+/// store doesn't hold is left out.
+fn describe(tenant: &Tenant, version: &str) -> Value {
+    let id = tenant.id();
+    let mut description = Map::new();
+    description.insert("id".to_owned(), Value::from(format!("/tenants/{id}")));
+    description.insert("tenantId".to_owned(), Value::from(id));
+    if version == "2016-06-01" {
+        return Value::Object(description);
+    }
+    description.insert("tenantCategory".to_owned(), Value::from("Home"));
+    let organization = tenant
+        .resources(Collection::Organization)
+        .next()
+        .map(azure_double_directory::Resource::graph);
+    for (stored, property) in [
+        ("displayName", "displayName"),
+        ("countryLetterCode", "countryCode"),
+        ("country", "country"),
+        ("tenantType", "tenantType"),
+    ] {
+        if let Some(value) = organization
+            .and_then(|organization| organization.get(stored))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            description.insert(property.to_owned(), Value::from(value));
+        }
+    }
+    let domains: Vec<&str> = tenant.domains().collect();
+    if !domains.is_empty() {
+        description.insert("domains".to_owned(), Value::from(domains));
+    }
+    let default = organization
+        .and_then(|organization| organization.get("verifiedDomains"))
+        .and_then(Value::as_array)
+        .and_then(|domains| {
+            domains
+                .iter()
+                .find(|domain| domain["isDefault"] == true)
+                .and_then(|domain| domain["name"].as_str())
+        });
+    if let Some(default) = default {
+        description.insert("defaultDomain".to_owned(), Value::from(default));
+    }
+    Value::Object(description)
+}
+
 /// Checks the caller's bearer token for one of Resource Manager's audiences, or refuses it with a
 /// challenge at the local authority for the tenant that `owner` names.
 fn authorize(
@@ -238,7 +314,7 @@ fn authorize(
 
 /// A stored subscription in the `Subscription` model of `version`: the 2022-12-01 and 2021-01-01
 /// models have every stored property, and the 2016-06-01 model lacks [`NOT_IN_2016`].
-fn shape(subscription: &serde_json::Map<String, Value>, version: &str) -> Value {
+fn shape(subscription: &Map<String, Value>, version: &str) -> Value {
     let mut subscription = subscription.clone();
     if version == "2016-06-01" {
         for property in NOT_IN_2016 {
@@ -248,7 +324,7 @@ fn shape(subscription: &serde_json::Map<String, Value>, version: &str) -> Value 
     Value::Object(subscription)
 }
 
-/// Returns the one `api-version` the request sends when it is one of [`SUBSCRIPTION_VERSIONS`],
+/// Returns the one `api-version` the request sends when it is one of [`VERSIONS`],
 /// or refuses the request.
 fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
     let versions = api_versions(call.request.uri().query().unwrap_or_default());
@@ -261,7 +337,7 @@ fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
     }
     // A repeated api-version names every value the request sent, joined with a comma.
     let version = versions.join(",");
-    SUBSCRIPTION_VERSIONS
+    VERSIONS
         .into_iter()
         .find(|supported| *supported == version)
         .ok_or_else(|| {
@@ -270,7 +346,7 @@ fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
                 "InvalidApiVersionParameter",
                 &format!(
                     "The api-version '{version}' is invalid. The supported versions are '{}'.",
-                    SUBSCRIPTION_VERSIONS.join(",")
+                    VERSIONS.join(",")
                 ),
             )
         })
@@ -407,7 +483,8 @@ fn invariant(seconds: u64) -> String {
     )
 }
 
-/// The metadata route and the two subscription routes, with the operation each answers.
+/// The metadata route, the two subscription routes and the tenant route, with the operation each
+/// answers.
 fn routes() -> Vec<Route> {
     vec![
         Route {
@@ -431,6 +508,13 @@ fn routes() -> Vec<Route> {
             path: "/subscriptions/{subscriptionId}",
             operation: Some("Subscriptions_Get"),
         },
+        Route {
+            id: "tenants",
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/tenants",
+            operation: Some("Tenants_List"),
+        },
     ]
 }
 
@@ -447,7 +531,7 @@ mod tests {
         ])
     }
 
-    /// Each subscription route names the `Subscriptions` operation it answers in the 2022-12-01
+    /// Each subscription and tenant route names the operation it answers in the 2022-12-01
     /// specification, and the metadata route, which no specification defines, names none.
     #[test]
     fn each_route_names_the_operation_it_answers() {
@@ -461,6 +545,7 @@ mod tests {
                 ("/metadata/endpoints", None),
                 ("/subscriptions", Some("Subscriptions_List")),
                 ("/subscriptions/{subscriptionId}", Some("Subscriptions_Get")),
+                ("/tenants", Some("Tenants_List")),
             ]
         );
     }

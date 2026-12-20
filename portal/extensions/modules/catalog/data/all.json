@@ -2239,20 +2239,6 @@
         },
         {
           "service": "key-vault",
-          "id": "tenants-list",
-          "name": "Tenants_List",
-          "apiVersion": null,
-          "surface": "control-plane",
-          "state": "discovered",
-          "reason": "The Resource Manager listener answers 501.",
-          "source": null,
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
           "id": "resources-list",
           "name": "Resources_List",
           "apiVersion": null,
@@ -2325,6 +2311,20 @@
           "service": "key-vault",
           "id": "subscriptions-list",
           "name": "Subscriptions_List",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "tenants-list",
+          "name": "Tenants_List",
           "apiVersion": null,
           "surface": "control-plane",
           "state": "discovered",

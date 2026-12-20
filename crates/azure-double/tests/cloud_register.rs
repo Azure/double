@@ -352,18 +352,22 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
     );
     assert_eq!(read.trim(), SUBSCRIPTION);
 
-    // Azure PowerShell signs in with the registered environment and reads the same subscription
-    // through it, trusting the installation root through the settings `certificate env` prints.
-    // Its sign-in skips listing subscriptions: Azure PowerShell lists them at an API version
-    // Resource Manager doesn't serve yet.
+    // Azure PowerShell signs in with the registered environment, which populates its context from
+    // the registered Resource Manager's subscription list, lists the tenant, and reads the same
+    // subscription, trusting the installation root through the settings `certificate env`
+    // prints. The tenant list doesn't warn.
     let read = homes.pwsh(
         &format!(
             "$credential = [pscredential]::new('{CLIENT}', (ConvertTo-SecureString '{SECRET}' \
              -AsPlainText -Force)); Connect-AzAccount -Environment AzureDouble -ServicePrincipal \
-             -Credential $credential -Tenant '{TENANT}' -SkipContextPopulation | Out-Null; \
+             -Credential $credential -Tenant '{TENANT}' -WarningAction SilentlyContinue \
+             | Out-Null; \
+             $tenant = Get-AzTenant -WarningVariable warned; \
              $response = Invoke-AzRestMethod -Method GET -Path \
              '/subscriptions/{SUBSCRIPTION}?api-version=2022-12-01'; \
-             \"$((Get-AzContext).Environment.Name) $($response.StatusCode) \
+             $warned | ForEach-Object {{ \"warning: $_\" }}; \
+             \"$((Get-AzContext).Environment.Name) $((Get-AzContext).Subscription.Id) \
+             $($tenant.Id) $($tenant.Name) $($warned.Count) $($response.StatusCode) \
              $(($response.Content | ConvertFrom-Json).subscriptionId)\""
         ),
         &[("SSL_CERT_DIR", directories)],
@@ -374,7 +378,15 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
             .unwrap_or_default()
             .split_whitespace()
             .collect::<Vec<_>>(),
-        ["AzureDouble", "200", SUBSCRIPTION],
+        [
+            "AzureDouble",
+            SUBSCRIPTION,
+            TENANT,
+            "Contoso",
+            "0",
+            "200",
+            SUBSCRIPTION
+        ],
         "{read}"
     );
 }
