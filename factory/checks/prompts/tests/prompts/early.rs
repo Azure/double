@@ -44,6 +44,26 @@ pub(crate) fn scope_client_version_accepts_compact_prerelease() {
     tree.check(step, &scope).passes(step);
 }
 
+/// A discovery dependency accepts the same compact prerelease a client version does, and the
+/// separated form still passes.
+pub(crate) fn discovery_dependency_version_accepts_compact_prerelease() {
+    let tree = Tree::new("discovery-dependency-version");
+    let step = "discover-behavior";
+    let mut discovery = fixture(step);
+
+    for version in ["1.10.0-b1", "1.10.0b1", "1.10.0rc2"] {
+        discovery["clients"][0]["dependencies"][0]["version"] = json!(version);
+        tree.check(step, &discovery).passes(step);
+    }
+
+    for version in [json!("1.10.0b"), json!("1.10"), json!(110)] {
+        discovery["clients"][0]["dependencies"][0]["version"] = version;
+        let checked = tree.check(step, &discovery);
+        checked.names("discover-behavior: schema-invalid: /clients/0/dependencies/0/version: ");
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+    }
+}
+
 pub(crate) fn usage_errors_exit_2() {
     let tree = Tree::new("usage");
     let unknown = tree.check("no-such-step", &json!({}));

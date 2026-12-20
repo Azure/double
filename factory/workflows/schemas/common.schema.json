@@ -15,6 +15,13 @@
       "type": "string",
       "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?([-+][0-9A-Za-z.-]+)?$"
     },
+    "release": {
+      "description": "One released package version: a version, or a Python pre-release written without a separator, such as 1.10.0b1.",
+      "anyOf": [
+        { "$ref": "#/$defs/version" },
+        { "type": "string", "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?(a|b|rc)[0-9]+$" }
+      ]
+    },
     "api_version": {
       "description": "A dated or numbered API version, `beta` or `v1.0` for Microsoft Graph, or `none` when the protocol has no version parameter.",
       "type": "string",
@@ -40,12 +47,7 @@
       "properties": {
         "language": { "$ref": "#/$defs/text" },
         "package": { "$ref": "#/$defs/text" },
-        "version": {
-          "anyOf": [
-            { "$ref": "#/$defs/version" },
-            { "type": "string", "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?(a|b|rc)[0-9]+$" }
-          ]
-        }
+        "version": { "$ref": "#/$defs/release" }
       }
     },
     "finding": {

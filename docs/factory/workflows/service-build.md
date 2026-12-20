@@ -25,7 +25,7 @@ The published `azure_validated_open` list comes from the scenarios, not from off
 
 **Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../README.md#building-a-service) shows the same sequence.
 
-In select-scope, record the client version as published. For example, use `"version": "1.0.0b1"` for a Python client published with that version. The [shared client schema](../../../factory/workflows/schemas/common.schema.json) checks the version string.
+In select-scope, record the client version as published. For example, use `"version": "1.0.0b1"` for a Python client published with that version. In discover-behavior, record each client dependency's version the same way. The [shared release schema](../../../factory/workflows/schemas/common.schema.json) checks both version strings.
 
 ## Document a finished run
 
