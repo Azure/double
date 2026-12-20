@@ -1,6 +1,6 @@
 # Azure Resource Manager
 
-Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) or to [read a subscription](#read-a-subscription) by ID. Registration changes the CLI configuration. It does not sign you in or create any resources.
+Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), and to [sign in with the Azure CLI](#sign-in-with-the-azure-cli). Registration changes the CLI configuration. It does not sign you in or create any resources.
 
 ## Register a local cloud
 
@@ -91,9 +91,66 @@ These answers follow published Azure responses:
 
 Azure Double defines the other answers locally: the `common` tenant in the challenge for a subscription that no tenant holds, the message for more than one `api-version`, the list of supported versions, and `InvalidAuthenticationToken` for any other token that fails the check.
 
+## List subscriptions
+
+Use [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list?view=rest-resources-2022-12-01) to list the [stored subscriptions](../../management.md#subscriptions) of the token's tenant. The Azure CLI calls it when it signs in. It takes the same token and `api-version` as [Read a subscription](#read-a-subscription), and uses the read's token and version checks. Each list challenge names `common`, because the request names no subscription, and the list never answers `InvalidAuthenticationTokenTenant` or `SubscriptionNotFound`. Another method on `/subscriptions`, such as `POST`, gets `405`. Look for `route:subscriptions` in the [request log](../../management.md#request-log).
+
+With the token from [Read a subscription](#read-a-subscription), run:
+
+```bash
+arm=http://localhost:7401
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions?api-version=2022-12-01"
+```
+
+The answer lists each subscription in the shape [Read a subscription](#read-a-subscription) returns, in one page:
+
+```console
+{"value":[{"displayName":"First","id":"/subscriptions/aaaaaaaa-0000-4000-8000-000000000001","state":"Enabled","subscriptionId":"aaaaaaaa-0000-4000-8000-000000000001","tenantId":"11111111-1111-4111-8111-111111111111"}]}
+HTTP 200
+```
+
+| Request | Answer |
+| --- | --- |
+| A token for a tenant with subscriptions | `200` with each of the tenant's subscriptions in `value`, and no `nextLink` |
+| A token for a tenant without subscriptions | `200` with `{"value":[]}` |
+| No `Authorization` header, or a token that fails the check | The `401` answers of [Read a subscription](#read-a-subscription), with a challenge for `common` |
+| A missing, unsupported or repeated `api-version` | The `400` answers of [Read a subscription](#read-a-subscription) |
+
+The shape follows the [REST specification](https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L127-L160), where `SubscriptionListResult` requires `value` and makes `nextLink` optional. The [Azure REST API reference](https://learn.microsoft.com/en-us/rest/api/azure/) says a response without `nextLink` is complete. The [Azure CLI](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L899-L907) iterates every page through [azure-mgmt-resource 24.0.0](https://github.com/Azure/azure-sdk-for-python/blob/c21406d6ab40bfbf81e16ed3699c2dfb73002422/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/subscriptions/v2022_12_01/operations/_operations.py#L455-L526), and with `--allow-no-subscriptions` it signs in to a tenant without subscriptions as [`N/A(tenant level account)`](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L218-L233). No Microsoft page says which tenant's subscriptions the list returns, beyond "Gets all subscriptions for a tenant." Azure Double returns those of the token's tenant, as the [Azure CLI's comment](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L29) assumes, and doesn't check role assignments.
+
+## Sign in with the Azure CLI
+
+The Azure CLI lists subscriptions when it signs in, so `az login` works against Azure Double once a tenant holds a subscription. These steps use Azure CLI 2.94.1 and HTTPS listeners, such as those of the [container image](../../container-image.md).
+
+1. [Import a tenant](../../management.md#tenants) with an application that has a password credential and service principals for the application and Resource Manager, as in the [build guide's seed](../../building.md), plus a [subscription](../../management.md#subscriptions).
+2. Give the Azure CLI its own profile folder, a bundle of the public roots and Azure Double's root, as in [Export the root certificate](../../container-image.md#export-the-root-certificate), and turn off instance discovery. [MSAL 1.39.0's instance discovery](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L157-L175) asks the public sign-in service about any authority it doesn't know, and refuses a local one with `invalid_instance`. The [Azure CLI reads `core.instance_discovery`](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L983-L991), which `AZURE_CORE_INSTANCE_DISCOVERY` sets.
+
+   ```bash
+   export AZURE_CONFIG_DIR="$PWD/azure-double-cli" REQUESTS_CA_BUNDLE="$PWD/azure-double-bundle.pem" AZURE_CORE_INSTANCE_DISCOVERY=false
+   ```
+
+3. Register the cloud with the command that `azure-double start` prints, select it, sign in as the application, and list the subscriptions. Replace the fictional IDs and password with your tenant's.
+
+   ```bash
+   az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
+   az cloud set --name AzureDouble
+   az login --service-principal --username f89f4970-a34c-4772-b37d-6d3a55269bdc --password not-a-real-secret --tenant 975b7a10-c962-476d-89ce-5bbafa8c8941 --output table
+   az account list --output table
+   ```
+
+`az account list` shows the tenant's subscriptions:
+
+```console
+Name          CloudName    SubscriptionId                        TenantId                              State    IsDefault
+------------  -----------  ------------------------------------  ------------------------------------  -------  -----------
+Contoso Test  AzureDouble  f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01  975b7a10-c962-476d-89ce-5bbafa8c8941  Enabled  True
+```
+
+For a tenant without subscriptions, add `--allow-no-subscriptions` to `az login`. The separate `AZURE_CONFIG_DIR` keeps your own Azure CLI profile unchanged. Remove that folder to forget the sign-in.
+
 ## Coverage
 
-The table lists each subscription-read behavior, its status, the source that defines it and the released client that exercised it. ⚠️ marks a behavior that no Microsoft page or recording defines in full. The [subscription tests](../../../crates/azure-double/tests/arm_subscription_get.rs) check each row over HTTP, except the last, which the [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) check.
+The table lists each behavior of the subscription read and list, its status, the source that defines it and the released client that exercised it. ⚠️ marks a behavior that no Microsoft page or recording defines in full. The [subscription tests](../../../crates/azure-double/tests/arm_subscriptions.rs) check each implemented row over HTTP, except the row for any other token that fails the check, which the [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) check. No test covers the role assignment row, which isn't implemented, or the Azure CLI rows, which were run by hand.
 
 | Behavior | Status | Source | Released client |
 | --- | --- | --- | --- |
@@ -107,6 +164,15 @@ The table lists each subscription-read behavior, its status, the source that def
 | ⚠️ More than one `api-version`: `400 InvalidApiVersionParameter` naming every value | Implemented and tested. Azure Double's own rule | None | None |
 | ⚠️ The `common` tenant in the challenge for a subscription no tenant holds | Implemented and tested. Azure Double's own rule | None | None |
 | ⚠️ Any other token that fails the check: `401 InvalidAuthenticationToken` | Implemented and tested. Azure Double's own rule | None | None |
+| List the subscriptions of the token's tenant, in one page without `nextLink` | Implemented and tested over HTTP | [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list?view=rest-resources-2022-12-01), [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L127-L160) | Azure CLI 2.94.1 signed in and listed one subscription, run by hand. No automated test runs it |
+| ⚠️ A tenant without subscriptions lists `{"value":[]}` | Implemented and tested. The schema allows an empty `value`, but no Microsoft example shows one | [subscriptions.json](https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L821-L840), [Azure CLI \_profile.py](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L218-L233) | None |
+| ⚠️ The list holds only the token's tenant's subscriptions | Implemented and tested. Microsoft documents only "for a tenant" | [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/list?view=rest-resources-2022-12-01), [Azure CLI \_profile.py](https://github.com/Azure/azure-cli/blob/azure-cli-2.94.1/src/azure-cli-core/azure/cli/core/_profile.py#L29) | None |
+| Another method on `/subscriptions`: `405` | Implemented and tested. Azure Double's router answers it, as for cloud metadata | None | None |
+| ⚠️ Role assignments filter the list | Not implemented: every subscription of the token's tenant is listed, whatever the caller's roles | [Resource Manager control plane design](../../design/arm-control-plane.md) | None |
+| ⚠️ Azure CLI 2.94.1 signs in only with `AZURE_CORE_INSTANCE_DISCOVERY=false` | Client gap: without it, MSAL refuses the local authority with `invalid_instance` | [Sign in with the Azure CLI](#sign-in-with-the-azure-cli) | Azure CLI 2.94.1, run by hand |
+| List without an `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [Azure REST API guidelines](https://github.com/microsoft/api-guidelines/blob/1c58ca7f1eb51768cb4e21facd6ce0154ee4db64/azure/Guidelines.md#L776) | None |
+| ⚠️ List with an unsupported or repeated `api-version`: `400 InvalidApiVersionParameter` | Implemented and tested. The supported-version list and the repeated-value rule are Azure Double's own, as for the read | None | None |
+| ⚠️ The `common` tenant in the challenge for a list without a token, with an expired token, or with a token that fails the check | Implemented and tested. Azure Double's own rule | None | None |
 
 ## Scope and evidence
 
@@ -114,6 +180,6 @@ The [Azure CLI registration command](https://github.com/Azure/azure-cli/blob/4e5
 
 The [registration test](../../../tests/acceptance/arm/cloud_registration.py) covers `cloud-registration-offline`. In an Azure Linux 4 container with only the loopback interface and `azure-double` and Azure CLI 2.94.1 on `PATH`, run `python3 tests/acceptance/arm/cloud_registration.py https` or use `http` for plain HTTP. The test checks the request, the local addresses and the selected cloud. After cleanup, it compares the cloud list and saved settings with their original values. The [HTTP tests](../../../crates/azure-double/tests/request.rs) also check routing and version errors.
 
-The [subscription tests](../../../crates/azure-double/tests/arm_subscription_get.rs) compare two subscriptions and check the exact answers for an unknown ID, another tenant's subscription, missing and expired tokens, and a missing, unsupported or repeated version. The [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) exercise both forms of the local address and verify that the listener refuses a token for Microsoft Graph.
+The [subscription tests](../../../crates/azure-double/tests/arm_subscriptions.rs) compare two subscriptions and check the exact answers for an unknown ID, another tenant's subscription, missing and expired tokens, and a missing, unsupported or repeated version. They also list a tenant's subscriptions, leaving out another tenant's, list none for a tenant without any, challenge a list without a token, with an expired token or with a token that fails the check at `common`, and refuse a list without the one `api-version`. The [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) exercise both forms of the local address and verify that the listener refuses a token for Microsoft Graph.
 
-Registration covers one of the 33 required Resource Manager scenarios. The other 25 scenarios with fixed expectations cover tenant, subscription, resource group, provider and resource operations, including error responses. Seven required scenarios and one optional scenario have unresolved expectations. Registration alone establishes neither sign-in nor vault access. No Resource Manager scenario counts the subscription read as covered.
+Registration covers one of the 33 required Resource Manager scenarios. The other 25 scenarios with fixed expectations cover tenant, subscription, resource group, provider and resource operations, including error responses. Seven required scenarios and one optional scenario have unresolved expectations. Registration alone establishes neither sign-in nor vault access. No Resource Manager scenario counts the subscription read or list as covered.
