@@ -6,7 +6,6 @@ Import a synthetic tenant through [the shared tenant management API](../../manag
 | --- | --- |
 | `tenant` | The imported tenant's synthetic ID. |
 | `authority` | The test issuer's HTTP or HTTPS origin at `localhost` or `127.0.0.1`, with a trailing slash. Discovery and signing-key requests use IPv4 loopback. IPv6 origins such as `http://[::1]:7402/` are rejected at configuration time. |
-| `authorityCertificate` | The PEM-encoded root certificate for an HTTPS authority. The provider uses this value when it fetches discovery metadata and signing keys. |
 | `grants` | An object mapping user, service-principal object or direct-member group IDs to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions. |
 | `purgeProtection` | An optional Boolean that prevents purging deleted secrets while it is `true`. |
 
@@ -14,7 +13,7 @@ Key Vault has no per-vault time override: service time and token validation alwa
 
 Read the configuration with `azure-double key vault show`. Supply the returned version through `--if-match` when replacing it. Configuration changes affect subsequent requests without creating another directory store. These commands configure the emulator. See [provider differences](README.md#differences-from-azure) for the boundary between local configuration and Azure Resource Manager.
 
-The provider reads the authority's public certificate only from `authorityCertificate`. The HTTPS authority test runs without an environment root and checks discovery, signing-key retrieval and a released-client secret request.
+For an HTTPS authority, the provider trusts what Azure Double trusts, as [Call another host](../../providers.md#call-another-host) describes. The vault configuration has no certificate setting of its own. A document with an `authorityCertificate` field is refused with `400` and a message that says to remove it and start Azure Double with `--trust-root` naming the authority's root, and that `--trust-root` needs at least one HTTPS listener. On an instance whose listeners all serve HTTP, also choose one with an origin option, such as `--key-vault-origin`. The HTTPS authority test runs without an environment root and checks discovery, signing-key retrieval and a released-client secret request.
 
 The provider obtains discovery from `/{tenant}/v2.0/.well-known/openid-configuration` at the configured authority, then fetches that document's `jwks_uri`, caching both for a short time-to-live so repeated requests don't refetch them, while still picking up key rotation once the cache expires. Both targets must be local. It validates RS256 signatures, the issuer, the vault resource audience, tenant and token lifetime before resolving the caller through the shared directory. Missing or rejected tokens receive a `401` Bearer challenge; missing operation grants receive `403`. V1 tokens use `appid` and the `https://sts.windows.net/{tenant}/` issuer; v2 tokens use `azp` and the discovery issuer, following [the access-token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference). Local issuer substitution is for emulator tests only.
 

@@ -24,6 +24,7 @@ required = [
     "dotnet-refuses-http-authentication",
     "python-https-and-http-authentication",
     "purge-protection-preserves-recovery",
+    "https-authority-metadata",
 ]
 
 [excluded]
@@ -36,7 +37,7 @@ ready = 18445
 
 [[client]]
 name = "dotnet-secrets"
-image = "sha256:36f5aa96daa827a600825195790ad3c2f732581d8acd5d3b9d5333cdacc08eec"
+image = "sha256:997b8f8248204ce4acff5f845ea09c6f436f498eba6bc436a2001c31751f85cd"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
@@ -68,7 +69,7 @@ for name in sys.argv[1:]:
 
 [[client]]
 name = "python-secrets"
-image = "sha256:36f5aa96daa827a600825195790ad3c2f732581d8acd5d3b9d5333cdacc08eec"
+image = "sha256:997b8f8248204ce4acff5f845ea09c6f436f498eba6bc436a2001c31751f85cd"
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
 versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }

@@ -113,11 +113,15 @@ class Cases(unittest.TestCase):
         env = dict(os.environ, XDG_STATE_HOME=self.scratch.name)
         env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
         env.pop("AZURE_DOUBLE_SEED", None)
+        # The vault reads the issuer's HTTPS metadata with what the product trusts.
+        issuer_root = Path(self.scratch.name) / "issuer-root.pem"
+        issuer_root.write_text(authority["root"], encoding="ascii")
         self.product = subprocess.Popen([
             binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
             "https://vault.azure-double.localhost:0", "--host-certificate",
-            authority["hostCertificate"], "--service", "key-vault", "--output", "json"
+            authority["hostCertificate"], "--trust-root", str(issuer_root), "--service", "key-vault",
+            "--output", "json"
         ], env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.stop, self.product)
         endpoints = json.loads(self.product.stdout.readline())["endpoints"]
@@ -148,7 +152,6 @@ class Cases(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.configuration = {
             "tenant": TENANT, "authority": authority["metadata"],
-            "authorityCertificate": authority["root"],
             "grants": {PRINCIPAL: PERMISSIONS, USER: PERMISSIONS},
         }
         self.etag = None
