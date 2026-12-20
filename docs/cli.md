@@ -45,7 +45,7 @@ azure-double start --seed .double/tenant.json
 
 Pass `--directory <directory>` to write somewhere else. The directory's parent must exist, and the target directory must not exist: a repeated initializer fails without changing your files. A write failure leaves the new directory for inspection. Paths in errors show control characters as text. Edit the seed to change the tenant, then pass the same `--seed` on each restart because the tenant state lives in memory.
 
-The Azure CLI signs in only over HTTPS, and the `start` command above serves plain HTTP. [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli) describes the HTTPS listeners and the client configuration. Use the seed's values in place of that page's fictional ones: tenant `11111111-1111-4111-8111-111111111111`, application ID `33333333-3333-4333-8333-333333333333`, and password `not-a-real-secret`.
+The Azure CLI signs in only over HTTPS. The `start` command above serves Resource Manager and the sign-in authority over HTTPS at `localhost`, with a certificate from the [installation root](manage-installation-root.md). [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli) describes the client configuration. Use the seed's values in place of that page's fictional ones: tenant `11111111-1111-4111-8111-111111111111`, application ID `33333333-3333-4333-8333-333333333333`, and password `not-a-real-secret`.
 
 ## Run a Client Scenario
 
