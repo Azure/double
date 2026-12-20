@@ -243,7 +243,7 @@ results = "/tmp/results.json"
             "EffectiveCaps": ["CAP_CHOWN", "CAP_NET_ADMIN"],
         });
         let mut policy = Vec::new();
-        let listed = session::entry("sample-1-runner", &record_json, &mut policy);
+        let listed = session::entry("sample-1-runner", false, &record_json, &mut policy);
         reasons.clear();
         record(
             &sample(),
@@ -262,11 +262,15 @@ results = "/tmp/results.json"
             report["control"]["inventory"],
             json!([{
                 "container": "sample-1-runner",
+                "image": null,
                 "mounts": [],
                 "environment": ["PATH"],
                 "capabilities": ["CAP_NET_ADMIN"],
                 "effective": ["CAP_CHOWN", "CAP_NET_ADMIN"],
                 "privileged": false,
+                "read_only": null,
+                "no_new_privileges": null,
+                "timeout": null,
             }])
         );
     }

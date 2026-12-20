@@ -34,5 +34,12 @@ name = "control_run"
 path = "tests/control_run.rs"
 required-features = ["engine"]
 
+# The binary is its own `podman` stand-in when linked under that name, so it keeps its own entry
+# point and runs its tests through the factory's shared plain harness.
+[[test]]
+name = "refused"
+path = "tests/refused/main.rs"
+harness = false
+
 [lints]
 workspace = true

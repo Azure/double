@@ -1,8 +1,12 @@
 //! One session: a product image and the suite's released clients in a harness run.
 //!
-//! The product starts with no network. Every other container joins its loopback-only network
-//! namespace, where a recorder answers name lookups. A probe confirms the boundary before any
-//! client runs.
+//! Without link-local addresses, the product starts with no network, and the recorder, the
+//! probes and the clients join its loopback-only namespace. With addresses, a holder starts with
+//! no network and owns that namespace, a short-lived setup container, the only container with an
+//! added capability, adds the addresses to its loopback interface, and then the product and the
+//! others join it. A recorder answers name lookups in the namespace, and a probe confirms the
+//! boundary before any client runs. Client version checks run in containers of their own with no
+//! network.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,8 +20,8 @@ use crate::suite::Suite;
 use crate::verdict::{self, Case, Runner};
 use crate::versions;
 
-/// The program in the `tools` image that runs the name recorder, the probes, and the control
-/// listener, built from `tools.rs`.
+/// The program in the `tools` image that runs the name recorder, the probes, the control
+/// listener, the namespace holder, and the address setup, built from `tools.rs`.
 pub const TOOLS: &str = "/usr/local/bin/acceptance-tools";
 /// The name the boundary probe looks up last, as `MARKER` in `tools.rs`.
 const MARKER: &str = "boundary.acceptance.invalid";
@@ -108,8 +112,8 @@ pub fn resolve_images<'a>(
     Ok(images)
 }
 
-/// The product's network namespace, which every other container in the session joins, and what
-/// a probe in it needs.
+/// The run's shared network namespace, the product's or, for a suite with addresses, the
+/// holder's, which every other container in the session joins, and what a probe in it needs.
 pub struct Namespace {
     /// The `--network` value that joins the namespace, `container:NAME`.
     pub shared: String,
@@ -142,21 +146,16 @@ impl Namespace {
     }
 }
 
-/// Starts the product with no network, from its resolved image in `images`, and the name
-/// recorder in its namespace.
+/// Starts the product from its resolved image in `images`, as [`start_product`] does, and the
+/// name recorder in the namespace that every other container joins.
 pub fn start(
     product: &Product<'_>,
     suite: &Suite,
     images: &BTreeMap<String, String>,
     run: &mut Run,
+    report: &mut Value,
 ) -> Result<Namespace, String> {
-    let mut started = run.container("product", "none", product.env)?;
-    output(
-        started
-            .args(["-d", images[product.image].as_str()])
-            .args(product.args),
-    )?;
-    let shared = format!("container:{}", run.started[0]);
+    let shared = start_product(product, suite, images, run, report)?;
     let tools = images[&suite.tools].clone();
     let mut recorder = run.container("recorder", &shared, &BTreeMap::new())?;
     output(
@@ -183,7 +182,7 @@ pub fn exercise(
     let references = [product.image, suite.tools.as_str()].into_iter();
     let images = resolve_images(references.chain(suite.client.iter().map(|c| c.image.as_str())))?;
     report["images"] = json!(images);
-    let namespace = start(product, suite, &images, run)?;
+    let namespace = start(product, suite, &images, run, report)?;
     let shared = namespace.shared.as_str();
 
     // No client runs unless each image holds the versions the suite declares.
@@ -263,6 +262,75 @@ pub fn exercise(
     Ok(cases)
 }
 
+/// Starts the product and returns the network namespace every other container joins.
+///
+/// With no suite addresses, the product starts with no network and owns the namespace. With
+/// addresses, which need rootless Podman, a holder with no network owns it, and a setup
+/// container joins it with only `NET_ADMIN` added, adds the addresses to its loopback interface,
+/// and exits before the product joins. Both run the tools program, and the setup container gets
+/// the validated addresses as its only arguments.
+fn start_product(
+    product: &Product<'_>,
+    suite: &Suite,
+    images: &BTreeMap<String, String>,
+    run: &mut Run,
+    report: &mut Value,
+) -> Result<String, String> {
+    let none = BTreeMap::new();
+    let addresses = suite.link_local();
+    let mut network = "none".to_owned();
+    if !addresses.is_empty() {
+        rootless()?;
+        report["environment"]["rootless"] = json!(true);
+        let tools = images[&suite.tools].as_str();
+        let mut holder = run.container("network", "none", &none)?;
+        output(holder.args(["-d", tools, TOOLS, "hold"]))?;
+        network = format!("container:{}", run.roles["network"]);
+        let mut setup = run.container("addresses", &network, &none)?;
+        run.setup = run.roles.get("addresses").cloned();
+        // The tools program runs as the entry point, holds only the capability it needs on a
+        // read-only root, and gets a bounded time.
+        setup
+            .args(["--cap-drop", "all", "--cap-add", "NET_ADMIN"])
+            .args(["--security-opt", "no-new-privileges", "--read-only"])
+            .args(["--timeout", &SETUP_SECONDS.to_string()])
+            .args(["--entrypoint", TOOLS, tools, "addresses"]);
+        output(setup.args(&addresses))?;
+        report["environment"]["addresses"] = json!(suite.addresses);
+    }
+    let mut started = run.container("product", &network, product.env)?;
+    output(
+        started
+            .args(["-d", images[product.image].as_str()])
+            .args(product.args),
+    )?;
+    if addresses.is_empty() {
+        network = format!("container:{}", run.roles["product"]);
+    }
+    Ok(network)
+}
+
+/// Refuses address setup unless Podman runs rootless, so the setup container's `NET_ADMIN`
+/// reaches only network namespaces the user's own namespace owns.
+pub fn rootless() -> Result<(), String> {
+    require_rootless(&podman(&[
+        "info",
+        "--format",
+        "{{.Host.Security.Rootless}}",
+    ])?)
+}
+
+/// Reads `podman info`'s rootless answer, refusing anything but `true`.
+fn require_rootless(info: &str) -> Result<(), String> {
+    match info.trim() {
+        "true" => Ok(()),
+        other => Err(format!(
+            "a suite with addresses runs only on rootless Podman, which keeps the setup \
+             container's NET_ADMIN inside the user's namespace; Podman reports rootless {other:?}"
+        )),
+    }
+}
+
 /// Lists each container's mount destinations, environment names, never values, and
 /// capabilities, and adds a reason for any mount, engine or credential setting, or capability
 /// outside the rule `entry` applies.
@@ -272,23 +340,35 @@ pub fn inventory(run: &Run, reasons: &mut Vec<String>) -> Value {
         let inspected = podman(&["container", "inspect", name])
             .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
         match inspected {
-            Ok(all) => entries.push(entry(name, &all[0], reasons)),
+            Ok(all) => {
+                let setup = run.setup.as_ref() == Some(name);
+                entries.push(entry(name, setup, &all[0], reasons));
+            }
             Err(error) => reasons.push(error),
         }
     }
     json!(entries)
 }
 
-/// The capabilities no container may hold. Podman's default set has neither, so this names the
-/// two that reach network and mount configuration rather than listing the defaults, which an
-/// engine's configuration can change.
+/// The address setup container's time limit, in seconds. The inventory requires the record to
+/// show it.
+const SETUP_SECONDS: u64 = 30;
+
+/// The capabilities no container but the address setup container may hold. Podman's default
+/// set has neither, so this names the two that reach network and mount configuration rather
+/// than listing the defaults, which an engine's configuration can change.
 const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
 
 /// Lists one inspected container and adds a reason for each finding.
 ///
-/// Capabilities: a container adds none, holds nothing in `DENIED`, and doesn't run privileged.
-/// A record without the capability lists or the privileged flag is a finding, not an empty list.
-pub fn entry(name: &str, container: &Value, reasons: &mut Vec<String>) -> Value {
+/// Capabilities: the setup container adds and holds exactly `CAP_NET_ADMIN`; every other
+/// container adds none and holds nothing in `DENIED`; no container runs privileged. A record
+/// without the capability lists or the privileged flag is a finding, not an empty list.
+///
+/// Restrictions: the setup container's record shows a read-only root file system, no new
+/// privileges, and the `SETUP_SECONDS` limit. A setup record without one of them is a finding.
+/// The report lists all three for every container.
+pub fn entry(name: &str, setup: bool, container: &Value, reasons: &mut Vec<String>) -> Value {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let mounts: Vec<String> = list(&container["Mounts"])
         .iter()
@@ -306,24 +386,48 @@ pub fn entry(name: &str, container: &Value, reasons: &mut Vec<String>) -> Value 
         environment.push(key.to_owned());
     }
     reasons.extend(mounts.iter().map(|m| format!("{name} mounts {m}")));
+    let allowed: &[&str] = if setup { &["CAP_NET_ADMIN"] } else { &[] };
     let added = capabilities(
         name,
         "added",
         container["HostConfig"].get("CapAdd"),
         reasons,
     );
-    if let Some(added) = added.as_ref().filter(|added| !added.is_empty()) {
-        reasons.push(format!("{name} adds capabilities {added:?}"));
+    if let Some(added) = &added {
+        let extra: Vec<&String> = added
+            .iter()
+            .filter(|c| !allowed.contains(&c.as_str()))
+            .collect();
+        if !extra.is_empty() {
+            reasons.push(format!("{name} adds capabilities {extra:?}"));
+        }
+        if setup && !added.iter().any(|c| c == "CAP_NET_ADMIN") {
+            reasons.push(format!("{name} doesn't add CAP_NET_ADMIN"));
+        }
     }
     let effective = capabilities(name, "effective", container.get("EffectiveCaps"), reasons);
-    // The reason names only the denied capabilities; the entry keeps the whole effective set.
-    let denied: Vec<&String> = effective
-        .iter()
-        .flatten()
-        .filter(|c| DENIED.contains(&c.as_str()))
-        .collect();
-    if !denied.is_empty() {
-        reasons.push(format!("{name} holds capabilities {denied:?}"));
+    // Each reason names only the capabilities that triggered it; the entry keeps both lists.
+    if let Some(effective) = &effective {
+        if setup {
+            let extra: Vec<&String> = effective
+                .iter()
+                .filter(|c| !allowed.contains(&c.as_str()))
+                .collect();
+            if !extra.is_empty() {
+                reasons.push(format!("{name} holds capabilities {extra:?}"));
+            }
+            if !effective.iter().any(|c| c == "CAP_NET_ADMIN") {
+                reasons.push(format!("{name} doesn't hold CAP_NET_ADMIN"));
+            }
+        } else {
+            let denied: Vec<&String> = effective
+                .iter()
+                .filter(|c| DENIED.contains(&c.as_str()))
+                .collect();
+            if !denied.is_empty() {
+                reasons.push(format!("{name} holds capabilities {denied:?}"));
+            }
+        }
     }
     // A flag that isn't a boolean is no answer, and the report records it as null.
     let privileged = container["HostConfig"]
@@ -334,14 +438,64 @@ pub fn entry(name: &str, container: &Value, reasons: &mut Vec<String>) -> Value 
         Some(true) => reasons.push(format!("{name} runs privileged")),
         None => reasons.push(format!("{name}'s record has no privileged flag")),
     }
+    let restrictions = restrictions(container);
+    if setup {
+        restricted(name, restrictions, reasons);
+    }
+    let (read_only, no_new_privileges, timeout) = restrictions;
     json!({
         "container": name,
+        "image": container["Image"].as_str(),
         "mounts": mounts,
         "environment": environment,
         "capabilities": added,
         "effective": effective,
         "privileged": privileged,
+        "read_only": read_only,
+        "no_new_privileges": no_new_privileges,
+        "timeout": timeout,
     })
+}
+
+/// Reads whether a record shows a read-only root file system, whether it shows no new
+/// privileges, and its time limit in seconds. Podman writes the security options as a list of
+/// words, empty when there are none, and the check reads `null` as none too. A field the record
+/// doesn't hold in that form is `None`.
+fn restrictions(container: &Value) -> (Option<bool>, Option<bool>, Option<u64>) {
+    let host = &container["HostConfig"];
+    let read_only = host.get("ReadonlyRootfs").and_then(Value::as_bool);
+    let no_new_privileges = match host.get("SecurityOpt") {
+        Some(Value::Null) => Some(false),
+        Some(Value::Array(options)) => Some(options.iter().any(|o| o == "no-new-privileges")),
+        _ => None,
+    };
+    let timeout = container["Config"].get("Timeout").and_then(Value::as_u64);
+    (read_only, no_new_privileges, timeout)
+}
+
+/// Adds a reason for each restriction the setup container's record doesn't show.
+fn restricted(
+    name: &str,
+    (read_only, no_new_privileges, timeout): (Option<bool>, Option<bool>, Option<u64>),
+    reasons: &mut Vec<String>,
+) {
+    match read_only {
+        Some(true) => {}
+        Some(false) => reasons.push(format!("{name} has a writable root file system")),
+        None => reasons.push(format!("{name}'s record has no read-only flag")),
+    }
+    match no_new_privileges {
+        Some(true) => {}
+        Some(false) => reasons.push(format!("{name} can gain new privileges")),
+        None => reasons.push(format!("{name}'s record has no security options")),
+    }
+    match timeout {
+        Some(SETUP_SECONDS) => {}
+        Some(seconds) => reasons.push(format!(
+            "{name} has a {seconds}-second limit, not {SETUP_SECONDS}"
+        )),
+        None => reasons.push(format!("{name}'s record has no time limit")),
+    }
 }
 
 /// Reads a capability list, which Podman writes as an array of names or as null when empty,
@@ -369,8 +523,8 @@ fn capabilities(
 /// Lists the names clients looked up, from the recorder's log after the boundary probe's marker.
 pub fn destinations(run: &Run) -> Value {
     let log = run
-        .started
-        .get(1)
+        .roles
+        .get("recorder")
         .map(|recorder| podman(&["logs", recorder]));
     let log = log.and_then(Result::ok).unwrap_or_default();
     let lines: Vec<Value> = log
@@ -393,22 +547,132 @@ pub fn destinations(run: &Run) -> Value {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::entry;
+    use super::{entry, require_rootless};
 
-    /// An inspect record with the given added and effective capabilities.
+    /// An inspect record with the given added and effective capabilities and the restrictions
+    /// the check gives the setup container.
     fn record(added: &Value, effective: &Value) -> Value {
         json!({
             "Mounts": [],
-            "Config": {"Env": ["PATH=/usr/bin"]},
-            "HostConfig": {"CapAdd": added, "Privileged": false},
+            "Config": {"Env": ["PATH=/usr/bin"], "Timeout": 30},
+            "HostConfig": {
+                "CapAdd": added,
+                "Privileged": false,
+                "ReadonlyRootfs": true,
+                "SecurityOpt": ["no-new-privileges"],
+            },
             "EffectiveCaps": effective,
         })
     }
 
-    fn reasons(container: &Value) -> Vec<String> {
+    fn reasons(setup: bool, container: &Value) -> Vec<String> {
         let mut reasons = Vec::new();
-        entry("c", container, &mut reasons);
+        entry("c", setup, container, &mut reasons);
         reasons
+    }
+
+    #[test]
+    fn addresses_need_rootless_podman() {
+        require_rootless("true\n").expect("rootless Podman runs address setup");
+        for info in ["false", ""] {
+            let refused = require_rootless(info).expect_err("only rootless Podman runs setup");
+            assert!(refused.contains("rootless"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn only_the_setup_container_adds_and_holds_net_admin() {
+        let setup = record(&json!(["CAP_NET_ADMIN"]), &json!(["CAP_NET_ADMIN"]));
+        assert_eq!(reasons(true, &setup), Vec::<String>::new());
+        assert_eq!(
+            reasons(false, &setup),
+            [
+                "c adds capabilities [\"CAP_NET_ADMIN\"]",
+                "c holds capabilities [\"CAP_NET_ADMIN\"]",
+            ]
+        );
+        let broader = record(
+            &json!(["CAP_NET_ADMIN"]),
+            &json!(["CAP_NET_ADMIN", "CAP_CHOWN"]),
+        );
+        // The reason names only the capability beyond the one the setup container needs.
+        assert_eq!(
+            reasons(true, &broader),
+            ["c holds capabilities [\"CAP_CHOWN\"]"]
+        );
+        let more = record(
+            &json!(["CAP_NET_ADMIN", "CAP_SYS_ADMIN"]),
+            &json!(["CAP_NET_ADMIN"]),
+        );
+        assert_eq!(
+            reasons(true, &more),
+            ["c adds capabilities [\"CAP_SYS_ADMIN\"]"]
+        );
+        // A setup container that adds nothing still fails the rule it must meet exactly.
+        let defaults = record(&json!(null), &json!(["CAP_CHOWN"]));
+        assert_eq!(
+            reasons(true, &defaults),
+            [
+                "c doesn't add CAP_NET_ADMIN",
+                "c holds capabilities [\"CAP_CHOWN\"]",
+                "c doesn't hold CAP_NET_ADMIN",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_setup_container_runs_restricted() {
+        let caps = (json!(["CAP_NET_ADMIN"]), json!(["CAP_NET_ADMIN"]));
+        let setup = record(&caps.0, &caps.1);
+        let mut found = Vec::new();
+        let listed = entry("c", true, &setup, &mut found);
+        assert_eq!(found, Vec::<String>::new());
+        assert_eq!(listed["read_only"], json!(true));
+        assert_eq!(listed["no_new_privileges"], json!(true));
+        assert_eq!(listed["timeout"], json!(30));
+        // Each restriction the record doesn't show is a finding for the setup container.
+        let mut loose = setup.clone();
+        loose["HostConfig"]["ReadonlyRootfs"] = json!(false);
+        loose["HostConfig"]["SecurityOpt"] = json!(["label=disable"]);
+        loose["Config"]["Timeout"] = json!(0);
+        assert_eq!(
+            reasons(true, &loose),
+            [
+                "c has a writable root file system",
+                "c can gain new privileges",
+                "c has a 0-second limit, not 30",
+            ]
+        );
+        // Podman writes no security options as an empty list; null reads the same.
+        for options in [json!([]), json!(null)] {
+            let mut none = setup.clone();
+            none["HostConfig"]["SecurityOpt"] = options;
+            assert_eq!(reasons(true, &none), ["c can gain new privileges"]);
+        }
+        let mut missing = setup;
+        for field in ["ReadonlyRootfs", "SecurityOpt"] {
+            missing["HostConfig"].as_object_mut().unwrap().remove(field);
+        }
+        missing["Config"].as_object_mut().unwrap().remove("Timeout");
+        assert_eq!(
+            reasons(true, &missing),
+            [
+                "c's record has no read-only flag",
+                "c's record has no security options",
+                "c's record has no time limit",
+            ]
+        );
+        // Another container needs none of them, and the report still lists what it has.
+        let mut other = record(&json!(null), &json!(["CAP_CHOWN"]));
+        other["HostConfig"]["ReadonlyRootfs"] = json!(false);
+        other["HostConfig"]["SecurityOpt"] = json!([]);
+        other["Config"]["Timeout"] = json!(0);
+        let mut found = Vec::new();
+        let listed = entry("c", false, &other, &mut found);
+        assert_eq!(found, Vec::<String>::new());
+        assert_eq!(listed["read_only"], json!(false));
+        assert_eq!(listed["no_new_privileges"], json!(false));
+        assert_eq!(listed["timeout"], json!(0));
     }
 
     #[test]
@@ -416,19 +680,19 @@ mod tests {
         // Podman writes an empty list as null or as an array.
         for empty in [json!(null), json!([])] {
             let defaults = record(&empty, &json!(["CAP_CHOWN", "CAP_KILL"]));
-            assert_eq!(reasons(&defaults), Vec::<String>::new());
+            assert_eq!(reasons(false, &defaults), Vec::<String>::new());
             // The reason names only the denied capability, not the defaults held beside it.
             for denied in ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"] {
                 let held = record(&empty, &json!(["CAP_CHOWN", denied]));
                 assert_eq!(
-                    reasons(&held),
+                    reasons(false, &held),
                     [format!("c holds capabilities [\"{denied}\"]")]
                 );
             }
         }
         let added = record(&json!(["CAP_SYS_PTRACE"]), &json!(null));
         assert_eq!(
-            reasons(&added),
+            reasons(false, &added),
             ["c adds capabilities [\"CAP_SYS_PTRACE\"]"]
         );
     }
@@ -439,7 +703,7 @@ mod tests {
         missing["HostConfig"] = json!({});
         missing.as_object_mut().unwrap().remove("EffectiveCaps");
         assert_eq!(
-            reasons(&missing),
+            reasons(false, &missing),
             [
                 "c's record has no added capability list",
                 "c's record has no effective capability list",
@@ -447,23 +711,23 @@ mod tests {
             ]
         );
         let malformed = record(&json!("CAP_NET_ADMIN"), &json!([1]));
-        assert_eq!(reasons(&malformed).len(), 2);
+        assert_eq!(reasons(false, &malformed).len(), 2);
         let mut privileged = record(&json!(null), &json!(null));
         privileged["HostConfig"]["Privileged"] = json!(true);
-        assert_eq!(reasons(&privileged), ["c runs privileged"]);
+        assert_eq!(reasons(false, &privileged), ["c runs privileged"]);
     }
 
     #[test]
     fn the_report_gives_the_privileged_flag_only_as_a_boolean() {
         let mut found = Vec::new();
-        let listed = entry("c", &record(&json!(null), &json!(null)), &mut found);
+        let listed = entry("c", false, &record(&json!(null), &json!(null)), &mut found);
         assert_eq!(listed["privileged"], json!(false));
         assert_eq!(found, Vec::<String>::new());
         for flag in [json!("false"), json!(0), json!({"value": false})] {
             let mut odd = record(&json!(null), &json!(null));
             odd["HostConfig"]["Privileged"] = flag.clone();
             let mut found = Vec::new();
-            let listed = entry("c", &odd, &mut found);
+            let listed = entry("c", false, &odd, &mut found);
             assert_eq!(found, ["c's record has no privileged flag"], "{flag}");
             assert_eq!(listed["privileged"], json!(null), "{flag}");
         }

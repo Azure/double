@@ -1,9 +1,14 @@
 //! Runs a suite's released clients against the packaged product with no external network.
 //!
-//! The product starts with no network. Every other container joins its loopback-only network
-//! namespace, where a recorder answers name lookups. A probe confirms the boundary before any
-//! client runs. The report records images, versions, the environment, destinations, and
-//! scenario counts, and the exit status is 0 only when every required scenario passed.
+//! The product starts with no network, and the recorder, the probes, and the scenario clients
+//! join its loopback-only network namespace, where the recorder answers name lookups. Client
+//! version commands run in namespaces of their own. For a suite with link-local `addresses`,
+//! such as a cloud host's fixed metadata address, a holder with no network owns the namespace
+//! instead: a short-lived setup container, the only container with an added capability, joins it
+//! first and adds the addresses to its loopback interface, and the product and the others join
+//! after that. A probe confirms the boundary before any client runs. The report records images,
+//! versions, the environment, destinations, and scenario counts, and the exit status is 0 only
+//! when every required scenario passed.
 //!
 //! No container starts unless each required scenario first traces to a specification pack case
 //! with a cited source, a settled expected result, and a client release that the suite runs.
@@ -22,6 +27,7 @@
 mod args;
 mod control;
 mod engine;
+mod link_local;
 mod replay;
 mod session;
 mod setup;
@@ -89,6 +95,12 @@ fn check() -> Result<bool, String> {
         let summary = "required scenarios don't trace to the specification pack; no client ran";
         return finish(&args, report, &untraced, summary, "accepted");
     }
+    // Address setup runs the operator's approved tools image on rootless Podman, so another
+    // image or a rootful engine is refused before any run or container starts.
+    suite.approved(args.tools.as_deref())?;
+    if !suite.link_local().is_empty() {
+        session::rootless()?;
+    }
     let mut run = Run::start()?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     report["run"] = json!(run.id);
@@ -146,6 +158,10 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, Stri
             "demonstrations": replay::transcript(&plan, "", "")});
         let summary = "replayed no command, because the setup isn't one the replay runs";
         return finish(args, report, &[], summary, "replayed");
+    }
+    suite.approved(args.tools.as_deref())?;
+    if !suite.link_local().is_empty() {
+        session::rootless()?;
     }
     let mut run = Run::start()?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);

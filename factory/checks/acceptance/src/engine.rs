@@ -57,6 +57,11 @@ pub struct Run {
     pub id: String,
     /// Every container name reserved for the run, in start order.
     pub started: Vec<String>,
+    /// The container name of each role, the latest one when a role starts more than once.
+    pub roles: BTreeMap<String, String>,
+    /// The address setup container, the only one allowed an added capability, when the suite
+    /// has addresses.
+    pub setup: Option<String>,
 }
 
 impl Run {
@@ -66,6 +71,8 @@ impl Run {
         Ok(Self {
             id,
             started: Vec::new(),
+            roles: BTreeMap::new(),
+            setup: None,
         })
     }
 
@@ -89,8 +96,9 @@ impl Run {
     /// Reserves a container and returns its `podman run` command, up to the image.
     ///
     /// The container gets no mounts, no host entries, no proxy settings, and either no network
-    /// or the product's loopback-only network namespace. The verdict is settled before cleanup,
-    /// so cleanup stops each container after one second.
+    /// or the run's shared loopback-only network namespace. It gets no added capabilities; only
+    /// the check's address setup container adds one. The verdict is settled before cleanup, so
+    /// cleanup stops each container after one second.
     pub fn container(
         &mut self,
         role: &str,
@@ -107,6 +115,7 @@ impl Run {
         for (key, value) in env {
             command.arg("--env").arg(format!("{key}={value}"));
         }
+        self.roles.insert(role.to_owned(), name.clone());
         self.started.push(name);
         Ok(command)
     }

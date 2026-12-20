@@ -1,4 +1,5 @@
-//! Runs the tools program's control mode on this machine. It needs no container.
+//! Runs the tools program's control and hold modes on this machine. They need no container.
+//! Only the engine tests in `tests/acceptance.rs` run address setup, in a disposable namespace.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
@@ -49,6 +50,20 @@ fn answer(address: SocketAddr) -> String {
         }
         Err(error) => format!("left open: {error}"),
     }
+}
+
+#[test]
+fn hold_mode_runs_until_stopped() {
+    let mut hold = Command::new(env!("CARGO_BIN_EXE_acceptance-tools"))
+        .arg("hold")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start the hold mode");
+    thread::sleep(Duration::from_secs(1));
+    let exited = hold.try_wait().expect("read the holder's status");
+    let _ = hold.kill();
+    let _ = hold.wait();
+    assert_eq!(exited, None, "the holder exited");
 }
 
 #[test]

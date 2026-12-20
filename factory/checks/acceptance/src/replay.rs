@@ -1,16 +1,16 @@
 //! Replays a service page's demonstrations on the product image, so a page's output comes from
 //! the build acceptance accepted and not from whoever wrote the page.
 //!
-//! The product starts as it does for the suite, with no network, and the boundary probe runs
-//! first. Setup runs no command: [`crate::setup::environment`] reads each setup entry as a
-//! literal variable assignment that a demonstration expands, and refuses anything else, so
-//! nothing the page doesn't show can install a stand-in program, write a configuration file, or
-//! leave a process answering in the product's place. One more container from the product image
-//! then joins the product's network namespace with a read-only file system, receives only those
-//! variables beside the image's own, and runs the demonstrations in order in one shell, in a new
-//! empty directory under the container's own temporary file system that is also its home
-//! directory. Each command's standard output and standard error, together, and its exit status
-//! go into the transcript.
+//! The product starts as it does for the suite, with no external network and with the suite's
+//! link-local addresses, and the boundary probe runs first. Setup runs no command:
+//! [`crate::setup::environment`] reads each setup entry as a literal variable assignment that a
+//! demonstration expands, and refuses anything else, so nothing the page doesn't show can install
+//! a stand-in program, write a configuration file, or leave a process answering in the product's
+//! place. One more container from the product image then joins the run's network namespace with
+//! a read-only file system, receives only those variables beside the image's own, and runs the
+//! demonstrations in order in one shell, in a new empty directory under the container's own
+//! temporary file system that is also its home directory. Each command's standard output and
+//! standard error, together, and its exit status go into the transcript.
 //!
 //! What a demonstration itself does shows on the page. That includes a command that prints text
 //! of its own, such as `echo`, and one that reads the script's marker from its command line and
@@ -118,7 +118,7 @@ pub fn replay(
         .map_err(|refused| refused.join("; "))?;
     let images = session::resolve_images([product.image, suite.tools.as_str()])?;
     report["images"] = json!(images);
-    let namespace = session::start(product, suite, &images, run)?;
+    let namespace = session::start(product, suite, &images, run, report)?;
     if !namespace.probe(run, "boundary", &[suite.product.ready], report, reasons)? {
         return Ok(());
     }

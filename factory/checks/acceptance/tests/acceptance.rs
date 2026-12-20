@@ -19,6 +19,19 @@ mod support;
 
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 const LABEL: &str = "org.azure.double.run";
+/// The tools image the sample suites name by tag.
+const TOOLS: &str = "localhost/acceptance-check-tools";
+/// The variable that gives the address tests the tools image by digest.
+const TOOLS_VARIABLE: &str = "ACCEPTANCE_TOOLS_IMAGE";
+/// The addresses the sample address suite declares: one with a `/32` suffix and one bare.
+const DECLARED: &str = "addresses = [\"169.254.169.254/32\", \"169.254.170.2\"]";
+/// The end of the sample address product's arguments, which give the addresses it listens on.
+const LISTENED: &str = "''', \"169.254.169.254\", \"169.254.170.2\"]";
+/// The sample's scenarios that call the product at each of its addresses.
+const LINK_LOCAL: [(&str, &str); 2] = [
+    ("link-local-answers", "http://169.254.169.254/"),
+    ("second-link-local-answers", "http://169.254.170.2/"),
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -87,8 +100,14 @@ struct Checked {
 }
 
 fn check(suite: &Path, name: &str) -> Checked {
+    check_with(suite, name, &[])
+}
+
+/// Runs the check on `suite` with the `extra` arguments and reads the report it writes.
+fn check_with(suite: &Path, name: &str, extra: &[&str]) -> Checked {
     let report = scratch(&format!("{name}.json"));
     let output = command(suite, &report)
+        .args(extra)
         .output()
         .expect("start the acceptance check");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -378,39 +397,26 @@ fn podman(args: &[&str]) -> String {
 
 /// A third run's container, network, and volume that the checks must leave alone.
 struct Sentinel {
-    id: String,
+    run: Owned,
     resources: Vec<(&'static str, String)>,
 }
 
 impl Sentinel {
     fn new() -> Self {
-        let id = xtask(&["start"]);
-        let mut sentinel = Self {
-            id: id.clone(),
-            resources: Vec::new(),
-        };
+        let run = Owned::start();
+        let id = run.id().to_owned();
+        let mut resources = Vec::new();
         for kind in ["network", "volume"] {
             let name = xtask(&["create", &id, kind, "sentinel"]);
-            sentinel.resources.push((kind, name));
+            resources.push((kind, name));
         }
-        let name = xtask(&["reserve", &id, "container", "sentinel"]);
-        let label = format!("{LABEL}={id}");
-        podman(&[
-            "run",
-            "-d",
-            "--pull=never",
-            "--network",
-            "none",
-            "--label",
-            &label,
-            "--name",
-            &name,
-            IMAGE,
-            "sleep",
-            "infinity",
-        ]);
-        sentinel.resources.push(("container", name));
-        sentinel
+        let (name, owned) = run.reserve("sentinel");
+        let mut args = vec!["run", "-d", "--pull=never", "--network", "none"];
+        args.extend(owned.iter().map(String::as_str));
+        args.extend([IMAGE, "sleep", "infinity"]);
+        podman(&args);
+        resources.push(("container", name));
+        Self { run, resources }
     }
 
     /// The identity, creation time, and owner of each resource.
@@ -436,15 +442,6 @@ impl Sentinel {
                 })
             })
             .collect()
-    }
-}
-
-impl Drop for Sentinel {
-    fn drop(&mut self) {
-        let _ = Command::new("cargo")
-            .args(["xtask", "run", "cleanup", &self.id, "--runtime", "podman"])
-            .current_dir(root())
-            .status();
     }
 }
 
@@ -628,8 +625,424 @@ fn acceptance_is_hermetic() {
     assert!(owned.iter().all(|names| !names.is_empty()));
     assert!(owned[0].is_disjoint(&owned[1]), "{owned:?}");
     assert_eq!(sentinel.snapshot(), before);
+    sentinel.run.finish();
     let conflict = TcpListener::bind(address).unwrap_err();
     assert_eq!(conflict.kind(), io::ErrorKind::AddrInUse);
     assert_eq!(listener.local_addr().unwrap(), address);
     assert_eq!(host_settings(), settings);
+}
+
+/// The tools image by digest, from `ACCEPTANCE_TOOLS_IMAGE`, and the image ID Podman gives it.
+/// A suite with addresses names its tools image by digest, and a digest can't move to another
+/// build, so every address test runs the same image.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn pinned_tools() -> (String, String) {
+    let pinned = env::var(TOOLS_VARIABLE).unwrap_or_default();
+    assert!(
+        pinned.starts_with(&format!("{TOOLS}@sha256:")),
+        "set {TOOLS_VARIABLE} to {TOOLS}@ and the digest `podman image inspect --format \
+         '{{{{.Digest}}}}' {TOOLS}` prints after building the Containerfile, not {pinned:?}"
+    );
+    let id = podman(&["image", "inspect", "--format", "{{.Id}}", "--", &pinned]);
+    (pinned, id.trim().to_owned())
+}
+
+fn case<'a>(list: &'a Value, id: &str) -> &'a Value {
+    list.as_array()
+        .expect("a list of scenario results")
+        .iter()
+        .find(|case| case["id"] == id)
+        .unwrap_or_else(|| panic!("no result for {id}"))
+}
+
+/// Checks each container's capabilities and restrictions. The setup container, whose name ends
+/// in `-addresses`, adds and holds only `CAP_NET_ADMIN`, on a read-only root with no new
+/// privileges and a 30-second limit. No other container adds a capability or holds one that
+/// reaches network or mount configuration. Returns each container's role, in start order.
+fn capabilities(inventory: &Value) -> Vec<String> {
+    let mut roles = Vec::new();
+    for entry in inventory.as_array().expect("an inventory") {
+        let name = entry["container"].as_str().expect("a container name");
+        let setup = name.ends_with("-addresses");
+        let expected: &[&str] = if setup { &["CAP_NET_ADMIN"] } else { &[] };
+        assert_eq!(entry["capabilities"], json!(expected), "{entry}");
+        assert_eq!(entry["privileged"], json!(false), "{entry}");
+        let effective = entry["effective"]
+            .as_array()
+            .expect("effective capabilities");
+        if setup {
+            assert_eq!(entry["effective"], json!(["CAP_NET_ADMIN"]), "{entry}");
+            assert_eq!(entry["read_only"], json!(true), "{entry}");
+            assert_eq!(entry["no_new_privileges"], json!(true), "{entry}");
+            assert_eq!(entry["timeout"], json!(30), "{entry}");
+        } else {
+            for denied in ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"] {
+                assert!(!effective.contains(&json!(denied)), "{entry}");
+            }
+        }
+        roles.push(name.rsplit('-').next().expect("a role").to_owned());
+    }
+    roles
+}
+
+/// Asserts that each container the tools image runs, the holder, the setup container, the name
+/// recorder, and the boundary probe, started from the image `id`.
+fn ran_tools(inventory: &Value, id: &str) {
+    let entries = inventory.as_array().expect("an inventory");
+    for role in ["network", "addresses", "recorder", "boundary"] {
+        let suffix = format!("-{role}");
+        let entry = entries
+            .iter()
+            .find(|e| {
+                e["container"]
+                    .as_str()
+                    .is_some_and(|n| n.ends_with(&suffix))
+            })
+            .unwrap_or_else(|| panic!("no {role} container: {inventory:#}"));
+        assert_eq!(entry["image"], json!(id), "{entry}");
+    }
+}
+
+/// Asserts the clients looked up the suite's host and got the recorder's loopback answer, and
+/// that the boundary probe's own lookup isn't listed.
+fn resolved_locally(report: &Value) {
+    let destinations = report["destinations"].as_array().expect("destinations");
+    assert!(
+        destinations
+            .iter()
+            .any(|d| d["name"] == "status.sample.test" && d["answer"] == "127.0.0.1"),
+        "{destinations:?}"
+    );
+    assert!(
+        destinations.iter().all(|d| d["name"] != "example.com"),
+        "the probe's lookup is not a client destination"
+    );
+}
+
+#[test]
+fn declared_address_reaches_the_product() {
+    let (pinned, id) = pinned_tools();
+    let tools = format!("tools = \"{pinned}\"");
+    let suite = edited(
+        "addresses.toml",
+        "added.toml",
+        &[(&format!("tools = \"{TOOLS}\""), &tools)],
+    );
+    let added = check_with(&suite, "added", &["--control"]);
+    let report = &added.report;
+    assert!(added.status.success(), "{}", added.stderr);
+    // The client reaches the product at each address the suite lists, so setup added every
+    // address, not only the first.
+    let link_local = LINK_LOCAL.map(|(scenario, _)| scenario);
+    for scenario in ["product-answers"].iter().chain(&link_local) {
+        let outcome = &case(&report["scenarios"], scenario)["outcome"];
+        assert_eq!(outcome, "passed", "{scenario}: {report:#}");
+    }
+    // The trace ties each link-local case to the pack's case for that address.
+    let pack: Value = serde_json::from_slice(
+        &fs::read(fixture("addresses-pack.json")).expect("read the sample pack"),
+    )
+    .expect("the pack is JSON");
+    for scenario in link_local {
+        let expected = &pack["scenarios"]
+            .as_array()
+            .expect("pack scenarios")
+            .iter()
+            .find(|s| s["case"]["id"] == scenario)
+            .unwrap_or_else(|| panic!("the pack has {scenario}"))["case"]["expected_result"];
+        assert_eq!(
+            &report["trace"][scenario]["expected_result"], expected,
+            "{report:#}"
+        );
+    }
+    assert_eq!(
+        report["environment"]["addresses"],
+        json!(["169.254.169.254/32", "169.254.170.2"])
+    );
+    // Address setup runs only on rootless Podman, which scopes the capability to the engine's
+    // own user namespace.
+    assert_eq!(report["environment"]["rootless"], json!(true), "{report:#}");
+    // The report resolves the pinned tools image to its image ID, and every tools container
+    // started from that ID.
+    assert_eq!(report["images"][&pinned], json!(id), "{}", report["images"]);
+    ran_tools(&report["inventory"], &id);
+    // Adding the address leaves the boundary closed, and the recorder in the holder's namespace
+    // still answers the suite's host.
+    let external = &report["environment"]["boundary"]["observed"]["external"];
+    for address in ["1.1.1.1", "2606:4700:4700::1111"] {
+        let result = external[address].as_str().expect("an external result");
+        assert!(result.contains("unreachable"), "{address}: {result}");
+    }
+    resolved_locally(report);
+    // Only the check's own setup container gets the capability that adds the address, and a
+    // holder owns the namespace so the address exists before the product starts.
+    let roles = capabilities(&report["inventory"]);
+    assert_eq!(roles[..3], ["network", "addresses", "product"], "{roles:?}");
+    // The control product accepts and then closes every connection on the ready port, so the
+    // call by name reaches it and records the closed connection, not a failed name lookup. The
+    // control run adds the same addresses, where nothing listens, so each link-local call records
+    // a failure because it is refused rather than unroutable. Its session follows the same rules
+    // and runs the same tools image.
+    let control = &report["control"];
+    assert_eq!(
+        control["environment"]["rootless"],
+        json!(true),
+        "{control:#}"
+    );
+    assert_eq!(
+        control["environment"]["addresses"],
+        json!(["169.254.169.254/32", "169.254.170.2"])
+    );
+    let closed = case(&control["scenarios"], "product-answers");
+    assert_eq!(closed["outcome"], "failed", "{control:#}");
+    let detail = closed["detail"].as_str().expect("a detail");
+    assert!(
+        ["RemoteDisconnected", "ECONNRESET"]
+            .iter()
+            .any(|code| detail.starts_with(&format!("http://status.sample.test:8080/: {code}:"))),
+        "{detail}"
+    );
+    for (scenario, url) in LINK_LOCAL {
+        let refused = case(&control["scenarios"], scenario);
+        assert_eq!(refused["outcome"], "failed", "{control:#}");
+        let detail = refused["detail"].as_str().expect("a detail");
+        assert!(
+            detail.starts_with(&format!("{url}: ECONNREFUSED:")),
+            "{detail}"
+        );
+    }
+    let roles = capabilities(&control["inventory"]);
+    assert_eq!(roles[..3], ["network", "addresses", "product"], "{roles:?}");
+    ran_tools(&control["inventory"], &id);
+}
+
+#[test]
+fn undeclared_address_is_unreachable() {
+    // The suite leaves out the addresses, and the product doesn't listen on them. It runs the
+    // same pinned tools image as the other address tests.
+    let (pinned, _) = pinned_tools();
+    let tools = format!("tools = \"{pinned}\"");
+    let suite = edited(
+        "addresses.toml",
+        "absent.toml",
+        &[
+            (&format!("tools = \"{TOOLS}\""), &tools),
+            (DECLARED, ""),
+            (LISTENED, "''']"),
+        ],
+    );
+    let absent = check(&suite, "absent");
+    let report = &absent.report;
+    assert_eq!(absent.status.code(), Some(1), "{}", absent.stderr);
+    // The product still answers by name on loopback, so the run reached the runner, and only the
+    // calls to the undeclared addresses fail: no interface holds them, so they have no route.
+    assert_eq!(
+        case(&report["scenarios"], "product-answers")["outcome"],
+        "passed",
+        "{report:#}"
+    );
+    for (scenario, url) in LINK_LOCAL {
+        let link_local = case(&report["scenarios"], scenario);
+        assert_eq!(link_local["outcome"], "failed", "{report:#}");
+        let detail = link_local["detail"].as_str().expect("a detail");
+        assert!(
+            detail.starts_with(&format!("{url}: ENETUNREACH:")),
+            "{detail}"
+        );
+    }
+    assert!(report["environment"].get("addresses").is_none(), "{report}");
+    resolved_locally(report);
+    let roles = capabilities(&report["inventory"]);
+    assert!(
+        !roles.iter().any(|r| r == "network" || r == "addresses"),
+        "{roles:?}"
+    );
+}
+
+#[test]
+fn replay_reaches_a_declared_address() {
+    // A service page's demonstrations replay in the product image in the run's namespace, so a
+    // demonstration that calls a declared address reaches the product there, as a client does.
+    let (pinned, id) = pinned_tools();
+    let tools = format!("tools = \"{pinned}\"");
+    let suite = edited(
+        "addresses.toml",
+        "replayed.toml",
+        &[(&format!("tools = \"{TOOLS}\""), &tools)],
+    );
+    let demonstrations = LINK_LOCAL.map(|(_, url)| {
+        let call = format!("print(urllib.request.urlopen(\"{url}\").status)");
+        format!("python3 -c 'import urllib.request; {call}'")
+    });
+    let plan = scratch("replayed-plan.json");
+    let text = json!({"setup": [], "demonstrations": demonstrations}).to_string();
+    fs::write(&plan, text).expect("write the plan");
+    let plan = plan.to_str().expect("a UTF-8 scratch path");
+    let replayed = check_with(&suite, "replayed", &["--replay", plan]);
+    let report = &replayed.report;
+    assert!(replayed.status.success(), "{}", replayed.stderr);
+    assert_eq!(report["replayed"], json!(true), "{report:#}");
+    let shown = report["demonstrations"].as_array().expect("a transcript");
+    assert_eq!(shown.len(), demonstrations.len(), "{report:#}");
+    for (entry, command) in shown.iter().zip(&demonstrations) {
+        assert_eq!(entry["command"], json!(command), "{report:#}");
+        assert_eq!(entry["status"], json!(0), "{report:#}");
+        let printed = entry["output"].as_str().expect("the command's output");
+        assert_eq!(printed.trim(), "200", "{report:#}");
+    }
+    assert_eq!(
+        report["environment"]["addresses"],
+        json!(["169.254.169.254/32", "169.254.170.2"])
+    );
+    assert_eq!(report["environment"]["rootless"], json!(true), "{report:#}");
+    // The replay starts the product as a client run does: the holder owns the namespace, and
+    // only the setup container adds a capability. The demonstrations run last.
+    let roles = capabilities(&report["inventory"]);
+    assert_eq!(roles[..3], ["network", "addresses", "product"], "{roles:?}");
+    assert_eq!(roles.last().map(String::as_str), Some("demonstrations"));
+    ran_tools(&report["inventory"], &id);
+}
+
+/// A harness run for a test that starts resources of its own. The run reserves and labels each
+/// resource before it exists. `finish` removes them all and fails the test if the cleanup
+/// fails; when a test fails before it finishes the run, dropping the run removes them instead.
+/// Either way, other runs' resources stay.
+struct Owned(Option<String>);
+
+impl Owned {
+    fn start() -> Self {
+        Self(Some(xtask(&["start"])))
+    }
+
+    fn id(&self) -> &str {
+        self.0.as_deref().expect("the run isn't finished")
+    }
+
+    /// Reserves a container for `role` and returns its name and the `podman run` arguments
+    /// that name and label it.
+    fn reserve(&self, role: &str) -> (String, Vec<String>) {
+        let name = xtask(&["reserve", self.id(), "container", role]);
+        let args = vec![
+            "--name".to_owned(),
+            name.clone(),
+            "--label".to_owned(),
+            format!("{LABEL}={}", self.id()),
+        ];
+        (name, args)
+    }
+
+    /// Removes everything the run owns, and fails the test if the cleanup fails.
+    fn finish(mut self) {
+        let id = self.0.take().expect("the run isn't finished");
+        xtask(&["cleanup", &id]);
+    }
+}
+
+impl Drop for Owned {
+    /// Removes the run's resources after a test failed before it finished the run. The test
+    /// already reports its own failure, so a cleanup failure here has nowhere to go.
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            let _ = Command::new("cargo")
+                .args(["xtask", "run", "cleanup", &id, "--runtime", "podman"])
+                .current_dir(root())
+                .status();
+        }
+    }
+}
+
+/// The loopback interface's addresses in the namespace `network` names, as `ip` lists them,
+/// from a container reserved in `run` for `role`.
+fn loopback(run: &Owned, role: &str, network: &str, image: &str) -> String {
+    let (_, owned) = run.reserve(role);
+    let mut args = vec!["run", "--pull=never", "--network", network];
+    args.extend(owned.iter().map(String::as_str));
+    args.extend([
+        "--entrypoint",
+        "/usr/sbin/ip",
+        image,
+        "-o",
+        "address",
+        "show",
+        "dev",
+        "lo",
+    ]);
+    podman(&args)
+}
+
+#[test]
+fn setup_refuses_any_other_address_and_adds_nothing() {
+    // The setup mode checks every argument before it adds the first, so a valid address before
+    // a refused one leaves the loopback interface as it was. Each call runs in a holder's
+    // namespace with the capability and restrictions the check gives the setup container, and
+    // like the check it runs only on rootless Podman, so a regression that lets an address
+    // through changes only that namespace, and the test sees it. The run harness reserves,
+    // labels, and removes every container the test starts, as it does for the check's own.
+    assert_eq!(
+        podman(&["info", "--format", "{{.Host.Security.Rootless}}"]).trim(),
+        "true",
+        "this test gives a container NET_ADMIN, which only rootless Podman keeps inside the \
+         user's namespace"
+    );
+    let (_, image) = pinned_tools();
+    let run = Owned::start();
+    let (holder, owned) = run.reserve("holder");
+    let mut args = vec!["run", "-d", "--pull=never", "--network", "none"];
+    args.extend(owned.iter().map(String::as_str));
+    args.extend([
+        "--entrypoint",
+        "/usr/local/bin/acceptance-tools",
+        &image,
+        "hold",
+    ]);
+    podman(&args);
+    let network = format!("container:{holder}");
+    let before = loopback(&run, "loopback-before", &network, &image);
+    assert!(before.contains("127.0.0.1"), "{before}");
+    let refused = [
+        "1.1.1.1",
+        "127.0.0.2",
+        "169.254.169.254/24",
+        "fe80::1",
+        "169.254.169.254;id",
+        "dev",
+    ];
+    // Each refused address after a valid one, and an empty list, exits 2 and adds nothing.
+    let calls = refused
+        .iter()
+        .map(|address| vec!["169.254.169.254", *address])
+        .chain([Vec::new()]);
+    for (index, addresses) in calls.enumerate() {
+        let (_, owned) = run.reserve(&format!("setup-{index}"));
+        let output = Command::new("podman")
+            .args(["run", "--pull=never", "--network", &network])
+            .args(&owned)
+            .args(["--cap-drop", "all", "--cap-add", "NET_ADMIN"])
+            .args(["--security-opt", "no-new-privileges", "--read-only"])
+            .args(["--timeout", "30"])
+            .args(["--entrypoint", "/usr/local/bin/acceptance-tools"])
+            .args([image.as_str(), "addresses"])
+            .args(&addresses)
+            .output()
+            .expect("start podman");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{addresses:?}: {stderr}");
+        if let Some(address) = addresses.get(1) {
+            assert!(
+                stderr.contains(&format!(
+                    "address {address} is not a single link-local IPv4 address in 169.254.0.0/16"
+                )),
+                "{address}: {stderr}"
+            );
+        }
+    }
+    assert_eq!(
+        loopback(&run, "loopback-after", &network, &image),
+        before,
+        "the refused calls change nothing on loopback"
+    );
+    run.finish();
 }
