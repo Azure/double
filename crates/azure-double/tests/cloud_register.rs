@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use instance::Instance;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -52,6 +52,15 @@ const ORIGINS: [(&str, &str); 3] = [
 
 /// A portal address nothing listens at.
 const NO_PORTAL: &str = "http://127.0.0.1:1/";
+
+/// The settings that keep the clients from sending telemetry or checking for a newer version,
+/// which Azure Double gives every client it starts.
+const OPT_OUTS: [(&str, &str); 4] = [
+    ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
+    ("AZURE_CORE_CHECK_VERSION", "false"),
+    ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
+    ("POWERSHELL_UPDATECHECK", "Off"),
+];
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -81,24 +90,32 @@ impl Homes {
         homes
     }
 
-    fn variables(&self) -> [(&'static str, &OsStr); 7] {
+    fn variables(&self) -> [(&'static str, &OsStr); 4] {
         [
             ("HOME", self.home.as_os_str()),
             ("AZURE_CONFIG_DIR", self.azure_cli.as_os_str()),
             ("XDG_STATE_HOME", self.state.as_os_str()),
-            ("AZURE_CORE_COLLECT_TELEMETRY", OsStr::new("false")),
             ("AZURE_CORE_NO_COLOR", OsStr::new("true")),
-            ("POWERSHELL_TELEMETRY_OPTOUT", OsStr::new("1")),
-            ("POWERSHELL_UPDATECHECK", OsStr::new("Off")),
         ]
     }
 
-    /// Runs `program` with `args`, these homes, and `extra` variables.
+    /// Runs `program` with `args`, these homes, and `extra` variables. A client the test runs
+    /// itself gets the opt-outs; Azure Double runs without them, so the clients it starts have
+    /// them only when it sets them.
     fn run(&self, program: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
-        Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .env_remove("AZURE_DOUBLE_SEED")
-            .envs(self.variables())
+            .envs(self.variables());
+        if program == BIN {
+            for (name, _) in OPT_OUTS {
+                command.env_remove(name);
+            }
+        } else {
+            command.envs(OPT_OUTS);
+        }
+        command
             .envs(extra.iter().copied())
             .stdin(Stdio::null())
             .output()
@@ -535,4 +552,286 @@ fn the_undo_unregister_prints_registers_the_cloud_again() {
     );
     let clouds = homes.azure_cli_clouds();
     assert!(clouds.contains("AzureDouble\tTrue"), "{clouds}");
+}
+
+/// Runs `program` through a stand-in that records the arguments and environment of each run in
+/// `log`, then runs the program itself.
+fn stand_in(directory: &Path, program: &str, log: &Path) {
+    let real = Command::new("sh")
+        .args(["-c", &format!("command -v {program}")])
+        .output()
+        .expect("sh runs");
+    let real = text(&real.stdout);
+    let real = real.trim();
+    assert!(!real.is_empty(), "{program} is on PATH");
+    let script = directory.join(program);
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n{{ printf 'program={program}\\n'; printf 'arg=%s\\n' \"$@\"; env; \
+             printf -- '---\\n'; }} >> '{}'\nexec '{real}' \"$@\"\n",
+            log.display()
+        ),
+    )
+    .expect("the stand-in is written");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode 0755");
+}
+
+#[test]
+fn every_client_register_and_unregister_run_gets_the_telemetry_opt_outs() {
+    let homes = Homes::new(&directory("cloud-register-opt-outs"));
+    let stand_ins = directory("cloud-register-opt-outs").join("bin");
+    fs::create_dir_all(&stand_ins).expect("the stand-in directory is created");
+    let log = directory("cloud-register-opt-outs").join("runs.log");
+    for program in ["az", "pwsh"] {
+        stand_in(&stand_ins, program, &log);
+    }
+    let path = Command::new("sh")
+        .args(["-c", "printf %s \"$PATH\""])
+        .output()
+        .expect("sh runs");
+    let path = format!("{}:{}", stand_ins.display(), text(&path.stdout));
+    let instance = homes.start();
+
+    for args in [
+        register(instance.endpoint("portal")),
+        vec!["cloud", "unregister"],
+    ] {
+        let output = homes.run(BIN, &args, &[("PATH", &path)]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+    }
+
+    let runs = fs::read_to_string(&log).expect("the stand-ins ran");
+    let runs: Vec<&str> = runs
+        .split("\n---\n")
+        .filter(|run| !run.is_empty())
+        .collect();
+    for program in ["az", "pwsh"] {
+        assert!(
+            runs.iter()
+                .any(|run| run.starts_with(&format!("program={program}\n"))),
+            "Azure Double ran {program}"
+        );
+    }
+    for run in &runs {
+        let lines: Vec<&str> = run.lines().collect();
+        for (name, value) in OPT_OUTS {
+            let setting = format!("{name}={value}");
+            assert!(
+                lines.contains(&setting.as_str()),
+                "{setting} in the environment of\n{}",
+                lines[..lines.len().min(4)].join("\n")
+            );
+        }
+        if run.starts_with("program=pwsh\n") {
+            assert!(
+                run.contains("Update-AzConfig -EnableDataCollection $false -Scope Process"),
+                "Azure PowerShell's data collection is off for the process:\n{run}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unregister_leaves_a_cloud_and_an_environment_that_were_there_before_register() {
+    let homes = Homes::new(&directory("cloud-register-existing"));
+    let instance = homes.start();
+    let status = instance.call("GET", "/api/status", None, None).json();
+    let endpoint = |key: &str| {
+        status["cloud"][key]
+            .as_str()
+            .unwrap_or_else(|| panic!("{key} in {status}"))
+            .to_owned()
+    };
+    let (resource_manager, authority, audience, graph) = (
+        endpoint("resourceManager"),
+        endpoint("authority"),
+        endpoint("resourceManagerAudience"),
+        endpoint("graph"),
+    );
+    // The person registered the same cloud by hand, and uses the public cloud.
+    homes.checked(
+        "az",
+        &[
+            "cloud",
+            "register",
+            "--name",
+            "AzureDouble",
+            "--endpoint-resource-manager",
+            &resource_manager,
+            "--endpoint-active-directory",
+            &authority,
+            "--endpoint-active-directory-resource-id",
+            &audience,
+            "--endpoint-microsoft-graph-resource-id",
+            &graph,
+            "--skip-endpoint-discovery",
+        ],
+        &[],
+    );
+    homes.checked("az", &["cloud", "set", "--name", "AzureCloud"], &[]);
+    homes.pwsh(
+        &format!(
+            "Add-AzEnvironment -Name AzureDouble -ResourceManagerEndpoint '{resource_manager}' \
+             -ActiveDirectoryEndpoint '{authority}/' -ActiveDirectoryServiceEndpointResourceId \
+             '{audience}' -MicrosoftGraphUrl '{graph}' -MicrosoftGraphEndpointResourceId \
+             '{graph}' | Out-Null"
+        ),
+        &[],
+    );
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+    assert!(
+        clouds_before.contains("AzureDouble\tFalse") && clouds_before.contains("AzureCloud\tTrue"),
+        "{clouds_before}"
+    );
+    assert!(
+        environments_before.contains("AzureDouble"),
+        "{environments_before}"
+    );
+
+    let registered = homes.azure_double(&register(instance.endpoint("portal")));
+    let clouds = homes.azure_cli_clouds();
+    assert!(
+        clouds.contains("AzureDouble\tTrue"),
+        "{registered}\n{clouds}"
+    );
+
+    let unregistered = homes.azure_double(&["cloud", "unregister"]);
+    assert_eq!(
+        homes.azure_cli_clouds(),
+        clouds_before,
+        "the hand-registered cloud stays, and AzureCloud is selected again:\n{unregistered}"
+    );
+    assert_eq!(
+        homes.azure_powershell_environments(),
+        environments_before,
+        "{unregistered}"
+    );
+}
+
+/// The entries `--output json` lists, one for each client.
+fn client_entries(document: &str) -> Vec<Value> {
+    let document: Value =
+        serde_json::from_str(document).unwrap_or_else(|error| panic!("{error}: {document}"));
+    let clients = document["clients"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list of clients: {document}"))
+        .clone();
+    assert_eq!(clients.len(), 2, "{document}");
+    clients
+}
+
+#[test]
+fn json_output_gives_each_change_what_it_affects_and_its_undo() {
+    let homes = Homes::new(&directory("cloud-register-json"));
+    let instance = homes.start();
+    let portal = instance.endpoint("portal");
+    let mut args = register(portal);
+    args.extend(["--output", "json"]);
+    for entry in client_entries(&homes.azure_double(&args)) {
+        let client = entry["client"].as_str().unwrap_or_default();
+        assert_eq!(entry["outcome"], "registered", "{entry}");
+        assert!(
+            entry["change"]
+                .as_str()
+                .is_some_and(|change| change.contains("AzureDouble")),
+            "{entry}"
+        );
+        assert!(
+            entry["affects"]
+                .as_str()
+                .is_some_and(|affects| !affects.is_empty()),
+            "{entry}"
+        );
+        assert_eq!(
+            entry["undo"],
+            format!("azure-double cloud unregister --client {client}"),
+            "{entry}"
+        );
+    }
+
+    let unregistered = homes.azure_double(&["cloud", "unregister", "--output", "json"]);
+    for entry in client_entries(&unregistered) {
+        let client = entry["client"].as_str().unwrap_or_default();
+        assert_eq!(entry["outcome"], "unregistered", "{entry}");
+        assert!(
+            entry["change"]
+                .as_str()
+                .is_some_and(|change| change.to_lowercase().contains("remove")),
+            "{entry}"
+        );
+        assert!(
+            entry["affects"]
+                .as_str()
+                .is_some_and(|affects| !affects.is_empty()),
+            "{entry}"
+        );
+        assert_eq!(
+            entry["undo"],
+            format!("azure-double cloud register --client {client} --portal {portal}"),
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn a_wildcard_key_vault_origin_registers_its_dns_suffix_in_both_clients() {
+    let homes = Homes::new(&directory("cloud-register-key-vault"));
+    let instance = Instance::start_with(
+        BIN,
+        &[
+            "--key-vault-origin",
+            "https://*.vault.azure-double.localhost:0",
+        ],
+        &[("XDG_STATE_HOME", homes.state.as_os_str())],
+    );
+    let status = instance.call("GET", "/api/status", None, None).json();
+    let suffix = status["cloud"]["keyVaultDnsSuffix"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a Key Vault DNS suffix: {status}"))
+        .to_owned();
+    assert!(
+        suffix.starts_with("vault.azure-double.localhost:"),
+        "{suffix}"
+    );
+    homes.azure_double(&register(instance.endpoint("portal")));
+
+    let registered = homes.checked(
+        "az",
+        &[
+            "cloud",
+            "show",
+            "--name",
+            "AzureDouble",
+            "--query",
+            "suffixes.keyvaultDns",
+            "--output",
+            "tsv",
+        ],
+        &[],
+    );
+    assert_eq!(registered.trim(), format!(".{suffix}"));
+    let environment = homes.pwsh(
+        "$environment = Get-AzEnvironment -Name AzureDouble; \
+         \"$($environment.AzureKeyVaultDnsSuffix) \
+         $($environment.AzureKeyVaultServiceEndpointResourceId)\"",
+        &[],
+    );
+    assert_eq!(
+        environment
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        [suffix.clone(), format!("https://{suffix}")],
+        "{environment}"
+    );
+    homes.azure_double(&["cloud", "unregister"]);
 }
