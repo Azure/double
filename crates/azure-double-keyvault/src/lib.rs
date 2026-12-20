@@ -10,8 +10,7 @@ use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::Directory;
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
-    Reply, Response, Route,
-    http::{Method, StatusCode, header::CONTENT_TYPE},
+    Reply, Response, Route, http::Method, http::StatusCode,
 };
 use azure_double_state::{Precondition, Store};
 use serde_json::{Value, json};
@@ -219,12 +218,14 @@ impl KeyVault {
     }
 
     fn response(&self, status: StatusCode, body: &Value) -> Response {
-        azure_double_provider::http::Response::builder()
-            .status(status)
-            .header("x-ms-request-id", self.request_id())
-            .header(CONTENT_TYPE, "application/json")
-            .body(Bytes::from(body.to_string()))
-            .expect("static response builder is valid")
+        let mut response = azure_double_provider::response::json(status, body);
+        response.headers_mut().insert(
+            "x-ms-request-id",
+            self.request_id()
+                .parse()
+                .expect("request identifiers are valid header values"),
+        );
+        response
     }
 
     fn empty(status: StatusCode) -> Response {

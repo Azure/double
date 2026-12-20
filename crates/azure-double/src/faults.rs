@@ -31,7 +31,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use azure_double_ambient::{Clock, Randomness, ServiceClock, SystemClock};
 use azure_double_guid::Guid;
 use azure_double_provider::http::header::{
-    AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
+    AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
@@ -225,10 +225,8 @@ impl Rule {
             // Microsoft Graph's throttling error.
             None => graph_throttling(now, next_request_id()),
         };
-        let mut response = Response::new(Bytes::from(body.to_string()));
-        *response.status_mut() = self.status();
+        let mut response = azure_double_provider::response::json(self.status(), &body);
         let headers = response.headers_mut();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if let Some(seconds) = self.retry_after {
             headers.insert(RETRY_AFTER, HeaderValue::from(seconds));
         }

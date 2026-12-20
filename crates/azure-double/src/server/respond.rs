@@ -436,12 +436,7 @@ fn not_implemented(method: &Method, path: &str) -> Response<Full<Bytes>> {
             "message": format!("Azure Double doesn't emulate {method} {path}."),
         }
     });
-    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
-    *response.status_mut() = StatusCode::NOT_IMPLEMENTED;
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
+    azure_double_provider::response::json(StatusCode::NOT_IMPLEMENTED, &body).map(Full::new)
 }
 
 /// Answers 503 for a request to the listener of a service that isn't running, naming the service
@@ -450,12 +445,7 @@ fn service_not_started(message: &str) -> Response<Full<Bytes>> {
     let body = serde_json::json!({
         "error": { "code": "ServiceNotStarted", "message": message }
     });
-    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
-    *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
+    azure_double_provider::response::json(StatusCode::SERVICE_UNAVAILABLE, &body).map(Full::new)
 }
 
 fn text(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {

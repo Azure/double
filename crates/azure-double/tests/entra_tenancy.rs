@@ -135,6 +135,7 @@ fn check_unregistered_redirect(alias: &str) {
     assert_eq!(protocol.status, 400);
     assert_eq!(protocol.header("location"), None);
     assert_eq!(protocol.header("content-type"), Some("application/json"));
+    assert_eq!(protocol.header("cache-control"), Some("no-store"));
     assert_eq!(protocol.json()["error"], "invalid_request");
 
     let fetched = send(
@@ -147,6 +148,7 @@ fn check_unregistered_redirect(alias: &str) {
     assert_eq!(fetched.status, 400);
     assert_eq!(fetched.header("location"), None);
     assert_eq!(fetched.header("content-type"), Some("application/json"));
+    assert_eq!(fetched.header("cache-control"), Some("no-store"));
     assert_eq!(fetched.json()["error"], "invalid_request");
 
     let page = send(
@@ -178,6 +180,7 @@ fn check_unregistered_redirect(alias: &str) {
     assert_eq!(submitted.status, 400);
     assert_eq!(submitted.header("location"), None);
     assert_eq!(submitted.header("content-type"), Some("application/json"));
+    assert_eq!(submitted.header("cache-control"), Some("no-store"));
     assert_eq!(submitted.json()["error"], "invalid_request");
 }
 

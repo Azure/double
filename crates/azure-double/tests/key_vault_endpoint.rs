@@ -1139,6 +1139,11 @@ fn a_create_answers_once_finished_and_checks_the_name_and_the_document() {
         body["properties"]["provisioningState"], "Succeeded",
         "{body}"
     );
+    assert_eq!(
+        header_named(&headers, "Content-Type"),
+        ["content-type: application/json; charset=utf-8"],
+        "{headers}"
+    );
     for name in ["Location", "Azure-AsyncOperation"] {
         assert_eq!(
             header_named(&headers, name),

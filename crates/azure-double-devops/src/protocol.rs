@@ -1,21 +1,13 @@
 //! The released client's discovery and API-version negotiation.
 
 use azure_double_ambient::ServiceClock;
-use azure_double_provider::http::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
+use azure_double_provider::http::header::ACCEPT;
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::{Bytes, Call, Host, Response};
+pub(crate) use azure_double_provider::response::json as json_response;
+use azure_double_provider::{Call, Host, Response};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-
-pub(crate) fn json_response(status: StatusCode, body: &Value) -> Response {
-    let mut response = Response::new(Bytes::from(body.to_string()));
-    *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
-}
 
 pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     json_response(status, &json!({ "message": message, "typeKey": code }))

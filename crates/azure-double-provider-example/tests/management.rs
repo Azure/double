@@ -505,6 +505,11 @@ fn actionable_errors() {
             answer.head.contains("content-type: application/json"),
             "{context}"
         );
+        assert!(answer.head.contains("cache-control: no-store"), "{context}");
+        assert!(
+            answer.head.contains("x-content-type-options: nosniff"),
+            "{context}"
+        );
         let error = answer.json();
         assert_eq!(error["error"]["code"], failure.code, "{context}");
         let message = error["error"]["message"].as_str().expect("a message");

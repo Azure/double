@@ -21,7 +21,7 @@ use azure_double_provider::authority::{listener_host, target_name};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict, cloud,
-    http::{self, Method, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store, Versioned};
 use serde_json::{Map, Value, json};
@@ -102,14 +102,18 @@ impl Answer {
     }
 
     fn response(&self) -> Response {
-        let builder = http::Response::builder().status(self.status);
-        match &self.body {
-            Some(body) => builder
-                .header(CONTENT_TYPE, "application/json; charset=utf-8")
-                .body(Bytes::from(body.to_string())),
-            None => builder.body(Bytes::new()),
+        if let Some(body) = &self.body {
+            let mut response = azure_double_provider::response::json(self.status, body);
+            response.headers_mut().insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/json; charset=utf-8"),
+            );
+            response
+        } else {
+            let mut response = Response::new(Bytes::new());
+            *response.status_mut() = self.status;
+            response
         }
-        .expect("static response headers are valid")
     }
 }
 

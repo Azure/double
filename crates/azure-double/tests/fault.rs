@@ -533,6 +533,8 @@ fn a_resource_manager_path_gets_the_status_body_and_headers_the_rule_names() {
         ARM_UNAVAILABLE,
         "--header",
         "x-ms-ratelimit-remaining-subscription-reads=0",
+        "--header",
+        "content-type=application/problem+json",
         "--retry-after",
         "5",
         "--count",
@@ -551,7 +553,10 @@ fn a_resource_manager_path_gets_the_status_body_and_headers_the_rule_names() {
             "path": "/subscriptions/*/resourceGroups",
             "status": 503,
             "body": body,
-            "header": { "x-ms-ratelimit-remaining-subscription-reads": "0" },
+            "header": {
+                "x-ms-ratelimit-remaining-subscription-reads": "0",
+                "content-type": "application/problem+json"
+            },
             "count": 2,
             "remaining": 2,
             "retryAfter": 5,
@@ -570,7 +575,10 @@ fn a_resource_manager_path_gets_the_status_body_and_headers_the_rule_names() {
             answer.header("x-ms-ratelimit-remaining-subscription-reads"),
             Some("0")
         );
-        assert_eq!(answer.header("content-type"), Some("application/json"));
+        assert_eq!(
+            answer.header("content-type"),
+            Some("application/problem+json")
+        );
         assert_eq!(answer.json(), body);
     }
     let after = server.send("resourceManager", "GET", RESOURCE_GROUPS, &[]);
