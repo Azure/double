@@ -104,6 +104,20 @@ fn service_build_defaults_to_two_thousand_ai_credits() {
     assert_eq!(walk.status()["budget"], budget);
 }
 
+/// `--budget` overrides the workflow's budget.
+#[test]
+fn budget_option_overrides_the_service_build_budget() {
+    let walk = Walk::budgeted(
+        "service-build",
+        "service-own",
+        &[],
+        SERVICE_INPUTS,
+        Some("7"),
+    );
+    let budget = json!({ "authorized": 7, "spent": 0, "reserved": 0 });
+    assert_eq!(walk.status()["budget"], budget);
+}
+
 #[test]
 fn failed_acceptance_returns_to_check_and_repair() {
     let walk = Walk::new(

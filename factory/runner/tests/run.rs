@@ -579,6 +579,34 @@ fn start_refuses_a_read_before_its_step_passes() {
     assert!(!s.state.join("runs/r").exists());
 }
 
+/// A run of a workflow that sets no budget needs `--budget`; without it, `start` refuses the
+/// run and leaves the state directory empty.
+#[test]
+fn start_without_any_budget_is_refused() {
+    let s = Scratch::new("no-budget");
+    fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();
+    let out = s.runner(&[
+        "start",
+        "--state",
+        s.state.to_str().unwrap(),
+        "--run",
+        "r",
+        "--workflow",
+        "r.yaml",
+        "--input",
+        "scope=scope.txt",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "the workflow sets no budget, so give the run's budget with --budget <units>"
+        ),
+        "{stderr}"
+    );
+    assert!(s.state.read_dir().unwrap().next().is_none());
+}
+
 /// Prepares from the scope, then needs a client package before Sage writes scenarios.
 const PACKAGED: &str = r#"
 name: packaged
