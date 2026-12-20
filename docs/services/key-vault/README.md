@@ -99,61 +99,75 @@ A released client reaches the emulator through its vault URL, the Key Vault list
 
 ## Coverage
 
-The generated matrix below describes the Key Vault test environment. Its `501` entries for Resource Manager do not describe the separate [cloud discovery route](../arm/README.md). Registering a cloud does not create a vault.
+The generated matrix below describes the Key Vault test environment. Its `501` entries for Resource Manager cover only the operations that listener does not serve: cloud discovery, `GET /metadata/endpoints`, and `Subscriptions_List` are provided by [Azure Resource Manager](../arm/README.md). Registering a cloud does not create a vault.
 
-The coverage matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides. An Unverified row has no passing released-client result against the Key Vault data plane. The pack describes fifteen .NET cases and four Python cases. With the fixture's `https://localhost` endpoint, the .NET and Python Secrets clients reject the `localhost` bearer challenge resource before completing the HTTPS cases. The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener. See [Client settings](configure.md#client-settings) for the local authority and supported endpoint configuration. These checks do not establish live Azure parity.
+The coverage matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides. No acceptance run is recorded for the required scenarios, so each of their Supported rows says `Acceptance: not run`: none has a passing released-client result against the Key Vault data plane. The pack describes fifteen .NET cases and four Python cases. With the fixture's `https://localhost` endpoint, the .NET and Python Secrets clients reject the `localhost` bearer challenge resource before completing the HTTPS cases. The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener. See [Client settings](configure.md#client-settings) for the local authority and supported endpoint configuration. These checks do not establish live Azure parity.
 
 The [HTTP regression tests](../../../crates/azure-double/tests/key_vault_backup.rs) start Azure Double and check that `GET` and `PATCH` with a trailing slash address only the latest secret version. They also check that purging a deleted secret removes it and makes its name reusable.
 
 <!-- coverage-matrix:start -->
 | Behavior | Status | Evidence or reason |
 |---|---|---|
-| `secret-version-lifecycle` | Unverified | Required acceptance scenario. |
-| `python-latest-property-update` | Unverified | Required acceptance scenario. |
-| `enumerate-secret-pages` | Unverified | Required acceptance scenario. |
-| `python-enumerate-secret-pages` | Unverified | Required acceptance scenario. |
-| `delete-recover-purge` | Unverified | Required acceptance scenario. |
-| `backup-restore-versions` | Unverified | Required acceptance scenario. |
-| `disabled-secret-transition` | Unverified | Required acceptance scenario. |
-| `read-outside-validity-window` | Unverified | Required acceptance scenario. |
-| `permission-isolation` | Unverified | Required acceptance scenario. |
-| `https-bearer-challenge` | Unverified | Required acceptance scenario. |
-| `v1-v2-token-validation` | Unverified | Required acceptance scenario. |
-| `key-vault-audience-alias` | Unverified | Required acceptance scenario. |
-| `missing-secret-error-and-request-id` | Unverified | Required acceptance scenario. |
-| `malformed-backup-error` | Unverified | Required acceptance scenario. |
-| `retry-read-without-mutation` | Unverified | Required acceptance scenario. |
-| `python-retry-read-without-mutation` | Unverified | Required acceptance scenario. |
-| `dotnet-refuses-http-authentication` | Unverified | Required. The .NET client sends no authenticated request to the portal's plain-HTTP listener; this test does not reach the Key Vault data plane. |
-| `python-https-and-http-authentication` | Unverified | Required acceptance scenario. |
-| `purge-protection-preserves-recovery` | Unverified | Required acceptance scenario. |
+| `secret-version-lifecycle` | Supported | Required. Acceptance: not run. |
+| `python-latest-property-update` | Supported | Required. Acceptance: not run. |
+| `enumerate-secret-pages` | Supported | Required. Acceptance: not run. |
+| `python-enumerate-secret-pages` | Supported | Required. Acceptance: not run. |
+| `delete-recover-purge` | Supported | Required. Acceptance: not run. |
+| `backup-restore-versions` | Supported | Required. Acceptance: not run. |
+| `disabled-secret-transition` | Supported | Required. Acceptance: not run. |
+| `read-outside-validity-window` | Supported | Required. Acceptance: not run. |
+| `permission-isolation` | Supported | Required. Acceptance: not run. |
+| `https-bearer-challenge` | Supported | Required. Acceptance: not run. |
+| `v1-v2-token-validation` | Supported | Required. Acceptance: not run. |
+| `key-vault-audience-alias` | Supported | Required. Acceptance: not run. |
+| `missing-secret-error-and-request-id` | Supported | Required. Acceptance: not run. |
+| `malformed-backup-error` | Supported | Required. Acceptance: not run. |
+| `retry-read-without-mutation` | Supported | Required. Acceptance: not run. |
+| `python-retry-read-without-mutation` | Supported | Required. Acceptance: not run. |
+| `dotnet-refuses-http-authentication` | Supported | Required. Acceptance: not run. [Details](#coverage-details) |
+| `python-https-and-http-authentication` | Supported | Required. Acceptance: not run. |
+| `purge-protection-preserves-recovery` | Supported | Required. Acceptance: not run. |
 | `advanced-authorization-evidence` | Not implemented | Nested groups, group overage, inherited role-based access control and their propagation through the shared directory have no documented, testable contract for this provider to reproduce; the vault authorizes only the users, service principals and direct-member groups its grants list, as the "Differences from Azure" section below states. |
-| `api-version-rejection-details` | Unknown behavior | An omitted or unsupported `api-version` has no documented, testable error contract; the vault accepts the request instead of inventing an error, as the "Unknown behavior" section below states. |
+| `api-version-rejection-details` | Not implemented | An omitted or unsupported `api-version` has no documented, testable error contract; the vault accepts the request instead of inventing an error, as the "Unknown behavior" section below states. [Details](#coverage-details) |
 | `authority-key-selection-and-audience-alias` | Not implemented | General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias `cfa8b339-82a2-471a-a3c9-0fc0be7a4093` is tested in `key-vault-audience-alias`. |
-| Vaults_CreateOrUpdate | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_Get | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_ListByResourceGroup | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_ListBySubscription | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_Delete | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_GetDeleted | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_PurgeDeleted | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Vaults_UpdateAccessPolicy | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. The vault's `grants` configuration sets each caller's permissions. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
-| Create, get, list and delete vaults; inspect or purge deleted vaults; update access policies; use the returned vaultUri. | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to every request. No request returns a `vaultUri`; use the Key Vault listener's origin as the vault URL. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json |
-| Register an Azure CLI cloud, sign in, create a resource group and manage vaults and secrets with az commands. | Unsupported | The Azure CLI isn't a supported client of this provider. The Resource Manager listener answers `501`, including to `GET /metadata/endpoints` and the resource-group operations. Sources: https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py; https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_client_factory.py |
+| Vaults_CreateOrUpdate | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_Get | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_ListByResourceGroup | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_ListBySubscription | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_Delete | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_GetDeleted | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_PurgeDeleted | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Vaults_UpdateAccessPolicy | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. The vault's `grants` configuration sets each caller's permissions. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json |
+| Create, get, list and delete vaults; inspect or purge deleted vaults; update access policies; use the returned vaultUri. | Unsupported | The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers `501` to vault management requests. No request returns a `vaultUri`; use the Key Vault listener's origin as the vault URL. Sources: https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json |
+| Register an Azure CLI cloud, sign in, create a resource group and manage vaults and secrets with az commands. | Unsupported | The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, `GET /metadata/endpoints`, and the subscription reads, but the Resource Manager listener answers `501` to the resource-group and vault management operations. Sources: https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py; https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/keyvault/_client_factory.py |
 | Sign in through the identity emulator and look up group membership through Microsoft Graph. | Unsupported | The vault doesn't call Microsoft Graph or issue tokens. It resolves callers and direct group membership through the shared tenant directory that `azure-double tenant import` seeds, and it validates tokens from the configured authority. Sources: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow; https://learn.microsoft.com/en-us/azure/key-vault/general/assign-access-policy; https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide |
 | Inspect the same vault and secret state through the portal, CLI and API. | Unsupported | Secrets are visible only through the data-plane API. The provider adds no portal page, and its only commands, `azure-double key vault configure` and `azure-double key vault show`, manage the vault configuration. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview#supporting-interfaces; https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#create-and-manage-key-vaults |
 | Manage cryptographic keys or certificates. | Unsupported | The provider serves no keys or certificates routes, so those requests get `501`. Sources: https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios |
-| `Vaults_List` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `POST /{tenant}/oauth2/v2.0/token` | Provided by [Microsoft Entra ID](../entra/README.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /{tenant}/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | The authority listener serves this operation. The Key Vault listener doesn't. |
-| `GET /metadata/endpoints` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `ResourceGroups_CreateOrUpdate` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `ResourceGroups_Get` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `Subscriptions_List` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `Tenants_List` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
-| `Resources_List` | Not served: the Resource Manager listener answers `501` | See [the service catalog](../../supported-functionality.md#services). |
+| `Vaults_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../supported-functionality.md#services) |
+| `ResourceGroups_CreateOrUpdate` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../supported-functionality.md#services) |
+| `ResourceGroups_Get` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../supported-functionality.md#services) |
+| `Tenants_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../supported-functionality.md#services) |
+| `Resources_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../supported-functionality.md#services) |
+| `POST /{tenant}/oauth2/v2.0/token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
+| `GET /{tenant}/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
+| `GET /metadata/endpoints` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
+| `Subscriptions_List` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 <!-- coverage-matrix:end -->
+
+### Coverage details
+
+Each row here adds what the matrix row that links it leaves out.
+
+| Behavior | Detail |
+|---|---|
+| `dotnet-refuses-http-authentication` | The .NET client sends no authenticated request to the portal's plain-HTTP listener; this test does not reach the Key Vault data plane. |
+| `api-version-rejection-details` | Azure's answer is unknown: no documented, testable error contract exists for an omitted or unsupported `api-version`. See [Unknown behavior](#unknown-behavior). |
+| `POST /{tenant}/oauth2/v2.0/token` | The authority listener serves this operation. The Key Vault listener doesn't. |
+| `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves this operation. The Key Vault listener doesn't. |
+| `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves this operation. The Key Vault listener doesn't. |
+| `GET /metadata/endpoints` | The Resource Manager listener serves this operation and returns `200` with the cloud metadata for `api-version=2022-09-01`. The Key Vault listener doesn't. See [What the CLI discovers](../arm/README.md#what-the-cli-discovers). |
+| `Subscriptions_List` | The Resource Manager listener serves this operation for `api-version=2022-12-01`. The Key Vault listener doesn't. See [List subscriptions](../arm/README.md#list-subscriptions). |
 
 ## Seed and inspect data
 

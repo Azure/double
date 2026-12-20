@@ -36,7 +36,13 @@ fn generated(tree: &Tree, replaced: &[(&str, &Value)]) -> (Option<i32>, String) 
 /// The full result of `prompts --coverage-matrix` from the fixture inputs, with each of
 /// `replaced` in place of its fixture.
 fn matrix_run(tree: &Tree, replaced: &[(&str, &Value)]) -> Checked {
+    matrix_run_with(tree, replaced, &[])
+}
+
+/// [`matrix_run`] with `extra` arguments.
+fn matrix_run_with(tree: &Tree, replaced: &[(&str, &Value)], extra: &[&str]) -> Checked {
     let mut args = vec!["--coverage-matrix".to_owned()];
+    args.extend(extra.iter().map(|arg| (*arg).to_owned()));
     for name in [
         "select-scope",
         "discover-behavior",
@@ -100,6 +106,68 @@ pub(crate) fn coverage_matrix_links_resolve_from_the_page() {
     ] {
         assert!(matrix.contains(link), "`{link}` isn't in:\n{matrix}");
     }
+}
+
+/// A row the docs output names in `details` links to the page's detailed evidence table, and
+/// only that row. The check regenerates the matrix with the same rows, and a name no row has
+/// fails.
+pub(crate) fn matrix_rows_link_their_details() {
+    let tree = Tree::new("docs-matrix-details");
+    let named = ["rg-delete", "bearer-token-after-claims-challenge"];
+    let args = named
+        .iter()
+        .flat_map(|row| ["--details", row])
+        .collect::<Vec<_>>();
+    let result = matrix_run_with(&tree, &[], &args);
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    let matrix = result.stdout;
+    for line in [
+        "| `rg-delete` | Supported | Required. Acceptance: passed. [Details](#coverage-details) |",
+        "| bearer-token-after-claims-challenge | Unsupported | This build never sends a claims challenge.",
+        "| `rg-create-or-update` | Supported | Required. Acceptance: passed. |",
+    ] {
+        assert!(matrix.contains(line), "`{line}` isn't in:\n{matrix}");
+    }
+    assert_eq!(
+        matrix.matches("[Details](#coverage-details)").count(),
+        2,
+        "{matrix}"
+    );
+
+    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let start = page.find("<!-- coverage-matrix:start -->\n").unwrap() + 31;
+    let end = page.find("<!-- coverage-matrix:end -->").unwrap();
+    let page = format!("{}{matrix}{}", &page[..start], &page[end..]).replacen(
+        "<!-- coverage-matrix:end -->\n",
+        "<!-- coverage-matrix:end -->\n\n### Coverage details\n\n| Behavior | Detail |\n|---|---|\n| `rg-delete` | Waits for the poller. |\n",
+        1,
+    );
+    fs::write(tree.work().join(DOC), page).unwrap();
+    let mut docs = fixture(STEP);
+    docs["matrix_sha256"] = json!(sha256(matrix.as_bytes()));
+    docs["details"] = json!(named);
+    let passed = tree.check_with(STEP, &docs, &[]);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+
+    // Without `details` the generated matrix has no links, so the page's matrix is stale.
+    let mut plain = docs.clone();
+    plain.as_object_mut().unwrap().remove("details");
+    tree.check(STEP, &plain)
+        .names("write-service-docs: matrix-stale: ");
+
+    let unknown = matrix_run_with(&tree, &[], &["--details", "rg-missing"]);
+    assert_eq!(unknown.code, Some(1), "{}", unknown.stdout);
+    assert!(
+        unknown
+            .stderr
+            .contains("write-service-docs: details-row-unknown: rg-missing"),
+        "{}",
+        unknown.stderr
+    );
+    let mut misnamed = docs;
+    misnamed["details"] = json!(["rg-missing"]);
+    tree.check(STEP, &misnamed)
+        .names("write-service-docs: details-row-unknown: rg-missing");
 }
 
 /// Only a unique passing result from a runner with the case's required release credits packages.

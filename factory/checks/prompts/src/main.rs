@@ -29,12 +29,15 @@
 //!   JSON.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
-//! - `prompts --coverage-matrix --input NAME FILE...` prints a service page's coverage matrix,
-//!   generated from the `select-scope`, `discover-behavior`, `write-and-validate-scenarios`,
-//!   `build-the-fake`, and `run-acceptance` outputs. A provider resolves through
+//! - `prompts --coverage-matrix --input NAME FILE... [--details ROW]...` prints a service page's
+//!   coverage matrix, generated from the `select-scope`, `discover-behavior`,
+//!   `write-and-validate-scenarios`, `build-the-fake`, and `run-acceptance` outputs. Each
+//!   `--details` names a row, by its first cell without code marks, whose evidence cell links to
+//!   the page's `Coverage details` table. A provider resolves through
 //!   `docs/services/services.yaml` in the working directory; an unregistered one prints
 //!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
-//!   exits 1. Exit status 2 is a usage or file error.
+//!   exits 1, as a `--details` row the matrix doesn't have prints `details-row-unknown`. Exit
+//!   status 2 is a usage or file error.
 //! - `prompts --service-links DIR` checks the service folders in `DIR`, normally
 //!   `docs/services` at the top of a published stack: the registry `DIR/services.yaml` names no
 //!   service twice, each folder is a registered service's and holds its root page `README.md`,
@@ -75,7 +78,7 @@ const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
                 [--shared PATH]...
        prompts --run-acceptance --evaluation FILE
-       prompts --coverage-matrix --input NAME FILE...
+       prompts --coverage-matrix --input NAME FILE... [--details ROW]...
        prompts --service-links DIR";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -111,6 +114,7 @@ enum Mode {
     },
     Matrix {
         inputs: Vec<(String, PathBuf)>,
+        details: Vec<String>,
     },
     ServiceLinks {
         dir: PathBuf,
@@ -126,6 +130,7 @@ fn arguments() -> Result<Mode, String> {
     let mut flags = std::collections::BTreeMap::new();
     let mut inputs = Vec::new();
     let mut shared = Vec::new();
+    let mut details = Vec::new();
     let mut acceptance = false;
     let mut matrix = false;
     while let Some(flag) = args.next() {
@@ -137,6 +142,7 @@ fn arguments() -> Result<Mode, String> {
                 let path = args.next().ok_or("`--input` needs a name and a file")?;
                 inputs.push((name, PathBuf::from(path)));
             }
+            "--details" => details.push(args.next().ok_or("`--details` needs a row")?),
             "--shared" => {
                 let path = args.next().ok_or("`--shared` needs a path")?;
                 registry::pattern(&path)?;
@@ -172,8 +178,11 @@ fn arguments() -> Result<Mode, String> {
     if (acceptance || matrix || links) && !shared.is_empty() {
         return Err("`--shared` applies only to a step check".to_owned());
     }
+    if !matrix && !details.is_empty() {
+        return Err("`--details` applies only to `--coverage-matrix`".to_owned());
+    }
     let mode = if matrix {
-        Mode::Matrix { inputs }
+        Mode::Matrix { inputs, details }
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -375,7 +384,7 @@ fn run_acceptance<'v>(
 }
 
 /// Prints the coverage matrix generated from the five inputs [`docs::INPUTS`] names.
-fn coverage_matrix(inputs: &[(String, PathBuf)]) -> Result<ExitCode, String> {
+fn coverage_matrix(inputs: &[(String, PathBuf)], details: &[String]) -> Result<ExitCode, String> {
     let mut read = Vec::new();
     for name in docs::INPUTS {
         let (_, path) = inputs
@@ -388,8 +397,11 @@ fn coverage_matrix(inputs: &[(String, PathBuf)]) -> Result<ExitCode, String> {
         return Err("`--coverage-matrix` needs five inputs".to_owned());
     };
     let registry = Registry::read(Path::new(registry::PATH))?;
-    let (table, unregistered) =
-        docs::matrix(&registry, [scope, discovery, scenarios, build, acceptance]);
+    let (table, unregistered) = docs::matrix(
+        &registry,
+        [scope, discovery, scenarios, build, acceptance],
+        details,
+    );
     if !unregistered.is_empty() {
         return Ok(report("write-service-docs", unregistered, ""));
     }
@@ -430,7 +442,7 @@ fn main() -> ExitCode {
             )
         }),
         Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
-        Mode::Matrix { inputs } => coverage_matrix(&inputs),
+        Mode::Matrix { inputs, details } => coverage_matrix(&inputs, &details),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());
             report("service-links", defects, &passed)

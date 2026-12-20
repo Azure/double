@@ -102,17 +102,62 @@ fn page_relative(target: &str) -> String {
     relative
 }
 
+/// The link a matrix row ends its evidence cell with when the detailed evidence table under the
+/// page's `Coverage details` heading has a row for it.
+const DETAILS_LINK: &str = "[Details](#coverage-details)";
+
+/// The name a matrix row goes by in `details`: its first cell without the code marks around it.
+fn row_key(behavior: &str) -> &str {
+    behavior
+        .strip_prefix('`')
+        .and_then(|inner| inner.strip_suffix('`'))
+        .filter(|inner| !inner.contains('`'))
+        .unwrap_or(behavior)
+}
+
 /// The coverage matrix: one row per build scenario, Supported or Not implemented with the build's
 /// reason, then one Unsupported row per in-scope item the scenarios don't cover and per experience
 /// the scope doesn't emulate, with its sources, then one Provided by row per scope operation
 /// another service answers, under the display name `registry` gives it, linking its page.
 ///
+/// Each row that `details` names, by its first cell without code marks, ends its evidence cell
+/// with [`DETAILS_LINK`].
+///
 /// A provider the registry doesn't list is a `provider-unregistered` defect; its row names the
-/// provider as given, without a link.
+/// provider as given, without a link. A name in `details` that no row has is a
+/// `details-row-unknown` defect.
 pub(crate) fn matrix(
     registry: &Registry,
     [scope, discovery, scenarios, build, acceptance]: [&Value; 5],
+    details: &[String],
 ) -> (String, Vec<Defect>) {
+    let (rows, mut defects) = rows(registry, [scope, discovery, scenarios, build, acceptance]);
+    let mut out = String::from("| Behavior | Status | Evidence or reason |\n|---|---|---|\n");
+    for (behavior, status, evidence) in &rows {
+        let link = if details.iter().any(|name| name == row_key(behavior)) {
+            format!(" {DETAILS_LINK}")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(out, "| {behavior} | {status} | {evidence}{link} |");
+    }
+    for name in details {
+        if !rows
+            .iter()
+            .any(|(behavior, _, _)| row_key(behavior) == name)
+        {
+            defects.push(defect("details-row-unknown", name.as_str()));
+        }
+    }
+    (out, defects)
+}
+
+/// The matrix's rows as (behavior, status, evidence or reason) cells, in the order [`matrix`]
+/// gives them, and the providers the registry doesn't list.
+fn rows(
+    registry: &Registry,
+    [scope, discovery, scenarios, build, acceptance]: [&Value; 5],
+) -> (Vec<(String, String, String)>, Vec<Defect>) {
     let cases: BTreeMap<&str, &Value> = items(scenarios, "scenarios")
         .iter()
         .map(|entry| (text(&entry["case"], "id"), entry))
@@ -124,7 +169,7 @@ pub(crate) fn matrix(
             .and_modify(|result| *result = None)
             .or_insert(Some(entry));
     }
-    let mut out = String::from("| Behavior | Status | Evidence or reason |\n|---|---|---|\n");
+    let mut rows = Vec::new();
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
         if text(entry, "status") == "implemented" {
@@ -140,14 +185,14 @@ pub(crate) fn matrix(
                 None => "not run".to_owned(),
             };
             let evidence = cell(&format!("{need}. Acceptance: {acceptance}."));
-            let _ = writeln!(out, "| `{id}` | Supported | {evidence} |");
+            rows.push((format!("`{id}`"), "Supported".to_owned(), evidence));
         } else {
             let reason = copied(text(entry, "reason"));
-            let _ = writeln!(out, "| `{id}` | Not implemented | {reason} |");
+            rows.push((format!("`{id}`"), "Not implemented".to_owned(), reason));
         }
     }
     for (behavior, why) in unsupported(scope, scenarios) {
-        let _ = writeln!(out, "| {behavior} | Unsupported | {why} |");
+        rows.push((behavior, "Unsupported".to_owned(), why));
     }
     let mut defects = Vec::new();
     for (operation, given) in provided(registry, scope, discovery) {
@@ -158,12 +203,13 @@ pub(crate) fn matrix(
             ));
             (format!("Provided by {given}"), given.clone())
         });
-        let _ = writeln!(
-            out,
-            "| `{operation}` | {status} | {service} serves this operation; this service's build doesn't implement it. |"
-        );
+        rows.push((
+            format!("`{operation}`"),
+            status,
+            format!("{service} serves this operation; this service's build doesn't implement it."),
+        ));
     }
-    (out, defects)
+    (rows, defects)
 }
 
 /// Credits the locked case's client release and the runner that ran it, only if that pinned runner
@@ -387,7 +433,12 @@ pub(crate) fn check<'v>(
             Some(acceptance),
         ] => {
             let inputs = [scope, discovery, scenarios, build, acceptance];
-            let (generated, unregistered) = matrix(registry, inputs);
+            let details: Vec<String> = items(docs, "details")
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let (generated, unregistered) = matrix(registry, inputs, &details);
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
             defects.extend(scope_rules(&page, scope, discovery));

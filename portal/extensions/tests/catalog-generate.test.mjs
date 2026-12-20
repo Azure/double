@@ -26,11 +26,12 @@ const DOC = [
   "<!-- coverage-matrix:start -->",
   "| Behavior | Status | Evidence or reason |",
   "|---|---|---|",
-  "| `read-things` | Supported | Required. Acceptance: passed with Fictional.Sdk 2.0.0, Fictional.Http 1.1.0. |",
-  "| `throttle-things` | Supported | Required. |",
+  "| `read-things` | Supported | Required. Acceptance: passed with Fictional.Sdk 2.0.0 on runner fictional. [Details](#coverage-details) |",
+  "| `throttle-things` | Supported | Required. Acceptance: not run. |",
+  "| `write-things` | Supported | Required. Acceptance: not run. [Details](#coverage-details) |",
   "| `page-things` | Not implemented | Paging is undefined. Source: https://example.test/paging. |",
-  "| `write-things` | Unverified | Required. No released client has completed this scenario. |",
   "| Scenarios need roles. | Unsupported | Not modeled. Sources: steps\\a\\5; https://example.test/roles |",
+  "| `login` | Provided by [Fictional Authority](../authority/README.md) | Fictional Authority serves this operation; this service's build doesn't implement it. |",
   "<!-- coverage-matrix:end -->",
 ].join("\n");
 
@@ -67,16 +68,66 @@ describe("reading a service document", () => {
   });
 
   test("behaviors take their state from the matrix status and their acceptance from its evidence column", () => {
+    assert.deepEqual(parsed.problems, []);
     assert.equal(byId("read-things").state, "emulated");
-    assert.deepEqual(byId("read-things").acceptance, { result: "passed", clients: ["Fictional.Sdk 2.0.0", "Fictional.Http 1.1.0"] });
+    assert.deepEqual(byId("read-things").acceptance, { result: "passed", clients: ["Fictional.Sdk 2.0.0"] });
     assert.deepEqual(byId("throttle-things").acceptance, { result: "not-recorded", clients: [] });
     assert.equal(byId("throttle-things").surface, "external-trigger");
+    assert.equal(byId("write-things").state, "emulated");
+    assert.deepEqual(byId("write-things").acceptance, { result: "not-recorded", clients: [] });
     assert.equal(byId("page-things").state, "discovered");
+    assert.equal(byId("page-things").reason, "Paging is undefined.");
     assert.equal(byId("page-things").source, "https://example.test/paging");
     assert.equal(byId("page-things").surface, "data-plane");
-    assert.equal(byId("write-things").state, "discovered");
-    assert.match(byId("write-things").reason, /No released client has completed/);
-    assert.deepEqual(byId("write-things").acceptance, { result: "not-recorded", clients: [] });
+  });
+
+  test("an operation another service provides stays visible as discovered and names that service", () => {
+    const provided = parsed.entries.filter((entry) => entry.name === "login" && !entry.request);
+    assert.equal(provided.length, 1);
+    assert.equal(provided[0].state, "discovered");
+    assert.match(provided[0].reason, /^Provided by Fictional Authority\. Fictional Authority serves this operation/);
+    assert.deepEqual(provided[0].acceptance, { result: "none", clients: [] });
+  });
+
+  test("the link to the detailed evidence table is not part of a row's evidence", () => {
+    for (const entry of parsed.entries) assert.doesNotMatch(entry.reason ?? "", /Details|coverage-details/, entry.id);
+  });
+
+  test("a status the generator doesn't write, or a table that isn't the generated one, is reported and not read", () => {
+    const row = (status) => [
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      `| \`write-things\` | ${status} | Required. No released client has completed this scenario. |`,
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    for (const status of ["Unverified", "Supported subset", "Not modeled"]) {
+      const read = parseDocument(row(status), RULES);
+      assert.deepEqual(read.entries, [], status);
+      assert.equal(read.problems.length, 1, status);
+      assert.match(read.problems[0], new RegExp(`write-things: status "${status}"`));
+    }
+    const graphShape = [
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Contract | Assertion | Azure validation |",
+      "|---|---|---|---|---|",
+      "| `get-user` | Supported | https://example.test/user | Test. | Not run. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(graphShape, RULES);
+    assert.deepEqual(read.entries, []);
+    assert.match(read.problems[0], /generated header/);
+  });
+
+  test("an escaped pipe stays inside its cell", () => {
+    const read = parseDocument([
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `a-or-b` | Not implemented | Filters a \\| b aren't parsed. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n"), RULES);
+    assert.equal(read.entries[0].reason, "Filters a | b aren't parsed.");
   });
 
   test("a row credits only the client that ran on its runner, not the runner's suite dependencies", () => {
@@ -173,7 +224,7 @@ describe("generating the files", () => {
       passedRecorded: 1,
       clients: ["Fictional.Sdk 2.0.0", "Fictional.Other 3.0.0"],
     });
-    assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 3);
+    assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 4);
   });
 
   test("a service with only a folder guide contributes its coverage", async (t) => {
@@ -204,6 +255,57 @@ describe("generating the files", () => {
 
 describe("this repository's services", () => {
   const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  const STATES = { Supported: "emulated", "Not implemented": "discovered", Unsupported: "discovered" };
+  // Each generated matrix row, as [name, status], read from the page between the markers.
+  const matrixRows = (markdown) => markdown.replace(/\r\n/g, "\n").split("<!-- coverage-matrix:start -->\n")[1].split("<!-- coverage-matrix:end -->")[0]
+    .split("\n").slice(2).filter(Boolean).map((line) => line.split(/(?<!\\)\|/).slice(1, 3).map((cell) => cell.trim()));
+  const readPage = async (path) => {
+    const markdown = await readFile(join(repoRoot, path), "utf8");
+    const parsed = parseDocument(markdown, {});
+    return { rows: matrixRows(markdown), parsed, coverage: parsed.entries.filter((entry) => !("request" in entry)) };
+  };
+  const assertEveryRow = ({ rows, parsed, coverage }) => {
+    assert.deepEqual(parsed.problems, []);
+    assert.equal(coverage.length, rows.length);
+    rows.forEach(([behavior, status], index) => {
+      const name = behavior.replace(/`/g, "");
+      assert.equal(coverage[index].name.toLowerCase(), (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(name) ? name.replaceAll("-", " ") : name).toLowerCase(), behavior);
+      assert.equal(coverage[index].state, STATES[status] ?? (status.startsWith("Provided by ") ? "discovered" : "unknown status"), behavior);
+    });
+  };
+
+  test("the generated fixture page's rows all become records with their status", async () => {
+    const page = await readPage("factory/fixtures/prompts/service-build/docs/services/resource-groups/README.md");
+    assertEveryRow(page);
+    assert.deepEqual(page.coverage.map((entry) => entry.state), ["emulated", "discovered", "emulated", "emulated", "emulated", "emulated", "discovered", "discovered"]);
+  });
+
+  test("every row of the Microsoft Graph matrix becomes a record with its status", async () => {
+    const page = await readPage("docs/services/graph/README.md");
+    assertEveryRow(page);
+    assert.equal(page.coverage.length, 42);
+    const state = (id) => page.coverage.find((entry) => entry.id === id)?.state;
+    assert.equal(state("filter-service-principals-by-app-id"), "emulated");
+    assert.equal(state("project-service-principal-certificates"), "emulated");
+    assert.equal(state("reject-roleless-other-service-principal"), "emulated");
+    assert.equal(state("service-principal-customsecurityattributes"), "discovered");
+    assert.equal(state("follow-service-principal-continuations"), "emulated");
+    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 31);
+  });
+
+  test("every row of the Key Vault matrix becomes a record with its status", async () => {
+    const page = await readPage("docs/services/key-vault/README.md");
+    assertEveryRow(page);
+    assert.equal(page.coverage.length, 45);
+    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 19);
+    const provided = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Microsoft Entra ID."));
+    assert.deepEqual(provided.map((entry) => entry.name), ["POST /{tenant}/oauth2/v2.0/token", "GET /{tenant}/v2.0/.well-known/openid-configuration", "GET /{tenant}/.well-known/openid-configuration"]);
+    const resourceManager = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Azure Resource Manager."));
+    assert.deepEqual(resourceManager.map((entry) => entry.name), ["GET /metadata/endpoints", "Subscriptions_List"]);
+    assert.ok(page.coverage.every((entry) => !/answers 501.*(metadata\/endpoints|every request)/.test(entry.reason ?? "")));
+    assert.equal(page.coverage.find((entry) => entry.id === "vaults-list")?.state, "discovered");
+  });
+
   test("the Microsoft Graph record is generated from its document and suite, and every record is accepted", async (t) => {
     const out = await mkdtemp(join(tmpdir(), "catalog-real-"));
     t.after(() => rm(out, { recursive: true, force: true }));
