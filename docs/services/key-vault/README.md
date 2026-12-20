@@ -175,7 +175,7 @@ A released client reaches the emulator through its vault URL, the Key Vault list
 
 ## Coverage
 
-The generated matrix below describes the Key Vault test environment. Its `501` entries for Resource Manager cover only the operations that listener does not serve: cloud discovery, `GET /metadata/endpoints`, and `Subscriptions_List` are provided by [Azure Resource Manager](../arm/README.md), and this provider serves [creating, reading and deleting vaults](vaults.md). Registering a cloud does not create a vault.
+The generated matrix below describes the Key Vault test environment. Its `501` entries for Resource Manager cover only the operations that listener does not serve: cloud discovery, `GET /metadata/endpoints`, `Subscriptions_List` and `Tenants_List` are provided by [Azure Resource Manager](../arm/README.md), and this provider serves [creating, reading and deleting vaults](vaults.md). Registering a cloud does not create a vault.
 
 The coverage matrix distinguishes required [acceptance scenarios](../../../tests/acceptance/key-vault/README.md) from behavior outside this provider, behavior the provider doesn't implement, and operations another service provides. The generated matrix records no acceptance run for the required scenarios, so each of their Supported rows says `Acceptance: not run`. Results that a change reports in its pull request, such as a hosted run of the packaged suite, are evidence for that change; they are not recorded here and change no status. A local run changes no status either, even when the direct runners or the factory acceptance check pass locally. The suite requires nineteen .NET cases and eight Python cases from the pack. The .NET plain-HTTP case passes against the portal listener, not the Key Vault listener. See [Client settings](configure.md#client-settings) for the local authority and supported endpoint configuration. These checks do not establish live Azure parity.
 
@@ -234,13 +234,13 @@ The vault keeps each secret name's versions and its active or deleted state in o
 | `Vaults_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../features.md#services) |
 | `ResourceGroups_CreateOrUpdate` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../features.md#services) |
 | `ResourceGroups_Get` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../features.md#services) |
-| `Tenants_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../features.md#services) |
 | `Resources_List` | Unsupported | The Resource Manager listener answers `501`. Sources: [the service catalog](../../features.md#services) |
 | `POST /{tenant}/oauth2/v2.0/token` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 | `GET /{tenant}/v2.0/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 | `GET /{tenant}/.well-known/openid-configuration` | Provided by [Microsoft Entra ID](../entra/README.md) | Microsoft Entra ID serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 | `GET /metadata/endpoints` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 | `Subscriptions_List` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
+| `Tenants_List` | Provided by [Azure Resource Manager](../arm/README.md) | Azure Resource Manager serves this operation; this service's build doesn't implement it. [Details](#coverage-details) |
 <!-- coverage-matrix:end -->
 
 ### Coverage details
@@ -262,7 +262,8 @@ Each row here adds what the matrix row that links it leaves out.
 | `GET /{tenant}/v2.0/.well-known/openid-configuration` | The authority listener serves this operation. The Key Vault listener doesn't. |
 | `GET /{tenant}/.well-known/openid-configuration` | The authority listener serves this operation. The Key Vault listener doesn't. |
 | `GET /metadata/endpoints` | The Resource Manager listener serves this operation and returns `200` with the cloud metadata for `api-version=2022-09-01`. The Key Vault listener doesn't. See [What the CLI discovers](../arm/README.md#what-the-cli-discovers). |
-| `Subscriptions_List` | The Resource Manager listener serves this operation for `api-version=2022-12-01`. The Key Vault listener doesn't. See [List subscriptions](../arm/README.md#list-subscriptions). |
+| `Subscriptions_List` | The Resource Manager listener serves this operation for `api-version=2022-12-01`, `2021-01-01` and `2016-06-01`. The Key Vault listener doesn't. See [List subscriptions](../arm/README.md#list-subscriptions). |
+| `Tenants_List` | The Resource Manager listener serves this operation for `api-version=2022-12-01`, `2021-01-01` and `2016-06-01`. The Key Vault listener doesn't. See [List tenants](../arm/README.md#list-tenants). |
 
 ## Seed and inspect data
 
