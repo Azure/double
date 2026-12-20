@@ -2,8 +2,9 @@
 //! serves, with the endpoints it serves at, to each installed client that keeps a list of
 //! clouds: the Azure CLI and Azure PowerShell. `unregister` removes what `register` added and
 //! selects again what it replaced. Each command states every change before it makes it, with
-//! the command that undoes it, and changes nothing else. `azure-double status`, which reads
-//! the same running instance and options, reports whether this machine is ready for the
+//! the command that undoes it, and changes nothing else. `settings` prints the settings each
+//! client needs to use the running instance, and changes nothing. `azure-double status`, which
+//! reads the same running instance and options, reports whether this machine is ready for the
 //! instance's addressing, and changes nothing.
 
 use std::collections::BTreeMap;
@@ -23,6 +24,7 @@ use super::management::DEFAULT_PORTAL;
 use super::management::client::{self, Failure, Portal};
 use crate::environment::{Environment, Variable};
 
+mod settings;
 mod status;
 
 /// The operating system whose commands and files `status` names. It's a parameter so that tests
@@ -58,12 +60,13 @@ const HELP: &str = "\
 Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-powershell]...
                                    [--output json]
        azure-double cloud unregister [--client azure-cli|azure-powershell]... [--output json]
+       azure-double cloud settings [--portal <url>] [--output json]
 
 Registers the cloud a running Azure Double serves in the clients on this machine that keep a
-list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
-instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble
-under the default addressing, and after the name suffix, such as azure-double.localhost, under
---addressing named.
+list of clouds, or removes it, or prints each client's settings for it. Register reads the
+cloud's name and endpoints from the running instance, so they are the addresses and ports it
+serves at. The cloud is named AzureDouble under the default addressing, and after the name
+suffix, such as azure-double.localhost, under --addressing named.
 Before each change, the command states the change, what it affects, and the command that undoes
 it. It changes nothing else.
 
@@ -75,18 +78,23 @@ Commands:
   unregister  Remove the cloud register added from each client, and select again the cloud or
               context that was selected before register. A cloud or environment that was
               there before register stays.
+  settings    Print the settings each client needs to use the running instance: the root
+              trust command for one shell, environment variables, the Azure CLI and Azure
+              PowerShell commands, and a snippet for each of .NET, Python, JavaScript, Java,
+              and Go, with the gap each has. Changes nothing.
 
 Options:
   --portal <url>
-           With register, the running instance's portal address.
+           With register or settings, the running instance's portal address.
            Default: http://127.0.0.1:7400/
   --client <client>
            Change only this client: azure-cli or azure-powershell. Repeat it for both. A client
            this option names must be installed. Without it, the command changes each installed
            client and skips the others.
   --output json
-           Print one JSON document instead of text. It lists each client's outcome, with the
-           change, what it affects, and its undo.
+           Print one JSON document instead of text. For register and unregister, it lists
+           each client's outcome, with the change, what it affects, and its undo. For
+           settings, it holds each setting, with each command as an argument array.
   --help   Show this help.
 ";
 
@@ -275,6 +283,7 @@ impl Client {
 enum Command {
     Register,
     Unregister,
+    Settings,
     /// `azure-double status`, which isn't in the `cloud` group but reads the same options.
     Status,
 }
@@ -284,6 +293,7 @@ impl Command {
         match self {
             Self::Register => "register",
             Self::Unregister => "unregister",
+            Self::Settings => "settings",
             Self::Status => "status",
         }
     }
@@ -341,6 +351,9 @@ pub(super) fn run(
     environment: &Environment,
 ) -> io::Result<ExitCode> {
     match parse(None, args) {
+        Ok(Some(request)) if request.command == Command::Settings => {
+            settings::run(&request, environment)
+        }
         Ok(Some(request)) => change(&request, environment),
         Ok(None) => help(HELP),
         Err(Usage(message, argument)) => usage_error(message, &argument, HELP_COMMAND),
@@ -450,7 +463,18 @@ fn change(request: &Request, environment: &Environment) -> io::Result<ExitCode> 
 /// The registration of the cloud the instance whose portal is at `url` serves, which its
 /// `/api/status` reports from the same origins `start` prints.
 pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
-    let unchanged = "so azure-double cloud register changed nothing";
+    running_cloud(url, "so azure-double cloud register changed nothing", "register")
+        .map(|(_, registration)| registration)
+}
+
+/// The `/api/status` report of the instance whose portal is at `url`, and the registration of
+/// the cloud it serves. When there's none, the error says why, that the command `unchanged`
+/// describes did nothing, and how to `purpose` an instance that runs.
+fn running_cloud(
+    url: &str,
+    unchanged: &str,
+    purpose: &str,
+) -> Result<(Value, Registration), String> {
     let pass = "pass --portal with the portal address 'azure-double start' prints";
     let portal = Portal::parse(url)
         .ok_or_else(|| format!("{url} isn't a loopback http:// address, {unchanged}."))?;
@@ -461,20 +485,21 @@ pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
         ),
         NoStatus::NoAnswer(error) => format!(
             "Something at {url} accepted the connection but didn't answer as Azure Double does \
-             ({error}), {unchanged}. To register an instance that runs, {pass}."
+             ({error}), {unchanged}. To {purpose} an instance that runs, {pass}."
         ),
         NoStatus::NotAzureDouble(status) => format!(
             "{url} didn't answer as Azure Double's portal does (status {status}), {unchanged}. \
-             To register an instance that runs, {pass}."
+             To {purpose} an instance that runs, {pass}."
         ),
     })?;
-    Registration::from_json(&status["cloud"]).ok_or_else(|| {
+    let registration = Registration::from_json(&status["cloud"]).ok_or_else(|| {
         format!(
             "The instance at {url} doesn't run Resource Manager, the authority, and Microsoft \
-             Graph, so it serves no cloud to register, {unchanged}. Start an instance that runs \
-             them with 'azure-double start'."
+             Graph, so it serves no cloud to {purpose}, {unchanged}. Start an instance that \
+             runs them with 'azure-double start'."
         )
-    })
+    })?;
+    Ok((status, registration))
 }
 
 /// The cloud profile of the instance whose `/api/status` is `status`: the public profile under
@@ -550,7 +575,10 @@ fn parse(
             wants_help = true;
         } else if arg == "--portal"
             && portal.is_none()
-            && matches!(command, Some(Command::Register | Command::Status))
+            && matches!(
+                command,
+                Some(Command::Register | Command::Settings | Command::Status)
+            )
         {
             let given = value(&mut args)?;
             match given.to_str().filter(|url| Portal::parse(url).is_some()) {
@@ -582,6 +610,7 @@ fn parse(
             command = Some(match arg.to_str() {
                 Some("register") => Command::Register,
                 Some("unregister") => Command::Unregister,
+                Some("settings") => Command::Settings,
                 _ => return Err(Usage("Unknown cloud command or option", arg)),
             });
         } else {

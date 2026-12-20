@@ -23,7 +23,7 @@ Commands:
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
   client       Run a client against an explicit test scenario in its own profile.
-  cloud        Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.
+  cloud        Register Azure Double as a cloud in clients, or print client settings.
   directory    Check a tenant document.
   management   Print the reference for the management commands and API.
   portal       Run the Azure Double portal on this machine.
@@ -92,7 +92,7 @@ Commands:
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
   client       Run a client against an explicit test scenario in its own profile.
-  cloud        Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.
+  cloud        Register Azure Double as a cloud in clients, or print client settings.
   directory    Check a tenant document.
   management   Print the reference for the management commands and API.
   portal       Run the Azure Double portal on this machine.

@@ -15,6 +15,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 | Validate a tenant file before importing it | [Check a tenant document](check-tenant-document.md) |
 | Load test data, change the service time, or diagnose a failing request | [Manage Azure Double](management.md) and the [management command reference](management-reference.md) |
 | Add Azure Double as a cloud to the Azure CLI and Azure PowerShell, or remove it | [Register Azure Double as a cloud](#register-azure-double-as-a-cloud) |
+| Print the settings each client needs to use the running instance | [Print client settings](#print-client-settings) |
 | Check that this machine is ready for the running instance's addressing | [Check readiness](#check-readiness) |
 | Read help, the version, or an error from a script | [Read CLI output](cli-output.md) |
 
@@ -137,7 +138,7 @@ Before each change, the command prints a `Change:` line with what it changes, an
 
 | Option | Effect |
 |---|---|
-| `--portal <url>` | With register, the portal address of the running instance. The default is `http://127.0.0.1:7400/`. Use the address `azure-double start` prints when the portal runs on another port. |
+| `--portal <url>` | With register or [settings](#print-client-settings), the portal address of the running instance. The default is `http://127.0.0.1:7400/`. Use the address `azure-double start` prints when the portal runs on another port. |
 | `--client azure-cli`, `--client azure-powershell` | Change only the named client. Repeat it for both. A named client that isn't installed is an error; without `--client`, the command skips a client that isn't installed. |
 | `--output json` | Print one JSON document instead of text. Its `clients` array has one entry for each client, with `client`, `outcome`, and, for each change, `change`, `affects`, and `undo`. |
 
@@ -148,6 +149,28 @@ Each command starts the clients with their telemetry and update checks turned of
 On Windows, the command runs Azure PowerShell with `pwsh`. When `pwsh` isn't installed, or has no `Az.Accounts` module, it tries Windows PowerShell, `powershell`.
 
 To sign in, each client also needs to trust the [installation root](manage-installation-root.md#trust-the-root-in-one-shell), and the Azure CLI needs `AZURE_CORE_INSTANCE_DISCOVERY=false` in its environment. `Az.Accounts` 5.5.4 signs in with `Connect-AzAccount -Environment <cloud>`, such as `AzureDouble` under the default addressing, and needs no other switch: it [lists subscriptions](services/arm/README.md#list-subscriptions) and [tenants](services/arm/README.md#list-tenants) at API version `2021-01-01`, which Resource Manager serves, so the sign-in fills its context with the tenant's subscriptions, and `Get-AzTenant` returns the tenant. The [registration test](../crates/azure-double/tests/cloud_register.rs) runs that sign-in as a service principal that names its tenant with `-Tenant`, then reads the subscription with `Invoke-AzRestMethod`.
+
+## Print client settings
+
+`azure-double cloud settings` prints the settings each client needs to use the running Azure Double, and changes nothing: it prints commands rather than running them.
+
+```shell
+azure-double cloud settings
+azure-double cloud settings --output json
+```
+
+Like register, it reads every address from the running instance's [`GET /api/status`](portal.md#pages-navigation-and-status), so the settings name the addresses and ports that instance serves at. It takes `--portal <url>` and `--output json`. When no instance answers, it prints nothing on standard output, names `azure-double start`, and exits with `1`.
+
+| Section | What it gives |
+|---|---|
+| Root trust | `eval "$(azure-double certificate env)"`, which [trusts the root in one shell](manage-installation-root.md#trust-the-root-in-one-shell). In PowerShell, `azure-double certificate env \| Invoke-Expression`. |
+| Environment | `AZURE_AUTHORITY_HOST`, the authority's address, which each Azure Identity credential reads. |
+| Service addresses | Each running service's origin, from the `endpoints` field of the status, and the Key Vault DNS suffix when the Key Vault origin is a wildcard. |
+| Azure CLI | The environment that [`client run azure-cli`](#run-a-client-scenario) sets for the Azure CLI, with `REQUESTS_CA_BUNDLE` naming the root certificate that `certificate env` publishes in the [state directory](manage-installation-root.md), then the `az cloud register` and `az cloud set` commands that [register](#register-azure-double-as-a-cloud) runs, and `azure-double cloud register` as the one command that does both and records its undo. [Run a client scenario](#run-a-client-scenario) says what that environment turns off. |
+| Azure PowerShell | `Add-AzEnvironment` with the same values, `Connect-AzAccount -Environment AzureDouble -SkipContextPopulation`, and `Invoke-AzRestMethod -Method GET -Path '/subscriptions?api-version=2022-12-01'`, for the `Az.Accounts` 5.5.4 gap that [register](#register-azure-double-as-a-cloud) describes. The switch goes away once Resource Manager serves `GET /tenants` and the subscription list at the API versions `Az.Accounts` asks for. |
+| .NET, Python, JavaScript, Java, and Go | A snippet that gives the SDK's Resource Manager client the instance's Resource Manager address and audience: `ArmEnvironment`, `base_url` and `credential_scopes`, `endpoint` and `credentialScopes`, `AzureEnvironment` and `AzureProfile`, and `cloud.Configuration`. Each snippet states the gap its credential has: an Azure Identity credential asks Microsoft's public cloud about an authority it doesn't know, and signs in here only if the application's code turns instance discovery and authority validation off, which Azure Double doesn't ask for, as [Differences from Azure](services/entra/README.md#differences-from-azure) lists. |
+
+With `--output json`, it prints one JSON document with `portal`, `addressing`, `cloud` and `endpoints` as the status reports them, `environment`, `rootTrust` (`command`, an argument array, and `shell`, the line for this system's shell), and `clients`. `clients` has `azureCli` (`environment`, `commands` as argument arrays, and `note`), `azurePowerShell` (`commands` and `note`), and `dotnet`, `python`, `javascript`, `java`, and `go`, each with `snippet` and `gap`. Every address in it is one the instance serves on this machine; the public identities it names are the Resource Manager audience, `https://management.core.windows.net/`, and its scope.
 
 ## Check readiness
 
