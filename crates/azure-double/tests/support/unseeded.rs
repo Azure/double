@@ -1,14 +1,18 @@
-//! The command a test runs an Azure Double executable with. It leaves out `AZURE_DOUBLE_SEED`,
-//! which a developer's shell may set so that each `start` imports tenant documents, so a seed
-//! there can't change what the test sees or stop `start`. A test declares this module once, at its
-//! root, and the support modules that start Azure Double use it from there.
+//! The command a test runs an Azure Double executable with. It leaves out `AZURE_DOUBLE_SEED` and
+//! `AZURE_DOUBLE_SERVICES`, which a developer's shell may set so that each `start` imports tenant
+//! documents or starts only some services, so neither can change what the test sees or stop
+//! `start`. A test declares this module once, at its root, and the support modules that start
+//! Azure Double use it from there.
 
 use std::ffi::OsStr;
 use std::process::Command;
 
-/// The executable `bin` as a command that doesn't inherit `AZURE_DOUBLE_SEED`.
+/// The executable `bin` as a command that doesn't inherit `AZURE_DOUBLE_SEED` or
+/// `AZURE_DOUBLE_SERVICES`.
 pub fn command(bin: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(bin);
-    command.env_remove("AZURE_DOUBLE_SEED");
+    command
+        .env_remove("AZURE_DOUBLE_SEED")
+        .env_remove("AZURE_DOUBLE_SERVICES");
     command
 }

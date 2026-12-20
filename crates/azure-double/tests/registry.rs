@@ -14,6 +14,7 @@ mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
+use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::process::Stdio;
 
@@ -251,4 +252,47 @@ fn an_invalid_graph_seed_leaves_other_commands_running() {
             "{args:?} reads no seed: {stderr}"
         );
     }
+}
+
+#[test]
+fn the_services_variable_selects_what_starts_without_the_option() {
+    let server = Instance::start_with(
+        BIN,
+        &[],
+        &[("AZURE_DOUBLE_SERVICES", OsStr::new(" mail, ,key-vault "))],
+    );
+
+    let mut started = running(&server);
+    started.sort_unstable();
+    assert_eq!(
+        started,
+        ["clock", "directory", "faults", "key-vault", "mail"]
+    );
+}
+
+#[test]
+fn the_service_option_replaces_the_services_variable() {
+    let server = Instance::start_with(
+        BIN,
+        &["--service", "mail"],
+        &[("AZURE_DOUBLE_SERVICES", OsStr::new("key-vault"))],
+    );
+
+    assert_eq!(running(&server), ["clock", "mail", "faults"]);
+}
+
+#[test]
+fn an_unknown_name_in_the_services_variable_fails_naming_the_variable() {
+    let output = unseeded::command(BIN)
+        .args(["start", "--portal-port", "0"])
+        .env("AZURE_DOUBLE_SERVICES", "mail,post")
+        .stdin(Stdio::null())
+        .output()
+        .expect("azure-double runs");
+
+    assert_ne!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty(), "no ready line is printed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Unknown service 'post'"), "{stderr}");
+    assert!(stderr.contains("AZURE_DOUBLE_SERVICES"), "{stderr}");
 }

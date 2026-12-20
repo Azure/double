@@ -50,6 +50,8 @@ Two services may serve routes on one host, as Graph's host is shared, if no meth
 
 By default every service starts. `azure-double start --service <name>` starts only that service, the services it needs, and the platform's own, and the option can repeat.
 
+Without `--service`, `start` reads the selection from the `AZURE_DOUBLE_SERVICES` environment variable, a list of service names separated by commas, such as `key-vault,mail`. Spaces around a name and empty entries are ignored, so an empty variable starts every service. Any `--service` replaces the variable instead of adding to it. When a name from the variable fails, the error says that the variable chose it.
+
 The product includes the fault rules as a platform service. Azure DevOps is a selectable service, but its network listener still needs a [port or HTTPS origin](services/azure-devops/projects.md).
 
 ```console
@@ -66,4 +68,4 @@ A request for a service that isn't running gets `503` with an error that names t
 
 ## What this slice leaves out
 
-Selecting services in a configuration file, a page in the portal that shows the dependency graph, and a Cargo feature for each provider are not part of this change.
+The portal has no page that shows the dependency graph, and no provider has a Cargo feature of its own.

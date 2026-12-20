@@ -33,10 +33,12 @@ Options:
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
 
-Without --service, every service starts. --service starts only the services it names, the services
-those need, and the platform's own, and a request for a service that isn't running gets an error
-that names the option to start it. A name that isn't a service, a need that nothing offers, and
-services that conflict fail before any listener binds. 'azure-double service show' lists what runs.
+Without --service, start reads the services to start from AZURE_DOUBLE_SERVICES, a list of names
+separated by commas, and with neither, every service starts. Any --service replaces the variable.
+--service starts only the services it names, the services those need, and the platform's own, and
+a request for a service that isn't running gets an error that names the option to start it. A
+name that isn't a service, a need that nothing offers, and services that conflict fail before any
+listener binds. 'azure-double service show' lists what runs.
 
 Before any listener starts, start imports each tenant document that --seed names, in order, as
 'azure-double tenant import' does. A later document with the same organization id replaces an
