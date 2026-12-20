@@ -3,7 +3,8 @@
 //! Implemented claims must be backed by a named behavior test through the released client. The
 //! acceptance suite runs those tests against the built product, then against a control product
 //! that answers nothing. A claim is proven only when its tests passed against the product and
-//! didn't pass against the control.
+//! have a recorded failure against the control: a pass, a skip, an error, or no result under
+//! control shows nothing about whether the tests reach the product.
 use crate::{
     Defect, defect,
     scope::{items, text},
@@ -18,7 +19,7 @@ fn result<'r>(list: &'r Value, id: &str) -> Option<&'r Value> {
 }
 
 /// Each implemented scenario in the build names at least one test, ran those tests and passed,
-/// and didn't pass against the control.
+/// and failed against the control.
 fn claims(report: &Value, build: &Value, defects: &mut Vec<Defect>) {
     let control = &report["control"];
     if control.is_null() {
@@ -48,12 +49,21 @@ fn claims(report: &Value, build: &Value, defects: &mut Vec<Defect>) {
                 ),
             ));
         }
-        if result(&control["scenarios"], id).is_some_and(|found| text(found, "outcome") == "passed")
-        {
-            defects.push(defect(
+        match result(&control["scenarios"], id).map(|found| text(found, "outcome")) {
+            Some("failed") => (),
+            Some("passed") => defects.push(defect(
                 "implemented-unreached",
                 format!("{id}: its tests passed against the control product too"),
-            ));
+            )),
+            Some(outcome) => defects.push(defect(
+                "implemented-inconclusive",
+                format!("{id}: {outcome} under the control product, not a recorded failure"),
+            )),
+            None if control.is_null() => (),
+            None => defects.push(defect(
+                "implemented-inconclusive",
+                format!("{id}: no result under the control product"),
+            )),
         }
     }
 }

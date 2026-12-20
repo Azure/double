@@ -178,6 +178,30 @@ pub(crate) fn implemented_claim_needs_its_tests_run() {
         .names("run-acceptance: control-missing: ");
 }
 
+/// Only a recorded failure under control shows that a claim's tests depend on the product. A
+/// skip, an error, or no result at all shows nothing, so each fails the claim.
+pub(crate) fn implemented_claim_needs_a_recorded_control_failure() {
+    let tree = Tree::new("control-inconclusive");
+    tree.check("run-acceptance", &fixture("run-acceptance"))
+        .passes("run-acceptance");
+    for outcome in ["skipped", "error", "missing"] {
+        let mut report = fixture("run-acceptance");
+        entry(&mut report["control"]["scenarios"], "rg-delete")["outcome"] = json!(outcome);
+        tree.check("run-acceptance", &report).names(&format!(
+            "run-acceptance: implemented-inconclusive: rg-delete: {outcome} under the control \
+             product, not a recorded failure"
+        ));
+    }
+    let mut absent = fixture("run-acceptance");
+    absent["control"]["scenarios"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["id"] != "rg-delete");
+    tree.check("run-acceptance", &absent).names(
+        "run-acceptance: implemented-inconclusive: rg-delete: no result under the control product",
+    );
+}
+
 /// `prompts --run-acceptance` asks the check for the product run and the control run, and
 /// nothing else.
 pub(crate) fn adapter_runs_the_product_and_the_control() {

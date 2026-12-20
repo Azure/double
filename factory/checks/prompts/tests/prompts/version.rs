@@ -290,6 +290,29 @@ pub(crate) fn candidate_run_uses_the_candidate_client() {
     check(&tree, step, &failed, &[]).names("exercise-candidate: scenario-not-passed: rg-delete");
 }
 
+/// The candidate's control run shows a scenario reached the product only with a recorded
+/// failure. A skip, an error, or no result under control is a defect.
+pub(crate) fn candidate_control_needs_a_recorded_failure() {
+    let tree = tree("version-control");
+    let step = "exercise-candidate";
+    for outcome in ["skipped", "error", "missing"] {
+        let mut control = fixture(step);
+        control["control"]["scenarios"][4]["outcome"] = json!(outcome);
+        check(&tree, step, &control, &[]).names(&format!(
+            "exercise-candidate: control-inconclusive: rg-delete: {outcome} under the control \
+             product, not a recorded failure"
+        ));
+    }
+    let mut absent = fixture(step);
+    absent["control"]["scenarios"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["id"] != "rg-delete");
+    check(&tree, step, &absent, &[]).names(
+        "exercise-candidate: control-inconclusive: rg-delete: no result under the control product",
+    );
+}
+
 /// The service build's answer covers the candidate versions with every required scenario
 /// passed, or reports the gap that stops the update.
 pub(crate) fn resolution_reports_the_candidate_or_a_gap() {

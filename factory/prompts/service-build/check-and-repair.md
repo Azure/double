@@ -29,7 +29,7 @@ Acceptance runs the packaged product and unchanged released clients together wit
 
 Acceptance requires exactly the locked required scenarios. Never leave one out, and never add an expectation the scenarios don't hold.
 
-Acceptance also runs the suite against a control product that accepts and closes every connection on the product's port. A required scenario that passes against the control never reached the product and fails acceptance, so make every required scenario's test depend on what the product returns.
+Acceptance also runs the suite against a control product that accepts and closes every connection on the product's port. Each required scenario must fail against the control with a recorded failure. A pass never reached the product, and a skip, an error, or a missing result shows nothing about whether the test needs it, so each of them fails acceptance. Make every required scenario's test depend on what the product returns, and have the runner report a test that gets no answer as `failed`, with the error in `detail`.
 
 ## Credentials
 

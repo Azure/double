@@ -53,7 +53,8 @@ pub struct Session {
     pub reasons: Vec<String>,
     /// Why the session stopped before its runners finished, when an engine step failed.
     pub error: Option<String>,
-    /// The images, environment probes, and runner exit statuses the session recorded.
+    /// The images, environment probes, and the exit status of each runner whose results the
+    /// session read.
     pub report: Value,
 }
 
@@ -182,7 +183,6 @@ pub fn exercise(
             .args(["logs", name])
             .stdout(Stdio::from(io::stderr()))
             .status();
-        report["runners"][&client.name] = json!(status.parse::<i64>().ok());
         let file = directory.join(&client.name);
         let source = format!("{name}:{results}");
         let copied = output(
@@ -196,9 +196,16 @@ pub fn exercise(
             image: image.clone(),
             versions: installed.remove(client.name.as_str()).unwrap_or_default(),
         };
+        // A runner counts as run only once its results are read; one that left none is a reason.
         match read.and_then(|text| verdict::parse(&text, Some(&runner))) {
-            Ok(found) => cases.extend(found),
-            Err(error) => reasons.push(format!("{} gave no results: {error}", client.name)),
+            Ok(found) => {
+                report["runners"][&client.name] = json!(status.parse::<i64>().ok());
+                cases.extend(found);
+            }
+            Err(error) => reasons.push(format!(
+                "{} gave no results (exit status {status}): {error}",
+                client.name
+            )),
         }
     }
     Ok(cases)
