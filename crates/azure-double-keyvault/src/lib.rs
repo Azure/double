@@ -26,6 +26,7 @@ mod vault_origin;
 mod vaults;
 
 pub use declaration::declaration;
+pub use vaults::vault_host;
 
 const DOCUMENT: Field = Field {
     name: "document",
@@ -511,7 +512,7 @@ impl Provider for KeyVault {
             // A created vault keeps its endpoint, so the configured vault can't take its host.
             if let Some(served) = call.origins.get(Host::KeyVault).and_then(|origin| {
                 vault_origin::served_host(origin, document.get("vaultName").and_then(Value::as_str))
-            }) && vaults::holds_host(self, &served)
+            }) && vaults::holds_host(self, call.origins, &served)
             {
                 return Err(ManagementError::invalid_input(format!(
                     "The vault name is already in use: a vault created through the Resource Manager serves {served}. Choose another vaultName, or delete that vault first."

@@ -4,8 +4,8 @@
 //! `Vaults_CreateOrUpdate`, `Vaults_Get` and `Vaults_Delete` do at api-version 2026-05-15
 //! (<https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults>), on the Resource
 //! Manager listener. Each vault is a [`KeyVault`] of its own, with its own secrets, reached at the
-//! `vaultUri` its resource reports: a single label under a local name, such as
-//! `https://sample-vault.vault.azure-double.localhost:8443/`. Deleting a vault drops it, its
+//! `vaultUri` its resource reports: a single label under the cloud's vault name, [`vault_host`],
+//! such as `https://sample-vault.vault.azure-double.localhost:8443/`. Deleting a vault drops it, its
 //! secrets and its name together, so a vault created later with the same name starts empty.
 //!
 //! A vault's resource and the settings that its secrets are served with live in one registry
@@ -20,7 +20,8 @@ use azure_double_directory::Collection;
 use azure_double_provider::authority::{listener_host, target_name};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
-    Verdict, cloud,
+    Verdict,
+    cloud::{self, CloudProfile},
     http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store, Versioned};
@@ -250,7 +251,7 @@ struct Request<'a> {
 /// would be the Key Vault listener's own host or the configured vault's host, which never moves.
 /// A vault whose endpoint the Key Vault listener can't route, because
 /// the listener shares its port under concrete names or its wildcard origin isn't
-/// `*.vault.azure-double.localhost`, answers 400 and isn't written.
+/// `*.vault.<suffix>`, answers 400 and isn't written.
 fn put(
     parent: &KeyVault,
     origins: &Origins,
@@ -294,7 +295,7 @@ fn checked<'a>(
     };
     let key = name.to_ascii_lowercase();
     let domain = Domain::of(origins);
-    let host = format!("{key}.{}", vault_parent());
+    let host = vault_host(origins.cloud(), &key);
     if domain.is_own(&key) {
         return Err(taken(&format!(
             "The vault name '{name}' is already in use: {host} is the Key Vault listener's own host."
@@ -317,7 +318,7 @@ fn checked<'a>(
             "BadRequest",
             &format!(
                 "The Key Vault listener can't serve the vault's endpoint, {vault_uri}, so the vault isn't created. Give the Key Vault listener a port of its own, or the wildcard origin *.{}.",
-                vault_parent()
+                domain.parent
             ),
         ));
     }
@@ -342,9 +343,9 @@ fn configured_host(parent: &KeyVault, origins: &Origins) -> Option<String> {
 
 /// Whether a vault created through the Resource Manager holds `host`, a lowercase host name, as
 /// its endpoint, so the configured vault can't take that host.
-pub(crate) fn holds_host(parent: &KeyVault, host: &str) -> bool {
+pub(crate) fn holds_host(parent: &KeyVault, origins: &Origins, host: &str) -> bool {
     host.to_ascii_lowercase()
-        .strip_suffix(&format!(".{}", vault_parent()))
+        .strip_suffix(&format!(".{}", vault_parent(origins.cloud())))
         .is_some_and(|label| parent.vaults.get(label).is_some())
 }
 
@@ -808,7 +809,7 @@ fn secret_permission(permission: &Value) -> Result<&'static str, String> {
 }
 
 /// The created vault that serves a request on the Key Vault listener: the vault created with the
-/// name under `vault.azure-double.localhost` that the request targets. Any other request, including
+/// name under the cloud's vault parent, `vault.<suffix>`, that the request targets. Any other request, including
 /// one for a name that no created vault holds, goes to the configured vault, which answers only the
 /// names it serves and 421 (Misdirected Request) for the rest (RFC 9110, section 15.5.20).
 pub(crate) fn created(parent: &KeyVault, call: &Call<'_>) -> Option<Arc<KeyVault>> {
@@ -817,23 +818,39 @@ pub(crate) fn created(parent: &KeyVault, call: &Call<'_>) -> Option<Arc<KeyVault
     Some(Arc::clone(&entry.value.child))
 }
 
-/// The local name every created vault's name is a label under: `vault.azure-double.localhost`, on
-/// the Key Vault listener's scheme and port. Every such name resolves to the loopback address without a
+/// The local name every created vault's name is a label under, `vault.<suffix>`, on the Key Vault
+/// listener's scheme and port. Every such name resolves to the loopback address without a
 /// hosts-file entry (RFC 6761, section 6.3), so a vault's endpoint never names a real Azure host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Domain {
     scheme: String,
     port: Option<u16>,
+    /// The name every created vault's name is a label under, [`vault_parent`].
+    parent: String,
     /// The host of the listener's own origin, which keeps reaching the configured vault even when
-    /// it is a name under `vault.azure-double.localhost`, such as
-    /// `contoso.vault.azure-double.localhost`. A wildcard origin keeps its `*.` prefix.
+    /// it is a name under the vault parent, such as `contoso.vault.azure-double.localhost`. A
+    /// wildcard origin keeps its `*.` prefix.
     own: String,
 }
 
-/// The parent of every created vault's name, `vault.azure-double.localhost`: the cloud profile's
-/// Key Vault wildcard name without its `*.` label.
-fn vault_parent() -> &'static str {
-    cloud::KEY_VAULT_WILDCARD.trim_start_matches("*.")
+/// The parent of every created vault's name under `cloud`: its Key Vault DNS suffix,
+/// `vault.<suffix>` under Azure Double's own cloud, and `vault.azure-double.localhost`, the default
+/// Key Vault wildcard name without its `*.` label, under the public profile, whose real suffix
+/// names Azure.
+fn vault_parent(cloud: &CloudProfile) -> &str {
+    cloud
+        .key_vault_dns_suffix
+        .as_deref()
+        .unwrap_or_else(|| cloud::KEY_VAULT_WILDCARD.trim_start_matches("*."))
+}
+
+/// The host that vault `name` is served at under `cloud`, `<name>.vault.<suffix>`.
+///
+/// It's the host of the `vaultUri` a vault created through the Resource Manager reports, and the
+/// name its secrets are reached at on the Key Vault listener.
+#[must_use]
+pub fn vault_host(cloud: &CloudProfile, name: &str) -> String {
+    format!("{name}.{}", vault_parent(cloud))
 }
 
 impl Domain {
@@ -849,6 +866,7 @@ impl Domain {
         Self {
             scheme: scheme.to_owned(),
             port: port.filter(|port| *port != default),
+            parent: vault_parent(origins.cloud()).to_owned(),
             own: host.to_ascii_lowercase(),
         }
     }
@@ -861,25 +879,20 @@ impl Domain {
     /// The `vaultUri` of the vault named `name`, such as
     /// `https://sample-vault.vault.azure-double.localhost:8443/`.
     fn vault_uri(&self, name: &str) -> String {
-        format!(
-            "{}://{name}.{}{}/",
-            self.scheme,
-            vault_parent(),
-            self.port()
-        )
+        format!("{}://{name}.{}{}/", self.scheme, self.parent, self.port())
     }
 
     /// Whether vault `name`'s endpoint would be the listener's own host, which keeps reaching the
     /// configured vault, so the vault could never be reached there.
     fn is_own(&self, name: &str) -> bool {
-        self.own == format!("{name}.{}", vault_parent())
+        self.own == format!("{name}.{}", self.parent)
     }
 
     /// The vault name a request targets, when its host is one label under
-    /// `vault.azure-double.localhost` and isn't the listener's own host.
+    /// the vault parent and isn't the listener's own host.
     fn vault_name(&self, call: &Call<'_>) -> Option<String> {
         let host = target_name(call.request)?;
-        let label = host.strip_suffix(&format!(".{}", vault_parent()))?;
+        let label = host.strip_suffix(&format!(".{}", self.parent))?;
         (!label.is_empty() && !label.contains('.') && host != self.own).then(|| label.to_owned())
     }
 }

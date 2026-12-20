@@ -2,7 +2,7 @@
 
 You can create a vault through Azure Double's local Resource Manager, the same way you'd create one in Azure. Each vault you create gets its own local endpoint in `properties.vaultUri`, such as `https://sample-vault.vault.azure-double.localhost:7404/`. Hand that address to a released `SecretClient` and it works with the vault's secrets on your machine. When you delete the vault, its endpoint stops serving it.
 
-Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key Vault listener's scheme and port. [RFC 6761, section 6.3](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves names under `localhost` for the loopback address, so a client never reaches a real Azure host and you don't edit a hosts file. Your resolver has to apply that rule, though. On Linux, glibc's `myhostname` module does it when `/etc/nsswitch.conf` lists it, as in `hosts: files myhostname`. A minimal container image may not have that file at all. If a client reports that it can't resolve the vault's name, check this setting first.
+Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key Vault listener's scheme and port. Under [Azure Double's own cloud](../../start-azure-double.md#choose-the-addressing), it's a name under `vault.<suffix>` instead, such as `https://sample-vault.vault.team.localhost:7404/` with `--name-suffix team.localhost`. [RFC 6761, section 6.3](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves names under `localhost` for the loopback address, so a client never reaches a real Azure host and you don't edit a hosts file. Your resolver has to apply that rule, though. On Linux, glibc's `myhostname` module does it when `/etc/nsswitch.conf` lists it, as in `hosts: files myhostname`. A minimal container image may not have that file at all. If a client reports that it can't resolve the vault's name, check this setting first.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
      --authority-origin https://localhost:7402 --key-vault-origin https://localhost:7404
    ```
 
-   Vault endpoints use the listener's port whatever host its origin names. The listener must answer names under `vault.azure-double.localhost`: an origin of its own, as above, or a wildcard origin such as `https://*.vault.azure-double.localhost:7404`. A create on a listener that shares its port with another host under concrete names, or whose wildcard origin is for another suffix such as `https://*.keys.localhost:7404`, answers `400 BadRequest` and creates no vault, because the listener couldn't serve the vault's endpoint.
+   Vault endpoints use the listener's port whatever host its origin names. The listener must answer names under `vault.azure-double.localhost`, or `vault.<suffix>` under Azure Double's own cloud: an origin of its own, as above, or a wildcard origin such as `https://*.vault.azure-double.localhost:7404`. A create on a listener that shares its port with another host under concrete names, or whose wildcard origin is for another suffix such as `https://*.keys.localhost:7404`, answers `400 BadRequest` and creates no vault, because the listener couldn't serve the vault's endpoint.
 
 2. Trust Azure Double's installation root in the shell that runs your client, so the client accepts the HTTPS listeners' certificates with its normal checks. In Bash, run `eval "$(azure-double certificate env)"`. See [Trust the root in one shell](../../manage-installation-root.md#trust-the-root-in-one-shell).
 

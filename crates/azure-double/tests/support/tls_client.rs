@@ -3,6 +3,7 @@
 //! that root.
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::TcpStream;
@@ -96,6 +97,21 @@ pub fn exchange_at(
     port: u16,
     path: &str,
 ) -> (u16, String, Vec<u8>) {
+    request_at(client, name, port, "GET", path, &[], &[])
+}
+
+/// Sends `method path` with `headers` and `body` over TLS to `name` on `port`, connecting to
+/// 127.0.0.1, as a client that resolves `name` to loopback does, and returns the status code, the
+/// header block and the body.
+pub fn request_at(
+    client: &Arc<ClientConfig>,
+    name: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> (u16, String, Vec<u8>) {
     let server_name = ServerName::try_from(name.to_owned()).expect("a server name");
     let connection =
         ClientConnection::new(Arc::clone(client), server_name).expect("a client connection");
@@ -104,11 +120,18 @@ pub fn exchange_at(
         .set_read_timeout(Some(HANG_LIMIT))
         .expect("the timeout is valid");
     let mut stream = StreamOwned::new(connection, socket);
-    write!(
-        stream,
-        "GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap_or_else(|error| panic!("{path}: the TLS request is sent: {error}"));
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {name}:{port}\r\n");
+    for (header, value) in headers {
+        write!(head, "{header}: {value}\r\n").expect("a String takes any text");
+    }
+    if !body.is_empty() {
+        write!(head, "Content-Length: {}\r\n", body.len()).expect("a String takes any text");
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(body))
+        .unwrap_or_else(|error| panic!("{path}: the TLS request is sent: {error}"));
     let mut response = Vec::new();
     match stream.read_to_end(&mut response) {
         // A server may close the connection without a TLS close_notify once it has answered.

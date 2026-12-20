@@ -25,11 +25,17 @@ use child::{Child, HANG_LIMIT};
 use rustls::pki_types::ServerName;
 use rustls::{CertificateError, ClientConfig, ClientConnection};
 use serde_json::{Value, json};
-use tls_client::{StateHome, client, exchange_at, export_root, get, get_at};
+use tls_client::{StateHome, client, exchange_at, export_root, get, get_at, request_at};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const METADATA: &str = "/metadata/endpoints?api-version=2022-09-01";
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const SUBSCRIPTION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const PRINCIPAL: &str = "3333cccc-3333-4333-8333-33333333cccc";
+const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
+const SECRET: &str = "synthetic-client-secret";
+const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
 
 #[test]
 fn each_addressing_serves_its_names_over_https_with_its_profile() {
@@ -175,14 +181,7 @@ fn each_listener_presents_a_leaf_only_for_its_own_names() {
             "https://*.vault.leaves.localhost:0",
         ],
     );
-    let port = |endpoint: &str| {
-        let url = server.ready["endpoints"][endpoint].as_str().unwrap_or("");
-        url.trim_end_matches('/')
-            .rsplit_once(':')
-            .and_then(|(_, port)| port.parse::<u16>().ok())
-            .unwrap_or_else(|| panic!("{} reports the {endpoint} origin", server.ready))
-    };
-    let (graph, key_vault) = (port("graph"), port("keyVault"));
+    let (graph, key_vault) = (port_of(&server, "graph"), port_of(&server, "keyVault"));
     assert_ne!(graph, key_vault, "{}", server.ready);
     let trusts_root = client(&export_root(BIN, &state));
     for (name, port) in [
@@ -208,6 +207,81 @@ fn each_listener_presents_a_leaf_only_for_its_own_names() {
             "{name}:{port}: {refused:?}"
         );
     }
+}
+
+/// Under Azure Double's own cloud a vault created through the Resource Manager is named under the
+/// name suffix, `<vault>.vault.<suffix>`, as its challenge resource `vault.<suffix>` is, so the
+/// Key Vault listener serves it there and a token for Key Vault reaches its secrets.
+#[test]
+fn a_vault_created_through_resource_manager_is_named_under_the_name_suffix() {
+    let state = StateHome::new("addressing-created-vault");
+    let server = Server::start(
+        &state,
+        &[
+            "--addressing",
+            "named",
+            "--name-suffix",
+            "team.localhost",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://management.team.localhost:0",
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-origin",
+            "https://graph.team.localhost:0",
+            "--key-vault-origin",
+            "https://*.vault.team.localhost:0",
+        ],
+    );
+    let (management, authority, key_vault) = (
+        port_of(&server, "resourceManager"),
+        port_of(&server, "authority"),
+        port_of(&server, "keyVault"),
+    );
+    let trusts_root = client(&export_root(BIN, &state));
+    import_signing_client(&server);
+    let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+    let vault = token(&trusts_root, authority, VAULT_APPLICATION);
+
+    let created = create_sample_vault(&trusts_root, management, &arm);
+    let uri = format!("https://sample-vault.vault.team.localhost:{key_vault}/");
+    assert_eq!(created["properties"]["vaultUri"], uri, "{created}");
+
+    let (status, head, _) = exchange_at(
+        &trusts_root,
+        "sample-vault.vault.team.localhost",
+        key_vault,
+        "/secrets/sample-secret?api-version=7.5",
+    );
+    assert_eq!(status, 401, "{head}");
+    assert!(
+        head.contains(&format!(
+            r#"resource="https://vault.team.localhost:{key_vault}""#
+        )),
+        "the created vault challenges for vault.team.localhost: {head}"
+    );
+    let (status, head, body) = request_at(
+        &trusts_root,
+        "sample-vault.vault.team.localhost",
+        key_vault,
+        "PUT",
+        "/secrets/sample-secret?api-version=7.5",
+        &[
+            ("Authorization", vault.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        br#"{"value": "synthetic-value"}"#,
+    );
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 200, "{head}\n{body}");
+    let secret: Value = serde_json::from_str(&body).expect("the stored secret");
+    assert!(
+        secret["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with(&format!("{uri}secrets/sample-secret/"))),
+        "{secret}"
+    );
 }
 
 #[test]
@@ -444,6 +518,98 @@ fn name_the_vault(server: &Server, vault_name: &str) {
         "--portal",
         portal,
     ]));
+}
+
+/// Imports a tenant that owns one subscription, an application that signs in with a client
+/// secret, and the Key Vault and Resource Manager service principals by their public application
+/// identifiers, through `server`'s portal.
+fn import_signing_client(server: &Server) {
+    let portal = server.ready["endpoints"]["portal"]
+        .as_str()
+        .expect("a portal address");
+    let tenant = json!({
+        "organization": {"id": TENANT, "displayName": "Synthetic Tenant"},
+        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "Synthetic Subscription"}],
+        "applications": [{"id": "44444444-4444-4444-8444-444444444444", "appId": CLIENT,
+            "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                "secretText": SECRET, "startDateTime": "2020-01-01T00:00:00Z",
+                "endDateTime": "2099-01-01T00:00:00Z"}]}],
+        "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
+            {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION},
+            {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION}]
+    })
+    .to_string();
+    stdout(&run(&[
+        "tenant",
+        "import",
+        "--document",
+        &tenant,
+        "--portal",
+        portal,
+    ]));
+}
+
+/// A bearer header with a client-credentials token for `resource` from the authority at
+/// `localhost:<authority>`, signed in as the client [`import_signing_client`] imports.
+fn token(trusts_root: &Arc<ClientConfig>, authority: u16, resource: &str) -> String {
+    let form = format!(
+        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope={resource}%2F.default"
+    );
+    let (status, head, body) = request_at(
+        trusts_root,
+        "localhost",
+        authority,
+        "POST",
+        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &[("Content-Type", "application/x-www-form-urlencoded")],
+        form.as_bytes(),
+    );
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 200, "{head}\n{body}");
+    let body: Value = serde_json::from_str(&body).expect("a token response");
+    let token = body["access_token"].as_str().expect("an access token");
+    format!("Bearer {token}")
+}
+
+/// Creates `sample-vault` through the Resource Manager at `management.team.localhost`, and
+/// returns the created vault.
+fn create_sample_vault(trusts_root: &Arc<ClientConfig>, management: u16, arm: &str) -> Value {
+    let document = json!({
+        "location": "eastus",
+        "properties": {
+            "tenantId": TENANT,
+            "sku": {"family": "A", "name": "standard"},
+            "enableRbacAuthorization": false,
+            "accessPolicies": [{"tenantId": TENANT, "objectId": PRINCIPAL,
+                "permissions": {"secrets": ["all"]}}]
+        }
+    })
+    .to_string();
+    let (status, head, body) = request_at(
+        trusts_root,
+        "management.team.localhost",
+        management,
+        "PUT",
+        &format!(
+            "/subscriptions/{SUBSCRIPTION}/resourceGroups/sample-group/providers/Microsoft.KeyVault/vaults/sample-vault?api-version=2026-05-15"
+        ),
+        &[("Authorization", arm), ("Content-Type", "application/json")],
+        document.as_bytes(),
+    );
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 201, "{head}\n{body}");
+    serde_json::from_str(&body).expect("the created vault")
+}
+
+/// The port of the origin `server` reports for `endpoint`.
+fn port_of(server: &Server, endpoint: &str) -> u16 {
+    server.ready["endpoints"][endpoint]
+        .as_str()
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .unwrap_or_else(|| panic!("{} reports the {endpoint} origin", server.ready))
 }
 
 fn published((status, body): (u16, Vec<u8>)) -> Value {
