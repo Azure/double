@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use tokio_rustls::rustls::pki_types::{IpAddr, ServerName};
 
 /// An HTTPS origin given on the command line.
-pub(super) struct HttpsOrigin {
+pub(in crate::cli) struct HttpsOrigin {
     /// The value as given, for messages.
     pub(super) given: String,
     /// The host, in lowercase.
-    pub(super) host: String,
+    pub(in crate::cli) host: String,
     pub(super) port: u16,
 }
 
@@ -18,7 +18,7 @@ impl HttpsOrigin {
     /// host is a DNS name or an IPv4 address; for IPv6 loopback, `localhost` also listens on
     /// `::1`. It may also be `*.` followed by a DNS name, for every name one label under it, such
     /// as `*.vault.azure.net` for every vault.
-    pub(super) fn parse(given: &str) -> Option<Self> {
+    pub(in crate::cli) fn parse(given: &str) -> Option<Self> {
         let scheme = given.get(..8)?;
         if !scheme.eq_ignore_ascii_case("https://") {
             return None;

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::RootCertificate;
 use crate::root::{InstallationRoot, ROOT_FILE_NAME, RootError, temporary_name};
 use crate::storage::StateDirectory;
 use crate::subject_hash::subject_hash;
@@ -54,31 +55,58 @@ impl InstallationRoot {
     /// Returns [`RootError::NotPrivate`] when a directory fails those checks, and
     /// [`RootError::Io`] when a file can't be written or removed.
     pub fn publish_certificate(&self, directory: &Path) -> Result<PublishedCertificate, RootError> {
-        let state = StateDirectory::open(directory)?;
-        let hash =
-            subject_hash(self.certificate_der().as_ref()).ok_or_else(|| RootError::Malformed {
-                path: state.path_of(ROOT_FILE_NAME),
-                reason: "its certificate's subject has no OpenSSL subject hash".to_owned(),
-            })?;
-        let certificates = state.child(CERTIFICATE_DIRECTORY_NAME)?;
-        let pem = self.certificate_pem();
-        let hashed = format!("{hash}.0");
-        state.replace(
-            &temporary_name(&hashed)?,
-            &certificates,
-            &hashed,
-            pem.as_bytes(),
-        )?;
-        certificates.remove_all_but(&hashed)?;
-        state.replace(
-            &temporary_name(CERTIFICATE_FILE_NAME)?,
-            &state,
-            CERTIFICATE_FILE_NAME,
-            pem.as_bytes(),
-        )?;
-        Ok(PublishedCertificate {
-            directory: state.path_of(CERTIFICATE_DIRECTORY_NAME),
-            file: state.path_of(CERTIFICATE_FILE_NAME),
-        })
+        publish(
+            self.certificate_der().as_ref(),
+            &self.certificate_pem(),
+            directory,
+        )
     }
+}
+
+impl RootCertificate {
+    /// Publishes this public root using the same private-directory checks, atomic replacement,
+    /// and certificate paths as [`InstallationRoot::publish_certificate`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::NotPrivate`] for an unsafe directory and [`RootError::Io`] when a
+    /// file can't be written or removed.
+    pub fn publish_certificate(&self, directory: &Path) -> Result<PublishedCertificate, RootError> {
+        publish(
+            self.certificate_der().as_ref(),
+            &self.certificate_pem(),
+            directory,
+        )
+    }
+}
+
+fn publish(
+    certificate: &[u8],
+    pem: &str,
+    directory: &Path,
+) -> Result<PublishedCertificate, RootError> {
+    let state = StateDirectory::open(directory)?;
+    let hash = subject_hash(certificate).ok_or_else(|| RootError::Malformed {
+        path: state.path_of(ROOT_FILE_NAME),
+        reason: "its certificate's subject has no OpenSSL subject hash".to_owned(),
+    })?;
+    let certificates = state.child(CERTIFICATE_DIRECTORY_NAME)?;
+    let hashed = format!("{hash}.0");
+    state.replace(
+        &temporary_name(&hashed)?,
+        &certificates,
+        &hashed,
+        pem.as_bytes(),
+    )?;
+    certificates.remove_all_but(&hashed)?;
+    state.replace(
+        &temporary_name(CERTIFICATE_FILE_NAME)?,
+        &state,
+        CERTIFICATE_FILE_NAME,
+        pem.as_bytes(),
+    )?;
+    Ok(PublishedCertificate {
+        directory: state.path_of(CERTIFICATE_DIRECTORY_NAME),
+        file: state.path_of(CERTIFICATE_FILE_NAME),
+    })
 }

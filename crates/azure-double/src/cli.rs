@@ -12,6 +12,7 @@ use crate::management::Catalog;
 
 mod certificate;
 mod change;
+mod client;
 mod cloud;
 mod directory;
 mod init;
@@ -23,10 +24,14 @@ pub(crate) use cloud::Registration;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
-const BUILT_IN_GROUPS: [(&str, &str); 5] = [
+const BUILT_IN_GROUPS: [(&str, &str); 6] = [
     (
         "certificate",
         "Manage the installation root for HTTPS certificates.",
+    ),
+    (
+        "client",
+        "Run a client against an explicit test scenario in its own profile.",
     ),
     (
         "cloud",
@@ -107,6 +112,9 @@ fn dispatch(
     }
     if option.as_deref().is_some_and(|command| command == "init") {
         return init::run(args);
+    }
+    if option.as_deref().is_some_and(|command| command == "client") {
+        return client::run(args, environment);
     }
     let Assembly {
         providers,

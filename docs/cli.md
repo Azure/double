@@ -9,6 +9,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 | Install the Linux package or build a debug executable | [Install or build the CLI](install-cli.md) |
 | Start the emulated services or diagnose startup errors | [Start Azure Double](start-azure-double.md) |
 | Create an editable tenant seed for signing in with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) | [Create a seed for the Azure CLI](#create-a-seed-for-the-azure-cli) |
+| Sign in and run Azure CLI commands without changing your real profile | [Run a client scenario](#run-a-client-scenario) |
 | Open the local browser view without starting the service listeners | [Start only the portal](portal.md#start-the-portal) |
 | Connect a client over HTTPS | [Set an HTTPS origin](start-azure-double.md#serve-a-listener-over-https) and [configure certificate trust for the client process](manage-installation-root.md#trust-the-root-in-one-shell) |
 | Validate a tenant file before importing it | [Check a tenant document](check-tenant-document.md) |
@@ -45,6 +46,29 @@ azure-double start --seed .double/tenant.json
 Pass `--directory <directory>` to write somewhere else. The directory's parent must exist, and the target directory must not exist: a repeated initializer fails without changing your files. A write failure leaves the new directory for inspection. Paths in errors show control characters as text. Edit the seed to change the tenant, then pass the same `--seed` on each restart because the tenant state lives in memory.
 
 The Azure CLI signs in only over HTTPS, and the `start` command above serves plain HTTP. [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli) describes the HTTPS listeners and the client configuration. Use the seed's values in place of that page's fictional ones: tenant `11111111-1111-4111-8111-111111111111`, application ID `33333333-3333-4333-8333-333333333333`, and password `not-a-real-secret`.
+
+## Run a Client Scenario
+
+Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), tested with version 2.94.1, and initialize the scenario above. Start Azure Double with the seed and local HTTPS origins:
+
+```shell
+azure-double start --seed .double/tenant.json \
+  --authority-origin https://localhost:7401 \
+  --resource-manager-origin https://localhost:7402 \
+  --graph-origin https://localhost:7403
+```
+
+From another terminal in the same directory, run:
+
+```shell
+azure-double client run azure-cli --accept-local-authority -- account list --output table
+```
+
+The runner reads the seed's one application and plaintext password credential, discovers the running cloud through its portal, and reuses `cloud register` in a private `.double/azure-cli` profile. It clears that profile's sign-in cache with `az account clear` before each login, so a restarted instance's signing keys can't invalidate a reused token. It forwards the arguments after `--` to the released Azure CLI, retaining its output and numeric exit code. Standard input is closed. Your existing Azure profile and extensions are untouched, and telemetry and update checks are disabled in the child processes.
+
+`--accept-local-authority` explicitly acknowledges that disabling instance discovery also disables authority validation; [#389](https://github.com/Azure/double/issues/389) tracks that existing client decision. TLS verification stays enabled using only the installation's constrained public root, loaded without creating a root or changing any certificate store. `--directory` selects another scenario, and `--portal` selects another loopback HTTP portal. If the instance runs elsewhere, export its root with `azure-double certificate export` and pass that public PEM or DER file with `--certificate`; no private key is needed.
+
+The runner refuses missing clients or instances, invalid or ambiguous seeds, nonlocal or plain-HTTP cloud endpoints, symbolic links in the profile, and unrecognized or conflicting profile bindings. Use a new scenario directory after changing the tenant, application ID, or cloud endpoints. Replacing the installation root alone is supported: the runner refreshes its private certificate bundle on the next invocation. Remove only the generated `azure-cli` directory to discard its profile and sign-in caches. The runner is not a network sandbox for arbitrary `az` arguments; use an externally network-isolated container for that guarantee.
 
 ## Start Azure Double
 

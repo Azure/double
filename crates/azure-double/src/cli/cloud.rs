@@ -376,7 +376,7 @@ pub(super) fn run(
 
 /// The registration of the cloud the instance whose portal is at `url` serves, which its
 /// `/api/status` reports from the same origins `start` prints.
-fn running_registration(url: &str) -> Result<Registration, String> {
+pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
     let unchanged = "so azure-double cloud register changed nothing";
     let pass = "pass --portal with the portal address 'azure-double start' prints";
     let portal = Portal::parse(url)
@@ -1100,7 +1100,7 @@ fn create_state_directory(state: &Path) -> io::Result<()> {
 }
 
 /// The program that runs the Azure CLI.
-const AZURE_CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
+pub(super) const AZURE_CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
 
 /// The documented settings that keep the Azure CLI and PowerShell from sending telemetry or
 /// checking for a newer version while Azure Double runs them, so no data leaves the machine
@@ -1117,16 +1117,18 @@ const CLIENT_OPT_OUTS: [(&str, &str); 4] = [
 /// Runs `program` with `args` and [`CLIENT_OPT_OUTS`]. `None` means the program isn't
 /// installed.
 fn run_program(program: &str, args: &[&str]) -> Result<Option<process::Output>, String> {
-    match process::Command::new(program)
-        .args(args)
-        .envs(CLIENT_OPT_OUTS)
-        .stdin(Stdio::null())
-        .output()
-    {
+    match client_command(program).args(args).output() {
         Ok(output) => Ok(Some(output)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("Could not run {program}: {error}")),
     }
+}
+
+/// Starts a client with process-only telemetry and update opt-outs and no interactive input.
+pub(super) fn client_command(program: impl AsRef<OsStr>) -> process::Command {
+    let mut command = process::Command::new(program);
+    command.envs(CLIENT_OPT_OUTS).stdin(Stdio::null());
+    command
 }
 
 /// Runs `az` with `args`, and fails with its error output when it fails.

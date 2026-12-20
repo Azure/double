@@ -76,6 +76,15 @@ impl RootCertificate {
         &self.certificate
     }
 
+    /// The public certificate in PEM form, as client CA bundles read it.
+    #[must_use]
+    pub fn certificate_pem(&self) -> String {
+        pem::encode_config(
+            &pem::Pem::new("CERTIFICATE", self.certificate.as_ref()),
+            crate::root::pem_config(),
+        )
+    }
+
     /// The SHA-256 fingerprint of the certificate, written as
     /// [`crate::InstallationRoot::fingerprint`] writes it.
     #[must_use]

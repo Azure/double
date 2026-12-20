@@ -31,7 +31,8 @@ mod report;
 mod seed;
 
 use managed_identity::HttpOrigin;
-use origin::{HostCertificateFiles, HttpsOrigin};
+use origin::HostCertificateFiles;
+pub(super) use origin::HttpsOrigin;
 use plan::{Plan, plan};
 use report::{ManagedIdentity, Reach, banner, help, ready_json};
 
