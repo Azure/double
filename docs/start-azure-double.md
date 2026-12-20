@@ -14,6 +14,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Microsoft Graph | Microsoft Graph, the API for directory objects such as users, groups, and applications | 7403 | `--graph-port <port>` |
 | Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
 | Azure DevOps | The [project, Git, and reviewer workflows](services/azure-devops/README.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
+| Blob Storage | The Azure Blob Storage data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
 
@@ -49,6 +50,8 @@ $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --
 ```
 
 Selecting the Azure DevOps listener adds `endpoints.devOps`. In default plain-HTTP mode, it advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
+
+Selecting the Blob Storage listener with `--blob-port` or `--blob-origin` adds `endpoints.blob`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) name it by the host name `blob`.
 
 ## Fix startup errors
 
@@ -256,6 +259,7 @@ Give a service one of the following options in place of its port option. The [ma
 | Sign-in authority | `--authority-origin <origin>` |
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
+| Blob Storage | `--blob-origin <origin>` |
 
 An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, a concrete name under `.localhost`, or `127.0.0.1`, where the listener binds. The Key Vault origin can also be a wildcard, one leading `*.` label before a concrete name under `.localhost`, such as `https://*.vault.azure-double.localhost`. Matching hostnames, such as `contoso.vault.azure-double.localhost`, are aliases for one local vault. They share secrets, versions, and deletion state. Returned identifiers and links use the alias in the request.
 

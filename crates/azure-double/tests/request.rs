@@ -47,6 +47,8 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
     let server = Server::start(&[
         "--devops-port",
         "0",
+        "--blob-port",
+        "0",
         "--managed-identity-origin",
         "http://127.0.0.1:0",
     ]);
@@ -89,6 +91,12 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
                 .collect::<BTreeSet<_>>(),
             names
         );
+        // The portal's Service list shows each choice's label.
+        let blob = choices
+            .iter()
+            .find(|choice| choice["value"] == "blob")
+            .expect("blob choice");
+        assert_eq!(blob["label"], "Azure Blob Storage", "{blob}");
     }
 
     for host in ["devOps", "managedIdentity"] {

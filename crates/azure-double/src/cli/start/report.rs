@@ -115,8 +115,11 @@ const FILE_OPTIONS: [(&str, &str); 6] = [
 fn listener_options(service: &Service) -> impl Iterator<Item = (String, String)> {
     let port = (
         format!("{} <port>", service.option),
-        if service.host == Host::DevOps {
-            "Run the Azure DevOps listener on this plain-HTTP port. Off by default.".to_owned()
+        if service.opt_in {
+            format!(
+                "Run the {} listener on this plain-HTTP port. Off by default.",
+                service.listener
+            )
         } else {
             format!(
                 "The {} listener's plain-HTTP port. Default: {}.",

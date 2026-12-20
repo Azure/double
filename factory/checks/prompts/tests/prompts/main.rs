@@ -354,6 +354,10 @@ const TESTS: &[harness::Test] = &[
         owned::malformed_relevant_provider_manifests_are_reported,
     ),
     (
+        "storage_files_pass_only_for_storage",
+        owned::storage_files_pass_only_for_storage,
+    ),
+    (
         "implemented_claim_names_its_test",
         proof::implemented_claim_names_its_test,
     ),

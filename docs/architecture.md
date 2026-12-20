@@ -26,6 +26,7 @@ graph LR
         entra["azure-double-entra<br/>authority provider"]
         keyvault["azure-double-keyvault<br/>Key Vault secrets provider"]
         devops["azure-double-devops<br/>experimental DevOps provider"]
+        storage["azure-double-storage<br/>Azure Storage provider, Blob host with no routes"]
         embedded["Embedded Portal assets"]
         xtask["xtask<br/>development tasks"]
         state["azure-double-state<br/>versioned state engine"]
@@ -62,6 +63,7 @@ graph LR
     devops -- "implements" --> contract
     devops -- "keeps projects and Git state in" --> state
     devops -- "reads the service clock from" --> ambient
+    storage -- "implements" --> contract
     cli -- "shares one directory with providers" --> directory
     mail -- "keeps inboxes in" --> state
     mail -- "implements" --> contract
@@ -110,6 +112,7 @@ graph LR
 | `azure-double-keyvault` | [crates/azure-double-keyvault](../crates/azure-double-keyvault) | The [Key Vault secrets provider](services/key-vault/README.md), with versioned secret state, local authority discovery and bearer validation. It reads the runtime's shared directory to resolve callers and declares its listener configuration through the management contract. |
 | `azure-double-provider-example` | [crates/azure-double-provider-example](../crates/azure-double-provider-example) | A provider that exists to test the contract, and the `azure-double-example` executable that serves it. Its tests start that executable and check each route over HTTP. |
 | `azure-double-devops` | [crates/azure-double-devops](../crates/azure-double-devops) | The [Azure DevOps provider](services/azure-devops/README.md) resolves project names to IDs within the requested organization before Git and review operations. It shares SDK-created or imported PR state with the reviewer and thread APIs, and serves the original addressable VSIX assets from the optional DevOps listener. |
+| `azure-double-storage` | [crates/azure-double-storage](../crates/azure-double-storage) | The Azure Storage provider. It declares the `storage` service on the Blob Storage host with no routes, so the Blob Storage listener, which runs only with `--blob-port` or `--blob-origin`, answers `501`. |
 | `azure-double-tls` | [crates/azure-double-tls](../crates/azure-double-tls) | [src/root.rs](../crates/azure-double-tls/src/root.rs) manages the installation root, a certificate authority unique to one installation and limited to `localhost` and the loopback addresses. [src/host_certificate.rs](../crates/azure-double-tls/src/host_certificate.rs) checks operator-supplied host certificates, and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) selects a certificate for each TLS handshake. The [certificates design](design/certificates.md) describes these parts, and the [CLI guide](cli.md#manage-the-installation-root) shows the commands that manage the root. |
 | `azure-double-ambient` | [crates/azure-double-ambient](../crates/azure-double-ambient) | The sources that one environment's services read for ambient conditions: the clock, the location, the Azure region, the caller's network address, and seeded identifiers. Its `ServiceClock`, in [src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs), is an instance's one service clock, kept as one entry in an `azure-double-state` store. [Ambient sources](ambient-sources.md) describes each source and how to test with it. |
 | `azure-double-portal-extension` | [crates/azure-double-portal-extension](../crates/azure-double-portal-extension) | What an installed provider adds to the portal: [src/declaration.rs](../crates/azure-double-portal-extension/src/declaration.rs) declares the tabs, the pages, the header action, the search providers, and the files, and [src/registry.rs](../crates/azure-double-portal-extension/src/registry.rs) checks the declarations of the installed providers, leaves out and reports a provider whose declaration breaks a rule, builds the descriptor the portal reads, and looks up the files to serve. [src/host.rs](../crates/azure-double-portal-extension/src/host.rs) embeds the extension host that [portal/extensions](../portal/extensions) builds. The [portal extensions design](design/portal-extensions.md) describes the declarations, and the [portal extension host design](design/portal-extension-host.md) describes the host. |

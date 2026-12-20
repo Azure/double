@@ -394,3 +394,42 @@ pub(crate) fn malformed_relevant_provider_manifests_are_reported() {
         "build-the-fake: provider-manifest: {EXECUTABLE} at {base}: dependency `azure-double-arm` has non-boolean `optional`"
     ));
 }
+
+/// Azure Storage's registered page, suite, executable test and provider crate pass a build of
+/// Storage, by its short or display name, and none of them passes a build of Key Vault.
+pub(crate) fn storage_files_pass_only_for_storage() {
+    const PAGE: &str = "docs/services/storage/README.md";
+    const SUITE: &str = "tests/acceptance/storage/suite.toml";
+    const EXECUTABLE_TEST: &str = "crates/azure-double/tests/storage.rs";
+    const SOURCE: &str = "crates/azure-double-storage/src/lib.rs";
+    let tree = Tree::new("owned-storage");
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    write(
+        &tree,
+        "Cargo.toml",
+        &fs::read_to_string(repo().join("Cargo.toml")).unwrap(),
+    );
+    let empty = commit(&work, "Workspace manifest only");
+    write(&tree, PAGE, "# Azure Storage\n");
+    write(&tree, SUITE, "client = \"azure-cli\"\n");
+    write(&tree, EXECUTABLE_TEST, "//! Azure Storage.\n");
+    let pages = commit(&work, "Add Storage's page, suite and executable test");
+    check(&tree, &empty, &pages, "storage").passes("build-the-fake");
+
+    for path in [
+        "crates/azure-double/Cargo.toml",
+        "crates/azure-double-storage/Cargo.toml",
+        SOURCE,
+    ] {
+        write(&tree, path, &fs::read_to_string(repo().join(path)).unwrap());
+    }
+    let base = commit(&work, "Registered Storage crate from the workspace");
+    let mut contents = fs::read_to_string(work.join(SOURCE)).unwrap();
+    contents.push('\n');
+    write(&tree, SOURCE, &contents);
+    let build = commit(&work, "Change only Storage's crate");
+    check(&tree, &base, &build, "storage").passes("build-the-fake");
+    check(&tree, &base, &build, "Azure Storage").passes("build-the-fake");
+    refuses(&check(&tree, &base, &build, "key-vault"), SOURCE);
+}
