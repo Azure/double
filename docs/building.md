@@ -187,14 +187,14 @@ To run a published build in a container, follow [Installation](../README.md#inst
    cd ~/double
    ```
 
-2. Ask the portal for its status. `"status":"ready"` means that Azure Double is ready for requests:
+2. Ask the portal for its status. `"status":"ready"` means that Azure Double is ready for requests. `version` is the build version from step 1, and the response goes on to list the running services and the cloud endpoints, which the output shows as `[..]`:
 
    ```bash runnable
    curl -sS http://127.0.0.1:7400/api/status
    ```
 
    ```console output
-   {"status":"ready","version":"0.1.0-dev[..]","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
+   {"status":"ready","version":"0.1.0-dev+[..]","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"],[..]}
    ```
 
 ## Try it: check a group membership
