@@ -348,6 +348,26 @@ fn validate_rejects_completion_only_through_a_route_back() {
     );
 }
 
+/// A route back skips the steps between its caller and its target, so the target's inputs must
+/// be produced before the caller can route back. Here the ordinary path runs `check-and-repair`
+/// before `run-acceptance`, but `build-the-fake` routes straight back to `run-acceptance`.
+#[test]
+fn validate_rejects_a_route_back_past_a_producer() {
+    let mut workflow = service_build();
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "check-and-repair",
+        "failure": "build-the-fake",
+        "branches": [{"when": "/artifacts", "to": "run-acceptance", "route_back": 1}],
+    });
+    let error = rejected(&Scratch::new("route-back-producer").validate(&workflow));
+    assert!(
+        error.contains(
+            "step `run-acceptance` reads the output of `check-and-repair`, but a path from the \
+             start step reaches `run-acceptance` before `check-and-repair` passes"
+        ),
+        "{error}"
+    );
+}
 /// Runs the validator on edited fixture text and returns the findings it must report.
 fn text_rejected(label: &str, text: &str) -> String {
     rejected(&Scratch::new(label).validate_text(text))

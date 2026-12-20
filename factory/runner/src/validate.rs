@@ -444,22 +444,31 @@ fn reads(workflow: &Workflow) -> Vec<String> {
 }
 
 /// Whether a path from the start step reaches `reader` without leaving `source` through `success`
-/// or a branch.
+/// or a branch. A route back is a path too: its target runs, and when it passes the run returns
+/// to the step that routed back, so each visit carries the step it returns to, if any.
 fn reaches_before_pass(workflow: &Workflow, source: &str, reader: &str) -> bool {
     let mut seen = BTreeSet::new();
-    let mut queue = VecDeque::from([workflow.start.as_str()]);
-    while let Some(id) = queue.pop_front() {
+    let mut queue = VecDeque::from([(workflow.start.as_str(), None::<&str>)]);
+    while let Some((id, returning)) = queue.pop_front() {
         if id == reader {
             return true;
         }
-        if !seen.insert(id) {
+        if !seen.insert((id, returning)) {
             continue;
         }
         let Some(step) = workflow.steps.iter().find(|step| step.id == id) else {
             continue;
         };
         let edges = edges(step).filter(|&(_, success)| !(success && id == source));
-        queue.extend(edges.map(|(to, _)| to));
+        queue.extend(edges.map(|(to, success)| match returning {
+            Some(caller) if success => (caller, None),
+            Some(_) if to == id => (to, returning),
+            _ => (to, None),
+        }));
+        // A step that routes back has passed, like one that takes `success`.
+        let back = step.transitions.branches.iter();
+        let back = back.filter(|branch| branch.route_back.is_some() && id != source);
+        queue.extend(back.map(|branch| (branch.to.as_str(), Some(id))));
     }
     false
 }

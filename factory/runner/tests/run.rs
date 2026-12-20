@@ -1687,6 +1687,11 @@ const ANSWERED: &str = r#"{"found": 1, "evidence_answers": [{"question": "What d
 /// A scratch folder for the `ROUTED` workflow, with a discovery prompt that cites the build's
 /// questions, started and run through discovery and scenarios to the build's first dispatch.
 fn routed(test: &str) -> Scratch {
+    routed_in(test, ROUTED)
+}
+
+/// `routed` for a variant of the `ROUTED` workflow.
+fn routed_in(test: &str, workflow: &str) -> Scratch {
     let s = Scratch::new(test);
     fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
     let build = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
@@ -1696,7 +1701,7 @@ fn routed(test: &str) -> Scratch {
     fs::write(prompts.join("discover.md"), "Answer `{input:build}`.\n").unwrap();
     fs::write(s.work.join("references.txt"), "none recorded\n").unwrap();
     let inputs = ["scope=scope.txt", "references=references.txt"];
-    s.start("r", ROUTED, "100", &inputs);
+    s.start("r", workflow, "100", &inputs);
     let first = s.next("r");
     assert_eq!(first["step"], "discover", "{first}");
     let prompt = fs::read_to_string(first["prompt"].as_str().unwrap()).unwrap();
@@ -1765,6 +1770,39 @@ fn route_back_limit_blocks_with_the_questions() {
     );
     assert_eq!(s.results("r", "discover").len(), 4);
     assert_eq!(s.results("r", "scenarios").len(), 1);
+}
+
+/// A changed input that leaves the build's inputs as they were replays the build's result at
+/// the route back limit, and the run blocks on attempts with the same questions, not on the
+/// build's failure transition.
+#[test]
+fn route_back_limit_survives_a_changed_input() {
+    let workflow = ROUTED
+        .replace(
+            "inputs: [scope, references]",
+            "inputs: [scope, references, notes]",
+        )
+        .replace("inputs: [discover, references]", "inputs: [references]");
+    let s = routed_in("route-back-limit-replay", &workflow);
+    for answered in 1..=3 {
+        s.submit("r", "build", ASKED, "1");
+        assert_eq!(s.next("r")["step"], "discover", "route back {answered}");
+        s.submit("r", "discover", &format!(r#"{{"found": {answered}}}"#), "1");
+        assert_eq!(s.next("r")["step"], "build", "return {answered}");
+    }
+    s.submit("r", "build", ASKED, "1");
+    let before = s.next("r")["blocked"].clone();
+    assert_eq!(before["cause"], "attempts", "{before}");
+    fs::write(s.work.join("notes.txt"), "read by no step\n").unwrap();
+    s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+    let next = s.next("r");
+    assert_eq!(next["blocked"], before, "{next}");
+    let when = next["blocked"]["resume_when"].as_str().unwrap();
+    assert!(
+        when.contains("What does the list return when the tenant has no subscriptions?"),
+        "{when}"
+    );
+    assert_eq!(s.results("r", "build").len(), 4);
 }
 
 /// Runs the `ROUTED` build through one route back to discovery and its answer, to completion.

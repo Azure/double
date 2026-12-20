@@ -17,7 +17,7 @@ use process::{limit, outcome};
 
 use super::record::{Block, Cause, Pending, Record, Route, Status, StepResult, Store};
 use crate::schema::{
-    workflow::{Kind, Step, Workflow},
+    workflow::{BLOCKED, Kind, Step, Workflow},
     yaml,
 };
 use serde_json::Value;
@@ -244,7 +244,11 @@ impl Run {
                 }
             };
             if let Some(result) = self.reusable(&id, &inputs).filter(|_| self.walking(&id)) {
-                let (next, route) = self.replayed(step, result)?;
+                let (next, route, limit) = self.replayed(step, result)?;
+                if let Some(when) = limit {
+                    self.limited(&id, true, true, when)?;
+                    continue;
+                }
                 self.advance(&id, next, true, true, None, route)?;
                 continue;
             }
@@ -433,23 +437,30 @@ impl Run {
 
     /// Where a reused result leads: where it led before, except that a result that answered a
     /// route back returns to the step that asked only while that route back is active in this
-    /// walk, and otherwise takes the step's ordinary transition.
+    /// walk, and otherwise takes the step's ordinary transition. A passing result that stopped
+    /// at its route back limit stops there again, with what the run waits for.
     fn replayed(
         &self,
         step: &Step,
         result: &StepResult,
-    ) -> Result<(String, Option<Route>), String> {
+    ) -> Result<(String, Option<Route>, Option<String>), String> {
+        let bytes = || match &result.output {
+            Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string()),
+            None => Ok(Vec::new()),
+        };
+        if result.passed && result.next == BLOCKED && result.route.is_none() {
+            let (next, when, _) = self.next_step(step, &step.id, false, &bytes()?);
+            if when.is_some() {
+                return Ok((next, None, when));
+            }
+        }
         if result.route != Some(Route::Return) {
-            return Ok((result.next.clone(), result.route));
+            return Ok((result.next.clone(), result.route, None));
         }
         if let Some(caller) = self.called_by(&step.id) {
-            return Ok((caller, Some(Route::Return)));
+            return Ok((caller, Some(Route::Return), None));
         }
-        let bytes = match &result.output {
-            Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string())?,
-            None => Vec::new(),
-        };
-        Ok((finish::ordinary(step, &bytes), None))
+        Ok((finish::ordinary(step, &bytes()?), None, None))
     }
 
     /// Runs a command step whose reservation is recorded, then checks and records its output.

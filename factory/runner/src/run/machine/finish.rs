@@ -100,14 +100,7 @@ impl Run {
         self.record.pending = None;
         let passed = failure.is_none();
         if let Some(when) = exhausted {
-            self.record.transitions.push(Transition {
-                from: pending.step.clone(),
-                to: BLOCKED.to_owned(),
-                passed,
-                reused: false,
-                route: None,
-            });
-            return self.block(&pending.step, Cause::Attempts, when, Some("Noor".into()));
+            return self.limited(&pending.step, passed, false, when);
         }
         let unstarted = failure
             .map(|(_, detail)| detail)
@@ -119,7 +112,7 @@ impl Run {
     /// over its limit, and how the move takes part in a route back. A failure takes the failure
     /// transition, a step answering an active route back returns to the step that asked, and
     /// otherwise the first chosen branch or success applies.
-    fn next_step(
+    pub(super) fn next_step(
         &self,
         step: &Step,
         id: &str,
@@ -210,6 +203,24 @@ impl Run {
             .and_then(|target| target.agent.clone())
             .or_else(|| step.agent.clone())
             .unwrap_or_else(|| "Noor".into())
+    }
+
+    /// Stops at `id`'s route back limit, waiting for `when`.
+    pub(super) fn limited(
+        &mut self,
+        id: &str,
+        passed: bool,
+        reused: bool,
+        when: String,
+    ) -> Result<(), String> {
+        self.record.transitions.push(Transition {
+            from: id.to_owned(),
+            to: BLOCKED.to_owned(),
+            passed,
+            reused,
+            route: None,
+        });
+        self.block(id, Cause::Attempts, when, Some("Noor".into()))
     }
 
     /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
