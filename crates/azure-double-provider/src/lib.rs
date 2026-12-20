@@ -347,6 +347,15 @@ impl Origins {
         }
     }
 
+    /// Records the cloud whose identities the running hosts serve: the audiences they accept and
+    /// the values the cloud metadata publishes. Without it, the hosts serve
+    /// [`CloudProfile::public`].
+    #[must_use]
+    pub fn with_cloud(mut self, cloud: CloudProfile) -> Self {
+        self.cloud = cloud;
+        self
+    }
+
     /// The cloud whose identities the running hosts serve.
     #[must_use]
     pub fn cloud(&self) -> &CloudProfile {

@@ -89,6 +89,21 @@ impl HostResolver {
         }
     }
 
+    /// [`HostResolver::for_names`] with `authority` as the leaf for every handshake that no named
+    /// host's certificate answers. A listener that uses one with a leaf that names only its own
+    /// hosts presents no certificate for another listener's host.
+    #[must_use]
+    pub fn for_listener<I>(&self, names: I, authority: CertifiedKey) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<String>,
+    {
+        Self {
+            authority: Arc::new(authority),
+            ..self.for_names(names)
+        }
+    }
+
     /// The names of the hosts that have a certificate.
     pub fn host_names(&self) -> impl Iterator<Item = &str> {
         self.hosts.iter().map(HostCertificate::name)
@@ -224,6 +239,7 @@ mod tests {
         let issued = operator.issue(&["localhost"]);
         let host = HostCertificate::load_local(
             "localhost",
+            "azure-double.localhost",
             &directory.write("localhost.pem", &issued.certificate),
             &directory.write("localhost-key.pem", &issued.key),
         )

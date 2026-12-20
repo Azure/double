@@ -11,7 +11,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 | Create an editable tenant seed for signing in with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) | [Create a seed for the Azure CLI](#create-a-seed-for-the-azure-cli) |
 | Sign in and run Azure CLI commands without changing your real profile | [Run a client scenario](#run-a-client-scenario) |
 | Open the local browser view without starting the service listeners | [Start only the portal](portal.md#start-the-portal) |
-| Connect a client over HTTPS | [Set an HTTPS origin](start-azure-double.md#serve-a-listener-over-https) and [configure certificate trust for the client process](manage-installation-root.md#trust-the-root-in-one-shell) |
+| Connect a client over HTTPS | [Choose the addressing](start-azure-double.md#choose-the-addressing) or [set an HTTPS origin](start-azure-double.md#serve-a-listener-over-https), and [configure certificate trust for the client process](manage-installation-root.md#trust-the-root-in-one-shell) |
 | Validate a tenant file before importing it | [Check a tenant document](check-tenant-document.md) |
 | Load test data, change the service time, or diagnose a failing request | [Manage Azure Double](management.md) and the [management command reference](management-reference.md) |
 | Add Azure Double as a cloud to the Azure CLI and Azure PowerShell, or remove it | [Register Azure Double as a cloud](#register-azure-double-as-a-cloud) |

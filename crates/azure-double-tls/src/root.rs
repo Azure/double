@@ -19,7 +19,7 @@ use rustls::sign::CertifiedKey;
 
 use crate::der;
 use crate::key::{EcdsaKey, random_bytes};
-use crate::local_names::{AUTHORITY_NAMES, name_constraints};
+use crate::local_names::{AUTHORITY_NAMES, leaf_names, name_constraints};
 #[cfg(any(unix, windows))]
 use crate::storage::StateDirectory;
 
@@ -244,6 +244,28 @@ impl InstallationRoot {
     /// [`RootError::Key`] when rustls rejects the new key.
     pub fn issue_authority_leaf(&self, now: SystemTime) -> Result<CertifiedKey, RootError> {
         let (certificate, key) = self.issue_unchecked(&AUTHORITY_NAMES, now)?;
+        let signing_key = key.rustls_signing_key().map_err(RootError::Key)?;
+        Ok(CertifiedKey::new(vec![certificate], signing_key))
+    }
+
+    /// Issues the leaf a run's listeners present: a server certificate for `localhost`,
+    /// 127.0.0.1, `::1` and each name in `served`, as [`crate::leaf_names`] lists them, with a new key,
+    /// valid from one hour before `now` for 397 days. The caller passes only names the root's
+    /// constraints cover, such as those [`crate::is_served_name`] accepts; a client's verifier
+    /// rejects any other.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RootError::Certificate`] when key generation or signing fails, and
+    /// [`RootError::Key`] when rustls rejects the new key.
+    pub fn issue_leaf<'a>(
+        &self,
+        served: impl IntoIterator<Item = &'a str>,
+        now: SystemTime,
+    ) -> Result<CertifiedKey, RootError> {
+        let names = leaf_names(served);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (certificate, key) = self.issue_unchecked(&names, now)?;
         let signing_key = key.rustls_signing_key().map_err(RootError::Key)?;
         Ok(CertifiedKey::new(vec![certificate], signing_key))
     }
@@ -867,6 +889,40 @@ mod tests {
         let first = root.issue_authority_leaf(now()).unwrap();
         let second = root.issue_authority_leaf(now()).unwrap();
         assert_ne!(first.cert[0], second.cert[0]);
+    }
+
+    /// A run's leaf covers the loopback names and each name the run serves, under any suffix the
+    /// root's constraint covers, and nothing else.
+    #[test]
+    fn a_leaf_verifies_for_the_loopback_names_and_each_served_name() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let leaf = root
+            .issue_leaf(
+                ["management.other.localhost", "*.vault.other.localhost"],
+                now(),
+            )
+            .unwrap();
+        leaf.keys_match().unwrap();
+        let roots = [root.certificate_der()];
+        for name in [
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "management.other.localhost",
+            "contoso.vault.other.localhost",
+        ] {
+            verify_server_certificate(&roots, &leaf.cert[0], name, now())
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+        for name in [
+            "login.other.localhost",
+            "contoso.vault.azure-double.localhost",
+        ] {
+            assert!(
+                verify_server_certificate(&roots, &leaf.cert[0], name, now()).is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

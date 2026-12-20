@@ -11,9 +11,12 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use azure_double_provider::usage_error;
-use azure_double_tls::InstallationRoot;
+use azure_double_tls::{InstallationRoot, leaf_names};
 use serde_json::json;
 
+use super::addressing::{
+    ADDRESSED, ADDRESSING_OPTION, AddressingOptions, NAME_SUFFIX_OPTION, default_host,
+};
 use crate::environment::{Environment, Variable};
 
 #[cfg(target_os = "linux")]
@@ -37,6 +40,9 @@ Commands:
   env      Print shell settings that make programs started from the shell trust the root.
            Changes no trust store.
   export   Print the root certificate in PEM form. Changes no trust store.
+  names    Print the names the certificate start issues from the root covers, one per line:
+           localhost, 127.0.0.1, ::1, and each name the chosen addressing serves. Changes
+           nothing.
   trust    Add the root to this Azure Linux 4 system's trust store. Runs only as root.
   untrust  Remove every Azure Double root from this Azure Linux 4 system's trust store.
   rotate   Replace the root with a new one, and trust the new root in place of the old.
@@ -45,6 +51,15 @@ Before trust, untrust, or rotate changes a trust store, it states the change, wh
 affects, and how to undo it.
 
 Options:
+  --addressing localhost|named
+           With names, the addressing start uses. The default, localhost, serves each service
+           at localhost. named serves Azure Double's own cloud, each service under the name
+           suffix.
+  --name-suffix <suffix>
+           With names and --addressing named, the name suffix, which ends in .localhost.
+           Defaults to azure-double.localhost.
+  --output json
+           With names, print the names as a JSON array.
   --browser-profile <dir>
            With trust or untrust, change only the browser profile that Microsoft Edge uses
            when started with --user-data-dir=<dir>, on Linux, instead of the
@@ -88,6 +103,7 @@ enum RootSource<'a> {
 enum Command {
     Env,
     Export,
+    Names,
     Trust,
     Untrust,
     Rotate,
@@ -98,6 +114,7 @@ impl Command {
         Some(match name.to_str()? {
             "env" => Self::Env,
             "export" => Self::Export,
+            "names" => Self::Names,
             "trust" => Self::Trust,
             "untrust" => Self::Untrust,
             "rotate" => Self::Rotate,
@@ -109,6 +126,7 @@ impl Command {
         match self {
             Self::Env => "env",
             Self::Export => "export",
+            Self::Names => "names",
             Self::Trust => "trust",
             Self::Untrust => "untrust",
             Self::Rotate => "rotate",
@@ -120,6 +138,7 @@ impl Command {
         browser_profile: Option<&Path>,
         certificate: Option<&Path>,
         out: Option<&Path>,
+        (addressing, json): (&AddressingOptions, bool),
         environment: &Environment,
     ) -> io::Result<ExitCode> {
         if matches!(self, Self::Trust | Self::Rotate)
@@ -153,6 +172,7 @@ impl Command {
             }
             (Self::Env, _) => in_state_directory(&|state| env_settings(state, environment)),
             (Self::Export, _) => in_state_directory(&|state| export(state, out)),
+            (Self::Names, _) => names(addressing, json),
             (Self::Trust, _) => in_state_directory(&trust),
             (Self::Untrust, _) => untrust(),
             (Self::Rotate, _) => in_state_directory(&rotate),
@@ -169,9 +189,32 @@ pub(super) fn run(
     let mut certificate = None;
     let mut out = None;
     let mut wants_help = false;
+    let mut addressing = AddressingOptions::default();
+    let mut json = false;
     while let Some(arg) = args.next() {
+        let names = matches!(command, Some(Command::Names));
         if arg == "--help" && !wants_help {
             wants_help = true;
+        } else if names
+            && (arg == ADDRESSING_OPTION || arg == NAME_SUFFIX_OPTION || arg == "--output")
+        {
+            let Some(value) = args.next() else {
+                return usage_error("Missing a value for", &arg, HELP_COMMAND);
+            };
+            let text = value.to_str();
+            let applied = if arg == ADDRESSING_OPTION {
+                addressing.set_addressing(text)
+            } else if arg == NAME_SUFFIX_OPTION {
+                addressing.set_name_suffix(text)
+            } else if value == "json" {
+                json = true;
+                Ok(())
+            } else {
+                Err("Unsupported output format")
+            };
+            if let Err(problem) = applied {
+                return usage_error(problem, &value, HELP_COMMAND);
+            }
         } else if arg == "--browser-profile"
             && browser_profile.is_none()
             && matches!(command, Some(Command::Trust | Command::Untrust))
@@ -222,6 +265,7 @@ pub(super) fn run(
             browser_profile.as_deref(),
             certificate.as_deref(),
             out.as_deref(),
+            (&addressing, json),
             environment,
         ),
         _ => {
@@ -229,6 +273,37 @@ pub(super) fn run(
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Prints the names of the leaf `start` issues for its default origins under `addressing`, as
+/// lines or as a JSON array. The leaf of a run with origin options also names their hosts.
+fn names(addressing: &AddressingOptions, json: bool) -> io::Result<ExitCode> {
+    let cloud = match addressing.profile() {
+        Ok(cloud) => cloud,
+        Err(problem) => {
+            writeln!(
+                io::stderr().lock(),
+                "{problem} Run '{HELP_COMMAND}' for usage."
+            )?;
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let hosts: Vec<String> = ADDRESSED
+        .iter()
+        .filter_map(|&(host, _)| default_host(&cloud, host))
+        .collect();
+    let names = leaf_names(hosts.iter().map(String::as_str));
+    let text = if json {
+        let mut text = serde_json::to_string(&names).map_err(io::Error::other)?;
+        text.push('\n');
+        text
+    } else {
+        let mut text = names.join("\n");
+        text.push('\n');
+        text
+    };
+    io::stdout().lock().write_all(text.as_bytes())?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Whether `trust` and `rotate` refuse to run, given `SUDO_UID`, which sudo sets to the ID of

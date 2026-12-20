@@ -9,6 +9,7 @@ Azure Double creates a local certificate authority for each installation, the *i
 | `trust` | Adds the root to the system trust store, or with `--browser-profile <dir>` to one browser profile | Yes |
 | `untrust` | Removes every Azure Double root from the system trust store, or with `--browser-profile <dir>` the root from one browser profile | Yes |
 | `rotate` | Replaces the root with a new one, and trusts the new root in place of the old one | Yes |
+| `names` | Prints the names that the certificate `start` issues from the root covers for an [addressing](start-azure-double.md#choose-the-addressing): `localhost`, `127.0.0.1`, `::1`, and each name the addressing serves. It takes `--addressing`, `--name-suffix`, and `--output json`, and doesn't create the root | No |
 
 The first command that needs the root creates it in the state directory: `$XDG_STATE_HOME/azure-double` when `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double` on Linux and macOS, or `%LOCALAPPDATA%\azure-double` on Windows. The [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/) says to ignore a relative `XDG_STATE_HOME`. When neither variable is an absolute path, the command says so on standard error and exits with status `1`.
 

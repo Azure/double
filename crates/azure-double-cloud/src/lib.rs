@@ -8,9 +8,13 @@
 //! written for public Azure asks for the tokens and audiences it always asks for. Its addresses
 //! are the running origins, never a public host.
 //!
+//! [`CloudProfile::azure_double`] gives Azure Double's own cloud, chosen with `--addressing
+//! named`: every name and identity derives from one DNS suffix under `.localhost`
+//! ([`DEFAULT_SUFFIX`] by default), as a national cloud's derive from its domain.
+//!
 //! The metadata endpoint, the printed `az cloud register` command and the audiences Resource
 //! Manager, Microsoft Graph and Key Vault accept read their values from here, so they can't
-//! disagree. Azure Double's own names live under one DNS suffix, [`DEFAULT_SUFFIX`].
+//! disagree.
 //!
 //! ```
 //! use azure_double_cloud::CloudProfile;
@@ -21,6 +25,9 @@
 //! ```
 //!
 //! [Microsoft Entra national clouds]: https://learn.microsoft.com/en-us/entra/identity-platform/authentication-national-cloud
+
+use std::error::Error;
+use std::fmt;
 
 macro_rules! default_suffix {
     () => {
@@ -54,17 +61,33 @@ const GRAPH_APP_ID: &str = "00000003-0000-0000-c000-000000000000";
 /// (<https://learn.microsoft.com/en-us/powershell/module/az.keyvault/add-azkeyvaultmanagedstorageaccount>).
 const KEY_VAULT_APP_ID: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 
-/// The identities of one cloud.
+/// The identities of one cloud, and the names Azure Double's own cloud serves at.
 ///
-/// They are the name it registers under, and the audiences and resource and application IDs that
-/// tokens and clients use. Audiences and resource IDs are written as the
-/// cloud publishes them. The profile holds no addresses: each service's address is its running
-/// origin.
+/// Identity fields are the name it registers under, and the audiences and resource and
+/// application IDs that tokens and clients use, written as the cloud publishes them. Address
+/// fields name where a service listens by default: Azure Double's own cloud derives each from its
+/// suffix, and the public profile leaves them `None`, because its services listen at the running
+/// origins and never at a public host. Host names carry no scheme or port: a listener's port
+/// comes from its origin.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct CloudProfile {
-    /// The name the cloud metadata publishes and the Azure CLI registers, [`CLOUD_NAME`].
+    /// The name the cloud metadata publishes and the Azure CLI registers: [`CLOUD_NAME`] for the
+    /// public profile, and the suffix for Azure Double's own cloud, so instances under different
+    /// suffixes register as different clouds.
     pub name: String,
+    /// The DNS suffix of Azure Double's own cloud, such as `azure-double.localhost`, or `None`
+    /// for the public profile.
+    pub suffix: Option<String>,
+    /// The sign-in authority's host, or `None` when the authority is a running origin.
+    pub authority_host: Option<String>,
+    /// Resource Manager's host, or `None` when Resource Manager is a running origin.
+    pub resource_manager_host: Option<String>,
+    /// Microsoft Graph's host, or `None` when Graph is a running origin.
+    pub graph_host: Option<String>,
+    /// The DNS suffix a vault's name goes before, such as `vault.azure-double.localhost`, or
+    /// `None` when the Key Vault origin decides vault addresses.
+    pub key_vault_dns_suffix: Option<String>,
     /// Resource Manager's token audiences as the cloud metadata publishes them, the one the Azure
     /// CLI asks for first.
     pub resource_manager_audiences: Vec<String>,
@@ -83,6 +106,11 @@ impl CloudProfile {
     pub fn public() -> Self {
         Self {
             name: CLOUD_NAME.to_owned(),
+            suffix: None,
+            authority_host: None,
+            resource_manager_host: None,
+            graph_host: None,
+            key_vault_dns_suffix: None,
             resource_manager_audiences: vec![
                 "https://management.core.windows.net/".to_owned(),
                 "https://management.azure.com/".to_owned(),
@@ -91,6 +119,34 @@ impl CloudProfile {
             graph_app_id: GRAPH_APP_ID,
             key_vault_app_id: KEY_VAULT_APP_ID,
         }
+    }
+
+    /// Azure Double's own cloud under `suffix`, with each service at `<service>.<suffix>`, as a
+    /// national cloud's names derive from its domain.
+    ///
+    /// # Errors
+    ///
+    /// [`SuffixError`] when `suffix` isn't a lowercase DNS name that ends in `.localhost`, the
+    /// only names the installation root can certify.
+    pub fn azure_double(suffix: &str) -> Result<Self, SuffixError> {
+        if !valid_suffix(suffix) {
+            return Err(SuffixError {
+                suffix: suffix.to_owned(),
+            });
+        }
+        let name = |service: &str| format!("{service}.{suffix}");
+        Ok(Self {
+            name: suffix.to_owned(),
+            suffix: Some(suffix.to_owned()),
+            authority_host: Some(name("login")),
+            resource_manager_host: Some(name("management")),
+            graph_host: Some(name("graph")),
+            key_vault_dns_suffix: Some(name("vault")),
+            resource_manager_audiences: vec![format!("https://{}/", name("management"))],
+            graph_resource_id: format!("https://{}/", name("graph")),
+            graph_app_id: GRAPH_APP_ID,
+            key_vault_app_id: KEY_VAULT_APP_ID,
+        })
     }
 
     /// The Resource Manager audience a client asks for: the first one the metadata publishes.
@@ -130,9 +186,103 @@ impl Default for CloudProfile {
     }
 }
 
+/// A suffix for Azure Double's own cloud that isn't a lowercase DNS name ending in `.localhost`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuffixError {
+    suffix: String,
+}
+
+impl fmt::Display for SuffixError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the name suffix '{}' must be a lowercase DNS name that ends in .localhost, such as {DEFAULT_SUFFIX}",
+            self.suffix
+        )
+    }
+}
+
+impl Error for SuffixError {}
+
+/// Whether `suffix` is lowercase DNS labels, at least one, followed by `.localhost`.
+fn valid_suffix(suffix: &str) -> bool {
+    let Some(labels) = suffix.strip_suffix(".localhost") else {
+        return false;
+    };
+    suffix.len() <= 253
+        && labels.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::CloudProfile;
+    use super::{CloudProfile, DEFAULT_SUFFIX, KEY_VAULT_WILDCARD};
+
+    /// The public profile is identities only: its services' addresses are the running origins,
+    /// so no address field holds a public host. Azure Double's own cloud derives its name, each
+    /// address and each identity from its suffix.
+    #[test]
+    fn every_name_of_the_own_cloud_derives_from_its_suffix() {
+        let public = CloudProfile::public();
+        assert_eq!(
+            [
+                &public.suffix,
+                &public.authority_host,
+                &public.resource_manager_host,
+                &public.graph_host,
+                &public.key_vault_dns_suffix,
+            ],
+            [&None; 5]
+        );
+        let own = CloudProfile::azure_double("contoso.localhost").expect("a valid suffix");
+        assert_eq!(own.name, "contoso.localhost");
+        assert_eq!(own.suffix.as_deref(), Some("contoso.localhost"));
+        assert_eq!(
+            own.authority_host.as_deref(),
+            Some("login.contoso.localhost")
+        );
+        assert_eq!(
+            own.resource_manager_host.as_deref(),
+            Some("management.contoso.localhost")
+        );
+        assert_eq!(own.graph_host.as_deref(), Some("graph.contoso.localhost"));
+        assert_eq!(
+            own.resource_manager_audiences,
+            ["https://management.contoso.localhost/"]
+        );
+        assert_eq!(own.graph_resource_id, "https://graph.contoso.localhost/");
+        let default = CloudProfile::azure_double(DEFAULT_SUFFIX).expect("the default suffix");
+        assert_eq!(
+            format!(
+                "*.{}",
+                default.key_vault_dns_suffix.expect("a vault suffix")
+            ),
+            KEY_VAULT_WILDCARD
+        );
+    }
+
+    #[test]
+    fn a_suffix_outside_localhost_or_with_invalid_labels_is_refused() {
+        for suffix in [
+            "localhost",
+            ".localhost",
+            "example.com",
+            "azure-double.localhost.",
+            "Azure-Double.localhost",
+            "a..localhost",
+            "-a.localhost",
+            "a_b.localhost",
+            "*.localhost",
+        ] {
+            assert!(CloudProfile::azure_double(suffix).is_err(), "{suffix}");
+        }
+    }
 
     #[test]
     fn each_accepted_audience_comes_with_and_without_its_final_slash() {

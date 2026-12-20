@@ -159,7 +159,7 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
         "--pull=never",
         tag,
     ])?;
-    let (_, _, portal) = ENDPOINTS[0];
+    let (_, _, _, portal) = ENDPOINTS[0];
     let status_url = format!("http://127.0.0.1:{portal}/api/status");
     let mut last = String::new();
     let mut ready = false;
@@ -192,7 +192,7 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
         ));
     }
     let export = run.engine_ok(&["exec", container, PACKAGE, "certificate", "export"])?;
-    for (key, _, port) in &ENDPOINTS[1..] {
+    for (key, _, _, port) in &ENDPOINTS[1..] {
         let url = format!("https://localhost:{port}/{UNROUTED}");
         let (status, body) = request(run, container, &url, Some(&export.stdout))?;
         if status != "501" {
@@ -213,7 +213,7 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
         "/proc/net/tcp",
         "/proc/net/tcp6",
     ])?;
-    for (_, _, port) in ENDPOINTS {
+    for (_, _, _, port) in ENDPOINTS {
         let addresses = listening(&text(&sockets.stdout), port);
         if !addresses
             .iter()

@@ -10,6 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use azure_double_provider::registry::{Registry, Roster};
 use azure_double_provider::{Host, usage_error};
@@ -18,6 +19,7 @@ use azure_double_tls::{
     load_trust_roots, server_config,
 };
 
+use super::addressing::{ADDRESSING_OPTION, AddressingOptions, NAME_SUFFIX_OPTION, name_suffix};
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::assembly::Assembly;
 use crate::environment::{Environment, Variable};
@@ -150,6 +152,8 @@ enum StartOption {
     PortalBind,
     Service,
     Seed,
+    Addressing,
+    NameSuffix,
 }
 
 impl StartOption {
@@ -193,6 +197,12 @@ impl StartOption {
         if arg == "--seed" {
             return Some(Self::Seed);
         }
+        if arg == ADDRESSING_OPTION {
+            return Some(Self::Addressing);
+        }
+        if arg == NAME_SUFFIX_OPTION {
+            return Some(Self::NameSuffix);
+        }
         (arg == "--output").then_some(Self::Output)
     }
 }
@@ -218,6 +228,8 @@ struct Arguments {
     services: Vec<String>,
     /// The tenant documents `--seed` names, in order.
     seeds: Vec<PathBuf>,
+    /// What `--addressing` and `--name-suffix` say.
+    addressing: AddressingOptions,
 }
 
 /// The services `--service` names in `options`, or, when it names none, those that `variable`, the
@@ -396,6 +408,7 @@ pub(super) fn run(
             assembly.catalog,
             assembly.services,
             secret.clone(),
+            plan.cloud.clone(),
             |origins, bound| {
                 warn_beyond_loopback(&plan.binds, plan.portal_bind)?;
                 let managed_identity = plan.managed_identity.as_ref().zip(secret.as_deref()).map(
@@ -627,6 +640,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Arguments, io::Resu
         portal_bind: None,
         services: Vec::new(),
         seeds: Vec::new(),
+        addressing: AddressingOptions::default(),
     };
     while let Some(arg) = args.next() {
         if arg == "--help" {
@@ -716,6 +730,8 @@ impl Arguments {
                 self.seeds.push(PathBuf::from(value));
                 Ok(())
             }
+            StartOption::Addressing => self.addressing.set_addressing(text),
+            StartOption::NameSuffix => self.addressing.set_name_suffix(text),
         }
     }
 }
@@ -760,11 +776,7 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 /// those on Debian, try `::1` first.
 fn listeners(plan: &Plan, environment: &Environment) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
-        Some(host_resolver(
-            &plan.host_certificates,
-            &plan.trust_roots,
-            environment,
-        )?)
+        Some(host_resolver(plan, environment)?)
     } else {
         None
     };
@@ -773,16 +785,16 @@ fn listeners(plan: &Plan, environment: &Environment) -> Result<Vec<Listener>, St
         .map(|listener| {
             let first = listener.services[0];
             let transport = match (&plan.origins[first], &resolver) {
-                (Some(_), Some((resolver, roots, certificates))) => {
+                (Some(_), Some(resolver)) => {
                     let hosts = https_hosts(plan, &listener.services);
                     let names = hosts.iter().map(|(_, name)| name.clone());
-                    let config = server_config(Arc::new(resolver.for_names(names)))
+                    let config = server_config(Arc::new(resolver.for_listener(&hosts, names)?))
                         .map_err(https_problem)?;
                     Transport::Https {
                         hosts,
                         tls: server::tls_acceptor(config),
-                        roots: roots.clone(),
-                        certificates: certificates.clone(),
+                        roots: resolver.roots.clone(),
+                        certificates: resolver.certificates.clone(),
                     }
                 }
                 _ => Transport::Http(SERVICES[first].host),
@@ -834,54 +846,98 @@ fn https_hosts(plan: &Plan, services: &[usize]) -> Vec<(Host, String)> {
     hosts
 }
 
-/// A resolver, the DER of each root to trust, and each operator's name and certificate DER.
-type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
-
-/// The resolver each HTTPS listener's own resolver comes from: a new leaf from the installation
-/// root, and each operator's certificate, with the roots every provider trusts and each operator's
-/// name and certificate DER, which a provider trusts for the names it lists. The roots are the
-/// installation root and each certificate in a file `--trust-root` names. A certificate that
-/// follows the first in an operator's file is only part of the chain the listener presents. The
-/// first HTTPS listener creates the installation root. An `Err` holds the message that explains
-/// why HTTPS can't start.
-fn host_resolver(
-    host_certificates: &[HostCertificateFiles],
-    trust_roots: &[PathBuf],
-    environment: &Environment,
-) -> Result<Resolver, String> {
-    let state = state_directory(environment).ok_or(NO_STATE_DIRECTORY)?;
-    load_resolver(&state, host_certificates, trust_roots).map_err(https_problem)
+/// The certificates the HTTPS listeners present and the roots and certificates every provider
+/// trusts. `hosts` holds each operator's certificate, `root` issues each listener's own leaf at
+/// `now` for the names under `suffix` that the listener serves, `roots` holds the DER of each root
+/// to trust, and `certificates` each operator's name and certificate DER.
+struct Resolver {
+    hosts: HostResolver,
+    root: InstallationRoot,
+    now: SystemTime,
+    suffix: String,
+    roots: Vec<Vec<u8>>,
+    certificates: Vec<(String, Vec<u8>)>,
 }
 
-fn load_resolver(
-    state: &Path,
-    host_certificates: &[HostCertificateFiles],
-    trust_roots: &[PathBuf],
-) -> Result<Resolver, Box<dyn Error>> {
-    let hosts = host_certificates
+impl Resolver {
+    /// The resolver of the listener that serves `hosts` at the server names `names`: each
+    /// operator's certificate for those names, and otherwise a new leaf from the installation
+    /// root that names only these hosts, so a client that reaches the listener by another
+    /// listener's name rejects the handshake. A Key Vault host at `<vault>.vault.<suffix>` is
+    /// named by `*.vault.<suffix>` in the leaf, since its listener answers every vault there.
+    fn for_listener(
+        &self,
+        hosts: &[(Host, String)],
+        names: impl Iterator<Item = String>,
+    ) -> Result<HostResolver, String> {
+        let vaults = format!("*.vault.{}", self.suffix);
+        let under_vaults = format!(".vault.{}", self.suffix);
+        let served = hosts.iter().map(|(host, name)| {
+            let vault = *host == Host::KeyVault
+                && name
+                    .strip_suffix(&under_vaults)
+                    .is_some_and(|name| !name.is_empty() && !name.contains('.'));
+            if vault {
+                vaults.as_str()
+            } else {
+                name.as_str()
+            }
+        });
+        let leaf = self
+            .root
+            .issue_leaf(served, self.now)
+            .map_err(https_problem)?;
+        Ok(self.hosts.for_listener(names, leaf))
+    }
+}
+
+/// The certificates each HTTPS listener presents: a new leaf from the installation root for the
+/// listener's own names, and each operator's certificate, with the roots every provider trusts
+/// and each operator's name and certificate DER, which a provider trusts for the names it lists.
+/// The roots are the installation root and each certificate in a file `--trust-root` names. A
+/// certificate that follows the first in an operator's file is only part of the chain the
+/// listener presents. The first HTTPS listener creates the installation root. An `Err` holds the
+/// message that explains why HTTPS can't start.
+fn host_resolver(plan: &Plan, environment: &Environment) -> Result<Resolver, String> {
+    let state = state_directory(environment).ok_or(NO_STATE_DIRECTORY)?;
+    load_resolver(&state, plan).map_err(https_problem)
+}
+
+/// [`host_resolver`] in the state directory `state`.
+fn load_resolver(state: &Path, plan: &Plan) -> Result<Resolver, Box<dyn Error>> {
+    let suffix = name_suffix(&plan.cloud);
+    let hosts = plan
+        .host_certificates
         .iter()
         .map(|files| {
-            HostCertificate::load_local(&files.name, &files.certificate, &files.key)
+            HostCertificate::load_local(&files.name, suffix, &files.certificate, &files.key)
                 .map_err(|error| -> Box<dyn Error> { Box::new(error) })
         })
         .collect::<Result<Vec<_>, _>>()?;
     HostResolver::check_distinct(&hosts)?;
     let now = now();
     let root = InstallationRoot::load_or_create(state, now)?;
-    let leaf = root.issue_authority_leaf(now)?;
     let certificates = hosts
         .iter()
         .map(|host| (host.name().to_owned(), host.certificate_der().to_vec()))
         .collect();
     let mut roots = vec![root.certificate_der().to_vec()];
-    for path in trust_roots {
+    for path in &plan.trust_roots {
         for added in load_trust_roots(path)? {
             if !roots.iter().any(|known| known.as_slice() == added.as_ref()) {
                 roots.push(added.to_vec());
             }
         }
     }
-    Ok((HostResolver::new(leaf, hosts)?, roots, certificates))
+    let unnamed = root.issue_leaf(std::iter::empty(), now)?;
+    Ok(Resolver {
+        hosts: HostResolver::new(unnamed, hosts)?,
+        root,
+        now,
+        suffix: suffix.to_owned(),
+        roots,
+        certificates,
+    })
 }
 
 /// The message that explains why HTTPS can't start.

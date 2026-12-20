@@ -49,7 +49,9 @@ mod trust_root;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
 pub use host_name::{host_matches, preferred_for};
-pub use local_names::{authority_leaf_covers, is_local_dns_name, is_local_wildcard_name};
+pub use local_names::{
+    authority_leaf_covers, is_local_dns_name, is_local_wildcard_name, is_served_name, leaf_names,
+};
 pub use powershell::powershell_string;
 #[cfg(any(unix, windows))]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};

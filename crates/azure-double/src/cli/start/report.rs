@@ -5,12 +5,14 @@ use std::net::IpAddr;
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
+use super::super::addressing::{ADDRESSING_OPTION, NAME_SUFFIX_OPTION};
 use super::super::cloud::Registration;
 use super::seed::{self, Seeding};
 use super::{SERVICES, Service, managed_identity};
 
 const HELP_HEAD: &str = "\
-Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
+Usage: azure-double start [--addressing localhost|named [--name-suffix <suffix>]]
+                          [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
                           [--portal-bind <address>]
                           [--trust-root <certificate>]... [--request-log <path>] [--service <name>]...
@@ -20,9 +22,11 @@ Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origi
 
 Runs Azure Double in the foreground: the portal and each emulated Azure service, each on its own
 listener unless HTTPS origins share a port. Every listener listens on 127.0.0.1 unless --bind
-or --portal-bind names other addresses. The portal serves plain HTTP, and each other listener
-does too unless its origin option makes it serve HTTPS. The managed identity listener, when it
-runs, listens on the address its origin names instead, which can be 169.254.169.254. Once every
+or --portal-bind names other addresses. The portal serves plain HTTP. Resource Manager, the
+sign-in authority, and Microsoft Graph serve HTTPS at the origins the addressing gives them, and
+Key Vault and Azure DevOps serve plain HTTP, unless a port or origin option chooses otherwise.
+The managed identity listener, when it runs, listens on the address its origin names instead,
+which can be 169.254.169.254. Once every
 listener accepts connections, standard output lists each endpoint and the 'az cloud register'
 command that points the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and
 the command exits with status 0.
@@ -32,6 +36,15 @@ Options:
 
 const HELP_TAIL: &str = "\
 With a port of 0, the operating system picks a free port.
+
+--addressing chooses how start names each service. The default, localhost, serves Resource
+Manager, the sign-in authority, and Microsoft Graph at https://localhost:7401, :7402, and :7403,
+with the public cloud's identities. named serves Azure Double's own cloud, with each service
+under the name suffix: https://management.<suffix>:7401, https://login.<suffix>:7402,
+https://graph.<suffix>:7403, and each vault at https://<vault>.vault.<suffix>:7404, with
+identities derived from the suffix. --name-suffix chooses the suffix, azure-double.localhost by
+default, and must end in .localhost. Clients reach these names only where *.localhost resolves
+to this machine natively; elsewhere use the default.
 
 Without --service, start reads the services to start from AZURE_DOUBLE_SERVICES, a list of names
 separated by commas, and with neither, every service starts. Any --service replaces the variable.
@@ -52,13 +65,16 @@ authority address, and the users who can sign in to it, and --output json lists 
 address and --output json gives it as null.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
-restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
-may also be a wildcard such as *.vault.azure-double.localhost, under which the vault the Key Vault
-configuration names with vaultName answers, such as contoso.vault.azure-double.localhost.
-The installation root covers localhost, 127.0.0.1, and names one label below vault.azure-double.localhost.
+restricted to localhost, 127.0.0.1, and names under the name suffix, such as
+graph.azure-double.localhost. The Key Vault origin may also be a wildcard such as
+*.vault.azure-double.localhost, under which the vault the Key Vault configuration names with
+vaultName answers, such as contoso.vault.azure-double.localhost. Each start issues a
+certificate from the installation root for localhost, 127.0.0.1, ::1, and every name it serves,
+and keeps it in Azure Double's own state; 'azure-double certificate names' lists the names. Start
+changes no trust store and no name resolution.
 Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
-Use --host-certificate for other concrete local DNS names or a local wildcard. By default localhost HTTPS origins
-also bind ::1 when available. HTTPS origins with the same port
+Use --host-certificate for other names under the name suffix or a wildcard under it. By default
+localhost HTTPS origins also bind ::1 when available. HTTPS origins with the same port
 share one listener. It sends each request to the service whose host the request names,
 and answers 421 (Misdirected Request) when no service
 there has that name, or when the name differs from the one the client connected with.
@@ -150,6 +166,19 @@ pub(super) fn help() -> String {
                 .map(|(option, summary)| ((*option).to_owned(), (*summary).to_owned())),
         )
         .chain([
+            (
+                format!("{ADDRESSING_OPTION} localhost|named"),
+                "Name each service at localhost, the default,".to_owned(),
+            ),
+            (
+                String::new(),
+                "or under the name suffix, Azure Double's own cloud.".to_owned(),
+            ),
+            (
+                format!("{NAME_SUFFIX_OPTION} <suffix>"),
+                "With named, the suffix, ending in .localhost.".to_owned(),
+            ),
+            (String::new(), "Default: azure-double.localhost.".to_owned()),
             (
                 format!("{} <origin>", managed_identity::ORIGIN_OPTION),
                 format!(

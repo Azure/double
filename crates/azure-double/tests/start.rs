@@ -475,7 +475,7 @@ fn devops_refuses_wildcard_and_nonlocal_https_origins() {
 }
 
 /// Only the Key Vault origin may be a wildcard, as the public cloud serves each vault at its own
-/// name, and only as one leading `*.` label before a concrete name under `localhost`.
+/// name, and only as one leading `*.` label before the name suffix or a name under it.
 #[test]
 fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_vault_only() {
     for (option, origin, listener) in [
@@ -497,8 +497,9 @@ fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_va
         assert_eq!(
             stderr,
             format!(
-                "The {listener} origin {origin} must use localhost, a concrete .localhost \
-                 subdomain, or 127.0.0.1. Run 'azure-double start --help' for usage.\n"
+                "The {listener} origin {origin} must use localhost, 127.0.0.1, or a name under \
+                 azure-double.localhost, the name suffix. Run 'azure-double start --help' for \
+                 usage.\n"
             ),
             "{origin}"
         );
@@ -544,33 +545,13 @@ fn a_wildcard_host_certificate_name_is_one_leading_label_under_a_concrete_local_
         assert_eq!(
             stderr,
             format!(
-                "--host-certificate name {name} must use localhost or a concrete .localhost \
-                 subdomain. Run 'azure-double start --help' for usage.\n"
+                "--host-certificate name {name} must be localhost or a name under \
+                 azure-double.localhost, the name suffix. Run 'azure-double start --help' for \
+                 usage.\n"
             ),
             "{name}"
         );
     }
-}
-
-/// A wildcard Key Vault origin outside the installation leaf's `*.vault.azure-double.localhost` needs a
-/// certificate that lists the same wildcard; one for a single vault doesn't serve every vault.
-#[test]
-fn a_wildcard_origin_outside_the_default_leaf_needs_a_wildcard_certificate() {
-    let origin = "https://*.keys.azure-double.localhost:0";
-    let (status, stdout, stderr) = run_start(&[
-        "--key-vault-origin",
-        origin,
-        "--host-certificate",
-        "contoso.keys.azure-double.localhost=missing.pem,missing-key.pem",
-    ]);
-    assert_eq!(status.code(), Some(2), "{stderr}");
-    assert_eq!(stdout, "");
-    assert!(
-        stderr.starts_with(&format!(
-            "The Key Vault origin {origin} names a host Azure Double has no certificate for."
-        )),
-        "{stderr}"
-    );
 }
 
 #[test]
@@ -587,15 +568,6 @@ fn a_host_certificate_needs_an_https_listener() {
 }
 
 #[test]
-fn a_local_origin_outside_the_default_leaf_needs_an_explicit_certificate() {
-    let (status, stdout, stderr) =
-        run_start(&["--graph-origin", "https://graph.azure-double.localhost:0"]);
-    assert_eq!(status.code(), Some(2), "{stderr}");
-    assert_eq!(stdout, "");
-    assert!(stderr.contains("no certificate for"), "{stderr}");
-}
-
-#[test]
 fn a_public_certificate_mapping_is_refused_even_on_a_local_listener() {
     let (status, stdout, stderr) = run_start(&[
         "--graph-origin",
@@ -605,7 +577,7 @@ fn a_public_certificate_mapping_is_refused_even_on_a_local_listener() {
     ]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
-    assert!(stderr.contains("must use localhost"), "{stderr}");
+    assert!(stderr.contains("must be localhost"), "{stderr}");
 }
 
 /// Azure Double records the roots to trust only for its HTTPS listeners, so a root needs one.

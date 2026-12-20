@@ -32,14 +32,19 @@ const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>] [--ve
 pub(crate) const ENGINE: &str = "podman";
 const LABEL: &str = "org.azure.double.run";
 const HOME: &str = "/home/dev";
-/// The readiness keys, advertised hosts, and default ports of `azure-double start`.
-const ENDPOINTS: [(&str, &str, u16); 5] = [
-    ("portal", "127.0.0.1", 7400),
-    ("resourceManager", "localhost", 7401),
-    ("authority", "localhost", 7402),
-    ("graph", "localhost", 7403),
-    ("keyVault", "localhost", 7404),
+/// The readiness keys, schemes, advertised hosts, and default ports of `azure-double start`.
+const ENDPOINTS: [(&str, &str, &str, u16); 5] = [
+    ("portal", "http", "127.0.0.1", 7400),
+    ("resourceManager", "https", "localhost", 7401),
+    ("authority", "https", "localhost", 7402),
+    ("graph", "https", "localhost", 7403),
+    ("keyVault", "http", "localhost", 7404),
 ];
+/// Where the check keeps the installation root, which `curl` trusts for the HTTPS listeners.
+const ROOT_FILE: &str = "installation-root.pem";
+/// The addresses, in the hexadecimal form of `/proc/net/tcp` and `/proc/net/tcp6`, of 127.0.0.1
+/// and `::1`.
+const LOOPBACK: [&str; 2] = ["0100007F", "00000000000000000000000001000000"];
 const CHECKS: usize = 12;
 /// Images of other Linux distributions, each pinned by digest, one per line. The release's static
 /// build must run in each one. The CI workflow pulls them before it turns the network off.
@@ -1240,8 +1245,10 @@ impl Target<'_> {
 
     fn get(&self, url: &str) -> Result<Response, String> {
         let output = self.login(
-            "curl -sS --max-time 5 -w '\\n%{http_code}\\n%{content_type}' \"$1\"",
-            &[url],
+            "root=\"$HOME/$2\"
+             if [ -s \"$root\" ]; then trust=(--cacert \"$root\"); else trust=(); fi
+             curl -sS --max-time 5 \"${trust[@]}\" -w '\\n%{http_code}\\n%{content_type}' \"$1\"",
+            &[url, ROOT_FILE],
         )?;
         expect(
             output.status.success(),
@@ -1262,14 +1269,19 @@ impl Target<'_> {
         })
     }
 
-    /// Checks that each port listens on 127.0.0.1 only, from the kernel's socket tables.
+    /// Checks that each port listens on loopback addresses only, from the kernel's socket tables:
+    /// 127.0.0.1, and `::1` for a listener whose HTTPS hosts include `localhost`.
     fn loopback_only(&self, ports: &[u16]) -> Check {
         let sockets = self.login("cat /proc/net/tcp /proc/net/tcp6", &[])?;
         for port in ports {
             let listening = listening(&text(&sockets.stdout), *port);
-            if listening.is_empty() || listening.iter().any(|address| address != "0100007F") {
+            if !listening.iter().any(|address| address == LOOPBACK[0])
+                || listening
+                    .iter()
+                    .any(|address| !LOOPBACK.contains(&address.as_str()))
+            {
                 return Err(format!(
-                    "port {port} listens on {listening:?}, not 127.0.0.1 only"
+                    "port {port} listens on {listening:?}, not loopback only"
                 ));
             }
         }
@@ -1327,9 +1339,18 @@ impl Target<'_> {
             if ready["ready"] != true {
                 return Err(format!("readiness line {ready} lacks ready: true"));
             }
+            let root = self.login(
+                "azure-double certificate export > \"$HOME/$1\"",
+                &[ROOT_FILE],
+            )?;
+            expect(
+                root.status.success(),
+                "azure-double certificate export failed",
+                &root,
+            )?;
             let mut ports = Vec::new();
-            for (key, host, port) in ENDPOINTS {
-                let expected = format!("http://{host}:{port}/");
+            for (key, scheme, host, port) in ENDPOINTS {
+                let expected = format!("{scheme}://{host}:{port}/");
                 if ready["endpoints"][key] != expected.as_str() {
                     return Err(format!(
                         "readiness line {ready} does not report {key} at {expected}"
@@ -1337,8 +1358,8 @@ impl Target<'_> {
                 }
                 ports.push(port);
             }
-            let (_, host, port) = ENDPOINTS[0];
-            let portal = format!("http://{host}:{port}/");
+            let (_, scheme, host, port) = ENDPOINTS[0];
+            let portal = format!("{scheme}://{host}:{port}/");
             self.shell_page(&portal)?;
             let status = self.get(&format!("{portal}api/status"))?;
             let report: Value = serde_json::from_str(&status.body)
@@ -1369,8 +1390,8 @@ impl Target<'_> {
             )?;
             // Every service listener answers a path that no provider route serves with the `501`
             // that docs/providers.md documents, naming the method and the path without its query.
-            for (key, host, port) in &ENDPOINTS[1..] {
-                let url = format!("http://{host}:{port}/{UNROUTED}?probe=1");
+            for (key, scheme, host, port) in &ENDPOINTS[1..] {
+                let url = format!("{scheme}://{host}:{port}/{UNROUTED}?probe=1");
                 let response = self.get(&url)?;
                 let expected = json!({ "error": {
                     "code": "NotImplemented",

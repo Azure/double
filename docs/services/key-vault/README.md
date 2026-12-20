@@ -269,9 +269,9 @@ Each row here adds what the matrix row that links it leaves out.
 
 A test seeds secrets through the data-plane operations themselves. These steps use fictional names only.
 
-1. Start Azure Double with `azure-double start`. The Key Vault listener answers at `http://127.0.0.1:7404/` and the Microsoft Entra ID authority at `http://127.0.0.1:7402/`.
+1. Start Azure Double with `azure-double start`. The Key Vault listener answers at `http://127.0.0.1:7404/` and the Microsoft Entra ID authority at `https://localhost:7402/`, with a certificate from the installation root that `azure-double certificate env` lets clients trust.
 2. Import a fictional tenant with `azure-double tenant import --document tenant.json`, as [Manage Azure Double](../../management.md) describes. The tenant holds an application, `Inventory Worker`, with a fictional client secret and a service principal. It also holds a service principal whose `appId` is the Key Vault application ID `cfa8b339-82a2-471a-a3c9-0fc0be7a4093`.
-3. Configure the vault with `azure-double key vault configure --document vault.json`. The document sets the tenant, the authority `http://127.0.0.1:7402/`, and grants the `Inventory Worker` service principal `set`, `get` and `list`.
+3. Configure the vault with `azure-double key vault configure --document vault.json`. The document sets the tenant, the authority `https://localhost:7402/`, and grants the `Inventory Worker` service principal `set`, `get` and `list`.
 4. Request a token from the local authority with the client credentials grant and scope `cfa8b339-82a2-471a-a3c9-0fc0be7a4093/.default`, as [Microsoft Entra ID authority](../entra/README.md) describes, and keep its `access_token` in `TOKEN`. The token's audience is the Key Vault application ID, which the vault accepts. Set `ENDPOINT` to `http://127.0.0.1:7404`.
 
 Set a secret with SetSecret. The response returns the new version:

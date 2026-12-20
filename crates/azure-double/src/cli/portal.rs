@@ -6,6 +6,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::{Host, Provider, usage_error};
 
 use crate::management::Catalog;
@@ -98,6 +99,7 @@ fn start(
         catalog,
         services,
         None,
+        CloudProfile::public(),
         |origins, _| {
             let url = origins.get(Host::Portal).unwrap_or_default();
             let line = if json {

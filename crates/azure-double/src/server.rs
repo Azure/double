@@ -12,6 +12,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::{Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
@@ -150,7 +151,8 @@ impl From<io::Error> for Failure {
 /// the operating system pick a free port. Before any provider's route is tried, each provider's
 /// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
 /// answers with `429 Too Many Requests`. `services` supplies the request log and the authorizer
-/// used by each provider call. `identity_header` is the App Service secret, if enabled.
+/// used by each provider call. `identity_header` is the App Service secret, if enabled. `cloud`
+/// is the cloud profile every provider call reads, such as the audiences a token must name.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host and, for each listener in the
@@ -163,6 +165,7 @@ pub(crate) fn run(
     catalog: Catalog,
     services: Services,
     identity_header: Option<String>,
+    cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let runtime = runtime::Builder::new_current_thread()
@@ -175,6 +178,7 @@ pub(crate) fn run(
         catalog,
         services,
         identity_header,
+        cloud,
         ready,
     ));
     // Provider calls run on the blocking pool, and dropping the runtime would wait for each one
@@ -249,6 +253,7 @@ async fn serve(
     catalog: Catalog,
     services: Services,
     identity_header: Option<String>,
+    cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let roots = roots(&listeners);
@@ -300,6 +305,7 @@ async fn serve(
         Routes::new(providers),
         catalog,
         origins(served)
+            .with_cloud(cloud)
             .with_roots(roots)
             .with_certificates(certificates),
         providers.to_vec(),

@@ -13,8 +13,10 @@ In a disposable container with outbound networking disabled, [start Azure Double
   export AZURE_CONFIG_DIR
   export AZURE_CORE_COLLECT_TELEMETRY=false AZURE_CORE_CHECK_VERSION=false
   export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=no
-  arm=http://localhost:7401
-  curl -fsS -o /dev/null -w 'Metadata: %{http_code}\n' "$arm/metadata/endpoints?api-version=2022-09-01"
+  azure-double certificate export > "$AZURE_CONFIG_DIR/root.pem"
+  export REQUESTS_CA_BUNDLE="$AZURE_CONFIG_DIR/root.pem"
+  arm=https://localhost:7401
+  curl -fsS --cacert "$REQUESTS_CA_BUNDLE" -o /dev/null -w 'Metadata: %{http_code}\n' "$arm/metadata/endpoints?api-version=2022-09-01"
   previous=$(az cloud show --query name -o tsv)
   az cloud register --name AzureDouble --endpoint-resource-manager "$arm"
   az cloud set --name AzureDouble --only-show-errors
@@ -28,16 +30,16 @@ The first line shows the HTTP status from `curl`. The second shows the Resource 
 
 ```console
 Metadata: 200
-http://localhost:7401
+https://localhost:7401
 ```
 
 If you choose a different port, use the address from startup without its final slash. Azure CLI 2.94.1 appends `/metadata/endpoints`; a trailing slash gives it `//metadata/endpoints`, which returns `501`.
 
-For HTTPS, use the HTTPS address and set `REQUESTS_CA_BUNDLE` in the subshell to the file from `azure-double certificate export`. Pass the same file to `curl` with `--cacert`. No change to the system trust store is necessary.
+The Resource Manager listener speaks HTTPS by default, so the subshell sets `REQUESTS_CA_BUNDLE`, which the Azure CLI reads, to the installation root from `azure-double certificate export`, and passes the same file to `curl` with `--cacert`. No change to the system trust store is necessary. For a listener given `--resource-manager-port`, which speaks plain HTTP, use its `http://` address and leave out the root.
 
 ## What the CLI discovers
 
-`GET /metadata/endpoints?api-version=2022-09-01` needs no token. The response contains the cloud name `AzureDouble`, the running Resource Manager, sign-in authority and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) addresses, and the cloud profile's Resource Manager audiences, `https://management.core.windows.net/` and `https://management.azure.com/`. The cloud profile lives in [`azure-double-cloud`](../../../crates/azure-double-cloud/src/lib.rs), so the response, the `az cloud register` command that `azure-double start` prints, and the audiences Resource Manager accepts can't disagree. The [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) suffix appears only when the Key Vault origin is a wildcard. The suffix locates the one vault the instance serves, the name that the Key Vault configuration's [`vaultName`](../key-vault/configure.md) puts in place of the `*`; a request for any other name under the suffix gets `421 Misdirected Request`. The suffix is the wildcard's host and port, for example `vault.azure-double.localhost:7404` for `https://*.vault.azure-double.localhost:7404`. The CLI adds a leading dot.
+`GET /metadata/endpoints?api-version=2022-09-01` needs no token. The response contains the cloud name, the running Resource Manager, sign-in authority and [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) addresses, and the cloud profile's Resource Manager audiences. By default, the cloud is `AzureDouble` and the audiences are the public cloud's, `https://management.core.windows.net/` and `https://management.azure.com/`. Under [`--addressing named`](../../start-azure-double.md#choose-the-addressing), Azure Double's own cloud, the name is the name suffix, such as `azure-double.localhost`, and the one audience is `https://management.<suffix>/`. The cloud profile lives in [`azure-double-cloud`](../../../crates/azure-double-cloud/src/lib.rs), so the response, the `az cloud register` command that `azure-double start` prints, and the audiences Resource Manager accepts can't disagree. The [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) suffix appears only when the Key Vault origin is a wildcard, as it is under `--addressing named`. The suffix locates the one vault the instance serves, the name that the Key Vault configuration's [`vaultName`](../key-vault/configure.md) puts in place of the `*`; a request for any other name under the suffix gets `421 Misdirected Request`. The suffix is the wildcard's host and port, for example `vault.azure-double.localhost:7404` for `https://*.vault.azure-double.localhost:7404`. The CLI adds a leading dot.
 
 Azure CLI 2.94.1 keeps the address you pass to `az cloud register` in `endpoints.resourceManager`, without a trailing slash. It copies the first published audience, `https://management.core.windows.net/`, into `endpoints.management` and `endpoints.activeDirectoryResourceId`, the same audience the printed command gives.
 
@@ -48,13 +50,13 @@ Specify `api-version=2022-09-01` exactly once. Azure Double returns `400 Unsuppo
 Use [Subscriptions - Get](https://learn.microsoft.com/en-us/rest/api/resources/subscriptions/get?view=rest-resources-2022-12-01) to read one [stored subscription](../../management.md#subscriptions). Azure Double verifies the token through the [shared bearer check](../../../crates/azure-double-bearer/src/lib.rs) and looks up the subscription only in the token's tenant. Any valid Resource Manager token for that tenant can read its subscriptions. The read does not check role assignments.
 
 1. [Import a tenant](../../management.md#tenants) with a subscription, a test application and service principals for the application and Resource Manager. For the Resource Manager service principal, include the local address from [cloud metadata](#what-the-cli-discovers) in `servicePrincipalNames`, with and without its final slash. The import returns `200`.
-2. Request a token from the [local sign-in authority](../entra/README.md#tokens-and-claims). For the default HTTP listener, use the scope `http://localhost:7401/.default`. The response is JSON that contains `access_token`. Keep that test access token in the Bash variable `token`.
+2. Request a token from the [local sign-in authority](../entra/README.md#tokens-and-claims). For the default listener, use the scope `https://localhost:7401/.default`, and save the installation root that the listener's certificate chains to with `azure-double certificate export > root.pem`. The response is JSON that contains `access_token`. Keep that test access token in the Bash variable `token`.
 3. Run the following command in the same container. Replace the fictional subscription ID with yours. If you change the address, use it in both the scope and the request.
 
 ```bash
-arm=http://localhost:7401
+arm=https://localhost:7401
 subscription=aaaaaaaa-0000-4000-8000-000000000001
-printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions/$subscription?api-version=2022-12-01"
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS --cacert root.pem -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions/$subscription?api-version=2022-12-01"
 ```
 
 For the fictional subscription **First**, the response includes the tenant ID and the default state:
@@ -100,8 +102,8 @@ Use [Subscriptions - List](https://learn.microsoft.com/en-us/rest/api/resources/
 With the token from [Read a subscription](#read-a-subscription), run:
 
 ```bash
-arm=http://localhost:7401
-printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions?api-version=2022-12-01"
+arm=https://localhost:7401
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS --cacert root.pem -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions?api-version=2022-12-01"
 ```
 
 The answer lists each subscription in the shape [Read a subscription](#read-a-subscription) returns for the same `api-version`, in one page:
