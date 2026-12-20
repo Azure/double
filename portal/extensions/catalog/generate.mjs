@@ -16,11 +16,17 @@ import { fileURLToPath } from "node:url";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const REPO = join(here, "../../..");
 
-const cells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+const cells = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.replaceAll("\\|", "|").trim());
 const plain = (text) => text.replace(/`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
 const firstUrl = (text) => text.match(/https?:\/\/[^\s)\]|]+/)?.[0].replace(/[.,;]+$/, "") ?? null;
 const humanize = (id) => (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(id) ? `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", " ")}` : id);
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "row";
+
+// The coverage matrix the factory's generator writes (factory/checks/prompts/src/docs.rs): this
+// header, one of its four statuses on each row, and an optional link to the page's detailed
+// evidence table at the end of the evidence cell.
+const COVERAGE_HEADER = "| Behavior | Status | Evidence or reason |";
+const DETAILS_LINK = "[Details](#coverage-details)";
 
 function tableAfter(lines, from) {
   const rows = [];
@@ -51,15 +57,12 @@ function surfaceFor(rules, text) {
  * Parses the acceptance clients out of an evidence cell. A generated cell names the one client that
  * ran on its runner, as in "Acceptance: passed with A 1.0 on runner r; suite dependencies: B 2.0.",
  * and only that client gets the credit. The runner's name runs to the suite dependencies or to the
- * end of the cell, so it may contain spaces. An older cell lists every client, as in
- * "Acceptance: passed with A 1.0, B 2.0."
+ * end of the cell, so it may contain spaces. Any other cell records no passing client.
  */
 function acceptanceOf(evidence) {
   const runner = evidence.match(/Acceptance:\s*passed with (.+?) on runner .+?(?:; suite dependencies: .*)?\.\s*$/);
   if (runner) return { result: "passed", clients: [runner[1].trim()] };
-  const match = evidence.match(/Acceptance:\s*passed with (.+?)\.(?:\s|$)/);
-  if (!match) return { result: "not-recorded", clients: [] };
-  return { result: "passed", clients: match[1].split(/,\s*/).map((client) => client.trim()).filter(Boolean) };
+  return { result: "not-recorded", clients: [] };
 }
 
 /** Reads the operations table and the coverage matrix of one service page. */
@@ -131,15 +134,20 @@ export function parseDocument(markdown, rules) {
   const start = lines.findIndex((line) => line.includes("<!-- coverage-matrix:start -->"));
   const end = lines.findIndex((line) => line.includes("<!-- coverage-matrix:end -->"));
   if (start >= 0 && end > start) {
-    const header = lines.findIndex((line, index) => index > start && index < end && /^\|\s*Behavior\s*\|/.test(line));
-    if (header >= 0) {
-      for (const [behavior, status, evidence = ""] of tableAfter(lines.slice(0, end), header)) {
-        const emulated = /^Supported$/i.test(status);
-        const unverified = /^Unverified$/i.test(status);
-        if (!emulated && !unverified && !/^(Not implemented|Unsupported)$/i.test(status)) continue;
+    if (lines[start + 1] !== COVERAGE_HEADER || lines[start + 2] !== "|---|---|---|") {
+      problems.push(`The coverage matrix doesn't start with the generated header ${COVERAGE_HEADER}; its rows were left out.`);
+    } else {
+      for (const [behavior, status = "", cell = ""] of tableAfter(lines.slice(0, end), start + 1)) {
+        const evidence = cell.endsWith(DETAILS_LINK) ? cell.slice(0, -DETAILS_LINK.length).trim() : cell;
+        const provider = status.match(/^Provided by \[([^\]]+)\]\([^)]*\)$/)?.[1];
+        const emulated = status === "Supported";
+        if (!emulated && !provider && status !== "Not implemented" && status !== "Unsupported") {
+          problems.push(`${plain(behavior)}: status "${status}" isn't one the coverage matrix generator writes; the row was left out.`);
+          continue;
+        }
         const name = plain(behavior);
         const id = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) ? name : slug(name);
-        const reason = plain(evidence).split(/\s+Sources?:/)[0].trim();
+        const reason = provider ? `Provided by ${provider}. ${plain(evidence)}` : plain(evidence).split(/\s+Sources?:/)[0].trim();
         entries.push({
           id: unique(id),
           name: humanize(name),
@@ -148,7 +156,7 @@ export function parseDocument(markdown, rules) {
           state: emulated ? "emulated" : "discovered",
           ...(emulated ? {} : { reason }),
           source: firstUrl(evidence),
-          acceptance: emulated ? acceptanceOf(evidence) : { result: unverified ? "not-recorded" : "none", clients: [] },
+          acceptance: emulated ? acceptanceOf(evidence) : { result: "none", clients: [] },
         });
       }
     }

@@ -394,6 +394,10 @@ const TESTS: &[harness::Test] = &[
         docs::coverage_matrix_links_resolve_from_the_page,
     ),
     (
+        "matrix_rows_link_their_details",
+        docs::matrix_rows_link_their_details,
+    ),
+    (
         "matrix_covers_every_scenario",
         docs::matrix_covers_every_scenario,
     ),

@@ -410,7 +410,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -423,7 +423,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Groups/GroupsRequestBuilder.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -436,7 +436,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -449,7 +449,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/UsersRequestBuilder.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -462,7 +462,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -475,7 +475,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Users/Item/CheckMemberGroups/CheckMemberGroupsPostResponse.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -488,7 +488,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -501,7 +501,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -514,7 +514,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/27cf2238ad4c0775d467133fb79bc5f6068a9814/api-reference/v1.0/api/directoryobject-getmembergroups.md#http-request",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -527,7 +527,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Models/BaseCollectionPaginationCountResponse.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -540,7 +540,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -553,7 +553,7 @@
           "apiVersion": "v1.0",
           "surface": "cross-cutting",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -566,7 +566,20 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/users-groups-entra-apis/microsoft-graph-api-query-can-not-get-business-to-business-user",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reproduce-request-ids-from-seed",
+          "name": "Reproduce request ids from seed",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -579,7 +592,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/issues/1435",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -592,7 +605,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#optional-query-parameters",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -605,7 +618,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0#response",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -618,7 +631,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -631,7 +644,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-php/issues/1163",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -644,7 +657,7 @@
           "apiVersion": "v1.0",
           "surface": "external-trigger",
           "state": "emulated",
-          "source": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -657,7 +670,7 @@
           "apiVersion": "v1.0",
           "surface": "external-trigger",
           "state": "emulated",
-          "source": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -670,7 +683,7 @@
           "apiVersion": "v1.0",
           "surface": "external-trigger",
           "state": "emulated",
-          "source": "https://github.com/microsoft/kiota-dotnet/blob/273e23072904ded60e22a434013475975d80049a/src/http/httpClient/Middleware/RetryHandler.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -683,7 +696,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -704,8 +717,34 @@
         },
         {
           "service": "graph",
-          "id": "follow-service-principal-continuations-page-size-filtered-to",
-          "name": "follow-service-principal-continuations: page size, filtered total and continuation",
+          "id": "filter-service-principals-by-app-id",
+          "name": "Filter service principals by app id",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "follow-service-principal-continuations",
+          "name": "Follow service principal continuations",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "project-service-principal-certificates",
+          "name": "Project service principal certificates",
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
@@ -722,7 +761,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/Item/ServicePrincipalItemRequestBuilder.cs",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -735,7 +774,20 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipalsWithAppId/ServicePrincipalsWithAppIdRequestBuilder.cs",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "reject-roleless-other-service-principal",
+          "name": "Reject roleless other service principal",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -748,7 +800,7 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/microsoft/SharePoint-Embedded-VS-Code-Extension/blob/b93365a6f4cf265bae2c7697689f41d33f9b332e/src/services/Graph/ApplicationService.ts#L806-L813",
+          "source": null,
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -761,8 +813,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The checkMemberGroups documentation permits up to 20 group IDs but does not define the response above 20.",
-          "source": null,
+          "reason": "The checkMemberGroups documentation permits up to 20 group IDs but does not define the response above 20. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -775,8 +827,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Learn page and pinned OpenAPI description disagree on the result-limit error code.",
-          "source": null,
+          "reason": "The Learn page and pinned OpenAPI description disagree on the result-limit error code. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-getmembergroups?view=graph-rest-1.0",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -789,8 +841,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The pinned OpenAPI description marks these operations pageable, but does not define continuation method, body or token rules.",
-          "source": null,
+          "reason": "The pinned OpenAPI description marks these operations pageable, but does not define continuation method, body or token rules. Excluded in the Graph suite.",
+          "source": "https://github.com/microsoftgraph/msgraph-metadata/blob/a55727ff617f5e834137b249c424af3af5d5595b/openapi/v1.0/openapi.yaml",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -803,8 +855,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The documented error guidance does not establish the exact error code for a missing membership action target; the emulator answers 501 NotImplemented.",
-          "source": null,
+          "reason": "The documented error guidance does not establish the exact error code for a missing membership action target; the emulator answers 501 NotImplemented. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/graph/errors",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -817,8 +869,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The checkMemberGroups documentation warns that invalid IDs can fail the request but does not establish duplicate handling or exact malformed-ID responses.",
-          "source": null,
+          "reason": "The checkMemberGroups documentation warns that invalid IDs can fail the request but does not establish duplicate handling or exact malformed-ID responses. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -831,8 +883,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The user and advanced-query documentation describes filtering forms but does not determine property collation or the exact malformed-filter error.",
-          "source": null,
+          "reason": "The user and advanced-query documentation describes filtering forms but does not determine property collation or the exact malformed-filter error. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -845,8 +897,8 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The supplied seed lacks permissions required by some routes, and the locked validation does not establish full enforcement or exact wire errors.",
-          "source": null,
+          "reason": "The supplied seed lacks permissions required by some routes, and the locked validation does not establish full enforcement or exact wire errors. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/graph/api/directoryobject-checkmembergroups?view=graph-rest-1.0",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -859,8 +911,22 @@
           "apiVersion": "v1.0",
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "Microsoft documentation describes both 401 claims challenges and 403 insufficient_claims responses but does not establish the selection conditions for this scenario.",
-          "source": null,
+          "reason": "Microsoft documentation describes both 401 claims challenges and 403 insufficient_claims responses but does not establish the selection conditions for this scenario. Excluded in the Graph suite.",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/claims-challenge",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "graph",
+          "id": "service-principal-customsecurityattributes",
+          "name": "Service principal customSecurityAttributes",
+          "apiVersion": "v1.0",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Reads omit customSecurityAttributes, and selecting it answers 501 NotImplemented on the list and both single-read routes: the resource contract requires explicit selection and separate authorization, which Azure Double doesn't model.",
+          "source": "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/00334ab9285742532d79551798d86e1739121b93/api-reference/v1.0/resources/serviceprincipal.md#properties",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -874,7 +940,7 @@
           "surface": "data-plane",
           "state": "discovered",
           "reason": "The supplied shared tenant store does not model these fields or resource types. Scenarios requiring them cannot receive fabricated values or memberships.",
-          "source": null,
+          "source": "https://learn.microsoft.com/en-us/graph/api/user-list-memberof?view=graph-rest-1.0",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -888,7 +954,7 @@
           "surface": "cross-cutting",
           "state": "discovered",
           "reason": "Fake only what tests need: retain these dependencies in discovery without implementing another identity provider in Graph. Azure Monitor tokens and workload federation also belong to the identity build.",
-          "source": null,
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
           "acceptance": {
             "result": "none",
             "clients": []
@@ -1227,8 +1293,7 @@
           "name": "Secret version lifecycle",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1241,8 +1306,7 @@
           "name": "Python latest property update",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1255,8 +1319,7 @@
           "name": "Enumerate secret pages",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1269,8 +1332,7 @@
           "name": "Python enumerate secret pages",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1283,8 +1345,7 @@
           "name": "Delete recover purge",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1297,8 +1358,7 @@
           "name": "Backup restore versions",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1311,8 +1371,7 @@
           "name": "Disabled secret transition",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1325,8 +1384,7 @@
           "name": "Read outside validity window",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1339,8 +1397,7 @@
           "name": "Permission isolation",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1353,8 +1410,7 @@
           "name": "Https bearer challenge",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1367,8 +1423,7 @@
           "name": "V1 v2 token validation",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1381,8 +1436,7 @@
           "name": "Key vault audience alias",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1395,8 +1449,7 @@
           "name": "Missing secret error and request id",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1409,8 +1462,7 @@
           "name": "Malformed backup error",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1423,8 +1475,7 @@
           "name": "Retry read without mutation",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1437,8 +1488,7 @@
           "name": "Python retry read without mutation",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1451,8 +1501,7 @@
           "name": "Dotnet refuses http authentication",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required. The .NET client sends no authenticated request to the portal's plain-HTTP listener; this test does not reach the Key Vault data plane.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1465,8 +1514,7 @@
           "name": "Python https and http authentication",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1479,8 +1527,7 @@
           "name": "Purge protection preserves recovery",
           "apiVersion": null,
           "surface": "data-plane",
-          "state": "discovered",
-          "reason": "Required acceptance scenario.",
+          "state": "emulated",
           "source": null,
           "acceptance": {
             "result": "not-recorded",
@@ -1495,6 +1542,20 @@
           "surface": "data-plane",
           "state": "discovered",
           "reason": "Nested groups, group overage, inherited role-based access control and their propagation through the shared directory have no documented, testable contract for this provider to reproduce; the vault authorizes only the users, service principals and direct-member groups its grants list, as the \"Differences from Azure\" section below states.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "api-version-rejection-details",
+          "name": "Api version rejection details",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "An omitted or unsupported api-version has no documented, testable error contract; the vault accepts the request instead of inventing an error, as the \"Unknown behavior\" section below states.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -1522,7 +1583,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1536,7 +1597,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1550,7 +1611,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1564,7 +1625,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1578,7 +1639,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1592,7 +1653,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1606,7 +1667,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1620,7 +1681,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request. The vault's grants configuration sets each caller's permissions.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests. The vault's grants configuration sets each caller's permissions.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
           "acceptance": {
             "result": "none",
@@ -1634,7 +1695,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to every request. No request returns a vaultUri; use the Key Vault listener's origin as the vault URL.",
+          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests. No request returns a vaultUri; use the Key Vault listener's origin as the vault URL.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
           "acceptance": {
             "result": "none",
@@ -1648,7 +1709,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Azure CLI isn't a supported client of this provider. The Resource Manager listener answers 501, including to GET /metadata/endpoints and the resource-group operations.",
+          "reason": "The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, GET /metadata/endpoints, and the subscription reads, but the Resource Manager listener answers 501 to the resource-group and vault management operations.",
           "source": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py",
           "acceptance": {
             "result": "none",
@@ -1692,6 +1753,146 @@
           "state": "discovered",
           "reason": "The provider serves no keys or certificates routes, so those requests get 501.",
           "source": "https://learn.microsoft.com/en-us/azure/key-vault/general/developers-guide#developer-scenarios",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "vaults-list",
+          "name": "Vaults_List",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Resource Manager listener answers 501.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Resource Manager listener answers 501.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "resourcegroups-get",
+          "name": "ResourceGroups_Get",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Resource Manager listener answers 501.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "tenants-list",
+          "name": "Tenants_List",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Resource Manager listener answers 501.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "resources-list",
+          "name": "Resources_List",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The Resource Manager listener answers 501.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "post-tenant-oauth2-v2-0-token",
+          "name": "POST /{tenant}/oauth2/v2.0/token",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "get-tenant-v2-0-well-known-openid-configuration",
+          "name": "GET /{tenant}/v2.0/.well-known/openid-configuration",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "get-tenant-well-known-openid-configuration",
+          "name": "GET /{tenant}/.well-known/openid-configuration",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "get-metadata-endpoints",
+          "name": "GET /metadata/endpoints",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "subscriptions-list",
+          "name": "Subscriptions_List",
+          "apiVersion": null,
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
           "acceptance": {
             "result": "none",
             "clients": []
