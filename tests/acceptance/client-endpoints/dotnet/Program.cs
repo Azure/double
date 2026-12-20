@@ -163,10 +163,7 @@ Add("dotnet-azure-resourcemanager.resource-manager", none, async endpoint =>
 // Key Vault secrets client for .NET.
 Add("dotnet-azure-keyvault-secrets.vault", none, async endpoint =>
 {
-    var client = new SecretClient(new Uri(endpoint), new StaticCredential(), new SecretClientOptions
-    {
-        DisableChallengeResourceVerification = true,
-    });
+    var client = new SecretClient(new Uri(endpoint), new StaticCredential());
     KeyVaultSecret secret = await client.GetSecretAsync("stand-in");
     return secret.Value == SecretValue ? "secret received" : throw new InvalidOperationException($"unexpected secret {secret.Value}");
 }, "loopback", "named");

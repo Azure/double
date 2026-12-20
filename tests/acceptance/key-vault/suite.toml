@@ -1,7 +1,7 @@
 name = "key-vault-secrets"
 version = "1"
 pack = "pack.json"
-tools = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+tools = "sha256:63e4cbee398e3b9f1162b0dbf516cb272ef6a92fb2e1b87305bb0d7e2166b139"
 hosts = ["localhost"]
 ready_seconds = 90
 required = [
@@ -36,7 +36,7 @@ ready = 18445
 
 [[client]]
 name = "dotnet-secrets"
-image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc"
+image = "sha256:36f5aa96daa827a600825195790ad3c2f732581d8acd5d3b9d5333cdacc08eec"
 results = "/tmp/results-dotnet.json"
 args = ["--client", "dotnet", "--results", "/tmp/results-dotnet.json"]
 versions = { "Azure.Security.KeyVault.Secrets" = "4.12.0", "Azure.Identity" = "1.21.0", "Azure.Core" = "1.64.0" }
@@ -68,7 +68,7 @@ for name in sys.argv[1:]:
 
 [[client]]
 name = "python-secrets"
-image = "sha256:b6a9ddd3dcd603dad50d6fafe834f78086676ca7236132073bc04b93caa244cc"
+image = "sha256:36f5aa96daa827a600825195790ad3c2f732581d8acd5d3b9d5333cdacc08eec"
 results = "/tmp/results-python.json"
 args = ["--client", "python", "--results", "/tmp/results-python.json"]
 versions = { "azure-keyvault-secrets" = "4.12.0", "azure-identity" = "1.27.1", "azure-core" = "1.41.0" }
