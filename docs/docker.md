@@ -22,4 +22,16 @@ The root file system is read-only, so `--tmpfs /tmp` gives Azure Double a writab
 
 Open the portal at http://127.0.0.1:7400/. Stop Azure Double with `docker rm -f double`.
 
+## Run the Bundled Azure CLI
+
+With the container running, paste these commands in Bash or PowerShell:
+
+```shell
+docker exec double azure-double init --directory /tmp/seed
+docker exec double azure-double tenant import --document /tmp/seed/tenant.json
+docker exec double azure-double client run azure-cli --directory /tmp/seed --accept-local-authority -- account list --output table
+```
+
+The result is the fictional subscription `Contoso Test`. [Run a client scenario](cli.md#run-a-client-scenario) explains the separate client profile, certificate verification, and local-authority acknowledgment.
+
 For the other commands in [Run in a container](container-image.md), use `docker` in place of `podman`, and add `--tmpfs /tmp` to each `docker run` that uses `--read-only`.

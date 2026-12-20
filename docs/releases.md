@@ -132,6 +132,8 @@ sequenceDiagram
 
 ## Release files
 
+Both architecture-specific build jobs prepare the bundled Azure CLI runtime with `cargo xtask image --prepare` before building the final image offline. [The image task](xtask.md#cargo-xtask-image) describes the pinned downloads, cache, and licenses. Artifact checks run the bundled client against a fictional tenant without external networking.
+
 The release workflow runs five jobs. The two build jobs run at the same time, each on a runner of its own architecture. Every other job starts only when the jobs it needs pass, so the release attaches only files that passed every check:
 
 1. `Select the source` checks that the run may release: a dispatch on the default branch, by `Azure/double` or as a dry run. For a dispatch, it selects the dispatched commit and no version. For a [next pre-release](#next-pre-releases), it also prepares the build commit.

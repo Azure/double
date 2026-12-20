@@ -86,7 +86,7 @@ Tasks:
   guide-check    Run each command in docs/building.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  image [--dir <directory>]
+  image [--dir <directory>] | --prepare
                  Build the container image around the static Linux executable
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
