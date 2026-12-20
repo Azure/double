@@ -1,6 +1,6 @@
 # Run Azure Double with Docker
 
-Azure Double's own instructions use [Podman](https://podman.io/). Docker runs the same release image. This page gives the Docker form of each step in [Installation](../README.md#installation), [Usage](../README.md#usage), and [Run in a container](container-image.md).
+Azure Double's own instructions use [Podman](https://podman.io/). Docker runs the same release image. This page gives the Docker form of each step in [Installation](../README.md#installation) and [Run in a container](container-image.md). For [Usage](../README.md#usage), use `docker exec` in place of `podman exec`.
 
 Install [Docker](https://docs.docker.com/get-started/get-docker/) and the [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`. On a Mac or Windows, start [Docker Desktop](https://docs.docker.com/desktop/), which runs Linux containers by default.
 

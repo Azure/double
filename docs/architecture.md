@@ -1,6 +1,6 @@
 # Emulator architecture
 
-This page describes the code of the Azure Double emulators and Portal as it exists in the repository: the Rust workspace, its crates, and how they relate. The [factory design](factory/README.md) describes the factory that builds the emulators. The [documentation overview](overview.md) links to every other page.
+This page describes the code of the Azure Double emulators and Portal as it exists in the repository: the Rust workspace, its crates, and how they relate. The [factory design](factory/README.md) describes the factory that builds the emulators. The [README](../README.md#documentation) links the pages for people who use Azure Double.
 
 ## Workspace
 

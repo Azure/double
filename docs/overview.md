@@ -1,28 +1,8 @@
 # Azure Double overview
 
-Azure Double provides local test doubles for Azure applications. It has two parts. The emulators are local fakes of Azure services that an application's tests call in place of Azure. The factory builds each emulator and checks it with released Azure clients. This page is the entry point to the documentation for people who test an application with Azure Double. It says what the emulators are and links each user page and each service. People who change Azure Double start from the [contribution guide](../CONTRIBUTING.md#documentation-for-contributors).
+This page indexes the service guides and the samples, and states the project's scope. The [README](../README.md) says what Azure Double is, how to install it, and where each user page is. [Why Azure Double?](motivation.md) explains why the project pairs local emulators with a factory that checks their behavior. [Supported functionality](supported-functionality.md) lists each emulated service and its status.
 
-[Why Azure Double?](motivation.md) explains why the project pairs local emulators with a factory that checks their behavior. [Supported functionality](supported-functionality.md) lists each emulated service and its status.
-
-The [README](../README.md) shows how to install Azure Double and start it, and carries the warning that it is for development and testing only.
-
-## The emulators
-
-An emulator is a stateful local fake of one Azure service. Tests reach it through local endpoints with unmodified published Azure clients, without external network access. A test controls each input the emulator reads from its surroundings, such as the current time or the caller's location. The [project scope](#project-scope) names the first services.
-
-| Page | What it covers |
-|---|---|
-| [Build from source](building.md) | Build and install Azure Double on Linux or Windows, start it, check that it runs, load a tenant, get an access token from the sign-in authority, send a Microsoft Graph group check with it, read the request log, and clean up. `cargo xtask guide-check` runs every Linux command on the page |
-| [Run Azure Double with Docker](docker.md) | Load and run a release image with Docker in place of Podman |
-| [Run in a container](container-image.md) | Load a release image or build one locally, run it, export its root certificate, and import a tenant |
-| [CLI guide](cli.md) | Find the task you need: [install or build the CLI](install-cli.md), [create a seed for the Azure CLI](cli.md#create-a-seed-for-the-azure-cli), [check a tenant document](check-tenant-document.md), [manage the installation root](manage-installation-root.md), or [read CLI output](cli-output.md) |
-| [Start Azure Double](start-azure-double.md) | The listeners that `azure-double start` runs, their default ports, and the options that change them |
-| [Manage Azure Double](management.md) | The management API and the commands it generates: how a person, a script, or an agent reads and changes tenants, fault rules, and the service time and reads the request log, how a provider declares its operations, and who may call them |
-| [Management reference](management-reference.md) | Every management command with its HTTP request, options, and output, generated from the declarations |
-| [Mail](mail.md) | The fake email system: why it speaks no mail protocol, how a provider sends a message to per-address inboxes through the Rust `Mailbox`, and what the mailbox covers on the five surfaces |
-| [Portal](portal.md) | The local portal's launch path, live runtime status, navigation, keyboard use, and appearance, and the Management, Directory, and Faults pages that change what the services hold, and the Feature flags page that turns functionality in preview on or off, each action paired with its matching command |
-
-### Services
+## Services
 
 Each emulated service has a page for test authors. It lists the operations the emulator serves, the released client setup, the acceptance scenarios, and the differences from Azure.
 
@@ -34,7 +14,7 @@ Each emulated service has a page for test authors. It lists the operations the e
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 | [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
 
-### Samples
+## Samples
 
 Each sample is a small app that runs against Azure Double with released Azure clients. Its page walks through its dev container from a clean clone to a working app.
 
@@ -57,12 +37,8 @@ When Microsoft provides a local runtime, the factory is designed to integrate it
 
 ## The factory
 
-The factory builds each emulator and checks it with released Azure clients. Contributors run it. The [contribution guide](../CONTRIBUTING.md#the-factory) describes it and links its design, its workflows, and its checks.
+The factory builds each emulator and checks it with released Azure clients. Contributors run it, and the [contribution guide](../CONTRIBUTING.md#the-factory) describes it.
 
-## Principles and values
+## Principles and Values
 
 The [design principles](design/principles.md) decide Azure Double's design, the triage of feature requests, and pull request reviews. They're listed in priority order, and each has a test question. The [values](design/values.md) explain that order and show how conflicts between principles are resolved.
-
-## Contributing
-
-The [contribution guide](../CONTRIBUTING.md) says how to build and check the workspace and open a pull request. Its [documentation for contributors](../CONTRIBUTING.md#documentation-for-contributors) links the architecture, the design documents, and the development tasks.

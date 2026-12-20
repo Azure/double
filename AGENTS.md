@@ -6,7 +6,7 @@ Human instructions take precedence. Requirement words follow [RFC 2119](https://
 
 ## Read first
 
-- Read the [README](README.md), the [overview](docs/overview.md), which states the project's scope, and the [contribution guide](CONTRIBUTING.md) before making changes. The README and the overview link the pages for people who use Azure Double; the contribution guide links the pages for people who change it. Follow any additional instructions in the directories you modify.
+- Read the [README](README.md), the [overview](docs/overview.md), which states the project's scope, and the [contribution guide](CONTRIBUTING.md) before making changes. The README links the pages for people who use Azure Double; the contribution guide links the pages for people who change it. Follow any additional instructions in the directories you modify.
 - Read the [design principles](docs/design/principles.md) in priority order. When two principles conflict, the higher-priority principle wins. The [values](docs/design/values.md) explain the reasons for that order and give examples of conflicts.
 
 ## Decide with the principles

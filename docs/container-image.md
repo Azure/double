@@ -38,7 +38,7 @@ The image needs no network when it runs: the services are in the executable, and
 
 Each GitHub Release of Azure Double holds the image for each Linux architecture: `azure-double-<version>-linux-amd64.tar.gz` for x86-64 and `azure-double-<version>-linux-arm64.tar.gz` for arm64. Each file is the image that the Containerfile above builds around the release's static executable for that architecture, saved with `podman save --format docker-archive` and compressed with gzip. Inside, the image is named `localhost/azure-double:<version>`. The release doesn't push the image to a registry. A [next pre-release](releases.md#next-pre-releases) holds the same files with its build version, such as `0.1.0-next.3`.
 
-On a Mac or Windows, start your container engine first. For Podman, run `podman machine init` once, then `podman machine start`, as [Podman's installation guide](https://podman.io/docs/installation) describes. For Docker, follow [Run Azure Double with Docker](docker.md). The image to download is for the CPU of the machine that runs your containers, which the engine reports. A Mac with Apple silicon runs arm64 Linux containers, and an Intel Mac runs amd64 ones. In Bash, set the version and the architecture, download the image file and `SHA256SUMS`, then check the file before you load it:
+Set up the container engine as [Installation](../README.md#installation) describes, or use [Docker](docker.md). The image to download is for the CPU of the machine that runs your containers, which the engine reports. A Mac with Apple silicon runs arm64 Linux containers, and an Intel Mac runs amd64 ones. In Bash, set the version and the architecture, download the image file and `SHA256SUMS`, then check the file before you load it:
 
 ```shell
 version=1.2.3
@@ -84,21 +84,7 @@ Naming `127.0.0.1` keeps the ports reachable from the host only. A `--publish` w
 
 Add `--network none` and the container still starts, and nothing outside it can reach it.
 
-The log lists the endpoints and two warnings:
-
-```console
-$ podman logs double
-Azure Double is running on this machine. It never stands in for Azure in production.
-
-  Portal             http://127.0.0.1:7400/
-  Resource Manager   https://localhost:7401/
-  Sign-in authority  https://localhost:7402/
-  Microsoft Graph    https://localhost:7403/
-  Key Vault          https://localhost:7404/
-...
-Warning: --bind 0.0.0.0 lets any machine that reaches this address call the emulated services.
-Warning: --portal-bind 0.0.0.0 lets any machine that reaches this address use the portal and its management API, which have no authentication. In a container, publish its port only on the host's loopback address, as in -p 127.0.0.1:7400:7400.
-```
+`podman logs double` lists the endpoints and two warnings about `0.0.0.0`.
 
 The image's command binds `0.0.0.0`, because inside a container `127.0.0.1` is the container's own loopback address, which a published port can't reach. Open the portal at `http://127.0.0.1:7400/` on the host. The management API has no authentication, so publish port 7400 only on the host's loopback address. That limits the host's side. Another container on the same container network reaches the container's own address directly, so don't run untrusted containers on its network. [Choose the addresses that listeners bind](start-azure-double.md#choose-the-addresses-that-listeners-bind) explains both options.
 
