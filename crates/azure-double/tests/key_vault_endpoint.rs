@@ -319,8 +319,9 @@ fn assert_created_vault(body: &Value, uri: &str) {
     );
 }
 
-/// An unauthenticated call to the vault's own name gets a challenge whose resource is the parent
-/// of every vault name, which a released client's challenge check accepts.
+/// An unauthenticated call to the vault's own name gets a challenge whose resource is
+/// `vault.<suffix>`, the parent of every vault name, which a released client's challenge check
+/// accepts.
 fn assert_challenge_names_every_vault(server: &Server) {
     let (status, headers, _) = server.secrets(
         "sample-vault",
@@ -330,7 +331,10 @@ fn assert_challenge_names_every_vault(server: &Server) {
         None,
     );
     assert_eq!(status, 401, "{headers}");
-    let challenge = format!("resource=\"http://azure-double.localhost:{}\"", server.port);
+    let challenge = format!(
+        "resource=\"http://vault.azure-double.localhost:{}\"",
+        server.port
+    );
     assert!(
         headers.to_ascii_lowercase().contains(&challenge),
         "{headers}"

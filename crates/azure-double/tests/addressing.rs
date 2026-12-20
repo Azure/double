@@ -101,9 +101,9 @@ fn each_addressing_serves_its_names_over_https_with_its_profile() {
         assert_eq!(status, 401, "{head}");
         assert!(
             head.contains(&format!(
-                r#"resource="https://{suffix}:7404", scope="https://{suffix}:7404/.default""#
+                r#"resource="https://vault.{suffix}:7404", scope="https://vault.{suffix}:7404/.default""#
             )),
-            "a vault under {suffix} challenges for the suffix's origin: {head}"
+            "a vault under {suffix} challenges for vault.{suffix}: {head}"
         );
     }
 }

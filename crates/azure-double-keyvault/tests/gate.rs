@@ -323,8 +323,8 @@ fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() 
 }
 
 /// Under Azure Double's own cloud with a suffix other than the default, a vault reached at
-/// `<vault>.vault.<suffix>` challenges for the suffix's origin, as a vault under the default
-/// suffix challenges for `https://azure-double.localhost:<port>`.
+/// `<vault>.vault.<suffix>` challenges for `vault.<suffix>` with the vault's port, as a public
+/// vault at `<vault>.vault.azure.net` challenges for `vault.azure.net`.
 #[test]
 fn a_vault_under_another_suffix_challenges_for_that_suffix() {
     let vault = contoso();
@@ -358,7 +358,7 @@ fn a_vault_under_another_suffix_challenges_for_that_suffix() {
         .expect("text");
     assert!(
         challenge.contains(
-            r#"resource="https://other.localhost:7404", scope="https://other.localhost:7404/.default""#
+            r#"resource="https://vault.other.localhost:7404", scope="https://vault.other.localhost:7404/.default""#
         ),
         "{challenge}"
     );

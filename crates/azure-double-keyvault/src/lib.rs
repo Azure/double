@@ -260,16 +260,22 @@ impl KeyVault {
         format!("{}secrets/{name}", self.origin(call))
     }
 
-    /// The scheme and host (no port, no trailing slash) this vault's own listener answers requests
-    /// on, derived from `call.origins` rather than any fixed string, so the bearer challenge's
-    /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
-    /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds). A vault
-    /// under the cloud profile's suffix (`DEFAULT_SUFFIX` under the public profile), such as one
-    /// created through the Resource Manager, challenges for the suffix's origin instead, because a
-    /// released client accepts a challenge only for a parent of the name it called. Under a
-    /// wildcard origin every vault shares the parent resource that
+    /// The scheme and host, with the origin's port when it has one, that this vault's bearer
+    /// challenge names as its `resource` and that the vault accepts as a token audience. It
+    /// derives from `call.origins` rather than any fixed string, so it matches whatever loopback
+    /// host the client used (`localhost`, `127.0.0.1`, or any other host the product binds).
+    ///
+    /// Under a wildcard origin every vault shares the parent resource that
     /// [`vault_origin::wildcard_resource`] gives, as public-cloud vaults share
-    /// `https://vault.azure.net`, so a released client's default challenge verification accepts it.
+    /// `https://vault.azure.net`. A vault at `<vault>.vault.<suffix>`, under the cloud profile's
+    /// suffix (`DEFAULT_SUFFIX` under the public profile), challenges for `vault.<suffix>` the same
+    /// way, as a public vault at `<vault>.vault.azure.net` does for `vault.azure.net`; a vault
+    /// created through the Resource Manager is one of them. Any other name under the suffix
+    /// challenges for the suffix itself. Released clients accept a challenge resource only when the
+    /// vault's host ends with a dot followed by the resource's host. Python compares the two with
+    /// their ports
+    /// ([`_validate_challenge_resource`](https://github.com/Azure/azure-sdk-for-python/blob/3ccd4b2c0c59326bd139347a9c969b53614c2420/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/challenge_auth_policy.py#L155-L167)),
+    /// so the resource keeps the origin's port.
     pub(crate) fn audience(&self, call: &Call<'_>) -> String {
         if let Some(resource) = call
             .origins
@@ -289,19 +295,26 @@ impl KeyVault {
             .suffix
             .as_deref()
             .unwrap_or(azure_double_provider::cloud::DEFAULT_SUFFIX);
-        if host
-            .strip_suffix(suffix)
-            .is_some_and(|name| name.ends_with('.'))
-        {
-            return format!(
-                "{}://{suffix}{}",
-                origin.scheme_str().unwrap_or("https"),
-                origin
-                    .port_u16()
-                    .map_or_else(String::new, |port| format!(":{port}")),
-            );
-        }
-        format!("{}://{}", origin.scheme_str().unwrap_or("https"), host)
+        let below = |parent: &str| {
+            host.strip_suffix(parent)
+                .and_then(|name| name.strip_suffix('.'))
+                .is_some_and(|name| !name.is_empty())
+        };
+        let vaults = format!("vault.{suffix}");
+        let resource = if below(&vaults) {
+            vaults.as_str()
+        } else if below(suffix) {
+            suffix
+        } else {
+            return format!("{}://{}", origin.scheme_str().unwrap_or("https"), host);
+        };
+        format!(
+            "{}://{resource}{}",
+            origin.scheme_str().unwrap_or("https"),
+            origin
+                .port_u16()
+                .map_or_else(String::new, |port| format!(":{port}")),
+        )
     }
 
     fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
