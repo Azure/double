@@ -9,7 +9,7 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 5` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 6` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -25,6 +25,13 @@
 //!   contract 5 the scenarios also pass the pack validator acceptance runs. A run that started
 //!   under contract 4 or earlier is not asked for either.
 //!
+//!   From contract 6, write-service-docs records in `setup` the literal variable assignments its
+//!   demonstrations run with, each for a variable a demonstration expands, and the `replay-demonstrations` step compares the page's demonstrations with
+//!   what the accepted build printed when they were replayed: the replay ran the image the
+//!   acceptance report accepted, under the recorded setup, and each command the page shows in a
+//!   `console` block exited 0 and printed the output the page shows. A run that started under
+//!   contract 5 or earlier has no replay step.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake routed back to
@@ -35,6 +42,10 @@
 //!   `evidence_answers` and `gaps`.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
+//! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE` replays the
+//!   demonstrations of the page the docs output names, read from the working directory, on the
+//!   image the acceptance report accepted with the suite the evaluation recorded. It runs the
+//!   `acceptance` check's `--replay` mode, prints the transcript, and exits with its status.
 //! - `prompts --coverage-matrix --input NAME FILE... [--details ROW]...` prints a service page's
 //!   coverage matrix, generated from the `select-scope`, `discover-behavior`,
 //!   `write-and-validate-scenarios`, `build-the-fake`, and `run-acceptance` outputs. Each
@@ -68,6 +79,10 @@ mod run;
 mod scenarios;
 mod schema;
 mod scope;
+#[path = "../../acceptance/src/setup.rs"]
+mod setup;
+#[path = "../../../../xtask/src/guide_check/shown.rs"]
+mod shown;
 mod sources;
 mod usecase;
 mod version;
@@ -87,6 +102,7 @@ const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
                 [--shared PATH]...
        prompts --run-acceptance --evaluation FILE
+       prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
        prompts --coverage-matrix --input NAME FILE... [--details ROW]...
        prompts --service-links DIR";
 
@@ -106,7 +122,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 5;
+const CURRENT: u8 = 6;
 
 /// What the command line asks for.
 enum Mode {
@@ -120,6 +136,11 @@ enum Mode {
     },
     Acceptance {
         evaluation: PathBuf,
+    },
+    Replay {
+        docs: PathBuf,
+        evaluation: PathBuf,
+        acceptance: PathBuf,
     },
     Matrix {
         inputs: Vec<(String, PathBuf)>,
@@ -141,10 +162,12 @@ fn arguments() -> Result<Mode, String> {
     let mut shared = Vec::new();
     let mut details = Vec::new();
     let mut acceptance = false;
+    let mut replay = false;
     let mut matrix = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--run-acceptance" => acceptance = true,
+            "--replay-demonstrations" => replay = true,
             "--coverage-matrix" => matrix = true,
             "--input" => {
                 let name = args.next().ok_or("`--input` needs a name and a file")?;
@@ -158,7 +181,7 @@ fn arguments() -> Result<Mode, String> {
                 shared.push(path);
             }
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
-            | "--service-links" => {
+            | "--service-links" | "--docs" | "--acceptance" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -168,7 +191,7 @@ fn arguments() -> Result<Mode, String> {
         }
     }
     let links = flags.contains_key("--service-links");
-    let contract = if acceptance || links {
+    let contract = if acceptance || replay || links {
         None
     } else {
         flags.remove("--contract")
@@ -184,7 +207,7 @@ fn arguments() -> Result<Mode, String> {
             ))?,
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
-    if (acceptance || matrix || links) && !shared.is_empty() {
+    if (acceptance || replay || matrix || links) && !shared.is_empty() {
         return Err("`--shared` applies only to a step check".to_owned());
     }
     if !matrix && !details.is_empty() {
@@ -195,6 +218,12 @@ fn arguments() -> Result<Mode, String> {
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
+        }
+    } else if replay {
+        Mode::Replay {
+            docs: take("--docs")?.into(),
+            evaluation: take("--evaluation")?.into(),
+            acceptance: take("--acceptance")?.into(),
         }
     } else if acceptance {
         Mode::Acceptance {
@@ -336,6 +365,7 @@ fn check_step(
             ));
         }
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
+        "replay-demonstrations" => defects.extend(replay(&output, &input, workflow, contract)),
         step if version::STEPS.contains(&step) => {
             defects.extend(version::check(step, &output, workflow, contract, &input)?);
         }
@@ -345,6 +375,7 @@ fn check_step(
         "write-service-docs" => {
             let registry = Registry::load(workflow)?;
             defects.extend(docs::check(&registry, &output, workflow, input));
+            defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(late::publish(
             &output,
@@ -354,6 +385,29 @@ fn check_step(
         _ => {}
     }
     Ok(defects)
+}
+
+/// The `replay-demonstrations` rules from contract 6: the replay ran the accepted image under the
+/// docs output's setup, and the page shows what each demonstration printed there.
+fn replay<'v>(
+    output: &Value,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+    workflow: &Path,
+    contract: u8,
+) -> Vec<Defect> {
+    if contract < 6 {
+        return Vec::new();
+    }
+    match (input("write-service-docs"), input("run-acceptance")) {
+        (Some(docs), Some(acceptance)) => {
+            docs::replayed(output, docs, acceptance, &workflow::root(workflow))
+        }
+        (docs, acceptance) => [("write-service-docs", docs), ("run-acceptance", acceptance)]
+            .into_iter()
+            .filter(|(_, given)| given.is_none())
+            .map(|(name, _)| defect("input-missing", name))
+            .collect(),
+    }
 }
 
 /// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
@@ -461,6 +515,11 @@ fn main() -> ExitCode {
             )
         }),
         Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
+        Mode::Replay {
+            docs,
+            evaluation,
+            acceptance,
+        } => run::replay(&docs, &evaluation, &acceptance),
         Mode::Matrix { inputs, details } => coverage_matrix(&inputs, &details),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

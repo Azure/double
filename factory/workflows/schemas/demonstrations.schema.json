@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Transcript of a service page's demonstrations replayed on the accepted build",
+  "description": "The transcript `acceptance --replay` writes. The check also records the suite, run, engine, environment probes, inventory, and destinations; this schema names the fields the workflow reads.",
+  "type": "object",
+  "required": ["product", "setup", "demonstrations", "reasons"],
+  "properties": {
+    "product": {
+      "description": "The image the replay ran: the product the acceptance report accepted.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "images": {
+      "description": "Each image reference the replay ran, with the image ID it resolved to.",
+      "type": "object",
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/text" }
+    },
+    "setup": {
+      "description": "The setup entries the replay read, as the docs output records them, with status 0 when the replay passed their variables to the demonstrations, or 2 and the reasons as output when it refused them and ran no demonstration.",
+      "type": "object",
+      "required": ["commands", "status", "output"],
+      "properties": {
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": ["integer", "null"] },
+        "output": { "type": "string" }
+      }
+    },
+    "demonstrations": {
+      "description": "Each command the page shows in its `console` blocks, in page order, with its exit status and what it printed to standard output and standard error together.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["command", "status", "output"],
+        "properties": {
+          "command": { "type": "string" },
+          "status": { "type": ["integer", "null"] },
+          "output": { "type": "string" }
+        }
+      }
+    },
+    "reasons": {
+      "description": "Why the replay can't stand as evidence: a boundary finding, a mount or credential a container received, or an engine failure. Empty when the replay ran as intended.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -20,6 +20,7 @@ cargo run --locked -p factory-acceptance-check -- --image <product image> --suit
 | `--report` | Yes | Where to write the JSON report. The check overwrites an existing file. `-` writes the report to standard output only. |
 | `--timeout` | No | Seconds each runner may take before Podman stops it, as a whole number above zero. Default `600`. |
 | `--control` | No | After the product passes, run the suite against a control product. See [Control run](#control-run). |
+| `--replay` | No | A plan of a service page's demonstrations to run in the product image instead of the suite's clients. See [Replay form](#replay-form). |
 
 ### Evaluation form
 
@@ -30,6 +31,20 @@ acceptance --evaluation <evaluation file> --report <report file> [--timeout <sec
 ```
 
 The check runs the product image in the evaluation's `package.image` with the suite in its `package.suite`, read relative to the current directory, and turns on `--control`. `--evaluation` can't be combined with `--image` or `--suite`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose prompt writes the suite and its specification pack. `--image` takes only an image: a value that names an existing file exits 2 and points to `--evaluation`.
+
+### Replay form
+
+To run a service page's demonstrations on the accepted product, name a plan file:
+
+```console
+acceptance --replay <plan file> --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>]
+```
+
+The plan is a JSON object with two arrays: `setup`, the variables a reader sets first, such as `export ENDPOINT=http://127.0.0.1:8080`, and `demonstrations`, the shell commands the page shows in `console` blocks, in page order. Setup runs no command. Each entry must be `NAME=value` or `export NAME=value`, with an upper-case name other than `HOME`, `PATH`, and `PWD`, a value of only letters, digits, and `._:/@%+,=-`, and a name that a demonstration expands as `$NAME` or `${NAME}`. Any other entry is refused before any container starts: the report then records setup status 2 with the reasons, and no demonstration runs. So nothing the page doesn't show can write a configuration file, such as a `.curlrc`, set a variable a program reads without the page expanding it, such as `PYTHONPATH`, or leave a process answering in the product's place. Otherwise the check starts the product and the name recorder from the suite as in [How a run works](#how-a-run-works), steps 2 to 4, and runs the boundary probe of step 6. It then runs one container from the product image in the product's namespace, with Bash as its entry point, a read-only file system with new temporary file systems such as `/tmp`, and only the setup's variables beside the image's own, and doesn't validate the pack or start any client. That container makes a new empty directory under `/tmp` its working and home directory, runs each demonstration there in order in one Bash shell without startup files, and records its exit status and everything it printed. `--timeout` bounds the whole container. `--replay` can't be combined with `--evaluation` or `--control`.
+
+What a demonstration does itself shows on the page, and the replay doesn't stop it: a command that prints text of its own, such as `echo`, or one that reads the replay's marker from the script's command line and prints lines that look like a later command's result.
+
+The report records `setup` as `{"commands", "status", "output"}`, with status 0 when the replay gave the demonstrations the setup's variables and `demonstrations` as one `{"command", "status", "output"}` for each plan command, with a `null` status for a command the container never reached. It records `product`, `images`, `run`, `engine`, `environment`, `inventory`, `destinations`, and `reasons` as an acceptance run does, and `replayed` in place of `accepted`. The check exits 0 when the replay ran inside the boundary with no reasons, whatever each command's status, 1 when it has reasons, and 2 when it couldn't run. The factory's `prompts` check, not this one, compares the page with the transcript.
 
 ### Run on Windows and macOS
 

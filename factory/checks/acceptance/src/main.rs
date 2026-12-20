@@ -12,11 +12,19 @@
 //! every connection. Each required scenario must then fail with a recorded failure. A pass shows
 //! a test that doesn't exercise the product; a skip, an error, or no result shows nothing about
 //! whether it does, so each of them fails the check too.
+//!
+//! `--replay FILE` runs no client. It starts the product the same way, confirms the boundary,
+//! and replays a service page's demonstrations on the product image with the variables the
+//! page's setup assigns, so the page's output can be compared with what the product printed.
+//! Setup that is anything but such assignments runs nothing. The report is then a transcript; its
+//! exit status is 0 when the replay ran inside the boundary, whatever the commands printed.
 
 mod args;
 mod control;
 mod engine;
+mod replay;
 mod session;
+mod setup;
 mod suite;
 mod trace;
 mod verdict;
@@ -35,7 +43,8 @@ use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
      [--timeout SECONDS] [--control]\n       \
-     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS]";
+     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS]\n       \
+     acceptance --replay FILE --image IMAGE --suite FILE --report FILE|- [--timeout SECONDS]";
 
 fn main() -> ExitCode {
     match check() {
@@ -53,6 +62,9 @@ fn check() -> Result<bool, String> {
     let text =
         fs::read_to_string(&args.suite).map_err(|e| format!("{}: {e}", args.suite.display()))?;
     let suite = suite::parse(&text)?;
+    if let Some(plan) = &args.replay {
+        return replayed(&args, &suite, plan);
+    }
     let pack = args
         .suite
         .parent()
@@ -75,7 +87,7 @@ fn check() -> Result<bool, String> {
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(&args, report, &untraced, summary);
+        return finish(&args, report, &untraced, summary, "accepted");
     }
     let mut run = Run::start()?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
@@ -118,18 +130,72 @@ fn check() -> Result<bool, String> {
     if reasons.is_empty() && args.control {
         control::control(&suite, &args.timeout, &mut report, &mut reasons);
     }
-    finish(&args, report, &reasons, &summary)
+    finish(&args, report, &reasons, &summary, "accepted")
 }
 
-/// Writes the report unless it goes to standard output only, prints it, and prints the verdict
-/// and its reasons to standard error.
+/// Replays the demonstrations in the `plan` file on the product, under its setup, and reports the
+/// transcript. The verdict says only whether the replay ran inside the boundary.
+fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, String> {
+    let text = fs::read_to_string(plan).map_err(|e| format!("{}: {e}", plan.display()))?;
+    let plan: replay::Plan =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", plan.display()))?;
+    if let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations) {
+        let report = json!({"suite": {"name": suite.name, "version": suite.version,
+            "file": args.suite}, "product": args.image,
+            "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
+            "demonstrations": replay::transcript(&plan, "", "")});
+        let summary = "replayed no command, because the setup isn't one the replay runs";
+        return finish(args, report, &[], summary, "replayed");
+    }
+    let mut run = Run::start()?;
+    let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
+    let mut report = json!({"suite": {"name": suite.name, "version": suite.version,
+        "file": args.suite}, "product": args.image, "run": run.id,
+        "engine": podman(&["--version"]).unwrap_or_default(),
+        "setup": {"commands": plan.setup, "status": null, "output": ""},
+        "demonstrations": []});
+    let mut reasons = Vec::new();
+    let product = Product {
+        image: &args.image,
+        args: &suite.product.args,
+        env: &suite.product.env,
+    };
+    let replayed = replay::replay(
+        &plan,
+        &product,
+        suite,
+        &args.timeout,
+        &mut run,
+        &mut report,
+        &mut reasons,
+    );
+    if let Err(error) = replayed {
+        reasons.push(error);
+    }
+    report["inventory"] = session::inventory(&run, &mut reasons);
+    report["destinations"] = session::destinations(&run);
+    if let Err(error) = run.cleanup() {
+        reasons.push(error);
+    }
+    let summary = format!(
+        "replayed {} demonstration commands with {} setup variables",
+        plan.demonstrations.len(),
+        plan.setup.len()
+    );
+    finish(args, report, &reasons, &summary, "replayed")
+}
+
+/// Writes the report unless it goes to standard output only, prints it, and prints the verdict,
+/// `key` or `not key`, and its reasons to standard error. `key` also names the report's verdict
+/// field.
 fn finish(
     args: &Args,
     mut report: Value,
     reasons: &[String],
     summary: &str,
+    key: &str,
 ) -> Result<bool, String> {
-    report["accepted"] = json!(reasons.is_empty());
+    report[key] = json!(reasons.is_empty());
     report["reasons"] = json!(reasons);
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     if let Some(path) = &args.report {
@@ -137,9 +203,9 @@ fn finish(
     }
     let _ = writeln!(io::stdout(), "{text}");
     let verdict = if reasons.is_empty() {
-        "accepted"
+        key.to_owned()
     } else {
-        "not accepted"
+        format!("not {key}")
     };
     let mut stderr = io::stderr().lock();
     let _ = writeln!(stderr, "{summary}\n{verdict}");

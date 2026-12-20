@@ -84,16 +84,80 @@ pub fn run(product: &Product<'_>, suite: &Suite, timeout: &str) -> Result<Sessio
 }
 
 /// Resolves each image once so verification and execution use the same image IDs.
-fn resolve_images(product: &str, suite: &Suite) -> Result<BTreeMap<String, String>, String> {
+pub fn resolve_images<'a>(
+    references: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeMap<String, String>, String> {
     let mut images = BTreeMap::new();
-    let references = [product, suite.tools.as_str()].into_iter();
-    for reference in references.chain(suite.client.iter().map(|c| c.image.as_str())) {
+    for reference in references {
         if !images.contains_key(reference) {
             let id = podman(&["image", "inspect", "--format", "{{.Id}}", reference])?;
             images.insert(reference.to_owned(), id);
         }
     }
     Ok(images)
+}
+
+/// The product's network namespace, which every other container in the session joins, and what
+/// a probe in it needs.
+pub struct Namespace {
+    /// The `--network` value that joins the namespace, `container:NAME`.
+    pub shared: String,
+    /// The resolved `tools` image.
+    tools: String,
+    /// How long a probe waits for a port, in seconds.
+    wait: String,
+}
+
+impl Namespace {
+    /// Runs the `mode` probe of `tools.rs` on `ports`, records what it found in
+    /// `report["environment"][mode]`, adds its findings to `reasons`, and says whether it found
+    /// none.
+    pub fn probe(
+        &self,
+        run: &mut Run,
+        mode: &str,
+        ports: &[u16],
+        report: &mut Value,
+        reasons: &mut Vec<String>,
+    ) -> Result<bool, String> {
+        let mut command = run.container(mode, &self.shared, &BTreeMap::new())?;
+        command.args([self.tools.as_str(), TOOLS, mode, &self.wait]);
+        let found = output(command.args(ports.iter().map(u16::to_string)))?;
+        let found: Value = serde_json::from_str(&found).map_err(|e| format!("{mode}: {e}"))?;
+        let findings = found["findings"].as_array().cloned().unwrap_or_default();
+        reasons.extend(findings.iter().filter_map(Value::as_str).map(str::to_owned));
+        report["environment"][mode] = found;
+        Ok(findings.is_empty())
+    }
+}
+
+/// Starts the product with no network, from its resolved image in `images`, and the name
+/// recorder in its namespace.
+pub fn start(
+    product: &Product<'_>,
+    suite: &Suite,
+    images: &BTreeMap<String, String>,
+    run: &mut Run,
+) -> Result<Namespace, String> {
+    let mut started = run.container("product", "none", product.env)?;
+    output(
+        started
+            .args(["-d", images[product.image].as_str()])
+            .args(product.args),
+    )?;
+    let shared = format!("container:{}", run.started[0]);
+    let tools = images[&suite.tools].clone();
+    let mut recorder = run.container("recorder", &shared, &BTreeMap::new())?;
+    output(
+        recorder
+            .args(["-d", tools.as_str(), TOOLS, "recorder"])
+            .args(&suite.hosts),
+    )?;
+    Ok(Namespace {
+        shared,
+        tools,
+        wait: suite.ready_seconds.to_string(),
+    })
 }
 
 /// Starts the product and clients, confirms the network boundary, and collects runner results.
@@ -105,23 +169,11 @@ pub fn exercise(
     report: &mut Value,
     reasons: &mut Vec<String>,
 ) -> Result<Vec<Case>, String> {
-    let images = resolve_images(product.image, suite)?;
+    let references = [product.image, suite.tools.as_str()].into_iter();
+    let images = resolve_images(references.chain(suite.client.iter().map(|c| c.image.as_str())))?;
     report["images"] = json!(images);
-    let none = BTreeMap::new();
-    let mut started = run.container("product", "none", product.env)?;
-    output(
-        started
-            .args(["-d", images[product.image].as_str()])
-            .args(product.args),
-    )?;
-    let shared = format!("container:{}", run.started[0]);
-    let tools = images[&suite.tools].as_str();
-    let mut recorder = run.container("recorder", &shared, &none)?;
-    output(
-        recorder
-            .args(["-d", tools, TOOLS, "recorder"])
-            .args(&suite.hosts),
-    )?;
+    let namespace = start(product, suite, &images, run)?;
+    let shared = namespace.shared.as_str();
 
     // No client runs unless each image holds the versions the suite declares.
     let mut mismatched = Vec::new();
@@ -140,30 +192,19 @@ pub fn exercise(
         return Ok(Vec::new());
     }
 
-    let wait = suite.ready_seconds.to_string();
-    let mut probe = |run: &mut Run, mode: &str, ports: &[u16]| -> Result<bool, String> {
-        let mut command = run.container(mode, &shared, &none)?;
-        command.args([tools, TOOLS, mode, &wait]);
-        let found = output(command.args(ports.iter().map(u16::to_string)))?;
-        let found: Value = serde_json::from_str(&found).map_err(|e| format!("{mode}: {e}"))?;
-        let findings = found["findings"].as_array().cloned().unwrap_or_default();
-        reasons.extend(findings.iter().filter_map(Value::as_str).map(str::to_owned));
-        report["environment"][mode] = found;
-        Ok(findings.is_empty())
-    };
-    if !probe(run, "boundary", &[suite.product.ready])? {
+    if !namespace.probe(run, "boundary", &[suite.product.ready], report, reasons)? {
         return Ok(Vec::new());
     }
     let services: Vec<u16> = suite.client.iter().filter_map(|c| c.ready).collect();
     for client in suite.client.iter().filter(|c| c.ready.is_some()) {
-        let mut command = run.container(&client.name, &shared, &client.env)?;
+        let mut command = run.container(&client.name, shared, &client.env)?;
         output(
             command
                 .args(["-d", images[&client.image].as_str()])
                 .args(&client.args),
         )?;
     }
-    if !services.is_empty() && !probe(run, "readiness", &services)? {
+    if !services.is_empty() && !namespace.probe(run, "readiness", &services, report, reasons)? {
         return Ok(Vec::new());
     }
 
@@ -174,7 +215,7 @@ pub fn exercise(
             continue;
         };
         let image = &images[&client.image];
-        let mut command = run.container(&client.name, &shared, &client.env)?;
+        let mut command = run.container(&client.name, shared, &client.env)?;
         command.args(["-d", "--timeout", timeout, image]);
         output(command.args(&client.args))?;
         let name = run.started.last().map_or("", String::as_str);

@@ -11,6 +11,7 @@ const STEPS: &[&str] = &[
     "check-and-repair",
     "run-acceptance",
     "write-service-docs",
+    "replay-demonstrations",
     "publish-results",
 ];
 

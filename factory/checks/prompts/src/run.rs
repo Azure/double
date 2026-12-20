@@ -1,9 +1,11 @@
-//! The mode that runs the acceptance check on the package an evaluation built.
+//! The modes that run the acceptance check: on the package an evaluation built, and to replay a
+//! service page's demonstrations on the image acceptance accepted.
 use crate::{read_json, scope::text};
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
 
@@ -25,33 +27,94 @@ fn on_path(program: &str) -> Command {
 /// Runs `acceptance` on the image and suite the evaluation recorded, with the control run,
 /// prints its report, and returns its exit status, so a rejection reaches the runner as a
 /// failed command.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tooling reads its configuration from its own command line and environment"
-)]
 pub(crate) fn acceptance(evaluation: &Path) -> Result<ExitCode, String> {
-    let evaluation = read_json(evaluation)?
-        .map_err(|error| format!("{} isn't JSON: {error}", evaluation.display()))?;
-    let package = &evaluation["package"];
-    let image = text(package, "image");
-    if image.is_empty() {
-        return Err("the evaluation records no package.image".to_owned());
+    let (image, suite) = package(evaluation)?;
+    let image = image.ok_or("the evaluation records no package.image")?;
+    let report = scratch("acceptance");
+    let mut command = on_path("acceptance");
+    command
+        .args(["--image", &image, "--suite", &suite, "--report"])
+        .arg(&report)
+        .arg("--control");
+    finish(command, &report)
+}
+
+/// Replays the demonstrations of the page the docs output names on the image the acceptance
+/// report accepted, with the suite the evaluation recorded, through `acceptance --replay`. Prints
+/// the transcript and returns the check's exit status.
+pub(crate) fn replay(
+    docs: &Path,
+    evaluation: &Path,
+    acceptance: &Path,
+) -> Result<ExitCode, String> {
+    let docs = json(docs)?;
+    let doc = text(&docs, "doc");
+    if doc.is_empty() {
+        return Err("the docs output names no doc".to_owned());
     }
+    let page = fs::read_to_string(doc).map_err(|error| format!("cannot read {doc}: {error}"))?;
+    let commands: Vec<String> = crate::docs::demonstrations(&page.replace("\r\n", "\n"))
+        .into_iter()
+        .map(|shown| shown.command)
+        .collect();
+    let setup = docs.get("setup").cloned().unwrap_or_else(|| json!([]));
+    let (_, suite) = package(evaluation)?;
+    let image = text(&json(acceptance)?, "product").to_owned();
+    if image.is_empty() {
+        return Err("the acceptance report records no product".to_owned());
+    }
+    let plan = scratch("replay-plan");
+    fs::write(
+        &plan,
+        json!({ "setup": setup, "demonstrations": commands }).to_string(),
+    )
+    .map_err(|error| format!("cannot write {}: {error}", plan.display()))?;
+    let report = scratch("replay");
+    let mut command = on_path("acceptance");
+    command
+        .arg("--replay")
+        .arg(&plan)
+        .args(["--image", &image, "--suite", &suite, "--report"])
+        .arg(&report);
+    let finished = finish(command, &report);
+    let _ = fs::remove_file(&plan);
+    finished
+}
+
+fn json(path: &Path) -> Result<Value, String> {
+    read_json(path)?.map_err(|error| format!("{} isn't JSON: {error}", path.display()))
+}
+
+/// The image and suite an evaluation's `package` records; the suite is required.
+fn package(evaluation: &Path) -> Result<(Option<String>, String), String> {
+    let evaluation = json(evaluation)?;
+    let package = &evaluation["package"];
+    let image = Some(text(package, "image").to_owned()).filter(|image| !image.is_empty());
     let suite = text(package, "suite");
     if suite.is_empty() {
         return Err("the evaluation records no package.suite".to_owned());
     }
-    let report =
-        std::env::temp_dir().join(format!("factory-acceptance-{}.json", std::process::id()));
-    let ran = on_path("acceptance")
-        .args(["--image", image, "--suite", suite, "--report"])
-        .arg(&report)
-        .arg("--control")
+    Ok((image, suite.to_owned()))
+}
+
+/// A file in the temporary directory for this process, named for `purpose`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn scratch(purpose: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("factory-{purpose}-{}.json", std::process::id()))
+}
+
+/// Runs the `acceptance` command, prints the report it wrote to `report`, or its standard output
+/// when it wrote none, and returns its exit status.
+fn finish(mut command: Command, report: &Path) -> Result<ExitCode, String> {
+    let ran = command
         .stderr(Stdio::inherit())
         .output()
         .map_err(|error| format!("cannot run `acceptance`: {error}"))?;
-    let written = fs::read(&report).unwrap_or(ran.stdout);
-    let _ = fs::remove_file(&report);
+    let written = fs::read(report).unwrap_or(ran.stdout);
+    let _ = fs::remove_file(report);
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&written)

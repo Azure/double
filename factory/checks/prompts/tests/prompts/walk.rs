@@ -275,7 +275,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"5\"", "")
+        .replace(", --contract, \"6\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
@@ -365,7 +365,7 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let start = current
         .find("  # 7. Write the service's user documentation")
         .unwrap();
-    let end = current.find("  # 8. Publish results").unwrap();
+    let end = current.find("  # 9. Publish results").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: write-service-docs", "success: publish-results")
         .replace(", write-service-docs, target-base", ", target-base");
@@ -389,6 +389,7 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
         "discover-behavior",
         "write-and-validate-scenarios",
         "build-the-fake",
+        "check-and-repair",
         "run-acceptance",
     ] {
         let result = record["results"]

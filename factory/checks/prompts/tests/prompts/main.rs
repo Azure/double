@@ -34,6 +34,7 @@ mod owned;
 mod pack;
 mod proof;
 mod providers;
+mod replay;
 mod stand_in;
 mod support;
 mod usecase;
@@ -463,6 +464,30 @@ const TESTS: &[harness::Test] = &[
         docs::portal_pages_come_from_the_scope,
     ),
     ("page_shows_its_commands", docs::page_shows_its_commands),
+    (
+        "page_matching_the_accepted_build_passes",
+        replay::page_matching_the_accepted_build_passes,
+    ),
+    (
+        "page_the_accepted_build_did_not_print_is_rejected",
+        replay::page_the_accepted_build_did_not_print_is_rejected,
+    ),
+    (
+        "setup_that_could_change_a_tool_is_rejected",
+        replay::setup_that_could_change_a_tool_is_rejected,
+    ),
+    (
+        "unreproduced_demonstration_is_reported",
+        replay::unreproduced_demonstration_is_reported,
+    ),
+    (
+        "replay_must_run_the_accepted_build",
+        replay::replay_must_run_the_accepted_build,
+    ),
+    (
+        "replay_mode_runs_the_accepted_image",
+        replay::replay_mode_runs_the_accepted_image,
+    ),
     (
         "commands_may_call_documented_management_routes",
         docs::commands_may_call_documented_management_routes,

@@ -46,6 +46,7 @@
 
 mod blocks;
 mod shell;
+pub(crate) mod shown;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -56,8 +57,9 @@ use std::time::Duration;
 
 use crate::run::Run;
 use crate::workspace_root;
-use blocks::{Command, Place, Step, matches, parse};
+use blocks::{Command, Place, Step, parse};
 use shell::{Container, Shell};
+use shown::matches;
 
 const USAGE: &str = "Usage: cargo xtask guide-check [<guide>]";
 /// The guide the task checks when no path is given, relative to the workspace root.
