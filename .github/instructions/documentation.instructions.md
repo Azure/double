@@ -15,11 +15,21 @@ Write for a reader who needs to do the work. After reading about a part of Azure
 - Link each principle by its friendly name without its number, as in [Don't repeat yourself (DRY)](../../docs/design/principles.md#p14-dont-repeat-yourself-dry).
 - Keep unreleased changes separate from released entries in release notes. Released entries describe shipped behavior only.
 - Say what happens in plain words. Avoid *truth*, *trust*, and *honest* as claims about the product, the verbs *earn* and *shape*, and the word *fold*. Start a sentence with an article or determiner when one fits.
-- Rewrite "owns" or "names" between two non-person things: name the real action instead, such as *contains*, *created*, *runs*, *defines*, or *holds*. For example, "Start a run in the workspace that owns the check" becomes "Start a run from the worktree that contains the check's code," and "Each value names the invariants it implies" becomes "Each value's row states the invariants it implies." Leave a person owning their own work, Rust's own term *ownership*, and a precise use such as a function naming a property or an error naming a field, as they are.
-- The same vagueness can hide behind a verb that isn't *owns* or *names*: a non-person subject, an active-present verb, and an article before the object, as in "The scheduler drives the retries." Rewrite a sentence in that shape only when the verb stands in for a relationship it never states, as "The scheduler starts each retry." The shape by itself isn't a defect; most sentences built that way already say what the subject does.
+- Rewrite "owns" or "names" between two non-person things with the real action, such as *contains*, *created*, *runs*, *defines*, or *holds*: "the workspace that owns the check" becomes "the worktree that contains the check's code." Do the same for another verb only when it stands in for a relationship the sentence never states: "The scheduler drives the retries" becomes "The scheduler starts each retry." A non-person subject with an active verb isn't a defect by itself; most sentences built that way already say what the subject does. Leave a person owning their own work, Rust's own term *ownership*, and a precise use such as a function naming a property or an error naming a field, as they are.
 - Name each Microsoft product or service by its official name and capitalization. Link to its public documentation at first mention. If a page has a Linux version, link to that version.
 - Don't make claims about software Azure Double doesn't control. For claims about Microsoft services, cite what Microsoft publishes.
 - When adding licensed material, include any required attribution in third-party notices at the repository root.
+
+## Writing rules
+
+These rules apply to every page. They also apply to a pull request's title and description, a code comment, and a message a user reads.
+
+- The first sentence states the result or the action the reader needs. Cut openers, recaps, and closing offers.
+- Each claim says what happens. Replace a significance claim ("a big step forward", "robust", "seamless") or a metaphor that stands for a behavior with the behavior itself, or delete it.
+- Use everyday words and short sentences. Define each term, abbreviation, or label where it first appears.
+- Give each claim one hedge at most. Say so when something isn't verified, and never fill a gap with a plausible number, date, or reason.
+- Say what each number counts.
+- Use US spelling. Don't use an em dash outside a quotation. Don't use a curly quote. Don't open a sentence with "There is" or "There are". Don't write a "not X, but Y" contrast pair where a plain statement of Y works.
 
 ## Organize pages around entities
 
@@ -31,8 +41,6 @@ An **entity** is something a reader knows by name, such as a service, a CLI comm
 - Keep each fact on one page. Other pages link to it.
 
 ## Put pages under docs
-
-These rules cover every Markdown page under `docs/`, the root `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, and every `README.md` in a subfolder.
 
 - Put documentation under `docs/`. Write first for people who use Azure Double: the root `README.md` shows how to install it and get a first result, and links each user page in its Documentation section. [The overview](../../docs/overview.md) is the entry point for those pages. It says what the emulators and the factory are and links every user page and every service.
 - Link each page for people who change Azure Double, such as the architecture, a design page, or a factory page, from [the contributor documentation](../../CONTRIBUTING.md#documentation-for-contributors), not from the README or the overview.
