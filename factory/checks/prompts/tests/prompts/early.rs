@@ -474,3 +474,36 @@ pub(crate) fn routed_back_reply_keeps_the_earlier_result() {
     tree.check_with(step, &reply, &routed)
         .names("select-scope: changed-on-route-back: `clients`");
 }
+
+/// A second route back adds answers and gaps to the earlier ones and keeps them all, so a reply
+/// that drops an earlier answer or gap fails.
+pub(crate) fn routed_back_reply_keeps_earlier_answers_and_gaps() {
+    let tree = Tree::new("route-back-kept-answers");
+    let step = "select-scope";
+    let (first, second) = (
+        "Which API version lists subscriptions?",
+        "Does the list filter by tenant?",
+    );
+    let sources = ["https://learn.microsoft.com/rest/api/resources/subscriptions/list"];
+    let mut build = fixture("build-the-fake");
+    let mut needs = json!({});
+    needs[step] = json!([{ "question": second }]);
+    build["needs_evidence"] = needs;
+    let mut earlier = fixture(step);
+    earlier["gaps"] = json!(["A"]);
+    earlier["evidence_answers"] =
+        json!([{ "question": first, "answer": "2022-12-01.", "sources": sources }]);
+    let routed = [("build-the-fake", &build), (step, &earlier)];
+    let answer =
+        json!({ "question": second, "answer": "Yes, the caller's tenant.", "sources": sources });
+
+    let mut reply = earlier.clone();
+    reply["evidence_answers"] = json!([earlier["evidence_answers"][0], answer]);
+    tree.check_with(step, &reply, &routed).passes(step);
+
+    reply["evidence_answers"] = json!([answer]);
+    reply["gaps"] = json!([]);
+    let result = tree.check_with(step, &reply, &routed);
+    result.names("select-scope: changed-on-route-back: `evidence_answers`");
+    result.names("select-scope: changed-on-route-back: `gaps`");
+}

@@ -1987,11 +1987,13 @@ steps:
     after_interruption: { mode: rerun }
 "#;
 
-/// At the limit, the blocked run names the open questions for every step the build asked, not
-/// only the first.
-#[test]
-fn route_back_limit_names_the_questions_for_every_step() {
-    let s = Scratch::new("route-back-both");
+/// Questions for both scope and discovery in one `TWO_WAYS` build result.
+const BOTH: &str = r#"{"needs_evidence": {"scope": [{"question": "Which API version lists subscriptions?"}], "discover": [{"question": "Does the list page?"}]}}"#;
+
+/// A scratch folder for the `TWO_WAYS` workflow, run through scope and discovery to the build's
+/// first dispatch.
+fn two_ways(test: &str) -> Scratch {
+    let s = Scratch::new(test);
     fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
     let needs =
         r#"{"type":"object","properties":{"scope":{"type":"array"},"discover":{"type":"array"}}}"#;
@@ -2004,12 +2006,50 @@ fn route_back_limit_names_the_questions_for_every_step() {
     s.next("r");
     s.submit("r", "discover", "{}", "1");
     assert_eq!(s.next("r")["step"], "build");
-    let both = r#"{"needs_evidence": {"scope": [{"question": "Which API version lists subscriptions?"}], "discover": [{"question": "Does the list page?"}]}}"#;
-    s.submit("r", "build", both, "1");
+    s
+}
+
+/// A build result that asks both scope and discovery runs each in workflow order, each reading
+/// the build's questions, and returns to the build once the last has answered, with both
+/// answers in its inputs.
+#[test]
+fn route_back_visits_every_step_asked() {
+    let s = two_ways("route-back-each");
+    s.submit("r", "build", BOTH, "1");
+
+    for (step, answer) in [
+        ("scope", r#"{"answered": "scope"}"#),
+        ("discover", r#"{"answered": "discover"}"#),
+    ] {
+        let asked = s.next("r");
+        assert_eq!(asked["step"], step, "{asked}");
+        let questions = asked["inputs"]["build"].as_str().unwrap();
+        assert_eq!(fs::read_to_string(questions).unwrap(), BOTH, "{asked}");
+        s.submit("r", step, answer, "1");
+    }
+
+    let resumed = s.next("r");
+    assert_eq!(resumed["step"], "build", "{resumed}");
+    for step in ["scope", "discover"] {
+        let answer = fs::read_to_string(resumed["inputs"][step].as_str().unwrap()).unwrap();
+        assert_eq!(answer, format!(r#"{{"answered": "{step}"}}"#));
+    }
+    s.submit("r", "build", "{}", "1");
+    assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+}
+
+/// At the limit, the blocked run names the open questions for every step the build asked, not
+/// only the first. A result that asks both steps counts as one route back.
+#[test]
+fn route_back_limit_names_the_questions_for_every_step() {
+    let s = two_ways("route-back-both");
+    s.submit("r", "build", BOTH, "1");
     assert_eq!(s.next("r")["step"], "scope");
     s.submit("r", "scope", "{}", "1");
+    assert_eq!(s.next("r")["step"], "discover");
+    s.submit("r", "discover", "{}", "1");
     assert_eq!(s.next("r")["step"], "build");
-    s.submit("r", "build", both, "1");
+    s.submit("r", "build", BOTH, "1");
 
     let next = s.next("r");
     let blocked = &next["blocked"];

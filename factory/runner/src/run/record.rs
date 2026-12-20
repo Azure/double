@@ -229,7 +229,7 @@ pub(crate) struct StepResult {
     /// Set when `revalidate` turned this passing result into a failing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,
-    /// Set when the result took a `route_back` branch, or answered one and returned.
+    /// Set when the result took a `route_back` branch, or answered one and went on or returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) route: Option<Route>,
 }
@@ -240,7 +240,8 @@ pub(crate) struct Transition {
     pub(crate) to: String,
     pub(crate) passed: bool,
     pub(crate) reused: bool,
-    /// Set when the transition took a `route_back` branch, or returned to the step that did.
+    /// Set when the transition took a `route_back` branch, went on to the next step it asked, or
+    /// returned to the step that took it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) route: Option<Route>,
 }
@@ -251,6 +252,9 @@ pub(crate) struct Transition {
 pub(crate) enum Route {
     /// The step asked an earlier step for what it needs.
     Back,
+    /// The earlier step answered and the run goes on to the next step the asking step asked, in
+    /// workflow order, before it returns.
+    Next,
     /// The earlier step answered and the run returns to the step that asked.
     Return,
 }

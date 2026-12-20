@@ -373,10 +373,7 @@ impl Run {
         }
         if let Some(caller) = self.called_by(&step.id) {
             let routed = self.record.results.iter().rev().find(|result| {
-                result.step == caller
-                    && result.passed
-                    && result.route == Some(Route::Back)
-                    && result.next == step.id
+                result.step == caller && result.passed && result.route == Some(Route::Back)
             });
             if let Some(output) = routed.and_then(|result| result.output.clone()) {
                 inputs.insert(caller, output);
@@ -437,8 +434,8 @@ impl Run {
     }
 
     /// Where a reused result leads: where it led before, except that a result that answered a
-    /// route back returns to the step that asked only while that route back is active in this
-    /// walk, and otherwise takes the step's ordinary transition. A passing result that stopped
+    /// route back goes on to the next step asked, or returns to the step that asked, only while
+    /// that route back is active in this walk, and otherwise takes the step's ordinary transition. A passing result that stopped
     /// at its route back limit stops there again, with what the run waits for.
     fn replayed(
         &self,
@@ -455,11 +452,12 @@ impl Run {
                 return Ok((next, None, when));
             }
         }
-        if result.route != Some(Route::Return) {
+        if !matches!(result.route, Some(Route::Next | Route::Return)) {
             return Ok((result.next.clone(), result.route, None));
         }
         if let Some(caller) = self.called_by(&step.id) {
-            return Ok((caller, Some(Route::Return), None));
+            let (next, route) = self.answered(&step.id, caller);
+            return Ok((next, Some(route), None));
         }
         Ok((finish::ordinary(step, &bytes()?), None, None))
     }

@@ -110,8 +110,9 @@ impl Run {
 
     /// The step a settled result moves to, what the blocked run waits for when a route back is
     /// over its limit, and how the move takes part in a route back. A failure takes the failure
-    /// transition, a step answering an active route back returns to the step that asked, and
-    /// otherwise the first chosen branch or success applies.
+    /// transition, a step answering an active route back goes on to the next step asked or returns
+    /// to the step that asked, and otherwise the first chosen branch or success applies. A chosen
+    /// route back goes first to the earliest step asked in workflow order.
     pub(super) fn next_step(
         &self,
         step: &Step,
@@ -124,7 +125,8 @@ impl Run {
             return (next.unwrap_or_else(|| BLOCKED.to_owned()), None, None);
         }
         if let Some(caller) = self.called_by(id) {
-            return (caller, None, Some(Route::Return));
+            let (next, route) = self.answered(id, caller);
+            return (next, None, Some(route));
         }
         let checked: Option<Value> = serde_json::from_slice(bytes).ok();
         let asked = |when: &str| {
@@ -156,7 +158,11 @@ impl Run {
                 );
                 (BLOCKED.to_owned(), Some(when), None)
             }
-            Some((branch, Some(_))) => (branch.to.clone(), None, Some(Route::Back)),
+            Some((branch, Some(_))) => {
+                let first = self.targets(step, bytes).into_iter().next();
+                let first = first.unwrap_or_else(|| branch.to.clone());
+                (first, None, Some(Route::Back))
+            }
             _ => (ordinary(step, bytes), None, None),
         }
     }
@@ -178,7 +184,53 @@ impl Run {
             .rev()
             .filter(|transition| transition.from != id)
             .find(|transition| transition.to == id)?;
-        (into.route == Some(Route::Back)).then(|| into.from.clone())
+        match into.route {
+            Some(Route::Back) => Some(into.from.clone()),
+            Some(Route::Next) => self.called_by(&into.from),
+            _ => None,
+        }
+    }
+
+    /// Where step `id`, answering `caller`'s route back, goes next: the next step the caller
+    /// asked in workflow order, or back to the caller after the last of them.
+    pub(super) fn answered(&self, id: &str, caller: String) -> (String, Route) {
+        let asked = self
+            .step(&caller)
+            .ok()
+            .zip(self.asking(&caller))
+            .map(|(step, bytes)| self.targets(step, &bytes))
+            .unwrap_or_default();
+        let later = asked.into_iter().skip_while(|target| target != id).nth(1);
+        match later {
+            Some(next) => (next, Route::Next),
+            None => (caller, Route::Return),
+        }
+    }
+
+    /// The steps `step`'s output asks through a chosen `route_back` branch, in workflow order.
+    fn targets(&self, step: &Step, bytes: &[u8]) -> Vec<String> {
+        let checked: Option<Value> = serde_json::from_slice(bytes).ok();
+        let asked = |when: &str| checked.as_ref().and_then(|value| value.pointer(when));
+        self.workflow
+            .steps
+            .iter()
+            .filter(|target| {
+                step.transitions.branches.iter().any(|branch| {
+                    branch.route_back.is_some()
+                        && branch.to == target.id
+                        && asked(&branch.when).is_some_and(chosen)
+                })
+            })
+            .map(|target| target.id.clone())
+            .collect()
+    }
+
+    /// The output of `caller`'s latest result that took a route back.
+    pub(super) fn asking(&self, caller: &str) -> Option<Vec<u8>> {
+        let result = self.record.results.iter().rev().find(|result| {
+            result.step == caller && result.passed && result.route == Some(Route::Back)
+        })?;
+        fs::read(self.store.path(result.output.as_ref()?)).ok()
     }
 
     /// How many times `id` has taken a `route_back` branch in this run, not counting a walk

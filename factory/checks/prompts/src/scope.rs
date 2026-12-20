@@ -36,16 +36,28 @@ pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec
 
 /// A reply to a route back keeps the step's earlier result, which the scenarios and the build
 /// already rest on, and adds only answers and gaps. Each other top-level field that differs from
-/// `earlier` is a defect, because the run returns straight to the build.
+/// `earlier` is a defect, because the run returns straight to the build, and so is an earlier
+/// answer or gap the reply leaves out.
 pub(crate) fn kept(output: &Value, earlier: Option<&Value>) -> Vec<Defect> {
-    let (Some(output), Some(earlier)) = (output.as_object(), earlier.and_then(Value::as_object))
-    else {
+    const ADDED: [&str; 2] = ["evidence_answers", "gaps"];
+    let Some(earlier) = earlier else {
         return Vec::new();
     };
-    let keys: BTreeSet<&String> = output.keys().chain(earlier.keys()).collect();
-    keys.into_iter()
-        .filter(|key| !["evidence_answers", "gaps"].contains(&key.as_str()))
-        .filter(|key| output.get(*key) != earlier.get(*key))
+    let (Some(fields), Some(before)) = (output.as_object(), earlier.as_object()) else {
+        return Vec::new();
+    };
+    let keys: BTreeSet<&String> = fields.keys().chain(before.keys()).collect();
+    let changed = keys
+        .into_iter()
+        .filter(|key| !ADDED.contains(&key.as_str()))
+        .filter(|key| fields.get(*key) != before.get(*key));
+    let dropped = ADDED.iter().filter(|key| {
+        let now = items(output, key);
+        items(earlier, key).iter().any(|entry| !now.contains(entry))
+    });
+    changed
+        .map(String::as_str)
+        .chain(dropped.copied())
         .map(|key| defect("changed-on-route-back", format!("`{key}`")))
         .collect()
 }
