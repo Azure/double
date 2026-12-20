@@ -222,7 +222,7 @@
   "documentation": [
     "docs/services/graph/routes.md",
     "docs/architecture.md",
-    "docs/overview.md"
+    "docs/features.md"
   ],
   "package": {
     "command": "cargo build -j 6 --locked && cargo test -j 6 --locked && cargo deny check bans",

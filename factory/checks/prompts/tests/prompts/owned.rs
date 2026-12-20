@@ -26,7 +26,7 @@ const CHANGED: &[&str] = &[
     "crates/azure-double/src/server/routes.rs",
     "docs/architecture.md",
     "docs/services/graph/routes.md",
-    "docs/overview.md",
+    "docs/features.md",
     "tests/acceptance/graph/Fixture.cs",
     "tests/acceptance/graph/Graph.Acceptance.csproj",
     "tests/acceptance/graph/Program.cs",
@@ -38,7 +38,7 @@ const NOT_OWNED: &[&str] = &[
     "crates/azure-double/src/server/respond.rs",
     "crates/azure-double/src/server/routes.rs",
     "docs/architecture.md",
-    "docs/overview.md",
+    "docs/features.md",
 ];
 
 /// The build-the-fake output the Graph run returned, with the container paths in its test notes

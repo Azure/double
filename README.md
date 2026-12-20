@@ -57,7 +57,7 @@ The last command prints the subscription `Contoso Test`. Paste it again on the s
 
 The Azure CLI's default sign-in checks Azure Double's address with `login.microsoftonline.com`, so the block turns off its instance discovery, which also turns off authority validation. The setting stays in this shell, outside your application's code; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Instance discovery](docs/services/entra/README.md#instance-discovery) explains it. For the steps one at a time, or to use your own tenant, see [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli).
 
-To use Azure Double from your own application, open the [guide of the service](docs/overview.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that Azure Double prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
+To use Azure Double from your own application, open the [guide of the service](docs/features.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that Azure Double prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
 
 ## Documentation
 
@@ -65,10 +65,10 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 
 | Page | What it covers |
 |---|---|
-| [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, and prior art |
-| [Supported functionality](docs/supported-functionality.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
-| [Services](docs/overview.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
-| [Samples](docs/overview.md#samples) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
+| [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, what Azure Double covers, and prior art |
+| [Features](docs/features.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
+| [Services](docs/features.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
+| [Samples](docs/samples/contoso-dotnet.md) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
 | [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli) | The Usage steps one at a time, and how to use your own tenant |
 | [Run in a container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
 | [Run Azure Double with Docker](docs/docker.md) | Download, load, and run a release image with Docker in place of Podman |
@@ -79,7 +79,6 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 | [Portal](docs/portal.md) | The local web page that shows status and changes what the services hold |
 | [CLI guide](docs/cli.md) | Every `azure-double` command, HTTPS listeners, and exit statuses |
 | [Management reference](docs/management-reference.md) | Every management command with its HTTP request, options, and output |
-| [Project scope](docs/overview.md#project-scope) | What Azure Double plans to emulate, and the compatibility goals |
 
 ## Contributing
 
