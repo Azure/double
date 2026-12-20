@@ -25,6 +25,7 @@ mod release;
 mod required_checks;
 mod run;
 mod rust_files;
+mod version;
 mod workspace_lints;
 
 use std::env;
@@ -122,7 +123,9 @@ Tasks:
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
-  run            Manage one worktree's hermetic run (cargo xtask run for usage)";
+  run            Manage one worktree's hermetic run (cargo xtask run for usage)
+  version        Print the version that a build of this checkout reports and
+                 that names its release files; docs/releases.md has the rule";
 
 #[expect(
     clippy::disallowed_methods,
@@ -174,6 +177,7 @@ fn main() -> ExitCode {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|arg| format!("argument is not UTF-8: {}", arg.display()).into())
             .and_then(|args| run::command(&args)),
+        Some("version") => version::run(args),
         _ => Err(USAGE.into()),
     };
     match result {

@@ -66,7 +66,14 @@ Options:
 /// dispatch below, and add a command to both.
 pub(crate) const CAPABILITIES: &[&str] = &["directory check"];
 
-const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n");
+/// The version line. The build script sets `AZURE_DOUBLE_BUILD_VERSION`, which `/api/status`
+/// reports too.
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_NAME"),
+    " ",
+    env!("AZURE_DOUBLE_BUILD_VERSION"),
+    "\n"
+);
 
 const HELP_COMMAND: &str = "azure-double --help";
 

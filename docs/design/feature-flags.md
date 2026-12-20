@@ -28,7 +28,7 @@ Each flag is one entry in a [state engine](state-store.md#state-engine) store. A
 
 ## The lifetime rule
 
-The *workspace version* is the `version` of the `azure-double` package in [crates/azure-double/Cargo.toml](../../crates/azure-double/Cargo.toml), the version `azure-double --version` prints. A pre-release or build suffix is dropped, so `1.0.0-rc.1` counts as `1.0.0` and the check fails while a release candidate is prepared, before the release ships. Versions compare as numbers, by major version, then minor version, then patch version, so `0.10.0` is later than `0.9.3`.
+The *workspace version* is the `version` of the `azure-double` package in [crates/azure-double/Cargo.toml](../../crates/azure-double/Cargo.toml), the version that `azure-double --version` prints without its suffix. A pre-release or build suffix is dropped, so `1.0.0-rc.1` and the development version `1.0.0-dev+3f2c9a1b4d5e` count as `1.0.0` and the check fails while a release candidate is prepared, before the release ships. Versions compare as numbers, by major version, then minor version, then patch version, so `0.10.0` is later than `0.9.3`.
 
 The flag check fails when any of these holds:
 

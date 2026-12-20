@@ -141,12 +141,21 @@ jobs:
           git checkout --quiet --detach "$COMMIT"
           test "$(git rev-parse HEAD)" = "$COMMIT"
 
+      # The build is a release, so its files and executable carry the manifest's version, not
+      # the development version of the commit, which has no release tag yet. Every later xtask
+      # task and the package build read this variable.
+      - name: Set the build's version
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --locked | jq --raw-output '.packages[] | select(.name == "azure-double") | .version')
+          test -n "$version"
+          echo "AZURE_DOUBLE_VERSION=$version" >> "$GITHUB_ENV"
+
       # The pinned image is a multi-architecture index, so this arm64 runner runs its arm64
       # image. The task builds the static executable natively, with no cross compiler.
       - name: Build the aarch64-unknown-linux-musl installer and archive
         run: |
           podman run --rm --volume "$GITHUB_WORKSPACE:/double" --volume "$RUNNER_TEMP:/runner-temp" \
-            --workdir /double --env PORTAL=false "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
+            --workdir /double --env PORTAL=false --env AZURE_DOUBLE_VERSION "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
               bash xtask/ci/prepare.sh system tools musl
               export PATH="$HOME/.cargo/bin:$PATH"
               cargo xtask package --target aarch64-unknown-linux-musl --out-dir /runner-temp/linux-arm64'
@@ -204,6 +213,15 @@ jobs:
           git checkout --quiet --detach "$COMMIT"
           test "$(git rev-parse HEAD)" = "$COMMIT"
 
+      # The build is a release, so its files and executable carry the manifest's version, not
+      # the development version of the commit, which has no release tag yet. Every later xtask
+      # task and the package build read this variable.
+      - name: Set the build's version
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --locked | jq --raw-output '.packages[] | select(.name == "azure-double") | .version')
+          test -n "$version"
+          echo "AZURE_DOUBLE_VERSION=$version" >> "$GITHUB_ENV"
+
       # Builds in the pinned Azure Linux 4 image, which CI and the release job use. The Linux
       # executable links musl statically, so it runs on other Linux distributions too. Both build
       # jobs build the same commit: the dispatched commit, whose version the release tool
@@ -212,7 +230,7 @@ jobs:
       - name: Build the x86_64-unknown-linux-musl installer and archive
         run: |
           podman run --rm --volume "$GITHUB_WORKSPACE:/double" --volume "$RUNNER_TEMP:/runner-temp" \
-            --workdir /double --env PORTAL=false "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
+            --workdir /double --env PORTAL=false --env AZURE_DOUBLE_VERSION "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
               bash xtask/ci/prepare.sh system tools musl
               export PATH="$HOME/.cargo/bin:$PATH"
               cargo xtask package --target x86_64-unknown-linux-musl --out-dir /runner-temp/linux-x86-64'
@@ -283,6 +301,15 @@ jobs:
           git fetch --quiet --no-tags "$RUNNER_TEMP/build-source/source.bundle" HEAD
           git checkout --quiet --detach "$COMMIT"
           test "$(git rev-parse HEAD)" = "$COMMIT"
+
+      # The build is a release, so its files and executable carry the manifest's version, not
+      # the development version of the commit, which has no release tag yet. Every later xtask
+      # task and the package build read this variable.
+      - name: Set the build's version
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --locked | jq --raw-output '.packages[] | select(.name == "azure-double") | .version')
+          test -n "$version"
+          echo "AZURE_DOUBLE_VERSION=$version" >> "$GITHUB_ENV"
 
       # The release job's inputs can't read a file, so this step reads its image from
       # xtask/ci/azure-linux-image and its toolchain from rust-toolchain.toml, in the build commit.

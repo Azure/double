@@ -3,6 +3,8 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/version.rs"]
+mod version;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -95,7 +97,7 @@ fn built_cli_serves_portal_routes_and_live_status() {
     );
     let status: Value = serde_json::from_slice(&body).expect("status response is JSON");
     assert_eq!(status["status"], "ready");
-    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(status["version"], version::expected());
     assert_eq!(status["portal"]["status"], "running");
     assert_eq!(
         status["portal"]["address"],

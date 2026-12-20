@@ -98,6 +98,8 @@ Tasks:
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
+  version        Print the version that a build of this checkout reports and
+                 that names its release files; docs/releases.md has the rule
 $ echo "exit $?"
 exit 1
 ```
@@ -130,11 +132,11 @@ The portal's scanner tests serve local fixtures with an image that has no altern
 
 This task checks a release the way a user installs it. It runs the pinned Azure Linux 4 core image unchanged in a container with no network, no source tree, no compiler, no `tar` or `gzip`, and no container-engine socket, and adds a `dev` account with the home directory a new account gets. It copies in the files that [cargo xtask package](#cargo-xtask-package) wrote, installs them as the [install section of the CLI guide](cli.md#install-the-cli) describes, and checks the installed CLI and every listener that `azure-double start` runs. For a static Linux build, it then installs the files as root in a clean container of each image that [xtask/ci/distribution-images](../xtask/ci/distribution-images) pins by digest, also with no network, and checks that the CLI runs there. It runs the Linux build for the architecture of Podman's machine, `x86_64` or `aarch64`, which it reads from `podman info`. Each pinned image is a multi-architecture image, so Podman runs the variant for its own machine. The task checks the files of any other Linux build without running them. [xtask/src/artifact_check.rs](../xtask/src/artifact_check.rs) holds the Azure Linux 4 image digest and the checks.
 
-The task reads the files from `target/package`, or from the directory after `--dir`. The files and the installed CLI must have the version of the `azure-double` package, or the version after `--version`, such as `--version 1.2.3` or the pre-release `--version 0.1.0-next.3`. `--version` checks a release whose version differs from the manifest's, such as a release checked again after the manifest moved to the next development version. The task runs Podman from `PATH`. It checks the files against `SHA256SUMS` before it looks for Podman, and stops when Podman isn't there. It pulls each image by digest only when Podman doesn't have it.
+The task reads the files from `target/package`, or from the directory after `--dir`. The files and the installed CLI must have the [build version](releases.md#build-versions) of the checkout, which [cargo xtask version](#cargo-xtask-version) prints, or the version after `--version`, such as `--version 1.2.3`, the pre-release `--version 0.1.0-next.3`, or the development version `--version 0.1.0-dev+3f2c9a1b4d5e`. `--version` checks a release whose version differs from the checkout's, such as a release checked again after the manifest moved to the next development version. The task runs Podman from `PATH`. It checks the files against `SHA256SUMS` before it looks for Podman, and stops when Podman isn't there. It pulls each image by digest only when Podman doesn't have it.
 
 Before it runs any Podman command, the task checks the files against `SHA256SUMS`, and stops when they don't match, or when `SHA256SUMS` or a listed file isn't a regular file, such as a symbolic link. `SHA256SUMS` must list every other file in the directory, and only files of the version: the installer and the archive of each Linux build, and the container image of each static build that the directory holds. A published release contains both static builds, for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`. The task also accepts a single static build for the machine running Podman, and a local build has one build for `x86_64-unknown-linux-gnu`. One Linux build must be for the architecture of Podman's machine, and the task runs that one. Each file must have the SHA-256 that `SHA256SUMS` lists. Each archive must hold exactly the files that [cargo xtask package](#cargo-xtask-package) writes for its target, and the same `LICENSE` and `THIRD-PARTY-NOTICES.txt` as the archive of the build the task runs. Each installer must be, byte for byte, the installer that the package task writes for the files of its archive, so a build that the task doesn't run still installs the checked files. The task reads only the headers of each executable: its file signature and CPU field must name an ELF file for the target's CPU, x86-64 or arm64. For a static target, the ELF file must also be a complete static executable: its program headers lie in the file and include a loadable segment, it names no program interpreter, and its dynamic section, if it has one, lists no shared library. Every tar header's checksum must match its bytes, as a standard `tar` reader requires. The container runs only the Linux build for its architecture, but the task copies every file into it, so the `archive` check covers them all. For each other Linux build, the task prints `skip <target>: the engine runs <architecture> containers, so the check reads these files without running them`.
 
-`SHA256SUMS` may also list the container image of each static build, which [cargo xtask image](#cargo-xtask-image) writes. The task checks each image's contents against the executable of its build's archive, as that task describes. When the directory holds the image for the build the task runs, the task loads it and runs it after the distribution checks. It fails the `image-load` check when Podman already has an image named `localhost/azure-double:<version>`, so it never confuses another image with the release's.
+`SHA256SUMS` may also list the container image of each static build, which [cargo xtask image](#cargo-xtask-image) writes. The task checks each image's contents against the executable of its build's archive, as that task describes. When the directory holds the image for the build the task runs, the task loads it and runs it after the distribution checks. It fails the `image-load` check when Podman already has an image named `localhost/azure-double:<tag>`, so it never confuses another image with the release's.
 
 Each check prints `ok <check>` or `FAILED <check>: <reason>`. The task runs every check even after one fails, and exits with status 1 when any check fails.
 
@@ -509,8 +511,8 @@ run 1f92008dc8753ba3-aa7ea2835cae9f9e
 guide docs/building.md
 image mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
 ok docs/building.md:108 $ cargo xtask package
-ok copy target/package: SHA256SUMS azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-ok docs/building.md:122 $ sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+ok copy target/package: SHA256SUMS azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu-install.sh azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu.tar.gz
+ok docs/building.md:122 $ sh target/package/azure-double-*-x86_64-unknown-linux-gnu-install.sh
 skip docs/building.md:136 windows
 ok docs/building.md:151 $ azure-double --version
 ok docs/building.md:163 $ azure-double start (running)
@@ -534,15 +536,15 @@ but the command printed
 
 ## cargo xtask image
 
-This task builds the release's container image for one architecture. It reads `target/package`, or the directory after `--dir`, which [cargo xtask package](#cargo-xtask-package) wrote. It picks the static Linux target for the architecture of Podman's machine, `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, and checks that target's archive against `SHA256SUMS` and the archive checks of the package task. It copies the archive's executable into an empty context directory under `target/image` and runs `podman build --network none --platform linux/<architecture>` with [container/Containerfile](../container/Containerfile), tagged `localhost/azure-double:<version>`. It saves the image with `podman save --format docker-archive`, removes the name from Podman with `podman rmi --no-prune` and no `--force`, and compresses the archive with gzip at the default level 6 and time 0.
+This task builds the release's container image for one architecture. It reads `target/package`, or the directory after `--dir`, which [cargo xtask package](#cargo-xtask-package) wrote. It picks the static Linux target for the architecture of Podman's machine, `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, and checks that target's archive against `SHA256SUMS` and the archive checks of the package task. It copies the archive's executable into an empty context directory under `target/image` and runs `podman build --network none --platform linux/<architecture>` with [container/Containerfile](../container/Containerfile), tagged `localhost/azure-double:<tag>`, where `<tag>` is the version with `-` in place of any `+`, because an image tag can't hold `+`. It saves the image with `podman save --format docker-archive`, removes the name from Podman with `podman rmi --no-prune` and no `--force`, and compresses the archive with gzip at the default level 6 and time 0.
 
-The task writes `azure-double-<version>-linux-amd64.tar.gz` or `azure-double-<version>-linux-arm64.tar.gz` and adds its line to `SHA256SUMS`. It prints that line, then `image localhost/azure-double:<version> <image ID>`, then the directory. The [container image guide](container-image.md#run-a-release-image) shows how to load and run the file.
+The task writes `azure-double-<version>-linux-amd64.tar.gz` or `azure-double-<version>-linux-arm64.tar.gz` and adds its line to `SHA256SUMS`. It prints that line, then `image localhost/azure-double:<tag> <image ID>`, then the directory. The [container image guide](container-image.md#run-a-release-image) shows how to load and run the file.
 
 `podman load` and `docker load` read the compressed file as it is.
 
-Before it writes the file, the task checks it the way [cargo xtask artifact-check](#cargo-xtask-artifact-check) and the package task's `--merge` do. The file must be a gzip stream with nothing after it, holding a tar archive of one image named `localhost/azure-double:<version>`. The configuration and each layer must have the SHA-256 that their file names and the configuration give them. The configuration must name the target's architecture, Linux, the user `65532:65532`, and `/usr/local/bin/azure-double` as the entry point. The last layer must hold only that file, with mode `0755`, byte for byte the executable of the archive, and its parent directories, `usr`, `usr/local`, and `usr/local/bin`.
+Before it writes the file, the task checks it the way [cargo xtask artifact-check](#cargo-xtask-artifact-check) and the package task's `--merge` do. The file must be a gzip stream with nothing after it, holding a tar archive of one image named `localhost/azure-double:<tag>`. The configuration and each layer must have the SHA-256 that their file names and the configuration give them. The configuration must name the target's architecture, Linux, the user `65532:65532`, and `/usr/local/bin/azure-double` as the entry point. The last layer must hold only that file, with mode `0755`, byte for byte the executable of the archive, and its parent directories, `usr`, `usr/local`, and `usr/local/bin`.
 
-The task fails when the directory already holds the image file or its `SHA256SUMS` line, when the archive doesn't match `SHA256SUMS`, and when Podman already has an image named `localhost/azure-double:<version>`, so it never removes an image it didn't build. Podman pulls the pinned base image when it doesn't have it. The package task refuses an output directory that holds a file it doesn't write, so build the package into a new directory before you run this task again.
+The task fails when the directory already holds the image file or its `SHA256SUMS` line, when the archive doesn't match `SHA256SUMS`, and when Podman already has an image named `localhost/azure-double:<tag>`, so it never removes an image it didn't build. Podman pulls the pinned base image when it doesn't have it. The package task refuses an output directory that holds a file it doesn't write, so build the package into a new directory before you run this task again.
 
 ```shell
 cargo xtask package --target x86_64-unknown-linux-musl
@@ -663,15 +665,15 @@ This task builds the release profile of `azure-double`, the package that [xtask/
 
 The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
-The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. Use a new or empty `--out-dir` for another version, another target, or `--merge`. The task prints `SHA256SUMS`, then the output directory:
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. Use a new or empty `--out-dir` for another version, another target, or `--merge`. The files carry the [build version](releases.md#build-versions) of the checkout, which [cargo xtask version](#cargo-xtask-version) prints, such as `0.1.0-dev+3f2c9a1b4d5e` for a commit that no release tag names. The task builds the executable with `AZURE_DOUBLE_VERSION` set to that version, so `azure-double --version` in the files prints it too. The task prints `SHA256SUMS`, then the output directory:
 
 ```console
 $ cargo xtask package --out-dir target/package
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.74s
      Running `target/debug/xtask package --out-dir target/package`
     Finished `release` profile [optimized] target(s) in 13.98s
-ff6026cfbf665845922fa8454e905cd409766c762d82b18973656cc5ca452ca7  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
-56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+ff6026cfbf665845922fa8454e905cd409766c762d82b18973656cc5ca452ca7  azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu-install.sh
+56bae951bef2d572015cddb85a861f98f72449a8981cca079e6cbb8c2b041962  azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu.tar.gz
 target/package
 ```
 
@@ -785,3 +787,16 @@ exit 0
 ```
 
 The [hermetic runs page](hermetic-runs.md) describes the Podman resources, published ports, which commands can run at the same time, how cleanup recovers after an interruption, and the tests.
+
+## cargo xtask version
+
+This task prints the [build version](releases.md#build-versions) of the checkout: the version that `azure-double --version` prints in the files that [cargo xtask package](#cargo-xtask-package) builds, and that names those files and the image. It reads the version of `azure-double` from `cargo metadata`, `AZURE_DOUBLE_VERSION`, and Git. For a commit that no release tag names, it prints the development version that names the commit:
+
+```console
+$ cargo xtask version
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask version`
+0.1.0-dev+3f2c9a1b4d5e
+```
+
+A changed tracked file adds `.dirty`, such as `0.1.0-dev+3f2c9a1b4d5e.dirty`, and a checkout without Git prints `0.1.0-dev`. An `AZURE_DOUBLE_VERSION` that isn't the manifest's version or a development version of it stops the task with an error that names the variable.

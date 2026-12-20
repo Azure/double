@@ -139,9 +139,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> 
             let version = value
                 .into_string()
                 .map_err(|value| format!("--version {} is not UTF-8. {USAGE}", value.display()))?;
-            if !release::is_version(&version) {
+            if !release::is_build_version(&version) {
                 return Err(format!(
-                    "--version must be a version such as 1.2.3 or 1.2.3-rc.1, not {version:?}. {USAGE}"
+                    "--version must be a version such as 1.2.3, 1.2.3-rc.1, or \
+                     1.2.3-dev+0123456789ab, not {version:?}. {USAGE}"
                 ));
             }
             parsed.version = Some(version);
@@ -1627,6 +1628,13 @@ mod tests {
                 version: Some("0.2.0-next.14".to_owned())
             })
         );
+        assert_eq!(
+            parse(args(&["--version", "0.2.0-dev+0123456789ab.dirty"])),
+            Ok(Arguments {
+                dir: None,
+                version: Some("0.2.0-dev+0123456789ab.dirty".to_owned())
+            })
+        );
     }
 
     #[test]
@@ -1634,7 +1642,8 @@ mod tests {
         assert_eq!(
             parse(args(&["--version", "v0.2.0"])),
             Err(format!(
-                "--version must be a version such as 1.2.3 or 1.2.3-rc.1, not \"v0.2.0\". {USAGE}"
+                "--version must be a version such as 1.2.3, 1.2.3-rc.1, or \
+                 1.2.3-dev+0123456789ab, not \"v0.2.0\". {USAGE}"
             ))
         );
         assert_eq!(parse(args(&["--version"])), Err(USAGE.to_owned()));
