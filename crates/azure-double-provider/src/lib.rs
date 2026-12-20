@@ -235,8 +235,9 @@ pub enum Host {
     /// The Azure CLI calls this endpoint `--endpoint-microsoft-graph-resource-id`.
     Graph,
     /// Azure Key Vault, which stores secrets, keys, and certificates. `azure-double start`
-    /// reports the local service listener, not an individual vault, and omits
-    /// `--suffix-keyvault-dns` from the printed Azure CLI registration command.
+    /// reports the local service listener, not an individual vault. It adds
+    /// `--suffix-keyvault-dns` to the printed Azure CLI registration command only for a wildcard
+    /// Key Vault origin, and leaves it out otherwise.
     KeyVault,
     /// Azure DevOps. Its listener runs only with `--devops-port` or `--devops-origin`.
     DevOps,
@@ -330,15 +331,6 @@ impl Origins {
             certificates: Vec::new(),
             cloud: CloudProfile::default(),
         }
-    }
-
-    /// Records the cloud whose identities the running hosts serve: the audiences they accept and
-    /// the values the cloud metadata publishes. Without it, the hosts serve
-    /// [`CloudProfile::public`].
-    #[must_use]
-    pub fn with_cloud(mut self, cloud: CloudProfile) -> Self {
-        self.cloud = cloud;
-        self
     }
 
     /// The cloud whose identities the running hosts serve.
