@@ -1,7 +1,8 @@
 //! Runs `azure-double certificate trust`, `untrust`, and `rotate` against the system trust store
-//! of the container the tests run in. They change that trust store, so they build only with the
-//! `trust-store` feature, refuse to run outside a container or as a user other than root, and
-//! must run one at a time:
+//! of the container the tests run in, and `azure-double cloud status`, which reads that trust
+//! store and the container's name resolution. They change that trust store, so they build only
+//! with the `trust-store` feature, refuse to run outside a container or as a user other than
+//! root, and must run one at a time:
 //!
 //! ```text
 //! cargo test -p azure-double --features trust-store --test trust_store -- --test-threads=1
@@ -12,15 +13,29 @@
 
 #![cfg(target_os = "linux")]
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
+#[expect(
+    dead_code,
+    reason = "these tests need only the process and its endpoints"
+)]
+#[path = "support/instance.rs"]
+mod instance;
 #[path = "support/trust_stores.rs"]
 mod trust_stores;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use instance::Instance;
+use serde_json::Value;
 use trust_stores::{changes, trust_stores};
 
 /// Where Azure Linux 4 keeps the certificates a person adds, the bundle it builds, and the
@@ -291,6 +306,7 @@ fn trust_stores_change_only_when_a_command_says_so() {
         (&["certificate", "rotate"], &[("SUDO_UID", "1000")]),
         (&["certificate", "trust", "--help"], &[]),
         (&["portal", "--help"], &[]),
+        (&["cloud", "status", "--portal", "http://127.0.0.1:1/"], &[]),
     ] {
         let output = claim.run(args, variables);
         assert!(
@@ -482,4 +498,271 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     }
     assert_eq!(changed, Vec::<String>::new());
     assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
+}
+
+/// Runs `azure-double cloud status` against the instance whose portal is at `portal` and
+/// returns its exit code and its JSON report.
+fn cloud_status(claim: &TrustStoreClaim, portal: &str) -> (Option<i32>, Value) {
+    let output = claim.run(
+        &["cloud", "status", "--portal", portal, "--output", "json"],
+        &[],
+    );
+    let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "{error}: {}{}",
+            text(&output),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (output.status.code(), report)
+}
+
+fn checks(report: &Value) -> &Vec<Value> {
+    report["checks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a list of checks: {report}"))
+}
+
+/// Each check the report lists that isn't ready, as its subject and the command that closes it.
+fn gaps(report: &Value) -> Vec<(String, String)> {
+    checks(report)
+        .iter()
+        .filter(|check| check["state"] != "ready")
+        .map(|check| {
+            (
+                check["name"].as_str().unwrap_or_default().to_owned(),
+                check["command"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The claim's installation root in the system trust store, which `certificate untrust` removes
+/// again when this is dropped, even when a step panics.
+struct Trusted<'a>(&'a TrustStoreClaim);
+
+impl<'a> Trusted<'a> {
+    fn new(claim: &'a TrustStoreClaim) -> Self {
+        let trust = claim.certificate("trust");
+        assert_eq!(trust.status.code(), Some(0), "{}", text(&trust));
+        Self(claim)
+    }
+}
+
+impl Drop for Trusted<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.certificate("untrust");
+    }
+}
+
+/// Starts an instance that keeps its state where `claim`'s commands do, with `extra` options.
+fn start(claim: &TrustStoreClaim, extra: &[&str]) -> Instance {
+    Instance::start_with(
+        env!("CARGO_BIN_EXE_azure-double"),
+        extra,
+        &[
+            ("XDG_STATE_HOME", claim.state_home.as_os_str()),
+            (BUILD_TIME.0, OsStr::new(BUILD_TIME.1)),
+        ],
+    )
+}
+
+#[test]
+fn cloud_status_names_the_trust_gap_until_trust_closes_it() {
+    let claim = TrustStoreClaim::new("status");
+    let before = trust_stores();
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+
+    let (code, untrusted) = cloud_status(&claim, portal);
+    assert_eq!(code, Some(1), "a gap fails the status: {untrusted}");
+    assert_eq!(untrusted["ready"], false, "{untrusted}");
+    assert_eq!(untrusted["addressing"], "localhost", "{untrusted}");
+    assert_eq!(
+        gaps(&untrusted),
+        [(
+            "root trust".to_owned(),
+            "azure-double certificate trust".to_owned()
+        )],
+        "{untrusted}"
+    );
+    let names: Vec<&str> = checks(&untrusted)
+        .iter()
+        .filter_map(|check| check["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["instance", "root trust"],
+        "the default serves only localhost, so no name needs resolving: {untrusted}"
+    );
+    let output = claim.run(&["cloud", "status", "--portal", portal], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output).contains("azure-double certificate trust"),
+        "the text names the command too: {}",
+        text(&output)
+    );
+    assert_eq!(
+        changes(&before, &trust_stores()),
+        Vec::<String>::new(),
+        "status changes no trust store"
+    );
+
+    let trusted = Trusted::new(&claim);
+    let (code, ready) = cloud_status(&claim, portal);
+    assert_eq!(code, Some(0), "{ready}");
+    assert_eq!(ready["ready"], true, "{ready}");
+    assert_eq!(
+        gaps(&ready),
+        Vec::new(),
+        "a ready machine has no gaps: {ready}"
+    );
+    let output = claim.run(&["cloud", "status", "--portal", portal], &[]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(text(&output).contains("No gaps"), "{}", text(&output));
+
+    drop(trusted);
+    let (code, again) = cloud_status(&claim, portal);
+    assert_eq!(code, Some(1), "{again}");
+    assert_eq!(
+        gaps(&again),
+        [(
+            "root trust".to_owned(),
+            "azure-double certificate trust".to_owned()
+        )],
+        "{again}"
+    );
+}
+
+/// Puts `/etc/hosts` back as it was when dropped, even when a step panics. Azure Double never
+/// changes the hosts file; only these container tests do, to stand in for a system that resolves
+/// every `*.localhost` name to loopback on its own.
+struct HostsFile(String);
+
+impl HostsFile {
+    const PATH: &str = "/etc/hosts";
+
+    fn new() -> Self {
+        Self(fs::read_to_string(Self::PATH).expect("the hosts file"))
+    }
+
+    /// Makes each of `names` resolve to loopback in this container.
+    fn resolve(&self, names: &[String]) {
+        let mut hosts = self.0.clone();
+        for name in names {
+            hosts.push_str("\n127.0.0.1 ");
+            hosts.push_str(name);
+            hosts.push('\n');
+        }
+        fs::write(Self::PATH, hosts).expect("the hosts file");
+    }
+}
+
+impl Drop for HostsFile {
+    fn drop(&mut self) {
+        let _ = fs::write(Self::PATH, &self.0);
+    }
+}
+
+#[test]
+fn cloud_status_names_each_served_name_that_does_not_resolve_to_loopback() {
+    let claim = TrustStoreClaim::new("status-named");
+    // A port option serves a service at 127.0.0.1, so each service gets an origin under the name
+    // suffix, with port 0, as named addressing names it.
+    let instance = start(
+        &claim,
+        &[
+            "--addressing",
+            "named",
+            "--resource-manager-origin",
+            "https://management.azure-double.localhost:0",
+            "--authority-origin",
+            "https://login.azure-double.localhost:0",
+            "--graph-origin",
+            "https://graph.azure-double.localhost:0",
+            "--key-vault-origin",
+            "https://*.vault.azure-double.localhost:0",
+        ],
+    );
+    let portal = instance.endpoint("portal");
+    let _trusted = Trusted::new(&claim);
+    let hosts = HostsFile::new();
+
+    let (code, unresolved) = cloud_status(&claim, portal);
+    assert_eq!(code, Some(1), "{unresolved}");
+    assert_eq!(unresolved["addressing"], "named", "{unresolved}");
+    let fix = "azure-double start --addressing localhost".to_owned();
+    assert_eq!(
+        gaps(&unresolved),
+        [
+            ("management.azure-double.localhost".to_owned(), fix.clone()),
+            ("login.azure-double.localhost".to_owned(), fix.clone()),
+            ("graph.azure-double.localhost".to_owned(), fix.clone()),
+            ("*.vault.azure-double.localhost".to_owned(), fix),
+        ],
+        "{unresolved}"
+    );
+    let looked_up: Vec<String> = checks(&unresolved)
+        .iter()
+        .filter(|check| check["state"] == "gap")
+        .map(|check| {
+            check["lookup"]
+                .as_str()
+                .or_else(|| check["name"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert!(
+        looked_up[3].ends_with(".vault.azure-double.localhost") && !looked_up[3].contains('*'),
+        "a wildcard is checked with a name under it: {unresolved}"
+    );
+
+    hosts.resolve(&looked_up);
+    let (code, resolved) = cloud_status(&claim, portal);
+    drop(hosts);
+    assert_eq!(code, Some(0), "{resolved}");
+    assert_eq!(resolved["ready"], true, "{resolved}");
+    assert_eq!(gaps(&resolved), Vec::new(), "{resolved}");
+}
+
+#[test]
+fn cloud_status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() {
+    let claim = TrustStoreClaim::new("status-vault");
+    let vault = "contoso.vault.azure-double.localhost";
+    let origin = format!("https://{vault}:0");
+    let instance = start(&claim, &["--key-vault-origin", &origin]);
+    let portal = instance.endpoint("portal");
+    let _trusted = Trusted::new(&claim);
+
+    let (code, report) = cloud_status(&claim, portal);
+    assert_eq!(code, Some(1), "{report}");
+    assert_eq!(report["addressing"], "localhost", "{report}");
+    assert_eq!(
+        gaps(&report),
+        [(vault.to_owned(), "azure-double start".to_owned())],
+        "the default without the origin option serves no such name: {report}"
+    );
+}
+
+#[test]
+fn cloud_status_names_start_when_no_instance_answers() {
+    let claim = TrustStoreClaim::new("status-none");
+    let (code, report) = cloud_status(&claim, "http://127.0.0.1:1/");
+    assert_eq!(code, Some(1), "{report}");
+    assert_eq!(
+        gaps(&report),
+        [
+            ("instance".to_owned(), "azure-double start".to_owned()),
+            (
+                "root trust".to_owned(),
+                "azure-double certificate trust".to_owned()
+            ),
+        ],
+        "{report}"
+    );
+    assert!(
+        !claim.state().join("installation-root.pem").exists(),
+        "status creates no installation root"
+    );
 }
