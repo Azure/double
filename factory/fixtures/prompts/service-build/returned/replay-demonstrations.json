@@ -1,0 +1,23 @@
+{
+  "product": "sha256:8d2e4f1a6b3c9e07d5a1f8c2b4e6a9d3c7f0b2e5a8d1c4f7b0e3a6d9c2f5b8e1",
+  "setup": {
+    "commands": [
+      "export ENDPOINT=http://127.0.0.1:8080"
+    ],
+    "status": 0,
+    "output": ""
+  },
+  "demonstrations": [
+    {
+      "command": "curl -s -X PUT \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/contoso-test-rg?api-version=2022-09-01\" -H \"Content-Type: application/json\" -d '{\"location\": \"eastus\"}'",
+      "status": 0,
+      "output": "{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}"
+    },
+    {
+      "command": "curl -s -X GET \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01\"",
+      "status": 0,
+      "output": "{\"value\":[{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}]}"
+    }
+  ],
+  "reasons": []
+}

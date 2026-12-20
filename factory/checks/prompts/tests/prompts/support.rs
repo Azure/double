@@ -67,6 +67,7 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
             "build-the-fake",
             "run-acceptance",
         ],
+        "replay-demonstrations" => &["write-service-docs", "run-acceptance"],
         "publish-results" => &["write-and-validate-scenarios", "run-acceptance"],
         _ => &[],
     }
@@ -227,7 +228,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        let contract = if step == "build-the-fake" { "3" } else { "5" };
+        let contract = if step == "build-the-fake" { "3" } else { "6" };
         self.check_under(Some(contract), step, output, inputs)
     }
 

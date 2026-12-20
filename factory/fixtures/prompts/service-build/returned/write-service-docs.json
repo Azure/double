@@ -21,6 +21,7 @@
     "command": "podman run --rm --pull=never --network none --user dev --volume ./docs/services/resource-groups/images:/home/dev/portal/captures portal-check:3f1c9a7 npm run capture -- --page resource-groups --theme light --theme dark --out captures",
     "scenario": "Two fictional resource groups, contoso-test-rg and fabrikam-test-rg, in eastus in subscription 00000000-0000-0000-0000-000000000000, created through the emulator's API before the capture."
   },
+  "setup": ["export ENDPOINT=http://127.0.0.1:8080"],
   "commands": [
     {"purpose":"write","operation":"ResourceGroups_CreateOrUpdate","command":"curl -s -X PUT \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/contoso-test-rg?api-version=2022-09-01\" -H \"Content-Type: application/json\" -d '{\"location\": \"eastus\"}'","output":"{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}"},
     {"purpose":"read","operation":"ResourceGroups_List","command":"curl -s -X GET \"$ENDPOINT/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2022-09-01\"","output":"{\"value\":[{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/contoso-test-rg\",\"name\":\"contoso-test-rg\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}]}"}

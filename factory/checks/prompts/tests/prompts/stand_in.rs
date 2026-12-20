@@ -3,12 +3,15 @@
 //! - Linked into a directory on `PATH` as `acceptance`, this binary answers the acceptance check:
 //!   it reads `<suite>.stand-in.json`, `{"exit": N, "report": {...}}`, sets the report's
 //!   `product` to `--image`, writes it to `--report`, prints it, records the report path in
-//!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N.
+//!   `<suite>.report-path` and its arguments in `<suite>.args`, and exits with N. Given
+//!   `--replay PLAN`, it answers with `<suite>.replay.json` if the test wrote one, or else the
+//!   replay fixture, with `product` set to `--image`, keeps the plan in `<suite>.plan.json` and its
+//!   arguments in `<suite>.replay-args`, and exits with 0.
 //! - Started as `<this binary> dispatch <script> <order>`, it is the runner's dispatch program:
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
 //!   `<script>.log`.
-use crate::support::Tree;
+use crate::support::{Tree, fixture};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -46,13 +49,25 @@ pub(crate) fn acceptance() -> ExitCode {
         flag(&args, "--suite"),
         flag(&args, "--report"),
     );
-    let script: Value =
-        serde_json::from_slice(&fs::read(format!("{suite}.stand-in.json")).unwrap()).unwrap();
+    let replay = args.iter().any(|arg| arg == "--replay");
+    let script: Value = if replay {
+        fs::copy(flag(&args, "--replay"), format!("{suite}.plan.json")).unwrap();
+        let report = fs::read(format!("{suite}.replay.json")).map_or_else(
+            |_| fixture("replay-demonstrations"),
+            |text| serde_json::from_slice(&text).unwrap(),
+        );
+        json!({ "exit": 0, "report": report })
+    } else {
+        serde_json::from_slice(&fs::read(format!("{suite}.stand-in.json")).unwrap()).unwrap()
+    };
     let mut report = script["report"].clone();
     report["product"] = json!(image);
     fs::write(report_path, report.to_string()).unwrap();
-    fs::write(format!("{suite}.report-path"), report_path).unwrap();
-    fs::write(format!("{suite}.args"), json!(args).to_string()).unwrap();
+    let record = if replay { "replay-args" } else { "args" };
+    if !replay {
+        fs::write(format!("{suite}.report-path"), report_path).unwrap();
+    }
+    fs::write(format!("{suite}.{record}"), json!(args).to_string()).unwrap();
     println!("{report}");
     let mut stderr = std::io::stderr().lock();
     writeln!(stderr, "Run ID: stand-in").unwrap();
