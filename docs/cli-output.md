@@ -15,11 +15,13 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Commands:
+  init   Create an editable tenant seed for the Azure CLI.
   start  Run Azure Double on this machine.
   Run 'azure-double start --help' for its options.
 
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
+  cloud        Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.
   directory    Check a tenant document.
   management   Print the reference for the management commands and API.
   portal       Run the Azure Double portal on this machine.
@@ -80,11 +82,13 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Commands:
+  init   Create an editable tenant seed for the Azure CLI.
   start  Run Azure Double on this machine.
   Run 'azure-double start --help' for its options.
 
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
+  cloud        Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.
   directory    Check a tenant document.
   management   Print the reference for the management commands and API.
   portal       Run the Azure Double portal on this machine.
@@ -155,8 +159,8 @@ exit 2
 
 | Status | Meaning |
 |---|---|
-| `0` | Help or version was written to standard output, `directory check` found the tenant document valid, a `certificate` command finished or found nothing to change, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
-| `1` | `directory check` found the file unreadable or the tenant document invalid, a `certificate` command couldn't use the state directory or change the trust store, `start` or `portal start` couldn't bind a listener, `start` couldn't import a seed, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
+| `0` | Help or version was written to standard output, `directory check` found the tenant document valid, `init` wrote the seed, a `certificate` command finished or found nothing to change, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
+| `1` | `directory check` found the file unreadable or the tenant document invalid, `init` couldn't create the directory or the seed, a `certificate` command couldn't use the state directory or change the trust store, `start` or `portal start` couldn't bind a listener, `start` couldn't import a seed, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
 
 Status `1` appears when standard output can't accept the text, as with a full device:

@@ -8,6 +8,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 |---|---|
 | Install the Linux package or build a debug executable | [Install or build the CLI](install-cli.md) |
 | Start the emulated services or diagnose startup errors | [Start Azure Double](start-azure-double.md) |
+| Create an editable tenant seed for signing in with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli) | [Create a seed for the Azure CLI](#create-a-seed-for-the-azure-cli) |
 | Open the local browser view without starting the service listeners | [Start only the portal](portal.md#start-the-portal) |
 | Connect a client over HTTPS | [Set an HTTPS origin](start-azure-double.md#serve-a-listener-over-https) and [configure certificate trust for the client process](manage-installation-root.md#trust-the-root-in-one-shell) |
 | Validate a tenant file before importing it | [Check a tenant document](check-tenant-document.md) |
@@ -30,6 +31,20 @@ See [Show help](cli-output.md#show-help) for the command syntax and help output.
 ## Check a tenant document
 
 See [Check a tenant document](check-tenant-document.md) for a sample document and how to read a validation error.
+
+## Create a Seed for the Azure CLI
+
+Run `azure-double init` to create `.double/tenant.json`, a minimal fictional tenant with an application password credential, the application's and Resource Manager's service principals, and one subscription called `Contoso Test`. The credentials are public test data for Azure Double only. The command starts no services and changes no client profile or certificate store. It prints the path as `{"seed": "<path>"}`.
+
+```shell
+azure-double init
+azure-double directory check .double/tenant.json
+azure-double start --seed .double/tenant.json
+```
+
+Pass `--directory <directory>` to write somewhere else. The directory's parent must exist, and the target directory must not exist: a repeated initializer fails without changing your files. A write failure leaves the new directory for inspection. Paths in errors show control characters as text. Edit the seed to change the tenant, then pass the same `--seed` on each restart because the tenant state lives in memory.
+
+The Azure CLI signs in only over HTTPS, and the `start` command above serves plain HTTP. [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli) describes the HTTPS listeners and the client configuration. Use the seed's values in place of that page's fictional ones: tenant `11111111-1111-4111-8111-111111111111`, application ID `33333333-3333-4333-8333-333333333333`, and password `not-a-real-secret`.
 
 ## Start Azure Double
 
