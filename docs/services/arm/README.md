@@ -256,7 +256,7 @@ HTTP 404
 | A missing `api-version` | `400 MissingApiVersionParameter` |
 | A refused token and a missing `api-version` together | Azure Double's `501` |
 
-Azure Double returns its own `501 NotImplemented`, whose message names the case, for any request no published Azure response covers: an `api-version` other than `2024-11-01`, a repeated or bare one, a location other than `westus` and `westindia`, a name outside 1 to 90 ASCII letters, digits, `_`, `-`, `.`, `(` and `)` or ending in `.`, a body that isn't a group, an update that omits a stored `tags` or `managedBy`, a name or location in other letter case than the stored group's, a write to a `Warned` subscription, any request to a `Deleted` one, a request whose token and `api-version` both fail, and a token refusal for a subscription no tenant holds. `PATCH` and `DELETE` of a group return `405`. A `HEAD` answer never has a body: a refused or unsupported `HEAD` keeps its status and headers, so send the same request as `GET` to read the error. Look for `route:group-create`, `route:group-get` and `route:group-check` in the [request log](../../management.md#request-log). A created group appears in the [Activity Log](../../providers/monitor/README.md) as `Microsoft.Resources/subscriptions/resourceGroups/write`.
+Azure Double returns its own `501 NotImplemented`, whose message names the case, for any request no published Azure response covers: an `api-version` other than `2024-11-01`, a repeated or bare one, a location other than `westus` and `westindia`, a name outside 1 to 90 ASCII letters, digits, `_`, `-`, `.`, `(` and `)` or ending in `.`, a body that isn't a group, an update that omits a stored `tags` or `managedBy`, a name or location in other letter case than the stored group's, a write to a `Warned` subscription, any request to a `Deleted` one, a request whose token and `api-version` both fail, and a token refusal for a subscription no tenant holds. `PATCH` of a group returns `405`. A `HEAD` answer never has a body: a refused or unsupported `HEAD` keeps its status and headers, so send the same request as `GET` to read the error. For a group being deleted, `HEAD` returns `501`. Look for `route:group-create`, `route:group-get` and `route:group-check` in the [request log](../../management.md#request-log). A created group appears in the [Activity Log](../../providers/monitor/README.md) as `Microsoft.Resources/subscriptions/resourceGroups/write`.
 
 A refusal from a custom authorizer keeps the status, headers and body the authorizer wrote. The request log records the route and the status but not the decision, so a refusal whose body differs from the answers in the table came from the authorizer.
 
@@ -275,6 +275,48 @@ The property names may also be spelled `tagName` and `tagValue`. Each literal is
 
 ```bash
 printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions/$subscription/resourcegroups?api-version=2024-11-01&\$filter=tagname%20eq%20%27env%27%20and%20tagvalue%20eq%20%27test%27"
+```
+
+### Delete resource groups
+
+[Resource Groups - Delete](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/delete?view=rest-resources-2024-11-01) on the group's path asks the authorization point for `Microsoft.Resources/subscriptions/resourceGroups/delete` on the group. It returns `202` with an empty body and a `Location` header, a link to `/subscriptions/{subscriptionId}/operationresults/{operationId}?api-version=2024-11-01` on the same host, and no `Retry-After`, as in the [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L20-L51). The operation ID comes from the shared randomness source, with a seed the provider draws when it starts. No command sets that seed, so operation IDs differ from one instance to the next.
+
+The delete finishes 10 seconds after it starts on the instance's [service clock](../../management.md), whether or not anyone polls. Azure's own delay varies: in the recording the delete still ran 1 second in and had finished 16 seconds in, so 10 seconds is Azure Double's own value. Move the clock with `azure-double time set --instant <UTC>` to finish a delete at once. Until then:
+
+| Request | Answer |
+| --- | --- |
+| A `GET` of the operation link | `202` with an empty body and a `Location` to the same operation path. Azure signs the link's query again on each poll, and Azure Double returns the link unchanged |
+| A read of the group | `200` with `properties.provisioningState` `Deleting`, as in the [no-wait recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L1-L99) |
+| A create of the group | `409 ResourceGroupBeingDeleted`, as in the [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L65-L130), recorded at `api-version=2016-09-01` |
+
+From then on, the operation link returns `200` with an empty body, and a read or check of the group returns `404`, as the [recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L69-L190) shows. A create makes the group again. A delete of a missing group, a delete with the specification's optional `forceDeletionTypes` parameter, a second delete while one runs, a `HEAD` of a group being deleted, a list while a group in the subscription is being deleted, and a poll of an operation the subscription didn't start get Azure Double's `501`. The poll asks for `Microsoft.Resources/subscriptions/operationresults/read` at the subscription's scope. A deleted group and its operation stay in memory, as entries that read as gone, until the instance stops. The Activity Log leaves out `202 Accepted` answers, so a group delete isn't an Activity Log event. Look for `route:group-delete` and `route:group-operation` in the request log.
+
+Delete the group from the [create steps](#create-and-read-resource-groups), keep the operation link, and poll it:
+
+```bash
+operation=$(printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -X DELETE -D - -o /dev/null "$group" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -o /dev/null -w 'HTTP %{http_code}\n' "$operation"
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -H 'Content-Type: application/json' -X PUT -d '{"location":"westus"}' -w '\nHTTP %{http_code}\n' "$group"
+```
+
+```console
+HTTP 202
+{"error":{"code":"ResourceGroupBeingDeleted","message":"The resource group 'demo' is in deprovisioning state and cannot perform this operation."}}
+HTTP 409
+```
+
+Move the service clock past the delay, then poll and read the group again:
+
+```bash
+azure-double time set --instant "$(date -u -d '+11 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -o /dev/null -w 'HTTP %{http_code}\n' "$operation"
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$group"
+```
+
+```console
+HTTP 200
+{"error":{"code":"ResourceGroupNotFound","message":"Resource group 'demo' could not be found."}}
+HTTP 404
 ```
 
 ## Specification operations
@@ -362,6 +404,21 @@ The next table lists each resource-group behavior. The [resource-group tests](..
 | ⚠️ List with a `$top` outside 1 to 2147483647, or more than one `$top`: `501` | Not supported: Azure Double's `501`, because no recording shows what Azure answers. Tested over HTTP in [`a_top_outside_positive_int32_is_not_emulated`](../../../crates/azure-double/tests/arm_resource_groups.rs) and [`a_page_option_without_evidence_is_not_emulated`](../../../crates/azure-double/tests/arm_resource_groups.rs) | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L855-L861) (`$top` is `int32`) | None |
 | ⚠️ List with a malformed `continuation`, one that isn't lowercase hexadecimal spelling a valid group name, or more than one: `501` | Not supported: Azure Double's `501`; the cursor is Azure Double's own. Tested over HTTP in [`a_page_option_without_evidence_is_not_emulated`](../../../crates/azure-double/tests/arm_resource_groups.rs) | None | None |
 | ⚠️ List with a well-formed `continuation` that Azure Double didn't issue: honored | Implemented and tested over HTTP in [`a_well_formed_cursor_is_honored_whoever_made_it`](../../../crates/azure-double/tests/arm_resource_groups.rs). Azure Double's own rule: the cursor isn't signed | None | None |
+| Delete a group: `202` with an empty body, a `Location` link and no `Retry-After` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L20-L51) | Azure CLI 2.94.1 `az group delete --no-wait`: `202`, run in an offline container. No automated test runs it |
+| Poll a running delete: `202` with a `Location` to the same operation path | Implemented and tested. In the recording, Azure signs the link's query again on each poll (`t`, `c`, `s` and `h` change); Azure Double returns its link unchanged | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L69-L98) | Azure CLI 2.94.1 `az group delete --yes`: `202`, then a poll `202`, run in an offline container. No automated test runs it |
+| Poll a finished delete: `200` with an empty body; the group then reads and checks as `404` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L116-L190) | Azure CLI 2.94.1 `az group delete --yes`: a poll `200`, then `az group exists`: `404` (`false`), run in an offline container. azure-mgmt-resource 24.0.0, bundled with Azure CLI 2.94.1, with `api_version="2024-11-01"`: `begin_delete(...).result()` gets `202`, then `200` on the twelfth poll of the same `Location` after 10.4 s; `check_existence` then gets `404` (`False`) and the list is empty, run in an offline container. No automated test runs either client |
+| ⚠️ Delete finishes 10 seconds after it starts on the service clock | Implemented and tested. Azure Double's own delay, inside the recorded range | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L69-L143) | None |
+| Read a group being deleted: `provisioningState` `Deleting` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L1-L99) | Azure CLI 2.94.1 `az group show`: `Deleting`, run in an offline container. No automated test runs it |
+| Create a group being deleted: `409 ResourceGroupBeingDeleted` | Implemented and tested. Recorded at `api-version=2016-09-01` | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/878287f54c1316fd3640e69915c7bc7ccfd5b728/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestCreateMicrosoftEntraAuthCache.json#L65-L130) | Azure CLI 2.94.1 `az group create`: `409`, run in an offline container. No automated test runs it |
+| Delete asks for `Microsoft.Resources/subscriptions/resourceGroups/delete` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
+| Poll asks for `Microsoft.Resources/subscriptions/operationresults/read` at the subscription's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
+| A delete of a missing group | Not supported: Azure Double's `501` | None | None |
+| A delete with `forceDeletionTypes` | Not supported: Azure Double's `501`, before the delete uses an operation ID. The parameter is in the [specification](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json#L647), and no recording shows a forced delete | None | None |
+| A second delete of a group being deleted | Not supported: Azure Double's `501` | None | None |
+| A check (`HEAD`) of a group being deleted | Not supported: Azure Double's `501` | None | None |
+| A list of a subscription with a group being deleted | Not supported: Azure Double's `501` | None | None |
+| A poll of an unknown operation | Not supported: Azure Double's `501` | None | None |
+| A delete at `api-version=2022-09-01`, the default of azure-mgmt-resource 23.1.1 | Not supported: Azure Double's `501`, naming the version, as for any version other than `2024-11-01` | None | azure-mgmt-resource 23.1.1, the version the delete scenario names: `begin_delete` gets `501` and the delete doesn't complete, run in an offline container. No automated test runs it |
 
 ## Key Vault vaults
 

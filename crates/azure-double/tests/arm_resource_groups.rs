@@ -827,8 +827,9 @@ fn a_well_formed_cursor_is_honored_whoever_made_it() {
     );
 }
 
-/// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` and
-/// `DELETE` of a group stay unrouted, and a `HEAD` isn't a write, so none is an event.
+/// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` of a group
+/// stays unrouted, a `HEAD` isn't a write, and the Activity Log leaves out `202 Accepted`
+/// answers, so none of them, and no group `DELETE`, is an event.
 #[test]
 fn a_group_write_is_in_the_activity_log() {
     let server = Server::start();
@@ -840,12 +841,17 @@ fn a_group_write_is_in_the_activity_log() {
         Some(&token),
     );
     assert_eq!(created.status, 201, "{}", created.body);
-    for method in ["PATCH", "DELETE"] {
-        let answer = server.send(method, &group(FIRST, "logged"), &json!({}), Some(&token));
-        assert_eq!(answer.status, 405, "{method}: {}", answer.body);
-    }
+    let patched = server.send("PATCH", &group(FIRST, "logged"), &json!({}), Some(&token));
+    assert_eq!(patched.status, 405, "{}", patched.body);
     let checked = server.send("HEAD", &group(FIRST, "logged"), &Value::Null, Some(&token));
     assert_eq!(checked.status, 204);
+    let deleted = server.send(
+        "DELETE",
+        &group(FIRST, "logged"),
+        &Value::Null,
+        Some(&token),
+    );
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
 
     let events = server
         .instance
@@ -865,6 +871,135 @@ fn a_group_write_is_in_the_activity_log() {
     assert_eq!(event["status"]["value"], "Succeeded");
     assert_eq!(event["httpRequest"]["method"], "PUT");
     assert_eq!(event["properties"]["statusCode"], "Created");
+}
+
+/// The Unix time of [`ISSUED`].
+const ISSUED_SECONDS: i64 = 1_893_553_445;
+
+/// A group `DELETE` is `202` with an empty body, a `Location` on this server and no
+/// `Retry-After`. Until 10 seconds pass on the service clock, the group reads as `Deleting`, a
+/// `PUT` is `409 ResourceGroupBeingDeleted`, and each poll of the `Location` is `202` with the
+/// same `Location`. From then on the poll is `200` with an empty body, a read and a check are
+/// `404`, and a `PUT` creates the group again.
+#[test]
+fn a_group_delete_finishes_after_its_delay() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "doomed");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+
+    let deleted = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    assert_eq!(deleted.body, "");
+    assert_eq!(deleted.header("retry-after"), None);
+    let origin = server.instance.endpoint("resourceManager");
+    let link = deleted.header("location").expect("a Location").to_owned();
+    let poll = link
+        .strip_prefix(origin.trim_end_matches('/'))
+        .expect("a link on this server")
+        .to_owned();
+    let prefix = format!("/subscriptions/{FIRST}/operationresults/");
+    assert!(poll.starts_with(&prefix), "{poll}");
+    assert!(poll.ends_with(&format!("?{VERSION}")), "{poll}");
+
+    let read = server.send("GET", &path, &Value::Null, Some(&token));
+    assert_eq!(read.status, 200, "{}", read.body);
+    assert_eq!(read.json()["properties"]["provisioningState"], "Deleting");
+    let written = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(written.status, 409, "{}", written.body);
+    assert_eq!(
+        written.json(),
+        json!({"error": {"code": "ResourceGroupBeingDeleted", "message":
+            "The resource group 'doomed' is in deprovisioning state and cannot perform this \
+             operation."}})
+    );
+    let running = server.send("GET", &poll, &Value::Null, Some(&token));
+    assert_eq!(running.status, 202, "{}", running.body);
+    assert_eq!(running.body, "");
+    assert_eq!(running.header("location"), Some(link.as_str()));
+    assert_eq!(running.header("retry-after"), None);
+
+    server.set_time(&instant(ISSUED_SECONDS + 9));
+    let still = server.send("GET", &poll, &Value::Null, Some(&token));
+    assert_eq!(still.status, 202, "{}", still.body);
+    server.set_time(&instant(ISSUED_SECONDS + 10));
+    let done = server.send("GET", &poll, &Value::Null, Some(&token));
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(done.body, "");
+    assert_eq!(done.header("location"), None);
+    assert_eq!(server.read(FIRST, "doomed", &token), 404);
+    let checked = server.send("HEAD", &path, &Value::Null, Some(&token));
+    assert_eq!(checked.status, 404);
+    let again = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(again.status, 201, "{}", again.body);
+}
+
+/// A delete of a group that doesn't exist, a delete with `forceDeletionTypes`, a second delete
+/// while one runs, a poll of an operation this subscription didn't start, and a check while a
+/// delete runs have no Azure response Azure Double reproduces, so each is Azure Double's own
+/// `501`, and the refused delete leaves the group as it was.
+#[test]
+fn a_delete_case_without_evidence_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    let missing = server.send(
+        "DELETE",
+        &group(FIRST, "absent"),
+        &Value::Null,
+        Some(&token),
+    );
+    assert_not_emulated(&missing, "for a group that doesn't exist");
+
+    let path = group(FIRST, "doomed");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+    for force in [
+        "forceDeletionTypes=Microsoft.Compute/virtualMachines",
+        "forcedeletiontypes=Microsoft.Compute/virtualMachines",
+        "forceDeletionTypes=",
+    ] {
+        let forced = server.send(
+            "DELETE",
+            &format!("{path}&{force}"),
+            &Value::Null,
+            Some(&token),
+        );
+        assert_not_emulated(&forced, "with forceDeletionTypes");
+        let kept = server.send("GET", &path, &Value::Null, Some(&token));
+        assert_eq!(kept.status, 200, "{force}: {}", kept.body);
+        assert_eq!(
+            kept.json()["properties"]["provisioningState"],
+            "Succeeded",
+            "{force}"
+        );
+    }
+    let deleted = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    let twice = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_not_emulated(&twice, "for a group whose delete has started");
+    let checked = server.send("HEAD", &path, &Value::Null, Some(&token));
+    assert_eq!(checked.status, 501);
+    assert_eq!(checked.body, "");
+    let listed = server.send(
+        "GET",
+        &format!("/subscriptions/{FIRST}/resourcegroups?{VERSION}"),
+        &Value::Null,
+        Some(&token),
+    );
+    assert_not_emulated(
+        &listed,
+        "while a group in the subscription has a delete in progress",
+    );
+    let unknown = server.send(
+        "GET",
+        &format!(
+            "/subscriptions/{FIRST}/operationresults/00000000-0000-4000-8000-000000000000?{VERSION}"
+        ),
+        &Value::Null,
+        Some(&token),
+    );
+    assert_not_emulated(&unknown, "for an operation this subscription didn't start");
 }
 
 /// The days since 1970-01-01 as a proleptic Gregorian (year, month, day).
@@ -896,5 +1031,5 @@ fn instant(seconds: i64) -> String {
 #[test]
 fn the_instant_form_is_rfc_3339() {
     // 2030-01-02T03:04:05Z.
-    assert_eq!(instant(1_893_553_445), ISSUED);
+    assert_eq!(instant(ISSUED_SECONDS), ISSUED);
 }
