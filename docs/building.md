@@ -199,14 +199,14 @@ To run a published build in a container, follow [Installation](../README.md#inst
 
 ## Try it: check a group membership
 
-A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis) directory: an organization with its users, groups, and applications. [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) is the web API that applications use to read a tenant. In these steps, you load a test tenant into Azure Double, get an access token for an application from Azure Double's sign-in authority, and then ask its Microsoft Graph listener whether a user is in a group.
+A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis) directory: an organization with its users, groups, and applications. [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) is the web API that applications use to read a tenant. In these steps, you load a test tenant into Azure Double, get an access token for an application from Azure Double's sign-in authority, and then ask its Microsoft Graph listener whether a user is in a group. The last step gets a token for Azure Resource Manager, as the Azure CLI does when it signs in.
 
 1. Create a file named `seed.json` in the `double` folder, with this content. It's a *tenant document*, which describes a tenant, and each resource in it has the fields that Microsoft Graph uses for it. It holds:
 
    - the fictional Contoso organization;
    - the user Avery Fox, and the group Testers, whose one member is Avery;
    - the *application* Membership Checker, a program registered in the tenant. Its *client secret*, `not-a-real-secret`, is the password it signs in with;
-   - two *service principals*, which are applications' identities in this tenant: one for Membership Checker, and one for Microsoft Graph that lists the permissions Microsoft Graph offers, its `appRoles`;
+   - three *service principals*, which are applications' identities in this tenant: one for Membership Checker, one for Microsoft Graph that lists the permissions Microsoft Graph offers, its `appRoles`, and one for [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview), the resource that the Azure CLI requests a token for when it signs in. Its `appId` and name are the ones Microsoft listed for [first-party applications](https://github.com/MicrosoftDocs/SupportArticles-docs/blob/4d3e713353ecd290d8615487c486df4b5649501c/support/entra/entra-id/governance/verify-first-party-apps-sign-in.md?plain=1#L216), and Conditional Access still names it [Windows Azure Service Management API](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-cloud-apps#windows-azure-service-management-api);
    - two *app role assignments*, which give Membership Checker the two permissions that a group check needs: `User.ReadBasic.All` and `GroupMember.Read.All`.
 
    ```json file=seed.json
@@ -264,6 +264,16 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
            { "id": "97235f07-e226-4f63-ace3-39588e11d3a1", "value": "User.ReadBasic.All", "allowedMemberTypes": ["Application"], "isEnabled": true },
            { "id": "98830695-27a2-44f7-8c18-0c3ebc9698f6", "value": "GroupMember.Read.All", "allowedMemberTypes": ["Application"], "isEnabled": true }
          ]
+       },
+       {
+         "id": "ffe75dee-c65b-47d7-9423-dd84f5a31433",
+         "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013",
+         "displayName": "Windows Azure Service Management API",
+         "servicePrincipalNames": [
+           "797f4846-ba00-4fd7-ba43-dac1f8f63013",
+           "https://management.core.windows.net/", "https://management.core.windows.net",
+           "https://management.azure.com/", "https://management.azure.com"
+         ]
        }
      ],
      "appRoleAssignments": [
@@ -295,7 +305,7 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
    users                   1
    groups                  1
    applications            1
-   servicePrincipals       2
+   servicePrincipals       3
    appRoleAssignments      2
    oauth2PermissionGrants  0
    subscriptions           0
@@ -365,6 +375,16 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
    ```console output
    TIME                      HOST   METHOD  PATH                                                                QUERY  STATUS  DURATION-MS  ANSWERED-BY
    [..]  graph  POST    /v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups         200     [..]  route:user-check
+   ```
+
+9. Get a token for Azure Resource Manager the way the Azure CLI does when it signs in. The scope is `https://management.core.windows.net/`, one of the `servicePrincipalNames` of Resource Manager's service principal in `seed.json`, followed by `/.default`. Without that service principal, the sign-in authority answers `400` with `invalid_scope`:
+
+   ```bash runnable
+   curl -sS -o token.json -w '%{http_code}\n' http://localhost:7402/975b7a10-c962-476d-89ce-5bbafa8c8941/oauth2/v2.0/token -d grant_type=client_credentials -d client_id=f89f4970-a34c-4772-b37d-6d3a55269bdc -d client_secret=not-a-real-secret -d scope=https://management.core.windows.net//.default
+   ```
+
+   ```console output
+   200
    ```
 
 Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview) secrets locally on its Key Vault listener, as the [Key Vault provider guide](services/key-vault/README.md) describes. This guide doesn't use that provider.
