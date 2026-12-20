@@ -425,6 +425,7 @@ fn a_wildcard_key_vault_origin_gives_its_dns_suffix_to_each_client() {
         suffix.starts_with("vault.azure-double.localhost:"),
         "{suffix}"
     );
+    assert_eq!(settings["keyVaultDnsSuffix"], suffix, "{settings}");
     let register = &settings["clients"]["azureCli"]["commands"][0];
     let arguments = register.as_array().expect("an argument array");
     let at = arguments
@@ -439,6 +440,26 @@ fn a_wildcard_key_vault_origin_gives_its_dns_suffix_to_each_client() {
         add.contains(&format!("-AzureKeyVaultDnsSuffix '{suffix}'")),
         "{add}"
     );
+    let output = text(&printed(&instance, &state, false).stdout);
+    assert!(
+        output.contains(&format!("Key Vault DNS suffix: {suffix}")),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_default_gives_the_key_vault_dns_suffix_its_vaults_are_served_under() {
+    let state = directory("cloud-settings-default-vaults");
+    let instance = Instance::start_with(BIN, &[], &[("XDG_STATE_HOME", state.as_os_str())]);
+    let settings = settings_json(&instance, &state);
+    assert_eq!(settings["addressing"], "localhost", "{settings}");
+    let origin = instance.endpoint("keyVault");
+    let (_, port) = origin
+        .trim_end_matches('/')
+        .rsplit_once(':')
+        .unwrap_or_else(|| panic!("a Key Vault port in {origin}"));
+    let suffix = format!("vault.azure-double.localhost:{port}");
+    assert_eq!(settings["keyVaultDnsSuffix"], suffix.as_str(), "{settings}");
     let output = text(&printed(&instance, &state, false).stdout);
     assert!(
         output.contains(&format!("Key Vault DNS suffix: {suffix}")),
