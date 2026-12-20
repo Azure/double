@@ -67,6 +67,61 @@
       "description": "How the client and the service exchange messages in the operation: `request-response`, one request and its answer; `stream`, a server stream the client reads until it ends; `session`, a long-lived connection or link with its own flow control, such as an AMQP link; `mount`, a file system the operating system mounts; or `block`, a block device.",
       "enum": ["request-response", "stream", "session", "mount", "block"]
     },
+    "transport": {
+      "description": "One transport a released client can use for one plane of the service, whether or not it is the client's default, with each fact cited.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plane", "protocol", "version", "interaction", "credential", "sign_in", "ports", "tls", "sni", "default", "contract", "sources"],
+      "properties": {
+        "plane": { "enum": ["control", "data", "identity"] },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "version": {
+          "description": "The protocol version the client speaks, such as `1.0` for AMQP or `7.4` for TDS.",
+          "$ref": "#/$defs/text"
+        },
+        "interaction": { "$ref": "#/$defs/interaction" },
+        "credential": {
+          "description": "The kind of credential sign-in carries, as one lower-case token a comparison can match, such as `bearer-token`, `amqp-cbs`, `tds-fedauth`, `sasl-oauthbearer`, `account-key`, `ntlm`, `cli-account`, or `none`. `sign_in` explains it in prose.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "sign_in": {
+          "description": "How sign-in travels inside the protocol, such as a bearer token in the Authorization header, AMQP claims-based authorization, a token in the TDS login packet, SASL OAUTHBEARER, or a token used as the password.",
+          "$ref": "#/$defs/text"
+        },
+        "ports": {
+          "description": "The default ports the client connects to, or none when the transport has no default network port, such as a local command or a message between browser frames.",
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        },
+        "tls": {
+          "description": "Whether the transport runs over TLS: `required`, `optional`, or `none`.",
+          "enum": ["required", "optional", "none"]
+        },
+        "sni": {
+          "description": "Whether the client sends the server name in the TLS handshake, so a listener can route by it.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "Whether the client uses this transport for the plane unless it is told otherwise.",
+          "type": "boolean"
+        },
+        "switch": {
+          "description": "The setting, connection-string key, URI scheme, or option that selects a transport that isn't the default.",
+          "$ref": "#/$defs/text"
+        },
+        "contract": {
+          "description": "The protocol's public contract as an https:// URL with a host, or `unknown` when none is published.",
+          "anyOf": [{ "$ref": "#/$defs/https_url" }, { "const": "unknown" }]
+        },
+        "sources": {
+          "description": "The client source, the service's connectivity or port documentation, and the protocol guides that show each fact. The prompts check accepts an https:// URL with a host, or a file and line in the client's repository written as a call shape's `source` is.",
+          "$ref": "#/$defs/cited"
+        }
+      },
+      "if": { "properties": { "default": { "const": false } } },
+      "then": { "required": ["switch"] }
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,

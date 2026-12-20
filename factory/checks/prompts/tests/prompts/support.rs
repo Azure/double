@@ -233,7 +233,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        let contract = if step == "build-the-fake" { "3" } else { "10" };
+        let contract = if step == "build-the-fake" { "3" } else { "11" };
         self.check_under(Some(contract), step, output, inputs)
     }
 

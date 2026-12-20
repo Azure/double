@@ -90,8 +90,8 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "documentation", "dependencies", "reachable", "call_shapes", "unresolved"],
-        "x-required-from-contract": { "4": ["documentation"] },
+        "required": ["client", "repository", "commit", "license", "lockfile", "integrity", "settings", "documentation", "dependencies", "reachable", "call_shapes", "unresolved", "transports"],
+        "x-required-from-contract": { "4": ["documentation"], "11": ["transports"] },
         "properties": {
           "client": { "$ref": "common.schema.json#/$defs/client" },
           "repository": {
@@ -162,7 +162,13 @@
               "else": { "required": ["message"] }
             }
           },
-          "unresolved": { "$ref": "common.schema.json#/$defs/texts" }
+          "unresolved": { "$ref": "common.schema.json#/$defs/texts" },
+          "transports": {
+            "description": "Every transport the client can use for each plane of the service, including ones that aren't its default, read from the client's transport and connection code, URI schemes, transport options, connection-string keys and default ports, the service's connectivity and port documentation, and the protocol's own contract. Discovery finds them on every run, never from a fixed list.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "common.schema.json#/$defs/transport" }
+          }
         }
       }
     },

@@ -148,6 +148,25 @@
       ],
       "unresolved": [
         "The application's credential type is not part of this client; token acquisition below the TokenCredential interface depends on the credential the application passes."
+      ],
+      "transports": [
+        {
+          "plane": "control",
+          "protocol": "http",
+          "version": "1.1",
+          "interaction": "request-response",
+          "credential": "bearer-token",
+          "sign_in": "A bearer token for the Azure Resource Manager audience in the Authorization header, added to each request by ARMChallengeAuthenticationPolicy.",
+          "ports": [443],
+          "tls": "required",
+          "sni": true,
+          "default": true,
+          "contract": "https://www.rfc-editor.org/rfc/rfc9110",
+          "sources": [
+            "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/transport/_requests_basic.py",
+            "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py"
+          ]
+        }
       ]
     }
   ],

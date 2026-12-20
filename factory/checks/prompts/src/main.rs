@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 10` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 11` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -49,6 +49,11 @@
 //!   `scenario-dropped`, or `scenario-narrowed` when the scenario's ID remains, and a `dropped`
 //!   entry naming no prior scenario fails `dropped-unknown`. A run that started under contract 7
 //!   or earlier regenerates its scenarios without this comparison.
+//!
+//!   From contract 11, discover-behavior lists in `transports` every transport each analyzed
+//!   client can use on each plane, each call shape travels over a transport its client lists,
+//!   and each scope operation this service answers travels over a transport some analyzed client
+//!   lists for its plane. A run that started under contract 10 or earlier is not asked for them.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
 //!   the repository's `HEAD`, whose package passed, and whose only other defects are the
@@ -126,6 +131,7 @@ mod setup;
 #[path = "../../../../xtask/src/guide_check/shown.rs"]
 mod shown;
 mod sources;
+mod transports;
 mod usecase;
 mod version;
 mod workflow;
@@ -164,7 +170,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 10;
+const CURRENT: u8 = 11;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -370,19 +376,7 @@ fn check_step(
             }
             defects.extend(scope::kept(&output, input(step)));
         }
-        "discover-behavior" => {
-            let conditions = workflow::ambient_conditions(workflow)?;
-            let registry = Registry::load(workflow)?;
-            let scope = input("select-scope");
-            defects.extend(scope::discover(&output, scope, &conditions, &registry));
-            if contract >= 5 {
-                defects.extend(forms::discovered(&output, scope, &registry));
-            }
-            for asker in askers(contract) {
-                defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
-            }
-            defects.extend(scope::kept(&output, input(step)));
-        }
+        "discover-behavior" => defects.extend(discover(workflow, &output, contract, &input)?),
         "write-and-validate-scenarios" => {
             defects.extend(write_scenarios(
                 &output, workflow, contract, current, &input,
@@ -502,6 +496,35 @@ fn write_scenarios<'v>(
             ));
         }
     }
+    Ok(defects)
+}
+
+/// Checks discover-behavior's output under `contract`.
+fn discover<'v>(
+    workflow: &Path,
+    output: &Value,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    let conditions = workflow::ambient_conditions(workflow)?;
+    let registry = Registry::load(workflow)?;
+    let scope = input("select-scope");
+    let mut defects = scope::discover(output, scope, &conditions, &registry);
+    if contract >= 5 {
+        defects.extend(forms::discovered(output, scope, &registry));
+    }
+    if contract >= 11 {
+        defects.extend(transports::inventoried(output, scope));
+    }
+    for asker in askers(contract) {
+        defects.extend(scope::answered(
+            output,
+            input(asker),
+            "discover-behavior",
+            contract >= 7,
+        ));
+    }
+    defects.extend(scope::kept(output, input("discover-behavior")));
     Ok(defects)
 }
 
