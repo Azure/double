@@ -429,3 +429,7 @@ FodyWeavers.xsd
 
 # Cargo build output
 /target/
+
+# The build arguments that each dev container's initializeCommand writes from xtask/ci/build-args.sh
+/.devcontainer/build-args
+/samples/contoso-dotnet/.devcontainer/build-args

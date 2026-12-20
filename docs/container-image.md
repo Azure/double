@@ -9,7 +9,10 @@ The image needs no network when it runs, runs as a non-root user, and works with
 [`container/Containerfile`](../container/Containerfile) has these instructions:
 
 ```dockerfile
-FROM mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
+# AZURE_LINUX_IMAGE has no default: cargo xtask image passes the image that
+# xtask/ci/azure-linux-image names.
+ARG AZURE_LINUX_IMAGE
+FROM ${AZURE_LINUX_IMAGE}
 
 COPY --chmod=0755 azure-double /usr/local/bin/azure-double
 ENV XDG_STATE_HOME=/tmp
@@ -62,12 +65,12 @@ Stage the Linux x86-64 executable in an empty folder and build from it:
 ```console
 $ mkdir context
 $ cp target/release/azure-double context/
-$ podman build --network none --file container/Containerfile --tag azure-double context
+$ podman build --network none --build-arg AZURE_LINUX_IMAGE="$(cat xtask/ci/azure-linux-image)" --file container/Containerfile --tag azure-double context
 ...
 Successfully tagged localhost/azure-double:latest
 ```
 
-`--network none` is optional, and it shows that the build needs nothing beyond the base image.
+`--build-arg` passes the base image that [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) names. The Containerfile has no default, so a build without it fails at its `FROM` line. `--network none` is optional, and it shows that the build needs nothing beyond the base image.
 
 ## Run the image
 

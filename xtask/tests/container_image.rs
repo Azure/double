@@ -129,10 +129,15 @@ fn build(resources: &Resources) {
         "{} does not exist",
         containerfile.display()
     );
+    let base = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
+        .expect("the pinned image");
+    let base = format!("AZURE_LINUX_IMAGE={}", base.trim());
     podman_ok(&[
         "build",
         "--network",
         "none",
+        "--build-arg",
+        &base,
         "--file",
         utf8(&containerfile),
         "--tag",

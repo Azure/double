@@ -10,7 +10,6 @@ use crate::ci;
 
 use super::{Kind, Manifest, Resource, Result, Runtime, begin, cleanup, create, created, engine};
 
-const BASE: &str = include_str!("../../ci/azure-linux-image");
 const LABEL: &str = "org.azure.double.run";
 
 fn checked(command: &mut Command) -> Result<()> {
@@ -132,7 +131,7 @@ fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Re
         env::var_os("DOUBLE_INPUT_CACHE").as_deref(),
         env::var_os("DOUBLE_CARGO_CONFIG").is_some(),
     )?;
-    let base = BASE.trim();
+    let base = crate::azure_linux_image();
     if !Command::new(runtime.name())
         .args(["image", "inspect", base])
         .output()?

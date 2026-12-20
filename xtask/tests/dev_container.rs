@@ -1,6 +1,6 @@
-//! Tests for `cargo xtask dev-container-pins`, which compares the version pins in
-//! the dev container's and the sample's Containerfiles with the files CI reads
-//! them from.
+//! Tests for `cargo xtask dev-container-pins`, which compares the rustup and
+//! cargo-deny pins in the dev container's and the sample's Containerfiles with
+//! `xtask/ci/prepare.sh`, which CI installs them from.
 
 use std::fs;
 use std::path::Path;
@@ -108,63 +108,6 @@ fn dev_container_pins_match_sample_copy() {
 }
 
 #[test]
-fn dev_container_pins_reject_other_sample_base_image() {
-    // Edits only the build stage: the app's stage names the same image without
-    // the stage name, so its line doesn't start with the build stage's line.
-    let sample = workspace_file(SAMPLE);
-    let stage = sample
-        .lines()
-        .find(|line| line.starts_with("FROM ") && line.ends_with(" AS azure-double"))
-        .expect("the sample builds Azure Double in a stage named azure-double");
-    let output = pins_on_copy(
-        SAMPLE,
-        "sample-image",
-        Some((
-            stage,
-            "FROM mcr.microsoft.com/azurelinux/core:4-2026010101@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS azure-double",
-        )),
-    );
-
-    assert_rejected_naming(&output, "FROM");
-}
-
-#[test]
-fn dev_container_pins_checks_indented_mixed_case_second_stage() {
-    let pins = workspace_file("xtask/ci/azure-linux-image");
-    let pinned = pins.trim();
-    let sample = workspace_file(SAMPLE);
-    let mut stages = sample
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.starts_with("FROM "));
-    assert!(stages.next().expect("first stage").1.contains(pinned));
-    let (second, _) = stages.next().expect("second stage");
-    let mut lines: Vec<_> = sample.lines().collect();
-    let alternate = "mcr.microsoft.com/azurelinux/core:4-2026010101";
-    let correct = format!(" \tfRoM\t{pinned} aS app");
-    let wrong = format!(" \tfRoM\t{alternate} aS app");
-
-    lines[second] = &correct;
-    let output = pins_for_contents(SAMPLE, "sample-stage-good", &lines.join("\n"));
-    assert!(output.status.success(), "{}", stderr(&output));
-    lines[second] = &wrong;
-    let output = pins_for_contents(SAMPLE, "sample-stage-bad", &lines.join("\n"));
-    assert_rejected_naming(&output, "FROM");
-    assert!(stderr(&output).contains(alternate));
-}
-
-#[test]
-fn dev_container_pins_reject_other_sample_toolchain() {
-    let output = pins_on_copy(
-        SAMPLE,
-        "sample-toolchain",
-        Some(("ARG RUST_TOOLCHAIN=", "ARG RUST_TOOLCHAIN=1.0.0")),
-    );
-
-    assert_rejected_naming(&output, "RUST_TOOLCHAIN");
-}
-
-#[test]
 fn dev_container_pins_reject_other_sample_rustup_hash() {
     let output = pins_on_copy(
         SAMPLE,
@@ -176,28 +119,6 @@ fn dev_container_pins_reject_other_sample_rustup_hash() {
     );
 
     assert_rejected_naming(&output, "RUSTUP_SHA256");
-}
-
-#[test]
-fn dev_container_pins_reject_other_base_image() {
-    let output = dev_container_pins_on_copy(
-        "image",
-        "FROM ",
-        "FROM mcr.microsoft.com/azurelinux/core:4-2026010101@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    );
-
-    assert_rejected_naming(&output, "FROM");
-}
-
-#[test]
-fn dev_container_pins_reject_other_toolchain() {
-    let output = dev_container_pins_on_copy(
-        "toolchain",
-        "ARG RUST_TOOLCHAIN=",
-        "ARG RUST_TOOLCHAIN=1.0.0",
-    );
-
-    assert_rejected_naming(&output, "RUST_TOOLCHAIN");
 }
 
 #[test]

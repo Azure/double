@@ -30,9 +30,6 @@ mod image;
 const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>] [--version <version>]";
 /// The container engine the check runs.
 pub(crate) const ENGINE: &str = "podman";
-/// Azure Linux 4 core, tag `4-2026120601`, pinned by digest so every run starts from the same
-/// files. `.github/workflows/ci.yml` pins the same image.
-const IMAGE: &str = "mcr.microsoft.com/azurelinux/core@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5";
 const LABEL: &str = "org.azure.double.run";
 const HOME: &str = "/home/dev";
 /// The readiness keys, advertised hosts, and default ports of `azure-double start`.
@@ -96,7 +93,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     writeln!(stdout, "run {id}")?;
     writeln!(stdout, "engine {engine}")?;
     writeln!(stdout, "arch {arch}")?;
-    writeln!(stdout, "image {IMAGE}")?;
+    writeln!(stdout, "image {}", crate::azure_linux_image())?;
     for (name, _, hash) in &release.files {
         writeln!(stdout, "sha256 {hash}  {name}")?;
     }
@@ -726,7 +723,7 @@ fn pull(run: &Run, image: &str) -> Result<(), String> {
 /// Starts the container and runs each check. Returns the number of checks that failed and the
 /// number that ran.
 fn check(run: &mut Run, release: &Release) -> Result<(usize, usize), Box<dyn Error>> {
-    pull(run, IMAGE)?;
+    pull(run, crate::azure_linux_image())?;
     let container = format!("double-{}-artifact", run.id);
     run.record(&container)?;
     let label = format!("{LABEL}={}", run.id);
@@ -740,7 +737,7 @@ fn check(run: &mut Run, release: &Release) -> Result<(usize, usize), Box<dyn Err
         "--network",
         "none",
         "--pull=never",
-        IMAGE,
+        crate::azure_linux_image(),
         "sleep",
         "infinity",
     ])?;
