@@ -1,0 +1,583 @@
+//! Resource Manager's resource groups, through a running instance: a token from the instance's
+//! own sign-in authority creates and reads the groups of a subscription its tenant holds, and a
+//! request that fails a gateway check changes nothing.
+//!
+//! The operations are `ResourceGroups_CreateOrUpdate` and `ResourceGroups_Get` from
+//! `Microsoft.Resources` at api-version 2024-11-01, in
+//! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
+//! The bodies and statuses are the ones in the
+//! [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml)
+//! of the resource group commands. The not-found body is the gateway's answer to a group read
+//! in
+//! [another Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L100-L149).
+//! A request that no published Azure response covers is Azure Double's own `501
+//! NotImplemented`, whose message names the case.
+//!
+//! Every test stops the service clock at [`ISSUED`] before it issues a token, so token lifetimes
+//! don't depend on the host's time.
+
+#[path = "support/authority.rs"]
+#[expect(dead_code, reason = "these tests need only the request helpers")]
+mod authority;
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
+#[path = "support/instance.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need only the process, its commands, and raw requests"
+)]
+mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
+
+use authority::{Answer, decode, form, random, send};
+use instance::Instance;
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const OTHER_TENANT: &str = "22222222-2222-4222-8222-222222222222";
+const CLIENT: &str = "33333333-3333-4333-8333-333333333333";
+const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const FIRST: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const DISABLED: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+const FOREIGN: &str = "bbbbbbbb-0000-4000-8000-000000000003";
+const UNKNOWN: &str = "cccccccc-0000-4000-8000-000000000004";
+const WARNED: &str = "aaaaaaaa-0000-4000-8000-000000000005";
+const GONE: &str = "aaaaaaaa-0000-4000-8000-000000000006";
+/// The version Azure CLI 2.94.1 sends for resource groups.
+const VERSION: &str = "api-version=2024-11-01";
+/// The instant every test stops the service clock at before it issues a token.
+const ISSUED: &str = "2030-01-02T03:04:05Z";
+/// A resource ID for `managedBy`, which the REST reference describes as the ID of the resource
+/// that manages the group.
+const MANAGER: &str = "/subscriptions/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/ops/providers/Microsoft.ManagedIdentity/userAssignedIdentities/manager";
+
+struct Server {
+    instance: Instance,
+    secret: String,
+}
+
+impl Server {
+    /// Starts an instance with two tenants, stops its clock at [`ISSUED`], and imports them.
+    fn start() -> Self {
+        let server = Self {
+            instance: Instance::start(BIN, &[]),
+            secret: random(),
+        };
+        server.instance.run_json(&["time", "stop"]);
+        server.set_time(ISSUED);
+        let subscription = |id: &str, name: &str, state: &str| json!({"subscriptionId": id, "displayName": name, "state": state});
+        let tenant = json!({
+            "organization": {"id": TENANT, "displayName": "Contoso",
+                "verifiedDomains": [{"name": "contoso.example"}]},
+            "applications": [{"id": CLIENT, "appId": CLIENT,
+                "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
+                    "secretText": server.secret, "startDateTime": "2020-01-01T00:00:00Z",
+                    "endDateTime": "2099-01-01T00:00:00Z"}]}],
+            "servicePrincipals": [{"id": "77777777-7777-4777-8777-777777777777", "appId": CLIENT},
+                {"id": "88888888-8888-4888-8888-888888888888", "appId": ARM_APP,
+                    "servicePrincipalNames": [ARM_APP, "https://management.azure.com/",
+                        "https://management.azure.com", "https://management.core.windows.net/",
+                        "https://management.core.windows.net"]}],
+            "subscriptions": [subscription(FIRST, "First", "Enabled"),
+                subscription(DISABLED, "Disabled", "Disabled"),
+                subscription(WARNED, "Warned", "Warned"),
+                subscription(GONE, "Gone", "Deleted")]
+        });
+        let other = json!({
+            "organization": {"id": OTHER_TENANT, "displayName": "Fabrikam",
+                "verifiedDomains": [{"name": "fabrikam.example"}]},
+            "subscriptions": [subscription(FOREIGN, "Foreign", "Enabled")]
+        });
+        for document in [tenant, other] {
+            let imported = send(
+                server.instance.endpoint("portal"),
+                "POST",
+                "/api/management/tenants",
+                &json!({"document": document}).to_string(),
+                &[],
+            );
+            assert_eq!(imported.status, 200, "{}", imported.body);
+        }
+        server
+    }
+
+    fn set_time(&self, instant: &str) {
+        self.instance
+            .run_json(&["time", "set", "--instant", instant]);
+    }
+
+    /// A Resource Manager token for the client, issued by the instance's authority.
+    fn token(&self) -> String {
+        let issued = send(
+            self.instance.endpoint("authority"),
+            "POST",
+            &format!("/{TENANT}/oauth2/v2.0/token"),
+            &form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", CLIENT),
+                ("client_secret", &self.secret),
+                ("scope", "https://management.azure.com/.default"),
+            ]),
+            &[],
+        );
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        issued.json()["access_token"]
+            .as_str()
+            .expect("an access token")
+            .to_owned()
+    }
+
+    fn send(&self, method: &str, path: &str, body: &Value, token: Option<&str>) -> Answer {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let mut headers = vec![("Accept", "application/json")];
+        if let Some(bearer) = &bearer {
+            headers.push(("Authorization", bearer));
+        }
+        send(
+            self.instance.endpoint("resourceManager"),
+            method,
+            path,
+            &body,
+            &headers,
+        )
+    }
+
+    /// Reads the group `name` in `subscription` and returns the status.
+    fn read(&self, subscription: &str, name: &str, token: &str) -> u16 {
+        self.send("GET", &group(subscription, name), &Value::Null, Some(token))
+            .status
+    }
+}
+
+fn group(subscription: &str, name: &str) -> String {
+    format!("/subscriptions/{subscription}/resourcegroups/{name}?{VERSION}")
+}
+
+/// A group as Resource Manager returns it: the fields the CLI recording's create returns.
+fn shown(subscription: &str, name: &str, location: &str, tags: &Value) -> Value {
+    json!({
+        "id": format!("/subscriptions/{subscription}/resourceGroups/{name}"),
+        "name": name,
+        "type": "Microsoft.Resources/resourceGroups",
+        "location": location,
+        "tags": tags,
+        "properties": {"provisioningState": "Succeeded"}
+    })
+}
+
+/// Asserts that `answer` is Azure Double's own `501` for a case no Azure response covers, and
+/// that its message names `case`.
+fn assert_not_emulated(answer: &Answer, case: &str) {
+    assert_eq!(answer.status, 501, "{case}: {}", answer.body);
+    assert_eq!(answer.json()["error"]["code"], "NotImplemented", "{case}");
+    let message = answer.json()["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(message.contains(case), "{case}: {message}");
+    assert_eq!(answer.header("x-ms-failure-cause"), None, "{case}");
+}
+
+/// The create is `201` and returns the group; a repeated create is `200` and returns the updated
+/// group, whose tags and `managedBy` replace the stored ones, and which reads return under the
+/// name in any case.
+#[test]
+fn a_group_is_created_read_and_updated() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "Scenario-Group");
+
+    let created = server.send(
+        "PUT",
+        &path,
+        &json!({"location": "westus", "tags": {"a": "b", "c": ""}, "ignored": 1}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    assert_eq!(
+        created.json(),
+        shown(
+            FIRST,
+            "Scenario-Group",
+            "westus",
+            &json!({"a": "b", "c": ""})
+        )
+    );
+
+    let updated = server.send(
+        "PUT",
+        &path,
+        &json!({"location": "westus", "tags": {"purpose": "after"}, "managedBy": MANAGER}),
+        Some(&token),
+    );
+    assert_eq!(updated.status, 200, "{}", updated.body);
+    let mut after = shown(
+        FIRST,
+        "Scenario-Group",
+        "westus",
+        &json!({"purpose": "after"}),
+    );
+    after["managedBy"] = json!(MANAGER);
+    assert_eq!(updated.json(), after);
+
+    for read in [path.clone(), group(FIRST, "scenario-group")] {
+        let answer = server.send("GET", &read, &Value::Null, Some(&token));
+        assert_eq!(answer.status, 200, "{read}: {}", answer.body);
+        assert_eq!(answer.json(), after, "{read}");
+    }
+
+    let missing = server.send("GET", &group(FIRST, "missing"), &Value::Null, Some(&token));
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    assert_eq!(missing.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        missing.json(),
+        json!({"error": {"code": "ResourceGroupNotFound",
+            "message": "Resource group 'missing' could not be found."}})
+    );
+}
+
+/// A create in another location than the existing group's is Azure's `409
+/// InvalidResourceGroupLocation` and leaves the group as it was. A location no Azure response
+/// shows a group in is Azure Double's `501`.
+#[test]
+fn a_create_names_only_a_proven_location_and_the_existing_one() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "placed");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+
+    let moved = server.send(
+        "PUT",
+        &path,
+        &json!({"location": "westindia"}),
+        Some(&token),
+    );
+    assert_eq!(moved.status, 409, "{}", moved.body);
+    assert_eq!(
+        moved.json(),
+        json!({"error": {"code": "InvalidResourceGroupLocation",
+            "message": "Invalid resource group location 'westindia'. The Resource group already exists in location 'westus'."}})
+    );
+
+    let unproven = server.send(
+        "PUT",
+        &group(FIRST, "elsewhere"),
+        &json!({"location": "eastus"}),
+        Some(&token),
+    );
+    assert_not_emulated(&unproven, "in location 'eastus'");
+    assert_eq!(server.read(FIRST, "elsewhere", &token), 404);
+    let kept = server.send("GET", &path, &Value::Null, Some(&token));
+    assert_eq!(kept.json()["location"], "westus");
+}
+
+/// A write to a `Disabled` subscription is Azure's `409 ReadOnlyDisabledSubscription`, and the
+/// refused write leaves no group.
+#[test]
+fn a_disabled_subscription_refuses_a_create_and_keeps_no_group() {
+    let server = Server::start();
+    let token = server.token();
+    let refused = server.send(
+        "PUT",
+        &group(DISABLED, "blocked"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert_eq!(
+        refused.json(),
+        json!({"error": {"code": "ReadOnlyDisabledSubscription", "message": format!(
+            "The subscription '{DISABLED}' is disabled and therefore marked as read only. You \
+             cannot perform any write actions on this subscription until it is re-enabled.")}})
+    );
+    assert_eq!(server.read(DISABLED, "blocked", &token), 404);
+}
+
+/// A body that isn't a group, an update that omits a stored `tags` or `managedBy`, and a create
+/// of an existing group under its name in other letter case each get Azure Double's `501`, and
+/// none changes the stored group.
+#[test]
+fn a_create_outside_the_proven_shapes_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "Scenario-Group");
+    let created = server.send(
+        "PUT",
+        &path,
+        &json!({"location": "westus", "tags": {"a": "b"}, "managedBy": MANAGER}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let stored = created.json();
+
+    let cases = [
+        (path.clone(), json!([1]), "with a body other than"),
+        (
+            path.clone(),
+            json!({"location": "westus", "tags": {"a": 1}, "managedBy": MANAGER}),
+            "with a body other than",
+        ),
+        (
+            path.clone(),
+            json!({"location": "westus", "tags": {"a": "b"}, "managedBy": null}),
+            "with a body other than",
+        ),
+        (
+            path.clone(),
+            json!({"location": "westus", "managedBy": MANAGER}),
+            "that omits the existing group's tags or managedBy",
+        ),
+        (
+            path.clone(),
+            json!({"location": "westus", "tags": {"a": "b"}}),
+            "that omits the existing group's tags or managedBy",
+        ),
+        (
+            group(FIRST, "scenario-group"),
+            json!({"location": "westus", "tags": {"a": "b"}, "managedBy": MANAGER}),
+            "with a name in other letter case",
+        ),
+    ];
+    for (target, body, case) in cases {
+        let answer = server.send("PUT", &target, &body, Some(&token));
+        assert_not_emulated(&answer, case);
+        let kept = server.send("GET", &path, &Value::Null, Some(&token));
+        assert_eq!(kept.status, 200, "{case}: {}", kept.body);
+        assert_eq!(kept.json(), stored, "{case}: {body}");
+    }
+}
+
+/// A write to a `Warned` subscription and any request in a `Deleted` one have no Azure response
+/// Azure Double reproduces, so each is Azure Double's `501`, and none writes a group.
+#[test]
+fn a_subscription_state_without_evidence_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    let body = json!({"location": "westus"});
+    let warned = server.send("PUT", &group(WARNED, "g"), &body, Some(&token));
+    assert_not_emulated(&warned, "in a subscription in the Warned state");
+    assert_eq!(server.read(WARNED, "g", &token), 404);
+    for (method, sent) in [("PUT", &body), ("GET", &Value::Null)] {
+        let answer = server.send(method, &group(GONE, "g"), sent, Some(&token));
+        assert_not_emulated(&answer, "in a subscription in the Deleted state");
+    }
+}
+
+/// Names outside the supported subset of the naming rule get Azure Double's `501`, including
+/// `½`, which Rust counts as numeric and `Char.IsLetterOrDigit` doesn't, and create nothing.
+#[test]
+fn a_name_outside_the_supported_subset_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    for name in ["half%C2%BD", "%C3%A9t%C3%A9", "trailing.", &"a".repeat(91)] {
+        let answer = server.send(
+            "PUT",
+            &group(FIRST, name),
+            &json!({"location": "westus"}),
+            Some(&token),
+        );
+        assert_not_emulated(&answer, "with a name outside");
+        assert_eq!(server.read(FIRST, name, &token), 404, "{name}");
+    }
+    let longest = "a".repeat(90);
+    let created = server.send(
+        "PUT",
+        &group(FIRST, &longest),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+}
+
+/// A token from another tenant, a subscription no tenant holds, a missing token, an expired token
+/// and a malformed one each get the gateway's answer or Azure Double's `501`, and none writes a
+/// group.
+#[test]
+fn a_gateway_refusal_writes_nothing() {
+    let server = Server::start();
+    let token = server.token();
+    let body = json!({"location": "westus"});
+
+    let foreign = server.send("PUT", &group(FOREIGN, "g"), &body, Some(&token));
+    assert_eq!(foreign.status, 401, "{}", foreign.body);
+    assert_eq!(
+        foreign.json()["error"]["code"],
+        "InvalidAuthenticationTokenTenant"
+    );
+
+    let unknown = server.send("PUT", &group(UNKNOWN, "g"), &body, Some(&token));
+    assert_eq!(unknown.status, 404, "{}", unknown.body);
+    assert_eq!(unknown.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        unknown.json(),
+        json!({"error": {"code": "SubscriptionNotFound",
+            "message": format!("The subscription '{UNKNOWN}' could not be found.")}})
+    );
+
+    let anonymous = server.send("PUT", &group(FIRST, "g"), &body, None);
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+    assert_eq!(
+        anonymous.json(),
+        json!({"error": {"code": "AuthenticationFailed",
+            "message": "Authentication failed. The 'Authorization' header is missing."}})
+    );
+    let anonymous_unknown = server.send("PUT", &group(UNKNOWN, "g"), &body, None);
+    assert_not_emulated(
+        &anonymous_unknown,
+        "without a token for a subscription that no tenant holds",
+    );
+    let malformed = server.send("PUT", &group(UNKNOWN, "g"), &body, Some("not-a-token"));
+    assert_not_emulated(
+        &malformed,
+        "with a token that fails the check other than by expiring",
+    );
+
+    assert_eq!(server.read(FIRST, "g", &token), 404);
+}
+
+/// A token the instance issued is refused once the service clock passes its `exp`: the gateway's
+/// `ExpiredAuthenticationToken` for a subscription a tenant holds, and Azure Double's `501` for
+/// one no tenant holds. Neither writes a group.
+#[test]
+fn an_expired_token_writes_nothing() {
+    let server = Server::start();
+    let token = server.token();
+    let payload = token.split('.').nth(1).expect("a JWS payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("claims");
+    let exp = claims["exp"].as_i64().expect("an exp claim");
+    let fresh = server.token();
+    server.set_time(&instant(exp + 3600));
+    let body = json!({"location": "westus"});
+
+    let expired = server.send("PUT", &group(FIRST, "late"), &body, Some(&token));
+    assert_eq!(expired.status, 401, "{}", expired.body);
+    assert_eq!(expired.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        expired.json()["error"]["code"],
+        "ExpiredAuthenticationToken"
+    );
+    let unknown = server.send("PUT", &group(UNKNOWN, "late"), &body, Some(&token));
+    assert_not_emulated(
+        &unknown,
+        "with an expired token for a subscription that no tenant holds",
+    );
+
+    server.set_time(ISSUED);
+    assert_eq!(server.read(FIRST, "late", &fresh), 404);
+}
+
+/// A missing api-version is the gateway's `MissingApiVersionParameter`. A bare `api-version`
+/// field, a repeated one, and another version are Azure Double's `501`, and so is a request whose
+/// token and api-version both fail. None writes a group.
+#[test]
+fn only_one_api_version_is_served() {
+    let server = Server::start();
+    let token = server.token();
+    let body = json!({"location": "westus"});
+    let base = format!("/subscriptions/{FIRST}/resourcegroups/v");
+
+    let missing = server.send("PUT", &base, &body, Some(&token));
+    assert_eq!(missing.status, 400, "{}", missing.body);
+    assert_eq!(missing.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        missing.json(),
+        json!({"error": {"code": "MissingApiVersionParameter",
+            "message": "The api-version query parameter (?api-version=) is required for all requests."}})
+    );
+
+    for (query, case) in [
+        ("?api-version", "at api-version ''"),
+        ("?api-version=", "at api-version ''"),
+        ("?api-version=2022-09-01", "at api-version '2022-09-01'"),
+        (
+            "?api-version=2024-11-01&api-version=2024-11-01",
+            "with more than one api-version",
+        ),
+    ] {
+        let answer = server.send("PUT", &format!("{base}{query}"), &body, Some(&token));
+        assert_not_emulated(&answer, case);
+    }
+    let both = server.send("PUT", &base, &body, None);
+    assert_not_emulated(&both, "when both the token and the api-version fail");
+
+    assert_eq!(server.read(FIRST, "v", &token), 404);
+}
+
+/// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` and
+/// `DELETE` of a group stay unrouted, so neither is an event.
+#[test]
+fn a_group_write_is_in_the_activity_log() {
+    let server = Server::start();
+    let token = server.token();
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "logged"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    for method in ["PATCH", "DELETE"] {
+        let answer = server.send(method, &group(FIRST, "logged"), &json!({}), Some(&token));
+        assert_eq!(answer.status, 405, "{method}: {}", answer.body);
+    }
+
+    let events = server
+        .instance
+        .run_json(&["monitor", "activity-log", "list"]);
+    let events = events.as_array().expect("a list of events");
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(
+        event["operationName"]["value"],
+        "Microsoft.Resources/subscriptions/resourceGroups/write"
+    );
+    assert_eq!(
+        event["resourceId"],
+        format!("/subscriptions/{FIRST}/resourceGroups/logged")
+    );
+    assert_eq!(event["resourceGroupName"], "logged");
+    assert_eq!(event["status"]["value"], "Succeeded");
+    assert_eq!(event["httpRequest"]["method"], "PUT");
+    assert_eq!(event["properties"]["statusCode"], "Created");
+}
+
+/// The days since 1970-01-01 as a proleptic Gregorian (year, month, day).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// A Unix time as an RFC 3339 UTC instant.
+fn instant(seconds: i64) -> String {
+    let (year, month, day) = civil(seconds.div_euclid(86_400));
+    let of_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}
+
+#[test]
+fn the_instant_form_is_rfc_3339() {
+    // 2030-01-02T03:04:05Z.
+    assert_eq!(instant(1_893_553_445), ISSUED);
+}

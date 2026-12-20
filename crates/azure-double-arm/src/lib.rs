@@ -1,6 +1,8 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
 //! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
-//! and the tenant list, `Tenants_List`.
+//! the tenant list, `Tenants_List`, and the creation and reading of resource groups.
+
+mod resource_groups;
 
 use std::sync::Arc;
 
@@ -18,7 +20,7 @@ use serde_json::{Map, Value, json};
 pub fn declaration() -> Declaration {
     Declaration::new(
         "arm",
-        "Azure Resource Manager cloud metadata, subscription reads and the tenant list.",
+        "Azure Resource Manager cloud metadata, subscription reads, the tenant list and resource groups.",
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
@@ -39,19 +41,26 @@ pub fn declaration() -> Declaration {
 pub struct ResourceManager {
     directory: Arc<Directory>,
     clock: ServiceClock,
+    groups: resource_groups::Groups,
 }
 
 impl ResourceManager {
     /// Serves the subscriptions in `directory`, checking token lifetimes on `clock`.
     #[must_use]
     pub fn new(directory: Arc<Directory>, clock: ServiceClock) -> Self {
-        Self { directory, clock }
+        Self {
+            directory,
+            clock,
+            groups: resource_groups::Groups::default(),
+        }
     }
 }
 
 impl Provider for ResourceManager {
     fn routes(&self) -> Vec<Route> {
-        routes()
+        let mut routes = routes();
+        routes.extend(resource_groups::routes());
+        routes
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -60,6 +69,9 @@ impl Provider for ResourceManager {
             "subscription" => return get_subscription(call, &self.directory, &self.clock),
             "tenants" => return list_tenants(call, &self.directory, &self.clock),
             _ => {}
+        }
+        if call.route != "metadata" {
+            return self.groups.handle(call, &self.directory, &self.clock);
         }
         let query = call.request.uri().query().unwrap_or_default();
         let versions = query

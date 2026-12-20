@@ -2146,7 +2146,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, GET /metadata/endpoints, and the subscription reads, but the Resource Manager listener answers 501 to the resource-group operations and to every vault operation except creating, reading and deleting a vault.",
+          "reason": "The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, GET /metadata/endpoints, the subscription reads and the resource-group operations its guide lists, but the Resource Manager listener answers 501 to every vault operation except creating, reading and deleting a vault.",
           "source": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py",
           "acceptance": {
             "result": "none",
@@ -2199,34 +2199,6 @@
           "service": "key-vault",
           "id": "vaults-list",
           "name": "Vaults_List",
-          "apiVersion": null,
-          "surface": "control-plane",
-          "state": "discovered",
-          "reason": "The Resource Manager listener answers 501.",
-          "source": null,
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "resourcegroups-createorupdate",
-          "name": "ResourceGroups_CreateOrUpdate",
-          "apiVersion": null,
-          "surface": "control-plane",
-          "state": "discovered",
-          "reason": "The Resource Manager listener answers 501.",
-          "source": null,
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "resourcegroups-get",
-          "name": "ResourceGroups_Get",
           "apiVersion": null,
           "surface": "control-plane",
           "state": "discovered",
@@ -2297,6 +2269,34 @@
           "service": "key-vault",
           "id": "get-metadata-endpoints",
           "name": "GET /metadata/endpoints",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "resourcegroups-createorupdate",
+          "name": "ResourceGroups_CreateOrUpdate",
+          "apiVersion": null,
+          "surface": "control-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "resourcegroups-get",
+          "name": "ResourceGroups_Get",
           "apiVersion": null,
           "surface": "control-plane",
           "state": "discovered",
