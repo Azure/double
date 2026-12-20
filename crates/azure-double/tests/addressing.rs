@@ -17,22 +17,17 @@ mod unseeded;
 #[path = "support/tls_client.rs"]
 mod tls_client;
 
-use std::io::{BufRead as _, BufReader, Read as _};
 use std::net::TcpStream;
-use std::process::{Child, Output, Stdio};
+use std::process::ExitStatus;
 use std::sync::Arc;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
 
+use child::{Child, HANG_LIMIT};
 use rustls::pki_types::ServerName;
 use rustls::{CertificateError, ClientConfig, ClientConnection};
 use serde_json::{Value, json};
 use tls_client::{StateHome, client, exchange_at, export_root, get, get_at};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 const METADATA: &str = "/metadata/endpoints?api-version=2022-09-01";
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -273,16 +268,17 @@ fn an_addressing_or_name_suffix_that_cant_be_served_is_refused() {
         start.extend(&args);
         let output = run(&start);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stderr), message, "{args:?}");
+        assert_eq!(output.stderr, message, "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
     }
     let output = run(&["certificate", "names", "--name-suffix", "other.localhost"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        String::from_utf8_lossy(&output.stderr)
+        output
+            .stderr
             .starts_with("--name-suffix needs --addressing named"),
         "{}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr
     );
 }
 
@@ -353,7 +349,7 @@ fn a_name_under_localhost_outside_the_name_suffix_is_refused() {
         let output = run(&start);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            output.stderr,
             format!("{message} Run 'azure-double start --help' for usage.\n"),
             "{args:?}"
         );
@@ -441,70 +437,49 @@ fn published((status, body): (u16, Vec<u8>)) -> Value {
     serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"))
 }
 
+/// How a command that ran to its end exited, and what it printed.
+struct Output {
+    status: ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
 fn run(args: &[&str]) -> Output {
-    unseeded::command(BIN)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .expect("azure-double runs")
+    let (status, stdout, stderr) =
+        Child::spawn(unseeded::command(BIN).args(args)).exit_within(HANG_LIMIT);
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
 }
 
 fn stdout(output: &Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout.clone()).expect("standard output is UTF-8")
+    assert!(output.status.success(), "{}", output.stderr);
+    output.stdout.clone()
 }
 
 /// A server started by a test with `--output json`, with the JSON object from its first line.
 /// Dropping it kills and reaps the process, which frees its ports.
 struct Server {
-    child: Child,
+    _child: Child,
     ready: Value,
 }
 
 impl Server {
     fn start(state: &StateHome, args: &[&str]) -> Self {
         let (name, value) = state.variable();
-        let mut child = unseeded::command(BIN)
-            .arg("start")
-            .args(args)
-            .args(["--output", "json"])
-            .env(name, value)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("{args:?}: the server printed no first line ({other:?}): {stderr}");
-            }
-        };
-        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { child, ready }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut child = Child::spawn(
+            unseeded::command(BIN)
+                .arg("start")
+                .args(args)
+                .args(["--output", "json"])
+                .env(name, value),
+        );
+        let ready = child.ready();
+        Self {
+            _child: child,
+            ready,
+        }
     }
 }
