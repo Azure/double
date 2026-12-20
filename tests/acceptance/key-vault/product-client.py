@@ -14,6 +14,7 @@ if sys.argv[1:3] == ["certificate", "export"]:
 elif sys.argv[1:2] == ["start"]:
   args = sys.argv[1:]
   certificates = {}
+  trust_roots = {}
   for index, arg in enumerate(args[:-1]):
     if arg == "--host-certificate":
       name, paths = args[index + 1].split("=", 1)
@@ -21,7 +22,12 @@ elif sys.argv[1:2] == ["start"]:
       certificates[name] = {"certificate": Path(certificate).read_text(encoding="ascii"),
                             "key": Path(key).read_text(encoding="ascii")}
       args[index + 1] = name
-  body = json.dumps({"args": args, "hostCertificates": certificates}).encode()
+    elif arg == "--trust-root":
+      name = f"trust-root-{index}"
+      trust_roots[name] = Path(args[index + 1]).read_text(encoding="ascii")
+      args[index + 1] = name
+  body = json.dumps({"args": args, "hostCertificates": certificates,
+                     "trustRoots": trust_roots}).encode()
   request = Request("http://localhost:18445/start", data=body,
                     headers={"Content-Type": "application/json"})
   with opener.open(request, timeout=30) as response:

@@ -163,7 +163,6 @@ dependencies = [
  "azure-double-provider",
  "base64 0.23.1",
  "ring",
- "rustls",
  "serde_json",
 ]
 
@@ -238,7 +237,6 @@ dependencies = [
  "azure-double-state",
  "base64 0.23.1",
  "ring",
- "rustls",
  "serde_json",
 ]
 

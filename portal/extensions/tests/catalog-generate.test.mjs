@@ -296,8 +296,8 @@ describe("this repository's services", () => {
   test("every row of the Key Vault matrix becomes a record with its status", async () => {
     const page = await readPage("docs/services/key-vault/README.md");
     assertEveryRow(page);
-    assert.equal(page.coverage.length, 45);
-    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 19);
+    assert.equal(page.coverage.length, 46);
+    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 20);
     const provided = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Microsoft Entra ID."));
     assert.deepEqual(provided.map((entry) => entry.name), ["POST /{tenant}/oauth2/v2.0/token", "GET /{tenant}/v2.0/.well-known/openid-configuration", "GET /{tenant}/.well-known/openid-configuration"]);
     const resourceManager = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Azure Resource Manager."));
@@ -327,7 +327,7 @@ describe("this repository's services", () => {
     const { records } = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
     const { required } = parseSuite(await readFile(join(repoRoot, "tests/acceptance/key-vault/suite.toml"), "utf8"));
     const vault = records["key-vault"];
-    assert.equal(vault.acceptance.requiredScenarios, 19);
+    assert.equal(vault.acceptance.requiredScenarios, 20);
     assert.equal(vault.acceptance.passedRecorded, 0);
     for (const id of required) {
       assert.equal(vault.entries.find((entry) => entry.id === id)?.acceptance.result, "not-recorded", id);

@@ -392,10 +392,18 @@ impl Provider for KeyVault {
             let document = call
                 .document("document")
                 .expect("checked configuration document");
+            // Key Vault reads authority metadata with the instance's trust, which has one home:
+            // `azure-double start`. A certificate here would be a second home, and ignoring it
+            // would accept a setting that does nothing, so the error names the setting to use.
+            if document.contains_key("authorityCertificate") {
+                return Err(ManagementError::invalid_input(
+                    "The vault configuration is invalid. authorityCertificate isn't a vault setting: Key Vault trusts what Azure Double trusts. Remove authorityCertificate, and start Azure Double with --trust-root <file> naming the root that the authority's certificate chains to. --trust-root needs at least one HTTPS listener, so also choose one with an origin option, such as --key-vault-origin, when every listener serves HTTP.",
+                ));
+            }
             let valid = document.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "tenant" | "authority" | "authorityCertificate" | "grants" | "purgeProtection"
+                    "tenant" | "authority" | "grants" | "purgeProtection"
                 )
             }) && document
                 .get("tenant")
@@ -408,9 +416,6 @@ impl Provider for KeyVault {
                         authority::local_uri(url)
                             .is_some_and(|uri| uri.path() == "/" && uri.query().is_none())
                     })
-                && document
-                    .get("authorityCertificate")
-                    .is_none_or(Value::is_string)
                 && document
                     .get("grants")
                     .and_then(Value::as_object)
