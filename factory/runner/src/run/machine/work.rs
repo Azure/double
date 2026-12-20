@@ -1,11 +1,11 @@
-//! Agent and child-workflow work: its work order and prompt, and how the dispatched work ends.
-use super::{Recovered, Run, process::locate};
+//! Agent work: its work order and prompt, and how the dispatched work ends.
+use super::{Recovered, Run, calls::beside, process::locate};
 use crate::{
     run::{
         record::{Change, Pending},
         report::reported,
     },
-    schema::workflow::{Kind, Step},
+    schema::workflow::{Kind, Step, Workflow},
 };
 use serde_json::{Value, json};
 use std::{
@@ -15,9 +15,11 @@ use std::{
 };
 
 impl Run {
-    /// The work order for a dispatched agent or child workflow. `output` is where the work's
-    /// result goes when the runner dispatches it; `submit` accepts a result from any file.
-    pub(super) fn order(&self, step: &Step, pending: &Pending) -> Value {
+    /// The work order for a dispatched agent step. `output` is where the work's result goes
+    /// when the runner dispatches it; `submit` accepts a result from any file. The order's
+    /// `step` is the step's path: `CALL/STEP` for a step of a workflow a call step runs.
+    pub(super) fn order(&self, pending: &Pending) -> Result<Value, String> {
+        let step = self.step(&pending.step)?;
         let inputs: BTreeMap<&String, PathBuf> = pending
             .inputs
             .iter()
@@ -25,28 +27,29 @@ impl Run {
             .collect();
         let output = self
             .store
-            .cite(&format!("{}/output.json", self.dispatch(&step.id)));
-        json!({
+            .cite(&format!("{}/output.json", self.dispatch(&pending.step)));
+        Ok(json!({
             "run": self.record.run,
-            "step": step.id,
+            "step": pending.step,
             "agent": step.agent,
-            "workflow": step.workflow,
             "attempt": pending.attempt,
             "inputs": inputs,
-            "repairs": self.repair_orders(&step.id, &pending.inputs),
+            "repairs": self.repair_orders(&pending.step, &pending.inputs),
             "prompt": pending.prompt.as_ref().map(|cited| self.store.path(cited)),
             "output": self.store.path(&output),
             "minutes": step.limits.minutes,
             "reserved": pending.reserved,
-            "route_back": self.route_backs(step),
-        })
+            "route_back": self.route_backs(&pending.step)?,
+        }))
     }
 
-    /// The step's route backs as `{"to": target, "when": pointer}`, in the workflow order of their
-    /// targets, so a dispatch program can turn a question its agent asks into a route back.
-    fn route_backs(&self, step: &Step) -> Vec<Value> {
+    /// The route backs of step `path` as `{"to": target, "when": pointer}`, in the order of their
+    /// targets in the workflow that defines the step, so a dispatch program can turn a question
+    /// its agent asks into a route back. Each target is a path, as the order's `step` is.
+    fn route_backs(&self, path: &str) -> Result<Vec<Value>, String> {
+        let (workflow, step) = self.located(path)?;
         let branches = &step.transitions.branches;
-        self.workflow
+        Ok(workflow
             .steps
             .iter()
             .filter_map(|target| {
@@ -54,8 +57,8 @@ impl Run {
                     .iter()
                     .find(|branch| branch.route_back.is_some() && branch.to == target.id)
             })
-            .map(|branch| json!({ "to": branch.to, "when": branch.when }))
-            .collect()
+            .map(|branch| json!({ "to": beside(path, &branch.to), "when": branch.when }))
+            .collect())
     }
 
     /// The directory, relative to the run, for the step's next dispatch: its prompt, work
@@ -66,31 +69,33 @@ impl Run {
     }
 
     /// Expands the step's prompt template, `factory/prompts/<workflow>/<step>.md` under the
-    /// working directory: keeps the part of each section that the run's workflow routes, as
-    /// `sections` describes, replaces each `{input:NAME}` with the input's retained file and
-    /// each optional input whose step hasn't passed with nothing, even when that step takes part
-    /// in a route back, adds the step's repair tasks, and retains the result. A line that cites
-    /// an input other than the step's own earlier output or one of its optional inputs, which
-    /// the step neither has nor reads during a route back, is left out, so a run pinned to an
-    /// older workflow gets a newer template without the instructions that need what its workflow
-    /// doesn't pass. The step's contract is the one its validation passes after `--contract`:
-    /// a line that cites `{contract:N}` stays only for contract `N` or later, and one that cites
-    /// `{contract:<N}` only for a contract before `N`, so a run pinned to an older contract gets
-    /// that contract's instructions; each `{contract}` becomes the step's contract, and a line
-    /// that cites it is left out of a step without one. A step without a template is dispatched
-    /// without a prompt; its work order still lists the repair tasks.
+    /// working directory for the workflow that defines step `id`: keeps the part of each
+    /// section that the run's workflow routes, as `sections` describes, replaces each
+    /// `{input:NAME}` with the input's retained file and each optional input whose step hasn't
+    /// passed with nothing, even when that step takes part in a route back, adds the step's
+    /// repair tasks, and retains the result. A line that cites an input other than the step's
+    /// own earlier output or one of its optional inputs, which the step neither has nor reads
+    /// during a route back, is left out, so a run pinned to an older workflow gets a newer
+    /// template without the instructions that need what its workflow doesn't pass. The step's
+    /// contract is the one its validation passes after `--contract`: a line that cites
+    /// `{contract:N}` stays only for contract `N` or later, and one that cites `{contract:<N}`
+    /// only for a contract before `N`, so a run pinned to an older contract gets that contract's
+    /// instructions; each `{contract}` becomes the step's contract, and a line that cites it is
+    /// left out of a step without one. A step without a template is dispatched without a
+    /// prompt; its work order still lists the repair tasks.
     pub(super) fn prompt(
         &self,
         id: &str,
         inputs: &BTreeMap<String, String>,
     ) -> Result<Option<String>, String> {
+        let (workflow, step) = self.located(id)?;
         let template = self
             .record
             .workdir
             .join("factory")
             .join("prompts")
-            .join(&self.workflow.name)
-            .join(format!("{id}.md"));
+            .join(&workflow.name)
+            .join(format!("{}.md", step.id));
         let text = match fs::read_to_string(&template) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -99,7 +104,6 @@ impl Run {
                 return Err(format!("cannot read the prompt `{template}`: {error}"));
             }
         };
-        let step = self.step(id)?;
         let text = sections(&text, step)
             .map_err(|error| format!("the prompt `{}` {error}", template.display()))?;
         // A declared optional input whose step hasn't passed is empty. Otherwise a step reads
@@ -108,11 +112,10 @@ impl Run {
         // placeholder reads `none` otherwise, also in a newer prompt that a run pinned to a
         // workflow without `reads_own_output` dispatches.
         let optional = &step.optional_inputs;
-        let routed: Vec<&str> = self
-            .workflow
-            .routed_from(id)
+        let routed: Vec<&str> = workflow
+            .routed_from(&step.id)
             .map(|source| source.id.as_str())
-            .chain([id])
+            .chain([step.id.as_str()])
             .collect();
         let contract = step.contract();
         let draft = self.draft(id);
@@ -132,7 +135,7 @@ impl Run {
                     .split_inclusive('\n')
                     .any(|line| kept(line) && cites_check(line)) =>
             {
-                Some(self.draft_check(step, argv, inputs, &draft)?)
+                Some(self.draft_check(workflow, step, argv, inputs, &draft)?)
             }
             _ => None,
         };
@@ -171,7 +174,8 @@ impl Run {
     }
 
     /// Where step `id`'s agent writes a draft of its output to run `{check}` on: a file in the
-    /// worktree's ignored `target` folder, so the draft is never committed.
+    /// worktree's ignored `target` folder, so the draft is never committed. A called workflow's
+    /// step's `id` is its path under the call step, so its draft sits in the call step's folder.
     fn draft(&self, id: &str) -> PathBuf {
         self.record
             .workdir
@@ -187,6 +191,7 @@ impl Run {
     /// the only verdict.
     fn draft_check(
         &self,
+        workflow: &Workflow,
         step: &Step,
         argv: &[String],
         inputs: &BTreeMap<String, String>,
@@ -201,7 +206,7 @@ impl Run {
             })?;
         }
         let draft = draft.display().to_string();
-        let mut words = self.expand(step, argv, inputs, None);
+        let mut words = self.expand(workflow, step, argv, inputs, None);
         if let Some(program) = words.first_mut()
             && let Some(file) = locate(program, &self.record.workdir)
         {
@@ -280,11 +285,14 @@ impl Run {
             .map(|bytes| self.retain_output(&pending, bytes))
             .transpose()?;
         let spent = spent.unwrap_or(pending.reserved);
+        // The step's result is the next one recorded. When it completes a called workflow, the
+        // call step's result follows it.
+        let index = self.record.results.len();
         self.finish(&pending, output, spent, failure)?;
         Ok(self
             .record
             .results
-            .last()
+            .get(index)
             .is_some_and(|result| result.passed))
     }
 
@@ -316,7 +324,10 @@ impl Run {
         if step.kind == Some(Kind::Command) {
             return None;
         }
-        Some(self.store.path(&self.store.cite(&self.dispatch(&step.id))))
+        Some(
+            self.store
+                .path(&self.store.cite(&self.dispatch(&pending.step))),
+        )
     }
 
     /// The file the pending attempt's dispatch program reported giving the agent in place of

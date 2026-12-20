@@ -1,5 +1,5 @@
 //! `runner run`: takes steps until the run completes or is blocked, and hands each piece of
-//! agent or child-workflow work to a dispatch program.
+//! agent work to a dispatch program. A call step's workflow runs in the same loop.
 //!
 //! The dispatch program receives the work order's file as its last argument. Before it starts
 //! anything that can spend, it prints `{"started": true}` on a line of standard output. It

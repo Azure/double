@@ -49,7 +49,7 @@ steps:
     output_schema: schemas/official-result.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, integrate-before-double, --output, "{output}", --contract, "22", --input, select-scope, "{input:select-scope}"]
     transitions: { success: discover-behavior, failure: blocked }
-    limits: { attempts: 1, minutes: 480, spending: 60 }
+    limits: { attempts: 1, minutes: 480, spending: 0 }
     after_interruption: { mode: rerun }
 
   - id: official-integration
@@ -60,7 +60,7 @@ steps:
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, official-integration, --output, "{output}", --contract, "22", --input, select-scope, "{input:select-scope}"]
     checks: [scenarios, package, acceptance]
     transitions: { success: complete, failure: blocked }
-    limits: { attempts: 1, minutes: 480, spending: 60 }
+    limits: { attempts: 1, minutes: 480, spending: 0 }
     after_interruption: { mode: rerun }
 
   # 2. Discover behavior from the contract, released clients, and observed behavior.

@@ -142,10 +142,6 @@ const TESTS: &[harness::Test] = &[
         dispatch::step_without_a_prompt_is_refused,
     ),
     (
-        "child_workflow_step_is_refused",
-        dispatch::child_workflow_step_is_refused,
-    ),
-    (
         "missing_copilot_spends_nothing",
         dispatch::missing_copilot_spends_nothing,
     ),

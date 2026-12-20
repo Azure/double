@@ -1130,6 +1130,10 @@ const TESTS: &[harness::Test] = &[
         walk::both_outcome_keeps_a_partial_emulator,
     ),
     (
+        "official_block_holds_the_build_until_its_decision",
+        walk::official_block_holds_the_build_until_its_decision,
+    ),
+    (
         "pinned_run_takes_only_the_outcome_its_route_honors",
         walk::pinned_run_takes_only_the_outcome_its_route_honors,
     ),

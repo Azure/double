@@ -1,6 +1,6 @@
 //! Repair tasks for the step about to be dispatched: which tasks it receives, and how they
 //! appear in its work order and prompt.
-use super::Run;
+use super::{Run, calls::beside};
 use crate::run::record::Repair;
 use serde_json::{Value, json};
 use std::{
@@ -18,9 +18,13 @@ impl Run {
             .iter()
             .filter(|repair| {
                 (repair.step == id
-                    || self
-                        .step(&repair.step)
-                        .is_ok_and(|failing| failing.transitions.failure.as_deref() == Some(id)))
+                    || self.step(&repair.step).is_ok_and(|failing| {
+                        failing
+                            .transitions
+                            .failure
+                            .as_deref()
+                            .is_some_and(|failure| beside(&repair.step, failure) == id)
+                    }))
                     && self.current(repair, id, inputs)
             })
             .collect()

@@ -52,6 +52,20 @@
         "optional_inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" }, "description": "Earlier steps whose passed outputs the step reads when the run took them." },
         "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself, skipping a question result that has `reply_question`; `{input:STEP}` for it is `none` until then." },
         "ask_again_after_commit": { "type": "boolean", "description": "Only for an agent step. When the step's check exits with status 3 after the attempt moved `HEAD`, the step is asked once more for the result that describes that commit, instead of taking the failure transition and counting the attempt. Without it, status 3 is an ordinary failure." },
+        "derived_inputs": {
+          "type": "object",
+          "description": "On a workflow step, inputs of the called workflow that the runner derives from the value at a JSON pointer in one of the step's inputs.",
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "at"],
+            "properties": {
+              "from": { "$ref": "#/$defs/identifier" },
+              "at": { "type": "string", "pattern": "^/" }
+            }
+          }
+        },
         "output_schema": { "$ref": "#/$defs/text", "description": "A JSON Schema file, relative to the workflow file." },
         "validation": { "$ref": "#/$defs/argv" },
         "checks": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
@@ -107,8 +121,8 @@
         }
       },
       "oneOf": [
-        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }, { "$ref": "#/$defs/asks_again" }] } },
-        { "properties": { "kind": { "const": "agent" } }, "required": ["agent"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["workflow"] }] } },
+        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }, { "$ref": "#/$defs/asks_again" }, { "required": ["derived_inputs"] }] } },
+        { "properties": { "kind": { "const": "agent" } }, "required": ["agent"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["workflow"] }, { "required": ["derived_inputs"] }] } },
         { "properties": { "kind": { "const": "workflow" } }, "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["agent"] }, { "$ref": "#/$defs/asks_again" }] } }
       ]
     }

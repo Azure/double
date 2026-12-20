@@ -325,17 +325,12 @@ fn call(options: &Options) -> Result<Call, String> {
             .ok_or_else(|| format!("the work order has no `{name}`"))
     };
     let step = field("step")?;
-    if let Some(workflow) = order["workflow"].as_str() {
-        return Err(format!(
-            "step `{step}` runs workflow `{workflow}`; copilot-dispatch runs only agent steps, \
-             so the step needs a dispatch program that runs workflows"
-        ));
-    }
     let agent = field("agent")?;
     let Some(prompt) = order["prompt"].as_str() else {
         return Err(format!(
             "step `{step}` has no prompt to give its agent; the runner looks for its template \
-             in `factory/prompts/<workflow>/{step}.md` under the working directory"
+             in `factory/prompts/<workflow>/<step>.md` under the working directory, named for \
+             the workflow that defines the step"
         ));
     };
     let prompt = String::from_utf8(read(Path::new(prompt))?)

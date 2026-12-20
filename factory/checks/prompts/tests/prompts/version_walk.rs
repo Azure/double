@@ -1,5 +1,5 @@
-//! The version-update workflow under the real runner, with stand-ins for agents, the child
-//! service build, and acceptance.
+//! The version-update workflow under the real runner, with stand-ins for agents, the service
+//! build its call step runs, and acceptance.
 use crate::{
     stand_in,
     support::{Tree, checked},
@@ -13,13 +13,37 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-/// The steps the dispatch program answers: the agents and the child service build.
+/// The steps the dispatch program answers: the agents and the stand-in service build's step.
 const DISPATCHED: &[&str] = &[
     "compare-versions",
     "prepare-candidate",
-    "resolve-difference",
+    RESOLVING,
     "record-coverage",
 ];
+
+/// The stand-in service build's one step, as the run names it under `resolve-difference`. Its
+/// output is the service build's result, which `resolve-difference`'s check checks.
+const RESOLVING: &str = "resolve-difference/publish-results";
+
+/// A one-step service build that takes the inputs of the production one and returns the
+/// result its dispatch answers.
+const SERVICE_BUILD: &str = r#"
+name: service-build
+inputs: [service, use-case, target-base, versions, references]
+required_checks: [scenarios]
+start: publish-results
+steps:
+  - id: publish-results
+    kind: agent
+    agent: Sage
+    inputs: [service, use-case, target-base, versions, references]
+    output_schema: schemas/service-result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 60, spending: 10 }
+    after_interruption: { mode: rerun }
+"#;
 
 /// The suite a service build that resolved the difference wrote for the candidate client.
 const RESOLVED_SUITE: &str =
@@ -41,12 +65,19 @@ impl Walk {
     /// Agents answer with each step's fixture unless `answers` lists other outputs for it.
     fn new(test: &str, answers: &[(&str, Vec<Value>)]) -> Self {
         let tree = tree(test);
+        let service_build = tree.work().join("factory/workflows/service-build.yaml");
+        fs::write(service_build, SERVICE_BUILD).unwrap();
         let runner = build_runner();
         stand_in::install_acceptance(&tree);
         let mut script = Map::new();
         for step in DISPATCHED {
             let given = answers.iter().find(|(name, _)| name == step);
-            let outputs = given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
+            let name = if *step == RESOLVING {
+                "resolve-difference"
+            } else {
+                step
+            };
+            let outputs = given.map_or_else(|| vec![fixture(name)], |(_, outputs)| outputs.clone());
             script.insert((*step).to_owned(), Value::Array(outputs));
         }
         let script = tree.write("answers", &Value::Object(script));
@@ -172,8 +203,10 @@ pub(crate) fn unchanged_candidate_records_support() {
 }
 
 /// A candidate run that fails returns to the comparison, which finds the behavior change and
-/// calls the service build for the candidate versions; the rebuilt product then passes and the
-/// coverage records the resolved commit.
+/// calls the service build for the candidate versions. The runner runs the service build's step
+/// in the same run, with the use case and versions it derives from the comparison's resolve
+/// section, and checks the returned result with `resolve-difference`'s check. The rebuilt
+/// product then passes and the coverage records the resolved commit.
 pub(crate) fn failed_candidate_resolves_through_the_service_build() {
     let failing = fixture("prepare-candidate");
     let mut rebuilt = failing.clone();
@@ -210,17 +243,33 @@ pub(crate) fn failed_candidate_resolves_through_the_service_build() {
             "compare-versions",
             "prepare-candidate",
             "compare-versions",
-            "resolve-difference",
+            RESOLVING,
             "prepare-candidate",
             "record-coverage",
         ]
     );
     let resolve = &walk.orders()[3];
-    assert_eq!(resolve["workflow"], "service-build");
     let inputs = resolve["inputs"].as_object().unwrap();
-    for name in ["service", "compare-versions", "target-base", "references"] {
-        assert!(inputs.contains_key(name), "{name} missing from {resolve}");
-    }
+    let names: Vec<&str> = inputs.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "references",
+            "service",
+            "target-base",
+            "use-case",
+            "versions"
+        ],
+        "{resolve}"
+    );
+    let read = |name: &str| fs::read_to_string(inputs[name].as_str().unwrap()).unwrap();
+    let wanted = changed();
+    assert_eq!(
+        read("use-case"),
+        wanted["resolve"]["use_case"].as_str().unwrap()
+    );
+    let versions: Value = serde_json::from_str(&read("versions")).unwrap();
+    assert_eq!(versions, wanted["resolve"]["versions"]);
     let record = &walk.orders()[5];
     let report = record["inputs"]["exercise-candidate"].as_str().unwrap();
     let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
@@ -248,8 +297,8 @@ pub(crate) fn listed_candidate_api_version_records_support() {
     );
 }
 
-/// A service build that returns a gap instead of a tested change stops the update before any
-/// coverage is recorded.
+/// A service build that returns a gap instead of a tested change stops the update at
+/// `resolve-difference`, whose check passes the gap, before any coverage is recorded.
 pub(crate) fn resolution_gap_blocks_the_update() {
     let mut gap = fixture("resolve-difference");
     gap["gap"] = json!(true);
@@ -259,18 +308,19 @@ pub(crate) fn resolution_gap_blocks_the_update() {
     ]);
     let answers = [
         ("compare-versions", vec![changed()]),
-        ("resolve-difference", vec![gap]),
+        (RESOLVING, vec![gap]),
     ];
     let walk = Walk::new("version-walk-gap", &answers);
     let out = checked(&walk.run("rg-v3"));
     assert_eq!(out.code, Some(3), "{}", out.stderr);
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
     assert_eq!(blocked["blocked"]["step"], "resolve-difference");
-    assert_eq!(walk.steps(), ["compare-versions", "resolve-difference"]);
+    assert_eq!(walk.steps(), ["compare-versions", RESOLVING]);
 }
 
 /// A comparison whose use case states the AMQP variant on 5671 but not the one on 443 goes back
-/// to the comparison, so the service build the update calls receives a requirement for each.
+/// to the comparison, so the service build the update calls receives a requirement for each in
+/// the use case the runner derives from the comparison.
 pub(crate) fn child_receives_every_port_variant() {
     let both = two_amqp_variants();
     let changes = both["changes"].as_array().unwrap();
@@ -297,20 +347,18 @@ pub(crate) fn child_receives_every_port_variant() {
             "compare-versions",
             vec![stated(&[&first]), stated(&[&first, &second])],
         ),
-        ("resolve-difference", vec![gap]),
+        (RESOLVING, vec![gap]),
     ];
     let walk = Walk::new("version-walk-ports", &answers);
     let out = checked(&walk.run("rg-v4"));
     assert_eq!(out.code, Some(3), "{}", out.stderr);
     assert_eq!(
         walk.steps(),
-        ["compare-versions", "compare-versions", "resolve-difference"]
+        ["compare-versions", "compare-versions", RESOLVING]
     );
     let resolve = &walk.orders()[2];
-    assert_eq!(resolve["workflow"], "service-build");
-    let given = resolve["inputs"]["compare-versions"].as_str().unwrap();
-    let given: Value = serde_json::from_slice(&fs::read(given).unwrap()).unwrap();
-    let use_case = given["resolve"]["use_case"].as_str().unwrap();
+    let given = resolve["inputs"]["use-case"].as_str().unwrap();
+    let use_case = fs::read_to_string(given).unwrap();
     for item in [&first, &second] {
         assert!(use_case.contains(item.trim()), "{item} missing: {use_case}");
     }

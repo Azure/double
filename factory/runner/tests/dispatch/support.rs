@@ -324,7 +324,9 @@ impl Scratch {
         self.spawn_with(run, &[])
     }
 
-    fn spawn_with(&self, run: &str, rest: &[&str]) -> Child {
+    /// Runs `runner run` with `rest` before the dispatch program without waiting, for a test
+    /// that kills it.
+    pub(crate) fn spawn_with(&self, run: &str, rest: &[&str]) -> Child {
         self.run_command(run, rest)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

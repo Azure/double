@@ -3,7 +3,7 @@
 use super::{CANNOT_START, Run};
 use crate::{
     run::clock,
-    schema::workflow::{Step, cited_input},
+    schema::workflow::{Step, Workflow, cited_input},
 };
 use std::{
     collections::BTreeMap,
@@ -46,13 +46,15 @@ impl Run {
         }
     }
 
-    /// Replaces `{output}` and `{input:NAME}` arguments of `step` with retained file locations.
-    /// An `{input:NAME}` that `inputs` lacks and that `step` declares optional, an optional input
-    /// whose step hasn't passed, becomes an empty argument, even when that step takes part in a
-    /// route back. Any other `{input:STEP}` that names a step routing back, or a step's own
-    /// earlier output, with no route back active or no earlier output, is `none`.
+    /// Replaces `{output}` and `{input:NAME}` arguments of `step`, a step of `workflow`, with
+    /// retained file locations. An `{input:NAME}` that `inputs` lacks and that `step` declares
+    /// optional, an optional input whose step hasn't passed, becomes an empty argument, even when
+    /// that step takes part in a route back. Any other `{input:STEP}` that names a step of
+    /// `workflow` routing back, or a step's own earlier output, with no route back active or no
+    /// earlier output, is `none`.
     pub(super) fn expand(
         &self,
+        workflow: &Workflow,
         step: &Step,
         argv: &[String],
         inputs: &BTreeMap<String, String>,
@@ -64,9 +66,9 @@ impl Run {
                 Some(name)
                     if !inputs.contains_key(name)
                         && !step.optional_inputs.iter().any(|optional| optional == name)
-                        && (self.workflow.routes_back(name)
-                            || self.workflow.routed_to(name)
-                            || self.workflow.reads_own_output(name)) =>
+                        && (workflow.routes_back(name)
+                            || workflow.routed_to(name)
+                            || workflow.reads_own_output(name)) =>
                 {
                     "none".to_owned()
                 }

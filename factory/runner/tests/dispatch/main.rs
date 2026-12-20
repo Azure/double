@@ -57,6 +57,10 @@ const TESTS: &[harness::Test] = &[
         run::resume_after_kill_skips_completed_steps,
     ),
     (
+        "called_step_resumes_in_place_after_a_kill",
+        run::called_step_resumes_in_place_after_a_kill,
+    ),
+    (
         "resume_keeps_cumulative_spending",
         run::resume_keeps_cumulative_spending,
     ),

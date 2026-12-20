@@ -32,7 +32,11 @@ const FILES: &[&str] = &[
 ];
 
 /// Directories copied whole, relative to the repository root.
-const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-build"];
+const DIRS: &[&str] = &[
+    "factory/workflows/schemas",
+    "factory/prompts/service-build",
+    "factory/prompts/official-integration",
+];
 
 /// The pages and images the docs fixture names, copied to the same paths under the copy's root.
 const DOCS: &str = "factory/fixtures/prompts/service-build/docs";

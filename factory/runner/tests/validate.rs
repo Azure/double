@@ -598,7 +598,7 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 14] = [
+const VALID: [(&str, Edit); 15] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -676,6 +676,13 @@ const VALID: [(&str, Edit); 14] = [
             let branches = &mut step(w, "select-scope")["transitions"]["branches"];
             let last = branches.as_array_mut().unwrap().last_mut().unwrap();
             last["when"] = "/review~1held".into();
+        },
+    ),
+    (
+        "call step that derives an input from a property of a step input",
+        |w| {
+            step(w, "official-integration")["derived_inputs"] =
+                json!({ "use-case": { "from": "select-scope", "at": "/operations" } });
         },
     ),
 ];
@@ -1398,6 +1405,46 @@ const CASES: &[(&str, &str, Edit)] = &[
                 "schemas/../schemas/result.schema.json".into();
         },
     ),
+    (
+        "derived input on an agent step",
+        "step `discover-behavior`: only a workflow step derives inputs",
+        |w| {
+            step(w, "discover-behavior")["derived_inputs"] =
+                json!({ "use-case": { "from": "select-scope", "at": "/operations" } });
+        },
+    ),
+    (
+        "uppercase derived input",
+        "derived input `Use-case` must start with a lowercase letter",
+        |w| {
+            step(w, "official-integration")["derived_inputs"] =
+                json!({ "Use-case": { "from": "select-scope", "at": "/operations" } });
+        },
+    ),
+    (
+        "derived input the step also reads",
+        "step `official-integration`: derived input `target-base` is also one of the step's inputs",
+        |w| {
+            step(w, "official-integration")["derived_inputs"] =
+                json!({ "target-base": { "from": "select-scope", "at": "/operations" } });
+        },
+    ),
+    (
+        "derived input from a name the step doesn't read",
+        "derived input `use-case` reads `versions`, which is not one of the step's inputs",
+        |w| {
+            step(w, "official-integration")["derived_inputs"] =
+                json!({ "use-case": { "from": "versions", "at": "/operations" } });
+        },
+    ),
+    (
+        "derived input from an absent property",
+        "derived input `use-case` reads `/service`, which is not a property in `select-scope`'s output",
+        |w| {
+            step(w, "official-integration")["derived_inputs"] =
+                json!({ "use-case": { "from": "select-scope", "at": "/service" } });
+        },
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1451,6 +1498,9 @@ const CHECKER_ONLY: &[&str] = &[
     "hold whose fixed block lacks an input the block requires",
     "hold whose fixed block has a field its closed properties leave out",
     "output schema that climbs through `..`",
+    "derived input the step also reads",
+    "derived input from a name the step doesn't read",
+    "derived input from an absent property",
 ];
 
 #[test]

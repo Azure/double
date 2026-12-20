@@ -90,8 +90,8 @@ impl Walk {
         Self::requesting(test, SERVICE, references, answers)
     }
 
-    /// A walk whose build request is `service`. A step outside the agent steps, such as a call
-    /// to another workflow, answers only with the outputs `answers` lists for it.
+    /// A walk whose build request is `service`. A step outside the agent steps, such as a step
+    /// of a workflow a call step runs, answers only with the outputs `answers` lists for it.
     fn requesting(
         test: &str,
         service: &str,
@@ -134,7 +134,13 @@ impl Walk {
         }
         let versions =
             json!({ "api": ["2022-09-01"], "clients": { "azure-mgmt-resource": "23.1.1" } });
-        for (name, value) in [("versions", &versions), ("references", references)] {
+        let decisions = json!({ "decisions": [] });
+        for (name, value) in [
+            ("versions", &versions),
+            ("references", references),
+            ("package-decisions", &decisions),
+            ("test-decisions", &decisions),
+        ] {
             inputs.push(format!("{name}={}", tree.write(name, value).display()));
         }
         Self {
@@ -248,15 +254,16 @@ impl Walk {
         command.output().unwrap()
     }
 
-    /// Runs the started run `run` to its end with the stand-in dispatch program.
+    /// Resumes run `run` with the stand-in dispatch program, as `runner run` does after the
+    /// operator supplies a new input.
     fn resume(&self, run: &str) -> Output {
-        let mut command = self.runner_command();
-        command
+        self.runner_command()
             .args(["run", "--state", &self.state(), "--run", run, "--"])
             .arg(env::current_exe().unwrap())
             .arg("dispatch")
-            .arg(&self.script);
-        command.output().unwrap()
+            .arg(&self.script)
+            .output()
+            .unwrap()
     }
 
     /// Runs a record command and returns its standard output, failing the test if it fails.
@@ -732,20 +739,75 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
     assert!(prompt.contains(&format!("   - `{target}`.")), "{prompt}");
 }
 
-/// Under the `both` outcome the production workflow hands the official integration to the
-/// dispatch program, checks the returned result with the call step's validation, and builds
-/// the double in the same run. The scenarios and the published result receive the checked
-/// official result: the double takes over the required scenario the emulator failed, and the
-/// published result reports the emulator's coverage beside the double's.
+/// The official integration's steps, in order.
+const OFFICIAL_STEPS: &[&str] = &[
+    "select-package",
+    "expose-controls",
+    "test-client-view",
+    "return-result",
+];
+
+/// The answers of the official integration's steps when call step `call` runs it: each step's
+/// fixture, which passes its own check, with `returned` as the result its last step returns. The
+/// client test runs each case `returned` carries, as the return step's check requires.
+fn official_answers(call: &str, returned: &Value) -> Vec<(String, Vec<Value>)> {
+    OFFICIAL_STEPS
+        .iter()
+        .map(|step| {
+            let output = if *step == "return-result" {
+                returned.clone()
+            } else {
+                let mut output = fixture(&format!("integrate-before-double/{step}"));
+                if *step == "test-client-view" {
+                    ran_cases(&mut output, returned);
+                }
+                output
+            };
+            (format!("{call}/{step}"), vec![output])
+        })
+        .collect()
+}
+
+/// Makes each scenario of client view `view` run the case of `returned` with the same ID.
+fn ran_cases(view: &mut Value, returned: &Value) {
+    let cases = returned["cases"].as_array().into_iter().flatten();
+    for case in cases {
+        let scenarios = view["scenarios"].as_array_mut().unwrap();
+        for scenario in scenarios
+            .iter_mut()
+            .filter(|s| s["case"]["id"] == case["id"])
+        {
+            scenario["case"] = case.clone();
+        }
+    }
+}
+
+/// `owned` as the borrowed answers `Walk::requesting` takes, after `first`.
+fn answers<'a>(
+    first: &[(&'a str, Vec<Value>)],
+    owned: &'a [(String, Vec<Value>)],
+) -> Vec<(&'a str, Vec<Value>)> {
+    let called = owned
+        .iter()
+        .map(|(step, outputs)| (step.as_str(), outputs.clone()));
+    first.iter().cloned().chain(called).collect()
+}
+
+/// Under the `both` outcome the runner runs the official integration's own steps in the same
+/// run, each checked by its production check, checks the result its last step returns with the
+/// call step's validation, and builds the double. The scenarios and the published result receive
+/// the checked official result: the double takes over the required scenario the emulator
+/// failed, and the published result reports the emulator's coverage beside the double's.
 pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
     let official = fixture("integrate-before-double");
     let mut published = fixture("publish-results");
     published["official"] = official.clone();
-    let answers = [
+    let called = official_answers("integrate-before-double", &official);
+    let given = [
         ("select-scope", vec![both_scope()]),
-        ("integrate-before-double", vec![official]),
         ("publish-results", vec![published]),
     ];
+    let answers = answers(&given, &called);
     let walk = Walk::requesting("walk-both", BOTH, &fixture("references"), &answers);
     let out = checked(&walk.run("rg-both"));
     assert_eq!(out.code, Some(0), "{}", out.stderr);
@@ -754,8 +816,9 @@ pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
         "{}",
         out.stdout
     );
-    let mut expected = vec!["select-scope", "integrate-before-double"];
-    expected.extend_from_slice(&AGENT_STEPS[1..]);
+    let mut expected = vec!["select-scope".to_owned()];
+    expected.extend(called.iter().map(|(step, _)| step.clone()));
+    expected.extend(AGENT_STEPS[1..].iter().map(|step| (*step).to_owned()));
     assert_eq!(walk.steps(), expected);
     for order in walk.orders() {
         let given = order["inputs"].get("integrate-before-double").is_some();
@@ -769,31 +832,33 @@ pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
 /// each attempt at the scenarios fails its check, and the run blocks before the double is
 /// built, so it can't complete.
 pub(crate) fn both_outcome_blocks_without_the_takeover() {
-    let mut official = fixture("integrate-before-double");
-    let text = official
-        .to_string()
-        .replace("rg-delete", "rg-created-vs-existing");
-    official = serde_json::from_str(&text).unwrap();
-    let answers = [
-        ("select-scope", vec![both_scope()]),
-        ("integrate-before-double", vec![official]),
-    ];
+    let renamed = |value: Value| -> Value {
+        let text = value
+            .to_string()
+            .replace("rg-delete", "rg-created-vs-existing");
+        serde_json::from_str(&text).unwrap()
+    };
+    let mut called = official_answers(
+        "integrate-before-double",
+        &fixture("integrate-before-double"),
+    );
+    for (_, outputs) in &mut called {
+        for output in outputs.iter_mut() {
+            *output = renamed(output.take());
+        }
+    }
+    let given = [("select-scope", vec![both_scope()])];
+    let answers = answers(&given, &called);
     let walk = Walk::requesting("walk-both-short", BOTH, &fixture("references"), &answers);
     let out = checked(&walk.run("rg-short"));
     assert_eq!(out.code, Some(3), "{}", out.stderr);
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
     assert_eq!(blocked["blocked"]["step"], "write-and-validate-scenarios");
-    assert_eq!(
-        walk.steps(),
-        [
-            "select-scope",
-            "integrate-before-double",
-            "discover-behavior",
-            "write-and-validate-scenarios",
-            "write-and-validate-scenarios",
-            "write-and-validate-scenarios"
-        ]
-    );
+    let mut expected = vec!["select-scope".to_owned()];
+    expected.extend(called.iter().map(|(step, _)| step.clone()));
+    expected.push("discover-behavior".to_owned());
+    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 3]);
+    assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-short", "status", &[]);
     assert!(
         status.contains("takeover-missing: rg-created-vs-existing"),
@@ -843,24 +908,22 @@ pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
     }
     let open = published["azure_validated_open"].as_array_mut().unwrap();
     open.retain(|id| id != "rg-delete");
-    let answers = [
+    let called = official_answers("integrate-before-double", &official);
+    let given = [
         ("select-scope", vec![both_scope()]),
-        ("integrate-before-double", vec![official]),
         (step, vec![waiting, locked]),
         ("publish-results", vec![published]),
     ];
+    let answers = answers(&given, &called);
     let references = authorized("rg-delete");
     let walk = Walk::requesting("walk-both-reference", BOTH, &references, &answers);
     let out = checked(&walk.run("rg-reference"));
     assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
     assert_eq!(blocked["blocked"]["step"], step);
-    let held = [
-        "select-scope",
-        "integrate-before-double",
-        "discover-behavior",
-        step,
-    ];
+    let mut held = vec!["select-scope".to_owned()];
+    held.extend(called.iter().map(|(step, _)| step.clone()));
+    held.extend(["discover-behavior".to_owned(), step.to_owned()]);
     assert_eq!(walk.steps(), held);
 
     let mut ran = references;
@@ -875,8 +938,86 @@ pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
         "{}",
         out.stdout
     );
-    let mut expected = held.to_vec();
-    expected.extend_from_slice(&AGENT_STEPS[2..]);
+    let mut expected = held;
+    expected.extend(AGENT_STEPS[2..].iter().map(|step| (*step).to_owned()));
+    assert_eq!(walk.steps(), expected);
+}
+
+/// A step of the official integration that holds the run holds the service build: `runner run`
+/// stops with the step's checked block, and `runner next` shows its cause, its items, the input
+/// whose new version resumes the run, and what clears it. A new `package-decisions` with the decision
+/// resumes the same run inside the official integration, reusing the passed scope, and the run
+/// completes.
+pub(crate) fn official_block_holds_the_build_until_its_decision() {
+    let hold = json!({
+        "cause": "The emulator's license requires acceptance before installation.",
+        "input": "package-decisions",
+        "clears": "Supply package-decisions with an accept-terms decision for MIT License.",
+        "items": ["MIT License"]
+    });
+    let mut accepted = fixture("integrate-before-double/select-package");
+    accepted["terms"]["requires_acceptance"] = json!(true);
+    let mut holding = accepted.clone();
+    holding["gap"] = json!(true);
+    holding["block"] = hold.clone();
+    let official = fixture("integrate-before-double");
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    let mut called = official_answers("integrate-before-double", &official);
+    called[0].1 = vec![holding, accepted];
+    let given = [
+        ("select-scope", vec![both_scope()]),
+        ("publish-results", vec![published]),
+    ];
+    let answers = answers(&given, &called);
+    let walk = Walk::requesting("walk-terms", BOTH, &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-terms"));
+    assert_eq!(out.code, Some(3), "{}", out.stderr);
+    let line = out.stdout.trim().lines().last().unwrap();
+    let blocked: Value = serde_json::from_str(line).unwrap();
+    let next: Value = serde_json::from_str(&walk.runner("rg-terms", "next", &[])).unwrap();
+    for shown in [&blocked["blocked"], &next["blocked"]] {
+        assert_eq!(
+            (&shown["step"], &shown["hold"], &shown["resume_when"]),
+            (
+                &json!("integrate-before-double/select-package"),
+                &hold,
+                &json!("a new `package-decisions` input")
+            ),
+            "{shown}"
+        );
+    }
+
+    let decisions = json!({ "decisions": [{
+        "item": "MIT License",
+        "decision": "accept-terms",
+        "reason": "The person running the factory accepts the license."
+    }] });
+    let file = walk
+        .tree
+        .write("accepted-terms", &decisions)
+        .display()
+        .to_string();
+    let supplied = walk.runner(
+        "rg-terms",
+        "supply",
+        &["--input", &format!("package-decisions={file}")],
+    );
+    assert_eq!(supplied.trim(), "input `package-decisions` changed");
+    let out = checked(&walk.resume("rg-terms"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-terms` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = vec!["select-scope".to_owned()];
+    expected.extend([
+        "integrate-before-double/select-package".to_owned(),
+        "integrate-before-double/select-package".to_owned(),
+    ]);
+    expected.extend(called[1..].iter().map(|(step, _)| step.clone()));
+    expected.extend(AGENT_STEPS[1..].iter().map(|step| (*step).to_owned()));
     assert_eq!(walk.steps(), expected);
 }
 
@@ -931,19 +1072,17 @@ pub(crate) fn both_outcome_settles_an_official_question_from_a_passing_reference
     }
     let listed = published["azure_validated_open"].as_array_mut().unwrap();
     listed.retain(|id| id != "rg-delete");
-    let held = [
-        "select-scope",
-        "integrate-before-double",
-        "discover-behavior",
-        step,
-    ];
+    let called = official_answers("integrate-before-double", &official);
+    let mut held = vec!["select-scope".to_owned()];
+    held.extend(called.iter().map(|(step, _)| step.clone()));
+    held.extend(["discover-behavior".to_owned(), step.to_owned()]);
     for (run, answered) in [("rg-settled", settled), ("rg-open", open)] {
-        let answers = [
+        let given = [
             ("select-scope", vec![both_scope()]),
-            ("integrate-before-double", vec![official.clone()]),
             (step, vec![waiting.clone(), answered]),
             ("publish-results", vec![published.clone()]),
         ];
+        let answers = answers(&given, &called);
         let references = authorized("rg-delete");
         let walk = Walk::requesting(&format!("walk-{run}"), BOTH, &references, &answers);
         let out = checked(&walk.run(run));
@@ -959,12 +1098,12 @@ pub(crate) fn both_outcome_settles_an_official_question_from_a_passing_reference
         let file = walk.tree.write("references-run", &ran);
         let supplied = format!("references={}", file.display());
         walk.runner(run, "supply", &["--input", &supplied]);
-        let mut expected = held.to_vec();
-        expected.push(step);
+        let mut expected = held.clone();
+        expected.push(step.to_owned());
         if run == "rg-settled" {
             let out = checked(&walk.resume(run));
             assert_eq!(out.code, Some(0), "{run}: {}{}", out.stdout, out.stderr);
-            expected.extend_from_slice(&AGENT_STEPS[3..]);
+            expected.extend(AGENT_STEPS[3..].iter().map(|step| (*step).to_owned()));
         } else {
             let out = walk
                 .runner_command()
@@ -983,7 +1122,7 @@ pub(crate) fn both_outcome_settles_an_official_question_from_a_passing_reference
                 "{run}: {}",
                 out.stdout
             );
-            expected.push("build-protocol-crates");
+            expected.push("build-protocol-crates".to_owned());
         }
         assert_eq!(walk.steps(), expected, "{run}");
     }
@@ -993,7 +1132,7 @@ pub(crate) fn both_outcome_settles_an_official_question_from_a_passing_reference
 /// by `official_implementation` alone. Under the current prompts and checks, its scope can't
 /// take an outcome that route can't honor, or hold the run for one: the check names the outcome
 /// the route takes and tells the operator to start a new run for another. The route's own
-/// outcome passes and goes to official integration.
+/// outcome passes and goes to official integration, whose first step runs next.
 pub(crate) fn pinned_run_takes_only_the_outcome_its_route_honors() {
     let request = "Azure Resource Manager resource groups\n\nOutcome: double\n";
     let walk = Walk::requesting("walk-pinned", request, &fixture("references"), &[]);
@@ -1035,7 +1174,7 @@ pub(crate) fn pinned_run_takes_only_the_outcome_its_route_honors() {
     official["outcome"] = json!("official");
     official["integrate_only"] = json!(true);
     submit(&official);
-    assert_eq!(next()["step"], "official-integration");
+    assert_eq!(next()["step"], "official-integration/select-package");
 }
 
 /// A run pinned to the workflow from before outcomes gets the instructions its route follows.
@@ -1079,7 +1218,7 @@ pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
     let args = ["--step", "select-scope", "--output", &file, "--spent", "1"];
     walk.runner("old", "submit", &args);
     let order: Value = serde_json::from_str(&walk.runner("old", "next", &[])).unwrap();
-    assert_eq!(order["step"], "official-integration");
+    assert_eq!(order["step"], "official-integration/select-package");
 
     // A pinned run that builds the double reads no official result: its scenarios and publish
     // prompts carry neither the input nor the instructions for it. A run of the current workflow
@@ -2068,30 +2207,25 @@ pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
             "reason": "The double doesn't delete resource groups.",
             "sources": sources
         }));
-    let answers = [
+    let called = official_answers(
+        "integrate-before-double",
+        &fixture("integrate-before-double"),
+    );
+    let given = [
         ("select-scope", vec![both_scope()]),
-        (
-            "integrate-before-double",
-            vec![fixture("integrate-before-double")],
-        ),
         ("write-and-validate-scenarios", vec![scenarios]),
     ];
+    let answers = answers(&given, &called);
     let walk = Walk::requesting("walk-both-unserved", BOTH, &fixture("references"), &answers);
     let out = checked(&walk.run("rg-unserved"));
     assert_eq!(out.code, Some(3), "{}", out.stderr);
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
     assert_eq!(blocked["blocked"]["step"], "write-and-validate-scenarios");
-    assert_eq!(
-        walk.steps(),
-        [
-            "select-scope",
-            "integrate-before-double",
-            "discover-behavior",
-            "write-and-validate-scenarios",
-            "write-and-validate-scenarios",
-            "write-and-validate-scenarios"
-        ]
-    );
+    let mut expected = vec!["select-scope".to_owned()];
+    expected.extend(called.iter().map(|(step, _)| step.clone()));
+    expected.push("discover-behavior".to_owned());
+    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 3]);
+    assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-unserved", "status", &[]);
     assert!(
         status.contains("takeover-missing: ResourceGroups_Delete"),
@@ -2120,16 +2254,18 @@ pub(crate) fn both_outcome_keeps_a_partial_emulator() {
     assert!(reported.iter().any(|entry| entry["item"] == unserved));
     let mut published = fixture("publish-results");
     published["official"] = official.clone();
-    let answers = [
+    let called = official_answers("integrate-before-double", &official);
+    let given = [
         ("select-scope", vec![dropped, both_scope()]),
-        ("integrate-before-double", vec![official]),
         ("publish-results", vec![published]),
     ];
+    let answers = answers(&given, &called);
     let walk = Walk::requesting("walk-both-partial", BOTH, &fixture("references"), &answers);
     let out = checked(&walk.run("rg-partial"));
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
-    let mut expected = vec!["select-scope", "select-scope", "integrate-before-double"];
-    expected.extend_from_slice(&AGENT_STEPS[1..]);
+    let mut expected = vec!["select-scope".to_owned(), "select-scope".to_owned()];
+    expected.extend(called.iter().map(|(step, _)| step.clone()));
+    expected.extend(AGENT_STEPS[1..].iter().map(|step| (*step).to_owned()));
     assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-partial", "status", &[]);
     assert!(status.contains("official-dropped"), "{status}");
