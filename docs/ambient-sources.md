@@ -100,6 +100,7 @@ Generated values, such as object identifiers, come from the environment's `Rando
 | `seed()` | Returns the seed, so a scenario can record it. |
 | `set_seed(seed)` | Restarts the environment's sequence from `seed`. |
 | `next_guid()` | Returns the next generated identifier as a `Guid`. |
+| `Randomness::guid_at(seed, position)` | Returns the identifier at `position` for `seed` without a source to step. The seed and the position stay separate inputs to a 128-bit permutation, so different pairs give different values before the version and variant bits are set. Graph's request identifiers use it. |
 
 A generated `Guid` carries the version and variant bits of a random UUID, as [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-4) defines them. The `Guid` type and its text, 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens, live in [azure-double-guid](../crates/azure-double-guid/src/lib.rs), the one place where the shipped crates parse and format GUIDs, so generating one stays separate from reading and writing one.
 

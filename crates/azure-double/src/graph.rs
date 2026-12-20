@@ -100,16 +100,11 @@ pub struct Graph {
     directory: Arc<Directory>,
     clock: ServiceClock,
     authority: Option<String>,
-    /// The key the seed, which a test sets to reproduce them, derives for the request identifiers. Mixing the seed before it meets a
-    /// request's position keeps neighboring seeds from sharing identifiers.
-    stream: u64,
+    /// The seed of the request identifiers, which a test sets to reproduce them.
+    seed: u64,
     request_ids: AtomicU64,
 }
 
-/// The key `seed` derives for the request identifiers.
-fn stream(seed: u64) -> u64 {
-    u64::try_from(Randomness::from_seed(seed).next_guid().as_u128() >> 64).unwrap_or_default()
-}
 impl Graph {
     /// Serves the directory on the instance's service clock, which checks token lifetimes and
     /// dates error bodies. Its request identifiers come from `seed`, so a rerun with the same seed
@@ -119,19 +114,17 @@ impl Graph {
             directory,
             clock,
             authority: None,
-            stream: stream(seed),
-
+            seed,
             request_ids: AtomicU64::new(0),
         }
     }
 
-    /// Returns the next request identifier: 32 lowercase hexadecimal digits. Each identifier
-    /// draws from the key the seed derives, combined with the request's own position, so one seed
-    /// and one request order give the same identifiers.
+    /// Returns the next request identifier: 32 lowercase hexadecimal digits. Each identifier comes
+    /// from the seed and the request's own position, so one seed and one request order give the
+    /// same identifiers, and different seeds give different ones.
     fn request_id(&self) -> String {
         let position = self.request_ids.fetch_add(1, Ordering::Relaxed);
-        Randomness::from_seed(self.stream ^ position)
-            .next_guid()
+        Randomness::guid_at(self.seed, position)
             .to_string()
             .replace('-', "")
     }
@@ -754,7 +747,7 @@ mod tests {
     use serde_json::{Map, Value};
     use std::time::SystemTime;
 
-    use super::{Graph, USER_DEFAULTS, answer, auth::Identity, stream};
+    use super::{Graph, USER_DEFAULTS, answer, auth::Identity};
 
     const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
     const ALEX: &str = "4d743db0-1f43-4957-a6f2-97959524a0d9";
@@ -1286,25 +1279,39 @@ mod tests {
         assert!(first.iter().all(|id| id.len() == 32), "{first:?}");
     }
 
+    /// The first 256 request identifiers a fresh Graph with `seed` answers with.
+    fn request_ids(seed: u64) -> std::collections::BTreeSet<String> {
+        let graph = Graph::with_seed(Arc::new(Directory::new()), ServiceClock::new(), seed);
+        (0..256).map(|_| graph.request_id()).collect()
+    }
+
     /// Neighboring seeds share no request identifier, so logs from two runs can tell their
     /// requests apart by identifier.
     #[test]
     fn neighboring_seeds_share_no_request_identifier() {
-        let sample = |seed| {
-            let graph = Graph::with_seed(Arc::new(Directory::new()), ServiceClock::new(), seed);
-            (0..256)
-                .map(|_| graph.request_id())
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-
-        let seven = sample(7);
+        let seven = request_ids(7);
         assert_eq!(seven.len(), 256, "one seed repeats no identifier");
-        assert_eq!(seven, sample(7), "one seed replays its identifiers");
-        let eight = sample(8);
+        assert_eq!(seven, request_ids(7), "one seed replays its identifiers");
+        let eight = request_ids(8);
         assert!(
             seven.is_disjoint(&eight),
             "seeds 7 and 8 share {:?}",
             seven.intersection(&eight).collect::<Vec<_>>()
+        );
+    }
+
+    /// Seeds whose first generated identifiers agree outside the version bits still give
+    /// different request identifiers, because the whole seed reaches each one.
+    #[test]
+    fn seeds_that_differ_only_in_version_bits_share_no_request_identifier() {
+        let seven = request_ids(7);
+        assert_eq!(seven, request_ids(7), "one seed replays its identifiers");
+        let other = request_ids(217_186_915_379_526_042);
+        assert_eq!(other.len(), 256, "one seed repeats no identifier");
+        assert!(
+            seven.is_disjoint(&other),
+            "seeds 7 and 217186915379526042 share {:?}",
+            seven.intersection(&other).collect::<Vec<_>>()
         );
     }
 
@@ -1352,7 +1359,7 @@ mod tests {
             panic!("a configured seed draws nothing from the host")
         })
         .expect("a whole number is a seed");
-        assert_eq!(graph.stream, stream(42));
+        assert_eq!(graph.seed, 42);
 
         let draws = std::cell::Cell::new(0);
         let graph = build(&settings(None), &|| {
@@ -1360,7 +1367,7 @@ mod tests {
             7
         })
         .expect("no seed is a valid setting");
-        assert_eq!((graph.stream, draws.get()), (stream(7), 1));
+        assert_eq!((graph.seed, draws.get()), (7, 1));
 
         let draws = std::cell::Cell::new(0);
         assert!(
@@ -1390,7 +1397,7 @@ mod tests {
             || 7,
         )
         .expect("a command that answers no requests ignores the seed setting");
-        assert_eq!(graph.stream, stream(7));
+        assert_eq!(graph.seed, 7);
     }
 
     /// Graph asks the core and obeys it: when the core lets a refused request through, Graph
