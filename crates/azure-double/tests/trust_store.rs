@@ -503,10 +503,7 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
 /// Runs `azure-double status` against the instance whose portal is at `portal` and
 /// returns its exit code and its JSON report.
 fn status(claim: &TrustStoreClaim, portal: &str) -> (Option<i32>, Value) {
-    let output = claim.run(
-        &["status", "--portal", portal, "--output", "json"],
-        &[],
-    );
+    let output = claim.run(&["status", "--portal", portal, "--output", "json"], &[]);
     let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
             "{error}: {}{}",

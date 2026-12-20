@@ -1,22 +1,21 @@
-//! `azure-double cloud status`: whether this machine is ready for the addressing of the running
+//! `azure-double status`: whether this machine is ready for the addressing of the running
 //! instance. It checks that an instance answers, that the system trust store holds the
 //! installation root, and that each name the instance serves, other than `localhost` and IP
 //! addresses, resolves to loopback. Each gap names the one command that closes it. It changes
 //! nothing: Azure Double never edits the hosts file or the resolver configuration, so a name
 //! that doesn't resolve is closed by serving `localhost` instead.
 
-use std::ffi::OsString;
 use std::io::{self, Write};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::process::ExitCode;
 
-use azure_double_provider::{Host, usage_error};
+use azure_double_provider::Host;
 use serde_json::{Value, json};
 
 use super::super::certificate::{NO_STATE_DIRECTORY, RootTrust, state_directory, system_trust};
 use super::super::management::DEFAULT_PORTAL;
 use super::super::management::client::Portal;
-use super::{HELP, HELP_COMMAND, NoStatus, instance_status};
+use super::{NoStatus, Request, instance_status};
 use crate::environment::Environment;
 
 /// The label `status` puts in place of a wildcard origin's `*` to look up a name under it, such
@@ -92,43 +91,8 @@ impl Check {
     }
 }
 
-pub(super) fn run(
-    mut args: impl Iterator<Item = OsString>,
-    environment: &Environment,
-) -> io::Result<ExitCode> {
-    let mut portal = None;
-    let mut json = false;
-    while let Some(arg) = args.next() {
-        if arg == "--help" {
-            io::stdout().lock().write_all(HELP.as_bytes())?;
-            return Ok(ExitCode::SUCCESS);
-        }
-        let value = (arg == "--portal" && portal.is_none() || arg == "--output" && !json)
-            .then(|| args.next())
-            .flatten();
-        match (arg.to_str(), value) {
-            (Some("--portal"), Some(url)) => match url.to_str().and_then(Portal::parse) {
-                Some(_) => portal = url.into_string().ok(),
-                None => {
-                    return usage_error(
-                        "--portal must be a loopback http:// address, such as \
-                         http://127.0.0.1:7400/, not",
-                        &url,
-                        HELP_COMMAND,
-                    );
-                }
-            },
-            (Some("--output"), Some(format)) if format == "json" => json = true,
-            (Some("--output"), Some(format)) => {
-                return usage_error("Unknown output format", &format, HELP_COMMAND);
-            }
-            (Some("--portal" | "--output"), None) => {
-                return usage_error("Missing a value for", &arg, HELP_COMMAND);
-            }
-            _ => return usage_error("Unexpected argument", &arg, HELP_COMMAND),
-        }
-    }
-    let url = portal.as_deref().unwrap_or(DEFAULT_PORTAL);
+pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<ExitCode> {
+    let url = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
     let (instance, addressing, endpoints) = instance(url);
     let mut checks = vec![instance, root_trust(environment)];
     let fix = if addressing == Some("named") {
@@ -142,7 +106,7 @@ pub(super) fn run(
         check
     }));
     let ready = checks.iter().all(|check| check.state == State::Ready);
-    report(url, addressing, ready, &checks, json)?;
+    report(url, addressing, ready, &checks, request.json)?;
     Ok(if ready {
         ExitCode::SUCCESS
     } else {
@@ -228,18 +192,32 @@ fn report(
                 writeln!(stdout, "         Run: {command}")?;
             }
         }
-        let gaps = checks
-            .iter()
-            .filter(|check| check.state != State::Ready)
-            .count();
-        match gaps {
-            0 => writeln!(stdout, "No gaps: this machine is ready.")?,
-            1 => writeln!(stdout, "1 gap.")?,
-            gaps => writeln!(stdout, "{gaps} gaps.")?,
-        }
+        writeln!(stdout, "{}", summary(checks))?;
     }
     Ok(())
 }
+
+/// The last line of the text report, such as `1 gap, 1 check unknown.`. A check that couldn't
+/// be made isn't a gap, so it's counted on its own.
+fn summary(checks: &[Check]) -> String {
+    let count = |state| checks.iter().filter(|check| check.state == state).count();
+    let gaps = match count(State::Gap) {
+        0 => None,
+        1 => Some("1 gap".to_owned()),
+        gaps => Some(format!("{gaps} gaps")),
+    };
+    let unknown = match count(State::Unknown) {
+        0 => None,
+        1 => Some("1 check unknown".to_owned()),
+        unknown => Some(format!("{unknown} checks unknown")),
+    };
+    match (gaps, unknown) {
+        (None, None) => "No gaps: this machine is ready.".to_owned(),
+        (Some(only), None) | (None, Some(only)) => format!("{only}."),
+        (Some(gaps), Some(unknown)) => format!("{gaps}, {unknown}."),
+    }
+}
+
 /// Whether the system trust store holds the installation root.
 fn root_trust(environment: &Environment) -> Check {
     let name = "root trust";
@@ -386,5 +364,23 @@ mod tests {
             ]
         );
         assert_eq!(served_names(&Value::Null), Vec::new());
+    }
+
+    #[test]
+    fn a_check_that_could_not_be_made_is_counted_apart_from_gaps() {
+        let ready = Check::ready("instance", String::new());
+        let gap = || Check::gap("root trust", String::new(), TRUST);
+        let not_made = || unknown("root trust", String::new());
+        assert_eq!(
+            summary(&[Check::ready("instance", String::new())]),
+            "No gaps: this machine is ready."
+        );
+        assert_eq!(summary(&[gap()]), "1 gap.");
+        assert_eq!(summary(&[not_made()]), "1 check unknown.");
+        assert_eq!(
+            summary(&[ready, gap(), gap(), not_made()]),
+            "2 gaps, 1 check unknown."
+        );
+        assert_eq!(summary(&[not_made(), not_made()]), "2 checks unknown.");
     }
 }

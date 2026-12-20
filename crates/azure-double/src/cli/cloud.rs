@@ -2,8 +2,9 @@
 //! serves, with the endpoints it serves at, to each installed client that keeps a list of
 //! clouds: the Azure CLI and Azure PowerShell. `unregister` removes what `register` added and
 //! selects again what it replaced. Each command states every change before it makes it, with
-//! the command that undoes it, and changes nothing else. `status` reports whether this machine
-//! is ready for the running instance's addressing, and changes nothing.
+//! the command that undoes it, and changes nothing else. `azure-double status`, which reads
+//! the same running instance and options, reports whether this machine is ready for the
+//! instance's addressing, and changes nothing.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -36,7 +37,6 @@ const HELP: &str = "\
 Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-powershell]...
                                    [--output json]
        azure-double cloud unregister [--client azure-cli|azure-powershell]... [--output json]
-       azure-double cloud status [--portal <url>] [--output json]
 
 Registers the cloud a running Azure Double serves in the clients on this machine that keep a
 list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
@@ -44,8 +44,7 @@ instance, so they are the addresses and ports it serves at. The cloud is named A
 under the default addressing, and after the name suffix, such as azure-double.localhost, under
 --addressing named.
 Before each change, the command states the change, what it affects, and the command that undoes
-it. It changes nothing else. Status reports whether this machine is ready for the running
-instance's addressing, and changes nothing.
+it. It changes nothing else.
 
 Commands:
   register    Add the cloud to the Azure CLI and select it, and add it as an environment to
@@ -55,27 +54,42 @@ Commands:
   unregister  Remove the cloud register added from each client, and select again the cloud or
               context that was selected before register. A cloud or environment that was
               there before register stays.
-  status      Check that an instance answers, that the system trust store holds the
-              installation root, and that each name the instance serves, other than localhost
-              and IP addresses, resolves to loopback. Each gap names the command that closes it.
-              Exits with 1 when there's a gap.
 
 Options:
   --portal <url>
-           With register or status, the running instance's portal address.
+           With register, the running instance's portal address.
            Default: http://127.0.0.1:7400/
   --client <client>
            Change only this client: azure-cli or azure-powershell. Repeat it for both. A client
            this option names must be installed. Without it, the command changes each installed
            client and skips the others.
   --output json
-           Print one JSON document instead of text. For register and unregister, it lists each
-           client's outcome, with the change, what it affects, and its undo. For status, it
-           lists each check, its state, and the command that closes a gap.
+           Print one JSON document instead of text. It lists each client's outcome, with the
+           change, what it affects, and its undo.
   --help   Show this help.
 ";
 
 const HELP_COMMAND: &str = "azure-double cloud --help";
+
+const STATUS_HELP: &str = "\
+Usage: azure-double status [--portal <url>] [--output json]
+
+Checks whether this machine is ready for the addressing of the running Azure Double: that an
+instance answers, that the system trust store holds the installation root, and that each name
+the instance serves, other than localhost and IP addresses, resolves to loopback. Each gap
+names the command that closes it. It changes nothing. Exits with 1 when any check isn't ready.
+
+Options:
+  --portal <url>
+           The running instance's portal address.
+           Default: http://127.0.0.1:7400/
+  --output json
+           Print one JSON document instead of text. It lists each check, its state, and the
+           command that closes a gap.
+  --help   Show this help.
+";
+
+const STATUS_HELP_COMMAND: &str = "azure-double status --help";
 
 /// The endpoints and identifiers a client needs to use Azure Double as a cloud.
 #[derive(Debug, PartialEq, Eq)]
@@ -238,6 +252,8 @@ impl Client {
 enum Command {
     Register,
     Unregister,
+    /// `azure-double status`, which isn't in the `cloud` group but reads the same options.
+    Status,
 }
 
 impl Command {
@@ -245,6 +261,7 @@ impl Command {
         match self {
             Self::Register => "register",
             Self::Unregister => "unregister",
+            Self::Status => "status",
         }
     }
 }
@@ -295,39 +312,55 @@ impl Outcome {
     }
 }
 
+/// Runs `azure-double cloud` with the arguments after it.
 pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     environment: &Environment,
 ) -> io::Result<ExitCode> {
-    let mut args = args.peekable();
-    if args.next_if(|arg| arg == "status").is_some() {
-        return status::run(args, environment);
+    match parse(None, args) {
+        Ok(Some(request)) => change(&request, environment),
+        Ok(None) => help(HELP),
+        Err(Usage(message, argument)) => usage_error(message, &argument, HELP_COMMAND),
     }
-    let request = match parse(args) {
-        Ok(Some(request)) => request,
-        Ok(None) => {
-            io::stdout().lock().write_all(HELP.as_bytes())?;
-            return Ok(ExitCode::SUCCESS);
-        }
-        Err(Usage(message, argument)) => return usage_error(message, &argument, HELP_COMMAND),
-    };
+}
+
+/// Runs `azure-double status` with the arguments after it.
+pub(super) fn status(
+    args: impl Iterator<Item = OsString>,
+    environment: &Environment,
+) -> io::Result<ExitCode> {
+    match parse(Some(Command::Status), args) {
+        Ok(Some(request)) => status::run(&request, environment),
+        Ok(None) => help(STATUS_HELP),
+        Err(Usage(message, argument)) => usage_error(message, &argument, STATUS_HELP_COMMAND),
+    }
+}
+
+fn help(text: &str) -> io::Result<ExitCode> {
+    io::stdout().lock().write_all(text.as_bytes())?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Runs `register` or `unregister`.
+fn change(request: &Request, environment: &Environment) -> io::Result<ExitCode> {
     let Some(state) = state_directory(environment) else {
         writeln!(io::stderr().lock(), "{NO_STATE_DIRECTORY}")?;
         return Ok(ExitCode::FAILURE);
     };
     let portal = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
-    let registration = match request.command {
-        Command::Register => match running_registration(portal) {
+    let registration = if request.command == Command::Register {
+        match running_registration(portal) {
             Ok(registration) => Some(registration),
             Err(message) => {
                 writeln!(io::stderr().lock(), "{message}")?;
                 return Ok(ExitCode::FAILURE);
             }
-        },
-        Command::Unregister => None,
+        }
+    } else {
+        None
     };
     let session = Session {
-        request: &request,
+        request,
         registration,
         portal: portal.to_owned(),
         record: state.join(RECORD),
@@ -461,9 +494,12 @@ fn capitalized(text: &str) -> String {
 #[derive(Debug, PartialEq, Eq)]
 struct Usage(&'static str, OsString);
 
-/// Reads the arguments after `cloud`. `None` means the help.
-fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Usage> {
-    let mut command = None;
+/// Reads the arguments after `cloud`, or after `status` when `command` is
+/// [`Command::Status`]. `None` means the help.
+fn parse(
+    mut command: Option<Command>,
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<Option<Request>, Usage> {
     let mut portal = None;
     let mut clients = Vec::new();
     let mut json = false;
@@ -477,7 +513,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Us
         };
         if arg == "--help" && !wants_help {
             wants_help = true;
-        } else if arg == "--portal" && portal.is_none() && command == Some(Command::Register) {
+        } else if arg == "--portal"
+            && portal.is_none()
+            && matches!(command, Some(Command::Register | Command::Status))
+        {
             let given = value(&mut args)?;
             match given.to_str().filter(|url| Portal::parse(url).is_some()) {
                 Some(url) => portal = Some(url.to_owned()),
@@ -489,7 +528,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Us
                     ));
                 }
             }
-        } else if arg == "--client" && command.is_some() {
+        } else if arg == "--client"
+            && matches!(command, Some(Command::Register | Command::Unregister))
+        {
             let given = value(&mut args)?;
             match Client::parse(&given) {
                 Some(client) if !clients.contains(&client) => clients.push(client),
@@ -1447,7 +1488,7 @@ mod tests {
     };
 
     fn parsed(args: &[&str]) -> Result<Option<Request>, Usage> {
-        parse(args.iter().map(OsString::from))
+        parse(None, args.iter().map(OsString::from))
     }
 
     #[test]
@@ -1665,6 +1706,7 @@ mod tests {
                 "Repeated client",
             ),
             (&["setup"], "Unknown cloud command or option"),
+            (&["status"], "Unknown cloud command or option"),
         ] {
             assert!(
                 matches!(parsed(args), Err(Usage(found, _)) if found == message),
