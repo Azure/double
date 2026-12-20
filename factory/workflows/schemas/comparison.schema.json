@@ -10,20 +10,30 @@
       "description": "The versions the last published run tested, and the commit it tested.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["api", "clients", "commit"],
+      "required": ["api", "clients", "commit", "transports"],
+      "x-required-from-contract": { "4": ["transports"] },
       "properties": {
         "api": { "$ref": "#/$defs/apis" },
         "clients": { "$ref": "#/$defs/clients" },
-        "commit": { "$ref": "common.schema.json#/$defs/sha" }
+        "commit": { "$ref": "common.schema.json#/$defs/sha" },
+        "transports": {
+          "description": "The transport inventory of the tested clients: the tested run's published `transports` when it records them, or else read from the tested clients' source as discovery reads it.",
+          "$ref": "common.schema.json#/$defs/inventory"
+        }
       }
     },
     "candidate": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["api", "clients"],
+      "required": ["api", "clients", "transports"],
+      "x-required-from-contract": { "4": ["transports"] },
       "properties": {
         "api": { "$ref": "#/$defs/apis" },
-        "clients": { "$ref": "#/$defs/clients" }
+        "clients": { "$ref": "#/$defs/clients" },
+        "transports": {
+          "description": "The transport inventory of the candidate clients, found anew from their source and the service's documentation as discovery finds it. A transport that is new or changed against the tested inventory is a change in the `transport` area.",
+          "$ref": "common.schema.json#/$defs/inventory"
+        }
       }
     },
     "sources": {
@@ -49,14 +59,37 @@
         "additionalProperties": false,
         "required": ["area", "tested", "candidate", "behavior_change", "reason", "sources"],
         "properties": {
-          "area": { "enum": ["contract", "client", "dependency"] },
+          "area": { "enum": ["contract", "client", "dependency", "transport"] },
           "operation": { "$ref": "common.schema.json#/$defs/text" },
+          "client": {
+            "description": "For a change in the `transport` area, the package of the client whose transport is new or changed.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "plane": {
+            "description": "For a change in the `transport` area, the plane of the transport that is new or changed.",
+            "enum": ["control", "data", "identity"]
+          },
+          "protocol": {
+            "description": "For a change in the `transport` area, the protocol of the transport that is new or changed.",
+            "$ref": "common.schema.json#/$defs/protocol"
+          },
+          "version": {
+            "description": "For a change in the `transport` area, the candidate transport's protocol version, as its inventory entry gives it.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "ports": {
+            "description": "For a change in the `transport` area, the candidate transport's default ports, as its inventory entry gives them. With the plane, protocol and version they identify the one variant the change accounts for.",
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          },
           "tested": { "$ref": "common.schema.json#/$defs/text" },
           "candidate": { "$ref": "common.schema.json#/$defs/text" },
           "behavior_change": { "type": "boolean" },
           "reason": { "$ref": "common.schema.json#/$defs/text" },
           "sources": { "$ref": "common.schema.json#/$defs/cited" }
-        }
+        },
+        "if": { "properties": { "area": { "const": "transport" } } },
+        "then": { "required": ["client", "plane", "protocol", "version", "ports"] }
       }
     },
     "examined": {
@@ -86,7 +119,10 @@
       "additionalProperties": false,
       "required": ["use_case", "versions"],
       "properties": {
-        "use_case": { "$ref": "common.schema.json#/$defs/text" },
+        "use_case": {
+          "description": "The service build's use case. From contract 4, each `transport` change that alters behavior is a paragraph or list item of its own, not a code block or table row, that names as code the client package, protocol, version, plane and each port, and each of `interaction`, `credential`, `tls`, `sni`, `default` and `contract` that differs from the client's tested transport of the same plane, protocol and version, followed by its candidate value.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
         "versions": {
           "type": "object",
           "additionalProperties": false,

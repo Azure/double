@@ -84,9 +84,25 @@ fn copy_inputs(work: &Path) {
     }
 }
 
-/// A workflow with one build step whose check is the production build-the-fake check, as the
-/// production workflow runs it, which opts in to being asked again after a commit as the
-/// production step does, and which has a single attempt.
+/// The production build-the-fake step's `inputs` list, as written, such as
+/// `[write-and-validate-scenarios, target-base]`.
+fn production_inputs(work: &Path) -> String {
+    let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let step = production.split("  - id: build-the-fake").nth(1).unwrap();
+    let line = step
+        .lines()
+        .find(|line| line.trim_start().starts_with("inputs:"));
+    line.unwrap()
+        .trim()
+        .trim_start_matches("inputs:")
+        .trim()
+        .to_owned()
+}
+
+/// A workflow with one build step whose inputs and check are the production build-the-fake
+/// step's, as the production workflow runs it, so the dispatch renders every prompt line the
+/// production step gets. The step opts in to being asked again after a commit as the production
+/// step does, and has a single attempt.
 fn workflow(work: &Path) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
     let validation = production
@@ -94,16 +110,17 @@ fn workflow(work: &Path) -> String {
         .find(|line| line.contains("--step, build-the-fake,"))
         .unwrap()
         .trim();
+    let inputs = production_inputs(work);
     format!(
         "name: flow
-inputs: [write-and-validate-scenarios, discover-behavior, select-scope]
+inputs: {inputs}
 required_checks: [scenarios]
 start: build
 steps:
   - id: build
     kind: agent
     agent: Rowan
-    inputs: [write-and-validate-scenarios, discover-behavior, select-scope]
+    inputs: {inputs}
     ask_again_after_commit: true
     output_schema: result.schema.json
     {validation}
@@ -179,8 +196,6 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     fs::write(&scenarios, scenarios_for(&build).to_string()).unwrap();
     let discovery = scratch.root.join("discovery.json");
     fs::write(&discovery, json!({ "read": [READ] }).to_string()).unwrap();
-    let scope = scratch.root.join("scope.json");
-    fs::write(&scope, json!({}).to_string()).unwrap();
 
     let prompts = prompts_binary();
     scratch.use_checks(prompts.parent().unwrap());
@@ -191,14 +206,27 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
             { "output": build.to_string(), "spent": 1, "at": dir },
         ],
     }));
-    let scenarios = format!("write-and-validate-scenarios={}", scenarios.display());
-    let discovery = format!("discover-behavior={}", discovery.display());
-    let scope = format!("select-scope={}", scope.display());
-    let args = ["--workflow", "flow.yaml", "--budget", "20"];
-    let inputs = [
-        "--input", &scenarios, "--input", &discovery, "--input", &scope,
+    let target = scratch.root.join("target-base.txt");
+    fs::write(&target, format!("{base}\n")).unwrap();
+    let scope = scratch.root.join("scope.json");
+    fs::write(&scope, json!({ "service": "graph" }).to_string()).unwrap();
+    let given = [
+        ("write-and-validate-scenarios", scenarios),
+        ("discover-behavior", discovery),
+        ("select-scope", scope),
+        ("target-base", target),
     ];
-    let args = [&args[..], &inputs[..]].concat();
+    let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
+        .map(String::from)
+        .to_vec();
+    for name in production_inputs(&work)
+        .trim_matches(['[', ']'])
+        .split(", ")
+    {
+        let (_, file) = given.iter().find(|(given, _)| *given == name).unwrap();
+        args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = scratch.launch("shipped-unlisted", &args);
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
     assert!(out.status.success(), "{shown}");

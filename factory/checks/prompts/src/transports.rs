@@ -111,3 +111,149 @@ pub(crate) fn inventoried(discovery: &Value, scope: Option<&Value>) -> Vec<Defec
     }
     defects
 }
+
+/// Whether `a` and `b` name the same released client: the same package at the same version.
+pub(crate) fn same_client(a: &Value, b: &Value) -> bool {
+    text(a, "package") == text(b, "package") && text(a, "version") == text(b, "version")
+}
+
+/// A defect for each of `side`'s `clients` that the inventory `entries` lists other than exactly
+/// once, and for each entry whose client isn't one of `clients`. Publication and the update's
+/// comparison apply the same rule, so a published inventory is one the next comparison accepts.
+pub(crate) fn covered(side: &str, clients: &[Value], entries: &[Value]) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for client in clients {
+        let named = format!(
+            "{side} {} {}",
+            text(client, "package"),
+            text(client, "version")
+        );
+        match entries
+            .iter()
+            .filter(|entry| same_client(&entry["client"], client))
+            .count()
+        {
+            0 => defects.push(defect("transport-inventory-missing", named)),
+            1 => {}
+            _ => defects.push(defect("transport-inventory-duplicate", named)),
+        }
+    }
+    for entry in entries {
+        let listed = &entry["client"];
+        if !clients.iter().any(|client| same_client(listed, client)) {
+            defects.push(defect(
+                "transport-inventory-mismatch",
+                format!(
+                    "{side} {} {} isn't one of the {side} clients",
+                    text(listed, "package"),
+                    text(listed, "version")
+                ),
+            ));
+        }
+    }
+    defects
+}
+
+/// The inventory discovery recorded: each analyzed client with its transports.
+fn discovered(discovery: &Value) -> Vec<Value> {
+    items(discovery, "clients")
+        .iter()
+        .filter(|client| client.get("transports").is_some())
+        .map(|client| serde_json::json!({ "client": client["client"], "transports": client["transports"] }))
+        .collect()
+}
+
+/// The published result's `transports` is the inventory discovery recorded, entry for entry, one
+/// to one, and lists each published client exactly once, so a later update run compares the
+/// candidate's transports with what this build analyzed and accepts the inventory as its
+/// baseline. A discovery that records one client twice has no single inventory to publish, so
+/// its duplicate fails before the comparison, and no entry discovery recorded can stand for an
+/// entry it didn't. A run that started before contract 15 passes publication no discovery and
+/// publishes no inventory.
+pub(crate) fn published(contract: u8, result: &Value, discovery: Option<&Value>) -> Vec<Defect> {
+    if contract < 15 {
+        return Vec::new();
+    }
+    let Some(discovery) = discovery else {
+        return vec![defect("input-missing", "discover-behavior")];
+    };
+    let expected = discovered(discovery);
+    let recorded = items(result, "transports");
+    let mut defects = covered("published", items(&result["versions"], "clients"), recorded);
+    for (index, entry) in expected.iter().enumerate() {
+        let client = &entry["client"];
+        let first = expected
+            .iter()
+            .position(|other| same_client(&other["client"], client));
+        if first == Some(index)
+            && expected[index + 1..]
+                .iter()
+                .any(|other| same_client(&other["client"], client))
+        {
+            defects.push(defect(
+                "transport-inventory-duplicate",
+                format!(
+                    "discovered {} {}",
+                    text(client, "package"),
+                    text(client, "version")
+                ),
+            ));
+        }
+    }
+    let mut unmatched: Vec<&Value> = recorded.iter().collect();
+    let matches = expected.iter().all(|entry| {
+        unmatched
+            .iter()
+            .position(|found| *found == entry)
+            .map(|index| unmatched.remove(index))
+            .is_some()
+    }) && unmatched.is_empty();
+    if !matches {
+        defects.push(defect(
+            "transports-mismatch",
+            "the published transports differ from the inventory discovery recorded",
+        ));
+    }
+    defects
+}
+
+/// A transport variant's identity: its plane, protocol, version and default ports, so native
+/// AMQP on 5671 and AMQP over web sockets on 443 are two variants, as are HTTP/1.1 and HTTP/2.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Variant<'v> {
+    pub(crate) plane: &'v str,
+    pub(crate) protocol: &'v str,
+    pub(crate) version: &'v str,
+    pub(crate) ports: Vec<u64>,
+}
+
+impl<'v> Variant<'v> {
+    /// The variant an inventory entry, a `left_out` entry, or a `transport` change names.
+    pub(crate) fn of(entry: &'v Value) -> Self {
+        let mut ports: Vec<u64> = items(entry, "ports")
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect();
+        ports.sort_unstable();
+        Self {
+            plane: text(entry, "plane"),
+            protocol: text(entry, "protocol"),
+            version: text(entry, "version"),
+            ports,
+        }
+    }
+
+    /// The variant as a diagnostic names it.
+    pub(crate) fn named(&self) -> String {
+        let ports: Vec<String> = self.ports.iter().map(u64::to_string).collect();
+        let ports = if ports.is_empty() {
+            "no default port".to_owned()
+        } else {
+            format!("port {}", ports.join(", "))
+        };
+        format!(
+            "{} on the {} plane, version {}, {ports}",
+            self.protocol, self.plane, self.version
+        )
+    }
+}

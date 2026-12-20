@@ -54,6 +54,18 @@ pub(crate) struct Step {
     pub(crate) after_interruption: Option<Interruption>,
 }
 
+impl Step {
+    /// The contract the step's result is checked against: the number after `--contract` in its
+    /// `validation`. A run keeps its workflow's text, so this is the contract the run pinned.
+    pub(crate) fn contract(&self) -> Option<u64> {
+        let validation = self.validation.as_ref()?;
+        let at = validation
+            .iter()
+            .position(|argument| argument == "--contract")?;
+        validation.get(at + 1)?.parse().ok()
+    }
+}
+
 /// What performs a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]

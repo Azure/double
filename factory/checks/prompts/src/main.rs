@@ -11,9 +11,10 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build and version-update workflows pass `--contract 14` to every step. A
-//!   validation that passes none is checked under contract 1, which holds a step to the base
-//!   fields and rules and not to the fields and rules a later contract adds.
+//!   The service-build workflow passes `--contract 15` to every step, and the version-update
+//!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
+//!   holds a step to the base fields and rules and not to the fields and rules a later contract
+//!   adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -112,6 +113,10 @@
 //!   same build image and in its clone of the committed `HEAD`, and fails with `content-lint`
 //!   when the committed tree breaks a content rule, so the docs agent never runs it itself.
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` runs it with the host's cargo in the worktree instead.
+//!
+//!   From contract 15, publish-results records discovery's transport inventory in `transports`,
+//!   and the check takes discover-behavior as an input to compare them. A run that started under
+//!   contract 14 or earlier passes no discovery to publication and is not asked for it.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
@@ -217,7 +222,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 14;
+const CURRENT: u8 = 15;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -504,11 +509,12 @@ fn check_step(
             ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
-        "publish-results" => defects.extend(late::publish(
-            &output,
-            input("write-and-validate-scenarios"),
-            input("run-acceptance"),
-        )),
+        "publish-results" => {
+            let scenarios = input("write-and-validate-scenarios");
+            defects.extend(late::publish(&output, scenarios, input("run-acceptance")));
+            let discovery = input("discover-behavior");
+            defects.extend(transports::published(contract, &output, discovery));
+        }
         _ => {}
     }
     Ok(defects)

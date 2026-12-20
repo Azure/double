@@ -3,11 +3,59 @@
   "tested": {
     "api": ["2022-09-01"],
     "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" }],
-    "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192"
+    "commit": "3f1c9a7e52b84d06c1e9f7a2b5d8c4e0a6f3b192",
+    "transports": [
+      {
+        "client": { "language": "Python", "package": "azure-mgmt-resource", "version": "23.1.1" },
+        "transports": [
+          {
+            "plane": "control",
+            "protocol": "http",
+            "version": "1.1",
+            "interaction": "request-response",
+            "credential": "bearer-token",
+            "sign_in": "A bearer token for the Azure Resource Manager audience in the Authorization header, added to each request by ARMChallengeAuthenticationPolicy.",
+            "ports": [443],
+            "tls": "required",
+            "sni": true,
+            "default": true,
+            "contract": "https://www.rfc-editor.org/rfc/rfc9110",
+            "sources": [
+              "https://github.com/Azure/azure-sdk-for-python/blob/4d1fb591983311cdf84d0a0605e9514e5109b471/sdk/core/azure-core/azure/core/pipeline/transport/_requests_basic.py",
+              "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py"
+            ]
+          }
+        ]
+      }
+    ]
   },
   "candidate": {
     "api": ["2024-11-01"],
-    "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" }]
+    "clients": [{ "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" }],
+    "transports": [
+      {
+        "client": { "language": "Python", "package": "azure-mgmt-resource", "version": "23.3.0" },
+        "transports": [
+          {
+            "plane": "control",
+            "protocol": "http",
+            "version": "1.1",
+            "interaction": "request-response",
+            "credential": "bearer-token",
+            "sign_in": "A bearer token for the Azure Resource Manager audience in the Authorization header, added to each request by ARMChallengeAuthenticationPolicy.",
+            "ports": [443],
+            "tls": "required",
+            "sni": true,
+            "default": true,
+            "contract": "https://www.rfc-editor.org/rfc/rfc9110",
+            "sources": [
+              "https://github.com/Azure/azure-sdk-for-python/blob/ef25316618ec0b3b55e49ea51e983809c82e1201/sdk/resources/azure-mgmt-resource/setup.py",
+              "https://github.com/Azure/azure-sdk-for-python/blob/fa77a41bf294c9d965ce25f31b46edfdd9398355/sdk/core/azure-mgmt-core/azure/mgmt/core/policies/_authentication.py"
+            ]
+          }
+        ]
+      }
+    ]
   },
   "sources": [
     {

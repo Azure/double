@@ -3,7 +3,8 @@
   "title": "Published result of one service build",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request"],
+  "required": ["service", "commit", "base", "versions", "transports", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request"],
+  "x-required-from-contract": { "15": ["transports"] },
   "properties": {
     "service": { "$ref": "common.schema.json#/$defs/text" },
     "commit": { "$ref": "common.schema.json#/$defs/sha" },
@@ -16,6 +17,10 @@
         "api": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/api_version" } },
         "clients": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/client" } }
       }
+    },
+    "transports": {
+      "description": "The transport inventory discovery recorded for the tested clients, client for client, which an update run compares with the candidate's. Required from contract 15.",
+      "$ref": "common.schema.json#/$defs/inventory"
     },
     "required": { "$ref": "common.schema.json#/$defs/count" },
     "passed": { "$ref": "common.schema.json#/$defs/count" },

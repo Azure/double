@@ -76,7 +76,11 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
             "run-acceptance",
         ],
         "replay-demonstrations" => &["write-service-docs", "run-acceptance"],
-        "publish-results" => &["write-and-validate-scenarios", "run-acceptance"],
+        "publish-results" => &[
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "run-acceptance",
+        ],
         _ => &[],
     }
 }
@@ -370,7 +374,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        let contract = if step == "build-the-fake" { "3" } else { "13" };
+        let contract = if step == "build-the-fake" { "3" } else { "15" };
         self.check_under(Some(contract), step, output, inputs)
     }
 
@@ -392,7 +396,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        self.check_env(contract, step, output, inputs, &[])
+        self.check_full(contract, step, output, inputs, &[], &[])
     }
 
     /// Checks `output` as [`Tree::check_under`] does, with the environment variables `vars`.
@@ -404,9 +408,38 @@ impl Tree {
         inputs: &[(&str, &Value)],
         vars: &[(&str, &str)],
     ) -> Checked {
+        self.check_full(contract, step, output, inputs, &[], vars)
+    }
+
+    /// Checks `output` as [`Tree::check_under`] does, passing none of the inputs named in
+    /// `lacking`, as an older pinned workflow that doesn't pass them does.
+    pub(crate) fn check_lacking(
+        &self,
+        contract: Option<&str>,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+        lacking: &[&str],
+    ) -> Checked {
+        self.check_full(contract, step, output, inputs, lacking, &[])
+    }
+
+    /// Checks `output` without the inputs named in `lacking` and with the environment `vars`.
+    fn check_full(
+        &self,
+        contract: Option<&str>,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+        lacking: &[&str],
+        vars: &[(&str, &str)],
+    ) -> Checked {
         let output = self.write(step, output);
         let mut paths = Vec::new();
-        for name in inputs_of(step) {
+        for name in inputs_of(step)
+            .iter()
+            .filter(|name| !lacking.contains(name))
+        {
             let value = inputs
                 .iter()
                 .find(|(given, _)| given == name)

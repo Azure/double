@@ -245,6 +245,14 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// production prompt and completes, with Azure validation left open in the published result.
 pub(crate) fn production_run_completes_without_a_reference() {
     let walk = Walk::new("walk-complete", &fixture("references"), &[]);
+    let work = walk.tree.work();
+    let workflow = fs::read_to_string(work.join(WORKFLOW)).unwrap();
+    let at = workflow.find("--contract, \"").unwrap() + "--contract, \"".len();
+    let contract = &workflow[at..at + workflow[at..].find('"').unwrap()];
+    let scope = work.join("factory/prompts/service-build/select-scope.md");
+    let mut template = fs::read_to_string(&scope).unwrap();
+    template.push_str("\nCheck the result under contract {contract}.\n");
+    fs::write(&scope, template).unwrap();
     let out = checked(&walk.run("rg-1"));
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert!(
@@ -257,7 +265,35 @@ pub(crate) fn production_run_completes_without_a_reference() {
         let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
         assert!(!prompt.trim().is_empty(), "{order}");
         assert!(!prompt.contains("{input:"), "unexpanded input in {order}");
+        assert!(
+            !prompt.contains("{contract"),
+            "unexpanded contract in {order}"
+        );
     }
+    // The current contract gets every instruction tagged for it, none of those for an earlier
+    // contract, and its own number wherever a prompt names the contract.
+    let prompt = |step: &str| {
+        let order = walk
+            .orders()
+            .into_iter()
+            .find(|order| order["step"] == step)
+            .unwrap();
+        fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
+    };
+    let scope = prompt("select-scope");
+    assert!(
+        scope.contains(&format!("Check the result under contract {contract}.")),
+        "{scope}"
+    );
+    let discover = prompt("discover-behavior");
+    assert!(discover.contains("Record under `transports`"), "{discover}");
+    assert!(
+        !discover.contains("Leave out each client's `transports`"),
+        "{discover}"
+    );
+    let publish = prompt("publish-results");
+    assert!(publish.contains("Record in `transports`"), "{publish}");
+    assert!(!publish.contains("Leave out `transports`"), "{publish}");
     let summary = walk.runner("rg-1", "summary", &[]);
     assert!(summary.contains("Terminal state: completed."), "{summary}");
 }
@@ -305,7 +341,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"14\"", "")
+        .replace(", --contract, \"15\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
@@ -336,9 +372,14 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     assert_eq!(order(&walk)["step"], "select-scope");
     submit(&walk, "select-scope", &scope);
 
-    // The operator puts the newer workflow and discovery prompt in the working directory.
+    // The operator puts the newer workflow and discovery prompt in the working directory. A
+    // line that names the contract has no number to name for a run that passes none.
     fs::write(&workflow, &current).unwrap();
-    fs::write(&template, &newer).unwrap();
+    fs::write(
+        &template,
+        format!("{newer}\nCheck the result under contract {{contract}}.\n"),
+    )
+    .unwrap();
 
     let dispatched = order(&walk);
     assert_eq!(dispatched["step"], "discover-behavior");
@@ -347,6 +388,17 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     assert!(
         prompt.contains(first),
         "the newer prompt wasn't dispatched: {prompt}"
+    );
+    // The run's contract predates the transport inventory, so the prompt doesn't ask for one.
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    assert!(!prompt.contains("Record under `transports`"), "{prompt}");
+    assert!(
+        !prompt.contains("Check the result under contract"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Leave out each client's `transports`"),
+        "{prompt}"
     );
 
     // A rule that applies under every contract takes effect.
@@ -372,6 +424,44 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let next = order(&walk);
     let status = walk.runner("up", "status", &[]);
     assert_eq!(next["step"], "write-and-validate-scenarios", "{status}");
+}
+
+/// A run pinned to the contract 14 workflow, whose publication step has no discovery input,
+/// dispatches the newer publication prompt without the instruction that needs discovery, tells
+/// the agent to leave out the inventory the current schema lists as required, and expands every
+/// input it names.
+pub(crate) fn pinned_publication_skips_the_inventory() {
+    let walk = Walk::new("walk-publish-14", &fixture("references"), &[]);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let (steps, publish) = current.split_at(current.find("  - id: publish-results").unwrap());
+    let contract = publish.find("--contract, \"").unwrap() + "--contract, \"".len();
+    let end = contract + publish[contract..].find('"').unwrap();
+    let publish = format!("{}14{}", &publish[..contract], &publish[end..])
+        .replace(
+            ", discover-behavior, write-and-validate-scenarios",
+            ", write-and-validate-scenarios",
+        )
+        .replace(
+            "--input, discover-behavior, \"{input:discover-behavior}\", ",
+            "",
+        );
+    assert!(!publish.contains("discover-behavior"), "{publish}");
+    let pinned = format!("{steps}{publish}");
+    fs::write(&workflow, &pinned).unwrap();
+    let out = checked(&walk.run("rg-6"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let publish = orders
+        .iter()
+        .find(|order| order["step"] == "publish-results")
+        .unwrap();
+    let prompt = fs::read_to_string(publish["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{input:"), "{prompt}");
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    assert!(!prompt.contains("Record in `transports`"), "{prompt}");
+    assert!(prompt.contains("Leave out `transports`"), "{prompt}");
+    assert!(prompt.contains("Copy the required count"), "{prompt}");
 }
 
 /// The workflow that writes the docs for a run that finished without the docs step.

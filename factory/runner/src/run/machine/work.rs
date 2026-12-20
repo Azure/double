@@ -67,8 +67,16 @@ impl Run {
 
     /// Expands the step's prompt template, `factory/prompts/<workflow>/<step>.md` under the
     /// working directory, by replacing each `{input:NAME}` with the input's retained file,
-    /// adds the step's repair tasks, and retains the result. A step without a template is
-    /// dispatched without a prompt; its work order still lists the repair tasks.
+    /// adds the step's repair tasks, and retains the result. A line that cites an input other
+    /// than the step's own earlier output, which the step neither has nor reads during a route
+    /// back, is left out, so a run pinned to an older workflow gets a newer template without
+    /// the instructions that need what its workflow doesn't pass. The step's contract is the
+    /// one its validation passes after `--contract`:
+    /// a line that cites `{contract:N}` stays only for contract `N` or later, and one that cites
+    /// `{contract:<N}` only for a contract before `N`, so a run pinned to an older contract gets
+    /// that contract's instructions; each `{contract}` becomes the step's contract, and a line
+    /// that cites it is left out of a step without one. A step without a template is dispatched
+    /// without a prompt; its work order still lists the repair tasks.
     pub(super) fn prompt(
         &self,
         id: &str,
@@ -89,19 +97,38 @@ impl Run {
                 return Err(format!("cannot read the prompt `{template}`: {error}"));
             }
         };
-        let mut expanded = inputs.iter().fold(text, |text, (name, cited)| {
-            let file = self.store.path(cited).display().to_string();
-            text.replace(&format!("{{input:{name}}}"), &file)
-        });
         // A step reads the output of a step that routes back to it, and its own earlier output,
         // only during a route back, or, with `reads_own_output`, once it has an earlier output.
         // Its own placeholder reads `none` otherwise, also in a newer prompt that a run pinned to
         // a workflow without `reads_own_output` dispatches.
-        let routed = self
+        let routed: Vec<&str> = self
             .workflow
             .routed_from(id)
-            .map(|source| source.id.as_str());
-        for name in routed.chain([id]) {
+            .map(|source| source.id.as_str())
+            .chain([id])
+            .collect();
+        let contract = self.step(id)?.contract();
+        let text: String = text
+            .split_inclusive('\n')
+            .filter(|line| {
+                cited(line).all(|name| inputs.contains_key(name) || routed.contains(&name))
+                    && conditions(line).all(|(_, condition)| condition.admits(contract))
+            })
+            .map(|line| {
+                let line = conditions(line)
+                    .filter(|(_, condition)| !matches!(condition, Condition::Named))
+                    .fold(line.to_owned(), |line, (tag, _)| line.replacen(tag, "", 1));
+                match contract {
+                    Some(number) => line.replace("{contract}", &number.to_string()),
+                    None => line,
+                }
+            })
+            .collect();
+        let mut expanded = inputs.iter().fold(text, |text, (name, cited)| {
+            let file = self.store.path(cited).display().to_string();
+            text.replace(&format!("{{input:{name}}}"), &file)
+        });
+        for name in routed {
             expanded = expanded.replace(&format!("{{input:{name}}}"), "none");
         }
         expanded.push_str(&self.repair_section(id, inputs));
@@ -207,4 +234,52 @@ impl Run {
         let file = reported(&folder.join("stdout.log")).prompt?;
         Some(self.store.citation(Path::new(&file)).unwrap_or(file))
     }
+}
+
+/// The input names that `line` cites as `{input:NAME}`.
+fn cited(line: &str) -> impl Iterator<Item = &str> {
+    line.split("{input:")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+}
+
+/// A contract condition a prompt line cites.
+enum Condition {
+    /// `{contract}`: the step's contract, which the line names.
+    Named,
+    /// `{contract:N}`: contract `N` or later.
+    Since(u64),
+    /// `{contract:<N}`: a contract before `N`, or none.
+    Before(u64),
+    /// A condition that doesn't name a number, which no contract meets.
+    Unmet,
+}
+
+impl Condition {
+    fn admits(&self, contract: Option<u64>) -> bool {
+        match *self {
+            Self::Named => contract.is_some(),
+            Self::Since(since) => contract.is_some_and(|contract| contract >= since),
+            Self::Before(before) => contract.unwrap_or(0) < before,
+            Self::Unmet => false,
+        }
+    }
+}
+
+/// Each contract condition `line` cites, with its text.
+fn conditions(line: &str) -> impl Iterator<Item = (&str, Condition)> {
+    line.match_indices("{contract").filter_map(|(at, _)| {
+        let tag = &line[at..=at + line[at..].find('}')?];
+        let rule = &tag["{contract".len()..tag.len() - 1];
+        let condition = if rule.is_empty() {
+            Condition::Named
+        } else {
+            let rule = rule.strip_prefix(':')?;
+            match rule.strip_prefix('<') {
+                Some(before) => before.parse().map_or(Condition::Unmet, Condition::Before),
+                None => rule.parse().map_or(Condition::Unmet, Condition::Since),
+            }
+        };
+        Some((tag, condition))
+    })
 }
