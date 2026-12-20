@@ -1,5 +1,5 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
-//! reads before sign-in, and the subscription read, `Subscriptions_Get`.
+//! reads before sign-in, and the subscription reads, `Subscriptions_List` and `Subscriptions_Get`.
 
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ pub fn declaration() -> Declaration {
     .hosts(&[Host::ResourceManager])
 }
 
-/// Serves the cloud metadata document and the subscription read at the Resource Manager listener.
+/// Serves the cloud metadata document and the subscription reads at the Resource Manager listener.
 ///
 /// It reads subscriptions from the shared `directory` and checks token lifetimes on the
 /// instance's service `clock`.
@@ -57,6 +57,12 @@ impl Provider for ResourceManager {
                 path: "/metadata/endpoints",
             },
             Route {
+                id: "subscriptions",
+                host: Host::ResourceManager,
+                method: Method::GET,
+                path: "/subscriptions",
+            },
+            Route {
                 id: "subscription",
                 host: Host::ResourceManager,
                 method: Method::GET,
@@ -66,8 +72,10 @@ impl Provider for ResourceManager {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        if call.route == "subscription" {
-            return get_subscription(call, &self.directory, &self.clock);
+        match call.route {
+            "subscriptions" => return list_subscriptions(call, &self.directory, &self.clock),
+            "subscription" => return get_subscription(call, &self.directory, &self.clock),
+            _ => {}
         }
         let query = call.request.uri().query().unwrap_or_default();
         let versions = query
@@ -117,7 +125,7 @@ fn metadata(origins: &Origins) -> Option<Value> {
     }))
 }
 
-/// The one api-version this operation accepts.
+/// The one api-version the subscription reads accept.
 const SUBSCRIPTION_VERSION: &str = "2022-12-01";
 
 /// The public audiences Resource Manager accepts in a token.
@@ -127,6 +135,29 @@ const AUDIENCES: [&str; 4] = [
     "https://management.azure.com/",
     "https://management.azure.com",
 ];
+
+/// `GET /subscriptions` (`Subscriptions_List`, api-version 2022-12-01).
+///
+/// The caller's token passes the same checks as for [`get_subscription`]. The answer lists every
+/// subscription of the token's verified tenant, in one page with no `nextLink`, and an empty
+/// `value` for a tenant with none. Role-based access control isn't modeled, so a token sees all of
+/// its tenant's subscriptions. An unauthenticated challenge names `common`, since no subscription
+/// names a tenant.
+fn list_subscriptions(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Response {
+    let verified = match authorize(call, directory, clock, || "common".to_owned()) {
+        Ok(verified) => verified,
+        Err(refused) => return refused,
+    };
+    if let Some(refused) = check_version(call) {
+        return refused;
+    }
+    let value: Vec<Value> = verified
+        .tenant
+        .resources(Collection::Subscriptions)
+        .map(|subscription| Value::from(subscription.graph().clone()))
+        .collect();
+    json_response(StatusCode::OK, &json!({ "value": value }))
+}
 
 /// `GET /subscriptions/{subscriptionId}` (`Subscriptions_Get`, api-version 2022-12-01).
 ///
@@ -151,80 +182,12 @@ fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock
             .find(|tenant| tenant.resource(Collection::Subscriptions, id).is_some())
             .map_or_else(|| "common".to_owned(), |tenant| tenant.id().to_owned())
     };
-    if !call
-        .request
-        .headers()
-        .contains_key(http::header::AUTHORIZATION)
-    {
-        return challenge(
-            call,
-            &owner(),
-            "AuthenticationFailed",
-            "Authentication failed. The 'Authorization' header is missing.",
-            "The authentication failed because of missing 'Authorization' header.",
-        );
-    }
-    let authority = || call.origins.get(Host::Authority).map(str::to_owned);
-    let verified = match bearer::check(
-        call,
-        directory,
-        clock,
-        authority,
-        &audiences(call.origins),
-        "Resource Manager",
-    ) {
-        Some(Checked::Current(verified)) => verified,
-        Some(Checked::Expired { exp, now }) => {
-            return challenge(
-                call,
-                &owner(),
-                "ExpiredAuthenticationToken",
-                &format!(
-                    "The access token expiry UTC time '{}' is earlier than current UTC time '{}'.",
-                    invariant(exp),
-                    invariant(now)
-                ),
-                "The access token has expired.",
-            );
-        }
-        None => {
-            return challenge(
-                call,
-                &owner(),
-                "InvalidAuthenticationToken",
-                "The access token is invalid.",
-                "The access token is invalid.",
-            );
-        }
+    let verified = match authorize(call, directory, clock, owner) {
+        Ok(verified) => verified,
+        Err(refused) => return refused,
     };
-    let query = call.request.uri().query().unwrap_or_default();
-    // A field named `api-version` counts with or without a value: `api-version` alone sends
-    // an empty one.
-    let versions: Vec<&str> = query
-        .split('&')
-        .filter_map(|field| match field.split_once('=') {
-            Some(("api-version", value)) => Some(value),
-            None if field == "api-version" => Some(""),
-            _ => None,
-        })
-        .collect();
-    if versions.is_empty() {
-        return gateway(
-            StatusCode::BAD_REQUEST,
-            "MissingApiVersionParameter",
-            "The api-version query parameter (?api-version=) is required for all requests.",
-        );
-    }
-    // A repeated api-version names every value the request sent, joined with a comma.
-    let version = versions.join(",");
-    if version != SUBSCRIPTION_VERSION {
-        return gateway(
-            StatusCode::BAD_REQUEST,
-            "InvalidApiVersionParameter",
-            &format!(
-                "The api-version '{version}' is invalid. The supported versions are '{SUBSCRIPTION_VERSION}'."
-            ),
-        );
+    if let Some(refused) = check_version(call) {
+        return refused;
     }
     if let Some(subscription) = verified.tenant.resource(Collection::Subscriptions, id) {
         return json_response(StatusCode::OK, &Value::from(subscription.graph().clone()));
@@ -238,6 +201,91 @@ fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock
         );
     }
     wrong_tenant(call, &verified, &owner)
+}
+
+/// Checks the caller's bearer token for one of Resource Manager's audiences, or refuses it with a
+/// challenge at the local authority for the tenant that `owner` names.
+fn authorize(
+    call: &Call<'_>,
+    directory: &Directory,
+    clock: &ServiceClock,
+    owner: impl Fn() -> String,
+) -> Result<bearer::Verified, Response> {
+    if !call
+        .request
+        .headers()
+        .contains_key(http::header::AUTHORIZATION)
+    {
+        return Err(challenge(
+            call,
+            &owner(),
+            "AuthenticationFailed",
+            "Authentication failed. The 'Authorization' header is missing.",
+            "The authentication failed because of missing 'Authorization' header.",
+        ));
+    }
+    let authority = || call.origins.get(Host::Authority).map(str::to_owned);
+    match bearer::check(
+        call,
+        directory,
+        clock,
+        authority,
+        &audiences(call.origins),
+        "Resource Manager",
+    ) {
+        Some(Checked::Current(verified)) => Ok(verified),
+        Some(Checked::Expired { exp, now }) => Err(challenge(
+            call,
+            &owner(),
+            "ExpiredAuthenticationToken",
+            &format!(
+                "The access token expiry UTC time '{}' is earlier than current UTC time '{}'.",
+                invariant(exp),
+                invariant(now)
+            ),
+            "The access token has expired.",
+        )),
+        None => Err(challenge(
+            call,
+            &owner(),
+            "InvalidAuthenticationToken",
+            "The access token is invalid.",
+            "The access token is invalid.",
+        )),
+    }
+}
+
+/// Refuses a request that doesn't send exactly one `api-version` equal to [`SUBSCRIPTION_VERSION`].
+fn check_version(call: &Call<'_>) -> Option<Response> {
+    let query = call.request.uri().query().unwrap_or_default();
+    // A field named `api-version` counts with or without a value: `api-version` alone sends
+    // an empty one.
+    let versions: Vec<&str> = query
+        .split('&')
+        .filter_map(|field| match field.split_once('=') {
+            Some(("api-version", value)) => Some(value),
+            None if field == "api-version" => Some(""),
+            _ => None,
+        })
+        .collect();
+    if versions.is_empty() {
+        return Some(gateway(
+            StatusCode::BAD_REQUEST,
+            "MissingApiVersionParameter",
+            "The api-version query parameter (?api-version=) is required for all requests.",
+        ));
+    }
+    // A repeated api-version names every value the request sent, joined with a comma.
+    let version = versions.join(",");
+    (version != SUBSCRIPTION_VERSION).then(|| {
+        gateway(
+            StatusCode::BAD_REQUEST,
+            "InvalidApiVersionParameter",
+            &format!(
+                "The api-version '{version}' is invalid. The supported versions are '{SUBSCRIPTION_VERSION}'."
+            ),
+        )
+    })
 }
 
 /// Azure's answer to a token from one tenant for a subscription that `owner` holds. The

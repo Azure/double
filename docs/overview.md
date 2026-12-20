@@ -29,7 +29,7 @@ Each emulated service has a page for test authors. It lists the operations the e
 | Page | What it covers |
 |---|---|
 | [Microsoft Entra ID authority](services/entra/README.md) | [Pick a local test account](services/entra/README.md#local-sign-in), HTTPS sign-in, application tokens, signing keys, and local protocol tests |
-| [Azure Resource Manager](services/arm/README.md) | Discover local endpoints with the Azure CLI and [read a subscription](services/arm/README.md#read-a-subscription) by ID |
+| [Azure Resource Manager](services/arm/README.md) | Discover local endpoints with the Azure CLI, [list subscriptions](services/arm/README.md#list-subscriptions), and [read a subscription](services/arm/README.md#read-a-subscription) by ID |
 | [Microsoft Graph](services/graph/README.md) | Directory reads, membership checks, and released-client coverage |
 | [Azure Key Vault](services/key-vault/README.md) | Operation coverage, released-client coverage, and differences from Azure for Azure Key Vault |
 | [Azure DevOps](services/azure-devops/README.md) | Opt-in project and Git workflows by organization and project, PR fixtures, and local extension hosting |
