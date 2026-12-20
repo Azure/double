@@ -6,6 +6,7 @@ name: service-build
 inputs: [service, use-case, target-base, versions, references]
 required_checks: [scenarios, package, acceptance]
 start: select-scope
+budget: 200
 steps:
   # 1. Select scope. A Microsoft emulator or local runtime goes to official integration.
   - id: select-scope

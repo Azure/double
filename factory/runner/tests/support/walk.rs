@@ -51,11 +51,23 @@ impl Walk {
     /// Copies `name` and its schemas and starts a run with each of `inputs` as a file named
     /// after itself. `failing` command steps exit 1; every other step passes when its output
     /// equals `pass/<step>.json`.
+    pub(crate) fn new(name: &str, test: &str, failing: &[&str], inputs: &[&str]) -> Self {
+        Self::budgeted(name, test, failing, inputs, Some("100000"))
+    }
+
+    /// Starts the run as [`Walk::new`] does, with `budget` as `--budget`, or with the
+    /// workflow's own budget when it's `None`.
     #[expect(
         clippy::disallowed_methods,
         reason = "the test harness owns its environment, arguments, and scratch directories"
     )]
-    pub(crate) fn new(name: &str, test: &str, failing: &[&str], inputs: &[&str]) -> Self {
+    pub(crate) fn budgeted(
+        name: &str,
+        test: &str,
+        failing: &[&str],
+        inputs: &[&str],
+        budget: Option<&str>,
+    ) -> Self {
         let root = env::temp_dir().join(format!("factory-workflow-{test}-{}", std::process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
@@ -105,7 +117,10 @@ impl Walk {
             state,
             run: "walk",
         };
-        let mut args = vec!["--workflow", "workflow.yaml", "--budget", "100000"];
+        let mut args = vec!["--workflow", "workflow.yaml"];
+        if let Some(budget) = budget {
+            args.extend(["--budget", budget]);
+        }
         let pairs: Vec<String> = inputs
             .iter()
             .map(|input| format!("{input}={input}"))

@@ -19,6 +19,8 @@ pub(crate) struct Workflow {
     pub(crate) inputs: Vec<String>,
     pub(crate) required_checks: Vec<String>,
     pub(crate) start: String,
+    /// The budget, in spending units, of a run started without `--budget`.
+    pub(crate) budget: Option<u64>,
     pub(crate) steps: Vec<Step>,
 }
 

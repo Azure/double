@@ -61,7 +61,10 @@ const ONLY: FlagSpec = FlagSpec {
     ..STEP
 };
 const OUTPUT: FlagSpec = FlagSpec::required("--output", "<file>");
-const BUDGET: FlagSpec = FlagSpec::required("--budget", "<units>");
+const BUDGET: FlagSpec = FlagSpec {
+    arity: Arity::Optional,
+    ..FlagSpec::required("--budget", "<units>")
+};
 const SPENT: FlagSpec = FlagSpec::required("--spent", "<units>");
 const AMOUNT: FlagSpec = FlagSpec::required("--amount", "<units>");
 const BY: FlagSpec = FlagSpec::required("--by", "<who>");
@@ -317,7 +320,7 @@ fn begin(flags: &Flags<'_>) -> Result<Run, String> {
     let workflow = Path::new(flags.one(WORKFLOW));
     let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
-    let budget = units(flags.one(BUDGET))?;
+    let budget = flags.optional(BUDGET).map(units).transpose()?;
     Run::start(&Start {
         state,
         id: flags.one(RUN),

@@ -15,6 +15,12 @@
       "items": { "$ref": "#/$defs/identifier" }
     },
     "start": { "$ref": "#/$defs/identifier" },
+    "budget": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807,
+      "description": "The budget, in spending units, of a run started without --budget."
+    },
     "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
   },
   "$defs": {

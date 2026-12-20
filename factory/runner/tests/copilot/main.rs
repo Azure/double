@@ -27,6 +27,10 @@ const TESTS: &[harness::Test] = &[
         dispatch::runs_the_step_agent_with_its_prompt,
     ),
     (
+        "a_unit_is_ten_ai_credits_by_default",
+        dispatch::a_unit_is_ten_ai_credits_by_default,
+    ),
+    (
         "long_prompt_goes_to_a_file",
         dispatch::long_prompt_goes_to_a_file,
     ),

@@ -62,8 +62,8 @@ pub(crate) struct Start<'a> {
     pub(crate) id: &'a str,
     /// The workflow file.
     pub(crate) definition: &'a Path,
-    /// The budget, in spending units.
-    pub(crate) budget: u64,
+    /// The budget, in spending units, or `None` for the workflow's own budget.
+    pub(crate) budget: Option<u64>,
     /// The directory step programs run in.
     pub(crate) workdir: &'a Path,
     /// Each named input and the file that supplies it.
@@ -145,6 +145,9 @@ impl Run {
             ));
         }
         let workflow = parse(&text)?;
+        let budget = budget
+            .or(workflow.budget)
+            .ok_or("the workflow sets no budget, so give the run's budget with --budget <units>")?;
         // Every input is checked and read before the run directory exists, so a mistake in
         // the command line leaves nothing behind.
         let supplied = inputs

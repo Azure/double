@@ -21,6 +21,8 @@ The build check reads file permissions from the [service registry](../../service
 
 The published `azure_validated_open` list comes from the scenarios, not from offline acceptance outcomes. It includes cases excluded from offline acceptance when they still lack Azure validation. If the list differs, `prompts` reports which IDs to add or remove.
 
+**Budget:** A run started without `--budget` gets 200 units, which is 2,000 AI credits, about $20, at `copilot-dispatch`'s default of 10 AI credits per unit. [The service build's budget](../copilot-dispatch.md#the-service-builds-budget) says what a unit costs, how it was measured, and how to change the budget.
+
 **Return:** A coverage report and tested change for the selected scope, or the specific evidence or input still needed. The [service diagram](../README.md#building-a-service) shows the same sequence.
 
 In select-scope, record the client version as published. For example, use `"version": "1.0.0b1"` for a Python client published with that version. The [shared client schema](../../../factory/workflows/schemas/common.schema.json) checks the version string.

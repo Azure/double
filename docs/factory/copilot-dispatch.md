@@ -14,7 +14,7 @@ runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--cre
 |---|---|---|
 | `--copilot PROGRAM` | The Copilot program to start | `copilot` |
 | `--plugin-dir DIR` | The factory's plugin directory, which holds `plugin.json` | `factory` under `--workdir` |
-| `--credits-per-unit CREDITS` | The AI credits that one unit of the runner's budget stands for | 1 |
+| `--credits-per-unit CREDITS` | The AI credits that one unit of the runner's budget stands for | 10 |
 | `--model-for AGENT=MODEL` | The model for one agent, by its name in any letter case; repeat it for more agents | none |
 | `--repair-model MODEL` | The model for every repair attempt | none |
 | `COPILOT-ARG` | Any other argument, passed to Copilot unchanged, such as `--model MODEL` and `--allow-all`, a permission option a run without a person needs | none |
@@ -71,4 +71,14 @@ A refusal exits with 2 and prints `{"started": false, "reason": "..."}`, so the 
 
 ## Set spending in AI credits
 
-Set each step's `spending` limit and the run's `--budget` in the units of `--credits-per-unit`. With the default, one unit is one AI credit, so each step's limit must be at least 30. Raise `--credits-per-unit` until the smallest step limit times `CREDITS` reaches 30; the refusal gives the value needed.
+Each step's `spending` limit and the run's budget are in the runner's units. One unit is `CREDITS` AI credits, 10 by default. GitHub bills Copilot in AI credits, and one AI credit is $0.01 USD ([GitHub Copilot billing](https://docs.github.com/en/billing/concepts/product-billing/github-copilot-billing), [Models and pricing](https://docs.github.com/copilot/reference/copilot-billing/models-and-pricing)), so at the default one unit is 10 AI credits, or $0.10.
+
+A unit is an upper bound on what the run pays. `copilot-dispatch` limits each call to the step's reservation times `CREDITS` and charges the call's AI credits divided by `CREDITS`, rounded up, or the whole reservation when Copilot leaves no usage report ([`spent`](../../factory/runner/src/copilot.rs)). So a run that the runner authorized `B` units pays at most `B` times `CREDITS` AI credits.
+
+Recorded factory runs at 10 AI credits per unit show how close the charge comes to the bill. Across 21 runs, 434 Copilot calls left a usage report: they used 27,400 AI credits, and each call's charge, rounded up to whole units, comes to 2,961 units in all: 9.25 AI credits per unit. The same runs were charged 5,238 units in all; the other 2,277 units are whole reservations for calls that left no usage report, which the runner charges because it can't recover what they spent. Four of these runs built a service to completion; their calls with a usage report used 1,866, 2,218, 4,055, and 6,037 AI credits.
+
+Copilot needs a limit of at least 30 AI credits for each call, so the smallest agent step's limit times `CREDITS` must reach 30: at the default, a limit of 3 units. The refusal gives the `CREDITS` value needed.
+
+### The service build's budget
+
+A [service build](workflows/service-build.md) started without `--budget` gets the [`budget`](../../factory/workflows/service-build.yaml) its workflow sets: 200 units, which is 2,000 AI credits, about $20, at the default `CREDITS`. The runner reads the workflow's budget in [`Run::start`](../../factory/runner/src/run/machine.rs). The completed service builds above used at least 1,866 to 6,037 AI credits, so a build can stop over budget at the default; `runner authorize --amount UNITS` raises its budget, and the run continues where it stopped. To start with a different budget, give `--budget UNITS`. A different `--credits-per-unit` changes what each unit costs, so give a budget of 2,000 divided by `CREDITS` units to keep the same limit in AI credits.

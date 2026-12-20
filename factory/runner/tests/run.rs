@@ -218,7 +218,7 @@ fn start_rejects_undefined_options() {
     ]);
     assert_usage_error(
         &out,
-        "runner start --state <dir> --run <id> --workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...",
+        "runner start --state <dir> --run <id> --workflow <file> [--budget <units>] [--workdir <dir>] [--input <name>=<file>]...",
     );
     assert!(s.state.read_dir().unwrap().next().is_none());
 }
@@ -285,7 +285,7 @@ fn start_rejects_repeated_workdir() {
     ]);
     assert_usage_error(
         &out,
-        "runner start --state <dir> --run <id> --workflow <file> --budget <units> [--workdir <dir>] [--input <name>=<file>]...",
+        "runner start --state <dir> --run <id> --workflow <file> [--budget <units>] [--workdir <dir>] [--input <name>=<file>]...",
     );
     assert!(s.state.read_dir().unwrap().next().is_none());
 }
