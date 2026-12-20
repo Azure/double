@@ -1,15 +1,28 @@
 //! The rules a schema can't state for the official-integration workflow's steps: each output
-//! against the scope, the pinned package, and the decisions the person running the factory
-//! recorded.
+//! against the scope, the pinned package, the command group, the client test, and the decisions
+//! the person running the factory recorded.
 use crate::{
     Defect, defect, schema,
     scope::{items, text},
 };
 use serde_json::Value;
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
-/// The steps this module checks.
-pub(crate) const STEPS: &[&str] = &["select-package", "expose-controls"];
+/// The steps this module checks: the workflow's own, and the service-build step that calls the
+/// workflow, whose output is the returned result.
+pub(crate) const STEPS: &[&str] = &[
+    "select-package",
+    "expose-controls",
+    "test-client-view",
+    "return-result",
+    "official-integration",
+];
+
+/// A Microsoft page that states a limitation of an official implementation.
+const LEARN: &str = "https://learn.microsoft.com/";
 
 /// The defects in `step`'s output. `input` finds a step input by name; a missing input skips
 /// the rules that compare with it.
@@ -23,6 +36,7 @@ pub(crate) fn check<'v>(
     let none = Value::Null;
     let scope = input("select-scope").unwrap_or(&none);
     let package = input("select-package").unwrap_or(&none);
+    let controls = input("expose-controls").unwrap_or(&none);
     Ok(match step {
         "select-package" => {
             let decisions = input("package-decisions").unwrap_or(&none);
@@ -31,6 +45,19 @@ pub(crate) fn check<'v>(
             defects
         }
         "expose-controls" => expose(output, package),
+        "test-client-view" => {
+            let decisions = input("test-decisions").unwrap_or(&none);
+            let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
+            defects.extend(client_view(output, scope, package, controls, decisions));
+            defects
+        }
+        "return-result" | "official-integration" => returned(
+            output,
+            scope,
+            package,
+            controls,
+            input("test-client-view").unwrap_or(&none),
+        ),
         _ => Vec::new(),
     })
 }
@@ -234,4 +261,420 @@ fn expose(output: &Value, package: &Value) -> Vec<Defect> {
         }
     }
     defects
+}
+
+/// The scenario IDs and commands whose run failed. A skipped run never reached the official
+/// implementation, so it shows nothing about it.
+fn failed(view: &Value) -> BTreeSet<&str> {
+    let scenarios = items(view, "scenarios")
+        .iter()
+        .filter(|s| text(s, "outcome") == "failed")
+        .map(|s| text(&s["case"], "id"));
+    let commands = items(view, "commands")
+        .iter()
+        .filter(|c| text(c, "outcome") == "failed")
+        .map(|c| text(c, "command"));
+    scenarios.chain(commands).collect()
+}
+
+/// A scenario-duplicate defect for each ID that ids yields more than once.
+fn unique<'v>(ids: impl Iterator<Item = &'v str>, defects: &mut Vec<Defect>) {
+    let mut seen = BTreeSet::new();
+    let twice: BTreeSet<&str> = ids.filter(|id| !seen.insert(*id)).collect();
+    for id in twice {
+        defects.push(defect(
+            "scenario-duplicate",
+            format!("{id}: listed more than once"),
+        ));
+    }
+}
+
+/// Each source cites a failed run or a Microsoft page.
+fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
+    items(entry, "sources")
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|source| failed.contains(source) || source.starts_with(LEARN))
+}
+
+/// test-client-view ran every command and every scope operation with a pinned released client,
+/// tells limitations from defects, and holds the run for each required limitation no decision
+/// settles. A released-client operation outside the scope is a limitation outside the required
+/// set: it is reported and never holds the run.
+fn client_view(
+    output: &Value,
+    scope: &Value,
+    package: &Value,
+    controls: &Value,
+    decisions: &Value,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    same_digest(output, package, &mut defects);
+    let limited = names(output, "limitations", "item");
+    let tested = names(output, "commands", "command");
+    if !controls.is_null() {
+        let shipped = names(controls, "commands", "command");
+        if tested != shipped {
+            defects.push(defect(
+                "command-untested",
+                format!("commands must be exactly {}", joined(shipped)),
+            ));
+        }
+    }
+    for command in items(output, "commands") {
+        let (name, outcome) = (text(command, "command"), text(command, "outcome"));
+        if outcome != "passed" && !limited.contains(name) {
+            defects.push(defect("command-failed", format!("{name}: {outcome}")));
+        }
+    }
+    unique(
+        items(output, "scenarios")
+            .iter()
+            .map(|s| text(&s["case"], "id")),
+        &mut defects,
+    );
+    let mut scenarios = BTreeMap::new();
+    for scenario in items(output, "scenarios") {
+        let (id, outcome) = (text(&scenario["case"], "id"), text(scenario, "outcome"));
+        scenarios.insert(id, scenario["required"] == true);
+        if outcome != "passed" && !limited.contains(id) {
+            defects.push(defect("scenario-failed", format!("{id}: {outcome}")));
+        }
+    }
+    let operations = names(scope, "operations", "name");
+    if !scope.is_null() {
+        client_scope(output, scope, &operations, &limited, &mut defects);
+    }
+    let failed = failed(output);
+    for limitation in items(output, "limitations") {
+        let item = text(limitation, "item");
+        let required = limitation["required"] == true;
+        let expected = match scenarios.get(item) {
+            Some(scenario) => Some(*scenario),
+            None if operations.contains(item) => Some(true),
+            None if tested.contains(item) || scope.is_null() => None,
+            None => Some(false),
+        };
+        if expected.is_some_and(|expected| expected != required) {
+            defects.push(defect(
+                "limitation-mismatch",
+                format!("{item}: required must be {}", !required),
+            ));
+        }
+        if !cited(limitation, &failed) {
+            defects.push(defect(
+                "limitation-uncited",
+                format!("{item}: cite the failed scenario or command, or a {LEARN} page"),
+            ));
+        }
+    }
+    let leave = decided(decisions, "leave-unsupported");
+    let unsupported: BTreeSet<&str> = items(package, "operations")
+        .iter()
+        .filter(|operation| operation["supported"] == false)
+        .map(|operation| text(operation, "name"))
+        .collect();
+    let holding: BTreeSet<&str> = items(output, "limitations")
+        .iter()
+        .filter(|limitation| limitation["required"] == true)
+        .map(|limitation| text(limitation, "item"))
+        .filter(|item| !leave.contains(item) && !unsupported.contains(item))
+        .collect();
+    held(output, &holding, Some("test-decisions"), &mut defects);
+    defects
+}
+
+/// Every scope operation is covered by a required scenario or is a limitation. Every scenario
+/// covers only scope operations, which are the official implementation's required set, so it is
+/// required, and it ran with a released client the scope pins.
+fn client_scope(
+    output: &Value,
+    scope: &Value,
+    operations: &BTreeSet<&str>,
+    limited: &BTreeSet<&str>,
+    defects: &mut Vec<Defect>,
+) {
+    let mut covered = BTreeSet::new();
+    let clients: BTreeSet<(&str, &str)> = items(scope, "clients")
+        .iter()
+        .map(|client| (text(client, "package"), text(client, "version")))
+        .collect();
+    for scenario in items(output, "scenarios") {
+        let id = text(&scenario["case"], "id");
+        let required = scenario["required"] == true;
+        for name in items(scenario, "covers").iter().filter_map(Value::as_str) {
+            if !operations.contains(name) {
+                defects.push(defect(
+                    "operation-uncovered",
+                    format!("{id}: covers {name}, which isn't a scope operation"),
+                ));
+            } else if required {
+                covered.insert(name);
+            } else {
+                defects.push(defect(
+                    "scenario-unrequired",
+                    format!("{id}: covers the scope operation {name}, so required must be true"),
+                ));
+            }
+        }
+        let client = &scenario["case"]["client"];
+        if !clients.contains(&(text(client, "name"), text(client, "version"))) {
+            defects.push(defect(
+                "client-unpinned",
+                format!("{id}: case.client must name a released client the scope pins"),
+            ));
+        }
+    }
+    for name in operations
+        .iter()
+        .filter(|name| !covered.contains(*name) && !limited.contains(*name))
+    {
+        defects.push(defect(
+            "operation-uncovered",
+            format!("{name}: no required scenario covers it and it isn't a limitation"),
+        ));
+    }
+}
+
+/// return-result reports exactly what the client test established, in the service-result
+/// format, and reports a missing required behavior as a gap: a required scenario that didn't
+/// pass, a required limitation, or a selected operation listed as unsupported. The service
+/// build's call step passes only the scope, so the check compares the result with the scope and
+/// with itself.
+fn returned(
+    output: &Value,
+    scope: &Value,
+    package: &Value,
+    controls: &Value,
+    view: &Value,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    if !package.is_null() && output["package"] != package["package"] {
+        defects.push(defect(
+            "package-mismatch",
+            "package differs from select-package's",
+        ));
+    }
+    if !controls.is_null() && output["command_group"] != controls["command_group"] {
+        defects.push(defect(
+            "command-unreported",
+            "command_group differs from expose-controls'",
+        ));
+    }
+    if !controls.is_null() && !view.is_null() {
+        returned_commands(output, controls, view, &mut defects);
+    }
+    if !scope.is_null() {
+        let clients = |value: &Value| -> BTreeSet<(String, String)> {
+            items(value, "clients")
+                .iter()
+                .map(|c| (text(c, "package").to_owned(), text(c, "version").to_owned()))
+                .collect()
+        };
+        if clients(&output["versions"]) != clients(scope) {
+            defects.push(defect(
+                "version-mismatch",
+                "versions.clients differ from the scope's released clients",
+            ));
+        }
+    }
+    let outcomes = items(output, "outcomes");
+    unique(outcomes.iter().map(|o| text(o, "id")), &mut defects);
+    if !view.is_null() {
+        let expected: BTreeMap<&str, (bool, &str)> = items(view, "scenarios")
+            .iter()
+            .map(|s| {
+                (
+                    text(&s["case"], "id"),
+                    (s["required"] == true, text(s, "outcome")),
+                )
+            })
+            .collect();
+        let reported: BTreeMap<&str, (bool, &str)> = outcomes
+            .iter()
+            .map(|o| (text(o, "id"), (o["required"] == true, text(o, "outcome"))))
+            .collect();
+        for id in expected
+            .keys()
+            .chain(reported.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            if expected.get(id) != reported.get(id) {
+                defects.push(defect(
+                    "result-mismatch",
+                    format!("{id}: outcomes must report what the client test shows"),
+                ));
+            }
+        }
+    }
+    returned_levels(output, outcomes, &mut defects);
+    returned_matrix(output, outcomes, view, &mut defects);
+    let limitations = items(view, "limitations");
+    let unsupported = names(output, "unsupported", "item");
+    for item in limitations.iter().map(|l| text(l, "item")) {
+        if !unsupported.contains(item) {
+            defects.push(defect("limitation-unreported", item));
+        }
+    }
+    if !view.is_null() {
+        let failed = failed(view);
+        for entry in items(output, "unsupported")
+            .iter()
+            .filter(|e| !cited(e, &failed))
+        {
+            defects.push(defect(
+                "unsupported-uncited",
+                format!(
+                    "{}: cite the failed scenario or command, or a {LEARN} page",
+                    text(entry, "item")
+                ),
+            ));
+        }
+    }
+    returned_gap(output, scope, limitations, &unsupported, &mut defects);
+    defects
+}
+
+/// `gap` is true when a required behavior is missing: a required scenario that didn't pass, a
+/// required limitation, or an operation the scope selects that `unsupported` lists.
+fn returned_gap(
+    output: &Value,
+    scope: &Value,
+    limitations: &[Value],
+    unsupported: &BTreeSet<&str>,
+    defects: &mut Vec<Defect>,
+) {
+    if output["gap"].as_bool() == Some(true) {
+        return;
+    }
+    let short = output["passed"].as_u64() < output["required"].as_u64();
+    if short || limitations.iter().any(|l| l["required"] == true) {
+        defects.push(defect(
+            "gap-unflagged",
+            "a required scenario didn't pass or a required item is unsupported, so gap must be true",
+        ));
+    }
+    let operations = names(scope, "operations", "name");
+    for item in unsupported.iter().filter(|item| operations.contains(*item)) {
+        defects.push(defect(
+            "gap-unflagged",
+            format!("{item}: the scope selects it and it is unsupported, so gap must be true"),
+        ));
+    }
+}
+
+/// Commands the client test ran and passed ship; a command it lists as a limitation moves to
+/// `omitted` with the control it called, beside the controls expose-controls left out.
+fn returned_commands(output: &Value, controls: &Value, view: &Value, defects: &mut Vec<Defect>) {
+    let limited = names(view, "limitations", "item");
+    let pairs = |value: &Value| -> BTreeSet<(String, String)> {
+        items(value, "commands")
+            .iter()
+            .map(|c| (text(c, "command").to_owned(), text(c, "control").to_owned()))
+            .collect()
+    };
+    let (moved, shipped): (BTreeSet<_>, BTreeSet<_>) = pairs(controls)
+        .into_iter()
+        .partition(|(command, _)| limited.contains(command.as_str()));
+    if pairs(output) != shipped {
+        defects.push(defect(
+            "command-unreported",
+            "commands must be expose-controls' commands without the client test's limitations",
+        ));
+    }
+    let mut omitted: BTreeSet<&str> = names(controls, "omitted", "control");
+    omitted.extend(moved.iter().map(|(_, control)| control.as_str()));
+    if names(output, "omitted", "control") != omitted {
+        defects.push(defect(
+            "command-unreported",
+            format!("omitted must name exactly {}", joined(omitted)),
+        ));
+    }
+}
+
+/// The counts, levels, and open Azure validations follow from the outcomes alone.
+fn returned_levels(output: &Value, outcomes: &[Value], defects: &mut Vec<Defect>) {
+    let required = outcomes.iter().filter(|o| o["required"] == true);
+    let passed = required.clone().filter(|o| text(o, "outcome") == "passed");
+    for (key, count) in [("required", required.count()), ("passed", passed.count())] {
+        if output[key].as_u64() != u64::try_from(count).ok() {
+            defects.push(defect("count-mismatch", format!("{key} must be {count}")));
+        }
+    }
+    for outcome in outcomes {
+        let id = text(outcome, "id");
+        let earned = if text(outcome, "outcome") == "passed" {
+            "implemented"
+        } else {
+            "inventoried"
+        };
+        if text(outcome, "level") != earned || outcome["azure_validated"] != false {
+            defects.push(defect(
+                "level-unearned",
+                format!("{id}: level must be {earned} and azure_validated false"),
+            ));
+        }
+    }
+    let open: BTreeSet<&str> = outcomes.iter().map(|o| text(o, "id")).collect();
+    let listed: BTreeSet<&str> = items(output, "azure_validated_open")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if open != listed {
+        defects.push(defect(
+            "azure-validation-unreported",
+            format!("azure_validated_open must be {}", joined(open)),
+        ));
+    }
+}
+
+/// The matrix holds one implemented entry for each scenario that passed, with the case and the
+/// run's output the client test recorded, and claims no Azure reference.
+fn returned_matrix(output: &Value, outcomes: &[Value], view: &Value, defects: &mut Vec<Defect>) {
+    let passed: BTreeSet<&str> = outcomes
+        .iter()
+        .filter(|o| text(o, "outcome") == "passed")
+        .map(|o| text(o, "id"))
+        .collect();
+    let runs: BTreeMap<&str, &Value> = items(view, "scenarios")
+        .iter()
+        .map(|s| (text(&s["case"], "id"), s))
+        .collect();
+    let mut entered = BTreeSet::new();
+    for entry in items(output, "matrix") {
+        let id = text(entry, "scenario");
+        let evidence = &entry["evidence"];
+        if ["reference", "comparison", "released_client"]
+            .iter()
+            .any(|key| !evidence[*key].is_null())
+            || text(entry, "level") != "implemented"
+        {
+            defects.push(defect(
+                "level-unearned",
+                format!("{id}: the matrix entry is implemented, with no Azure reference"),
+            ));
+        }
+        if !passed.contains(id) || !entered.insert(id) || text(&evidence["case"], "id") != id {
+            defects.push(defect(
+                "matrix-mismatch",
+                format!("{id}: one entry for each scenario that passed, under its own case"),
+            ));
+            continue;
+        }
+        if let Some(run) = runs.get(id)
+            && (evidence["case"] != run["case"]
+                || evidence["implementation"]["artifact"] != run["artifact"])
+        {
+            defects.push(defect(
+                "matrix-mismatch",
+                format!("{id}: case and artifact must be the client test's"),
+            ));
+        }
+    }
+    for id in passed.difference(&entered) {
+        defects.push(defect(
+            "matrix-mismatch",
+            format!("{id}: passed but missing from matrix"),
+        ));
+    }
 }

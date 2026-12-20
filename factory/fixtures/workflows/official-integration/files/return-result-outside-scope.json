@@ -1,0 +1,208 @@
+{
+  "service": "App Configuration",
+  "commit": "5d2f8a1c9e3b7046d1a8c2f5e9b3d7a0c4e8f2b6",
+  "base": "main",
+  "versions": {
+    "api": [
+      "2023-11-01"
+    ],
+    "clients": [
+      {
+        "language": "Python",
+        "package": "azure-appconfiguration",
+        "version": "1.7.1"
+      }
+    ]
+  },
+  "required": 3,
+  "passed": 3,
+  "outcomes": [
+    {
+      "id": "appconfig-set-get",
+      "required": true,
+      "outcome": "passed",
+      "level": "implemented",
+      "azure_validated": false
+    },
+    {
+      "id": "appconfig-list",
+      "required": true,
+      "outcome": "passed",
+      "level": "implemented",
+      "azure_validated": false
+    },
+    {
+      "id": "appconfig-delete",
+      "required": true,
+      "outcome": "passed",
+      "level": "implemented",
+      "azure_validated": false
+    }
+  ],
+  "azure_validated_open": [
+    "appconfig-set-get",
+    "appconfig-list",
+    "appconfig-delete"
+  ],
+  "excluded": [],
+  "gaps": [],
+  "gap": false,
+  "pull_request": {
+    "title": "Integrate the App Configuration emulator 1.2.0",
+    "body": "## Description\n\nApp Configuration runs the Azure App Configuration emulator 1.2.0, pinned by digest, behind the `app-configuration` command group. 3 of 3 required scenarios passed with azure-appconfiguration 1.7.1.\n"
+  },
+  "package": {
+    "name": "Azure App Configuration emulator",
+    "version": "1.2.0",
+    "location": "mcr.microsoft.com/azure-app-configuration/app-configuration-emulator:1.2.0",
+    "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "source": {
+      "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview",
+      "retrieved_on": "2026-12-19"
+    }
+  },
+  "command_group": "app-configuration",
+  "commands": [
+    {
+      "command": "status",
+      "control": "GET http://localhost:8483/health"
+    },
+    {
+      "command": "open",
+      "control": "Web UI at http://localhost:8483"
+    }
+  ],
+  "omitted": [
+    {
+      "control": "docker run -d -p 8483:8483 -e Tenant:AnonymousAuthEnabled=true -e Authentication:Anonymous:AnonymousUserRole=Owner mcr.microsoft.com/azure-app-configuration/app-configuration-emulator:1.2.0",
+      "reason": "`azure-double start` starts the emulator at the pinned digest, so no command of the group starts it again."
+    },
+    {
+      "control": "Bind mount at /app/.aace",
+      "reason": "Each Azure Double instance starts with an empty store, as every other service does."
+    }
+  ],
+  "tests": [
+    "crates/azure-double-appconfig/tests/commands.rs",
+    "tests/clients/app-configuration/test_key_values.py"
+  ],
+  "documentation": [
+    "docs/services/app-configuration/README.md"
+  ],
+  "matrix": [
+    {
+      "scenario": "appconfig-set-get",
+      "level": "implemented",
+      "investigation": null,
+      "azure_validated": false,
+      "complete": false,
+      "evidence": {
+        "case": {
+          "id": "appconfig-set-get",
+          "kind": "state-transition",
+          "initial_state": "The store holds no key-values.",
+          "action": "AzureAppConfigurationClient.set_configuration_setting writes key app:color with value blue, then get_configuration_setting reads app:color.",
+          "expected_result": "The read returns key app:color with value blue and the etag the write returned.",
+          "source": {
+            "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+            "license": "MIT",
+            "version": "2023-11-01"
+          },
+          "comparison_rules": "Compare the key, value, and etag; ignore last_modified.",
+          "api_version": "2023-11-01",
+          "conditions": "One emulator started with anonymous access and no external network.",
+          "client": {
+            "name": "azure-appconfiguration",
+            "version": "1.7.1"
+          }
+        },
+        "implementation": {
+          "result": "passed",
+          "artifact": "runs/app-configuration/client-view/appconfig-set-get.json"
+        },
+        "reference": null,
+        "comparison": null,
+        "released_client": null
+      }
+    },
+    {
+      "scenario": "appconfig-list",
+      "level": "implemented",
+      "investigation": null,
+      "azure_validated": false,
+      "complete": false,
+      "evidence": {
+        "case": {
+          "id": "appconfig-list",
+          "kind": "positive",
+          "initial_state": "The store holds app:color and app:size.",
+          "action": "AzureAppConfigurationClient.list_configuration_settings lists every key-value.",
+          "expected_result": "The list holds exactly app:color and app:size with their values.",
+          "source": {
+            "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+            "license": "MIT",
+            "version": "2023-11-01"
+          },
+          "comparison_rules": "Compare the keys and values; ignore order, etags, and last_modified.",
+          "api_version": "2023-11-01",
+          "conditions": "One emulator started with anonymous access and no external network.",
+          "client": {
+            "name": "azure-appconfiguration",
+            "version": "1.7.1"
+          }
+        },
+        "implementation": {
+          "result": "passed",
+          "artifact": "runs/app-configuration/client-view/appconfig-list.json"
+        },
+        "reference": null,
+        "comparison": null,
+        "released_client": null
+      }
+    },
+    {
+      "scenario": "appconfig-delete",
+      "level": "implemented",
+      "investigation": null,
+      "azure_validated": false,
+      "complete": false,
+      "evidence": {
+        "case": {
+          "id": "appconfig-delete",
+          "kind": "state-transition",
+          "initial_state": "The store holds app:color.",
+          "action": "AzureAppConfigurationClient.delete_configuration_setting deletes app:color, then get_configuration_setting reads it.",
+          "expected_result": "The delete returns the deleted key-value, and the read raises ResourceNotFoundError.",
+          "source": {
+            "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+            "license": "MIT",
+            "version": "2023-11-01"
+          },
+          "comparison_rules": "Compare the deleted key and value and the error type.",
+          "api_version": "2023-11-01",
+          "conditions": "One emulator started with anonymous access and no external network.",
+          "client": {
+            "name": "azure-appconfiguration",
+            "version": "1.7.1"
+          }
+        },
+        "implementation": {
+          "result": "passed",
+          "artifact": "runs/app-configuration/client-view/appconfig-delete.json"
+        },
+        "reference": null,
+        "comparison": null,
+        "released_client": null
+      }
+    }
+  ],
+  "unsupported": [
+    {
+      "item": "ConfigurationStores_Create",
+      "reason": "The emulator serves the data plane only and has no Azure Resource Manager surface. The scope selects no control-plane operation, so the management client's store creation is outside the required set.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    }
+  ]
+}
