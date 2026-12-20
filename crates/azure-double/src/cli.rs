@@ -14,6 +14,7 @@ mod certificate;
 mod change;
 mod cloud;
 mod directory;
+mod init;
 mod management;
 mod portal;
 mod start;
@@ -45,6 +46,7 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Commands:
+  init   Create an editable tenant seed for the Azure CLI.
   start  Run Azure Double on this machine.
   Run 'azure-double start --help' for its options.
 
@@ -102,6 +104,9 @@ fn dispatch(
     // command line and before it binds a listener.
     if option.as_deref().is_some_and(|command| command == "start") {
         return start::run(args, registry, environment);
+    }
+    if option.as_deref().is_some_and(|command| command == "init") {
+        return init::run(args);
     }
     let Assembly {
         providers,
