@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using ContosoExpenses;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Identity.Web;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -10,7 +12,12 @@ var builder = WebApplication.CreateBuilder(args);
 // appsettings.json. Authority is the tenant's v2.0 issuer, Microsoft.Identity.Web's generic OpenID
 // Connect form, so the app reads the authority's metadata and signing keys from Azure Double.
 builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
-    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"));
+    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"))
+    .EnableTokenAcquisitionToCallDownstreamApi(GraphGroups.Scopes(builder.Configuration))
+    .AddInMemoryTokenCaches();
+// The backend call: the signed-in user's groups from the Microsoft Graph listener.
+builder.Services.AddHttpClient<GraphGroups>(client =>
+    client.BaseAddress = new Uri(builder.Configuration["Graph:BaseUrl"]!));
 // Microsoft.Identity.Web 4.18.0 copies Authority into Instance and then warns that it ignores
 // Authority because Instance is set. The app uses the authority as given, so it hides that one
 // category's warnings.
@@ -24,6 +31,9 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapRazorPages();
+
+app.MapGet("/api/groups", [Authorize] async (GraphGroups groups, CancellationToken cancellationToken) =>
+    Results.Ok(await groups.ListAsync(cancellationToken)));
 
 app.MapGet("/signin", () => Results.Challenge(
     new AuthenticationProperties { RedirectUri = "/account" },
@@ -41,3 +51,6 @@ app.MapPost("/signout", async (HttpContext context, IAntiforgery antiforgery) =>
         : Results.BadRequest());
 
 app.Run();
+
+// Lets the sample's tests host the app in process.
+public partial class Program;

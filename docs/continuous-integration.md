@@ -12,6 +12,14 @@ The workflow can only read the repository contents. Each action it uses is pinne
 
 [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference) checks weekly for new versions of the workflow's actions and of the crates the workspace depends on, as set in [.github/dependabot.yml](../.github/dependabot.yml). It proposes a version update only after that version has been public for 7 days, which gives others time to find and report a compromised release. Security updates don't wait. Action updates arrive together in one pull request, and each crate update arrives in its own. Action updates keep each action pinned to a full commit SHA with the version tag in a comment, as GitHub's [supported ecosystems page](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#github-actions) describes.
 
+## Samples
+
+The [Samples workflow](../.github/workflows/samples.yml) checks the samples under `samples/`. It runs on a pull request or a push to `main` that touches a sample or something every sample builds on: the Rust crates, the pinned base image and toolchain, the `.cargo` settings, the factory, the portal's built pages, `xtask`, or the workflow itself. It also runs on demand from the Actions tab. A change that touches none of those runs no sample job.
+
+Each sample is one entry in the workflow's matrix, and one job runs [`cargo xtask sample <name> test`](xtask.md#cargo-xtask-sample) for it. To add a sample, add it to the table in [xtask/src/sample.rs](../xtask/src/sample.rs) and one entry to the matrix. A test checks that the two lists name the same samples.
+
+For the Contoso Expenses sample, the task builds the sample's dev container image from its Containerfile, then runs the sample's tests in that image with no network. The image has no browser, so the browser tests skip there and the HTTP tests run.
+
 ## Branch rules
 
 [.github/rulesets/protect-main.json](../.github/rulesets/protect-main.json) holds the intended rules for `main`. It requires a pull request, squash merges, linear history, resolved review threads, the CLA check, every check that the [CI workflow](../.github/workflows/ci.yml) reports on a pull request, and an up-to-date branch. It blocks deleting and force pushing `main`, and requires no approval. The required checks keep a pull request from merging before its CI finishes: without them, auto-merge merges an approved pull request while its CI is still running, so a change that breaks the build can reach `main`. Each job reports one check named after the job, one for each matrix entry, such as `runtime (cleanup scope)`. A test in [xtask/src/required_checks.rs](../xtask/src/required_checks.rs), which `cargo xtask ci` runs, fails when the file doesn't require a check that the workflow reports or requires one that no job reports, so a change that adds or renames a job updates the file too.
