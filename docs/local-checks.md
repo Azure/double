@@ -1,0 +1,90 @@
+# Run the checks locally
+
+`cargo xtask ci` runs the standard CI suite, as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes. This page covers the tests that need a program outside the Rust toolchain, some of which the suite compiles for Clippy but doesn't run. It also covers how the factory prompt-check tests run, and the pre-commit hook. The [dependency policy](dependency-policy.md#run-the-check) covers `cargo xtask deny`, and [Development tasks](xtask.md) covers every other task.
+
+## Terminal tests
+
+On Linux, the [CLI tests](../crates/azure-double/tests/cli.rs) whose names start with `terminal::` run the executable on a pseudo-terminal to check the help banner. They create the pseudo-terminal with the `script` command from util-linux. Before you run them, check that `script --version` prints a line that starts with `script from util-linux`. To run only these tests, run `cargo test --locked -p azure-double --test cli terminal::`.
+
+If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
+
+## Bind tests
+
+Run the [bind tests](../crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test bind`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test.
+
+## OpenSSL certificate tests
+
+The [OpenSSL certificate tests](../crates/azure-double-tls/tests/name_constraint_openssl.rs) check the installation root with the `openssl` command. They build only with the `engine` feature of `azure-double-tls`. `cargo xtask ci` compiles them for Clippy but doesn't run them. When `openssl` isn't on the `PATH`, each test fails with a panic message that starts with `could not start openssl`. To run them, run this command from the repository root:
+
+```shell
+cargo test --locked -p azure-double-tls --features engine --test name_constraint_openssl
+```
+
+With OpenSSL 3.0, the target reports `test result: ok. 5 passed`. The [certificates design](design/certificates.md#tests) explains what the tests check.
+
+## Certificate command tests
+
+The tests in the following table check the [certificate commands](cli.md#manage-the-installation-root) with programs outside the Rust toolchain, so each one builds only with a feature of `azure-double`. `cargo xtask ci` compiles them for Clippy but doesn't run them. A test fails, rather than being skipped, when a program it needs is missing.
+
+| Test target | Feature | Needs | What it shows |
+|---|---|---|---|
+| [`certificate_env_curl`](../crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
+| [`certificate_env_dotnet`](../crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
+| [`certificate_browser_profile`](../crates/azure-double/tests/certificate_browser_profile.rs) | `engine` | `node` 24, for `node:sqlite` | SQLite reads the database `trust --browser-profile` writes as intact and holding only the installation root, a TLS verifier that trusts only that row accepts the authority's certificate, and `trust` and `untrust` leave a database with another certificate unchanged. |
+| [`trust_store`](../crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
+
+Run the first three from the repository root:
+
+```shell
+cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet --test certificate_browser_profile
+```
+
+The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time:
+
+```shell
+cargo test --locked -p azure-double --features trust-store --test trust_store -- --test-threads=1
+```
+
+Each target prints its test totals. Check that the run reports no failed or ignored tests.
+
+## Release file tests
+
+`cargo xtask package` builds the Linux release of `azure-double`: an installer, a `tar.gz` archive, and `SHA256SUMS`, in `target/package`. `cargo xtask artifact-check` then installs that release in a clean Azure Linux 4 container, with no network, source tree, or compiler, and checks the installed CLI and every listener of `azure-double start`. The check needs Podman on the `PATH`, so `cargo xtask ci` doesn't run it. For every pull request, the `runtime (release artifacts)` CI jobs run the [artifact tests](../xtask/tests/artifact.rs) on x86-64 and arm64 Linux. Those tests build the release and run the check, so running them yourself is optional. The task builds only Linux targets. On x86-64 Linux, run the commands below. On arm64 Linux with Podman, install musl's C compiler and run `cargo xtask package --target aarch64-unknown-linux-musl` in place of the first command, as [Development tasks](xtask.md#cargo-xtask-package) describes.
+
+```shell
+cargo xtask package
+cargo xtask artifact-check
+```
+
+The check prints `ok` for each check that passes and exits with status 0 when all of them pass: 12 for the local build, plus one per distribution for a static build. [Development tasks](xtask.md#cargo-xtask-artifact-check) lists the checks and shows the output, and the [CLI guide](cli.md#install-the-cli) describes the release files and how users install them. The [artifact tests](../xtask/tests/artifact.rs) build only with the `engine` feature of `xtask`. They run the check with Podman, and fail when Podman isn't on the `PATH`:
+
+```shell
+cargo test --locked -p xtask --features engine --test artifact
+```
+
+## Container image test
+
+The [`container_image`](../xtask/tests/container_image.rs) test checks the [container image](container-image.md) that [`container/Containerfile`](../container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with `--network none` and a read-only root file system, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
+
+```shell
+cargo build --release --locked --package azure-double
+AZURE_DOUBLE_LINUX_BINARY=target/release/azure-double cargo test --locked -p xtask --features engine --test container_image
+```
+
+The target reports `test result: ok. 1 passed`.
+
+## Factory prompt-check tests
+
+The [factory prompt-check tests](../factory/checks/prompts/tests/prompts/support.rs) use temporary storage for inputs and reports, not executables. They run the Cargo-built `runner` directly and link the `acceptance` stand-in beside the test executable, so the workflows can run with execution disabled in the temporary directory.
+
+## Pre-commit hook
+
+The pre-commit hook in [.githooks/pre-commit](../.githooks/pre-commit) runs rustfmt and Clippy at the workspace lint levels before each commit, then [cargo xtask lint --staged](xtask.md#cargo-xtask-lint-content), which checks the staged files' content, such as their final newlines. It stops the commit when any check fails. Clippy runs with the same arguments as the `clippy` step of `cargo xtask ci`. The hook checks a copy of the staged files in `target/pre-commit/staged`, so unstaged edits and untracked files don't change the result. It builds in that clone's `target/pre-commit` and ignores `CARGO_TARGET_DIR`, because a build directory shared with another clone can hold a newer result for the same path and hide a finding. It uses the toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml).
+
+Git doesn't run hooks from a fresh clone. To turn on the hook for one clone, run this command from the repository root:
+
+```shell
+git config core.hooksPath .githooks
+```
+
+The setting applies only to that clone. To turn the hook off, run `git config --unset core.hooksPath`. The hook's tests in [xtask/tests/commit_hook.rs](../xtask/tests/commit_hook.rs) commit in small scratch repositories inside the test run's temporary directory and never change your Git configuration. Each repository holds one crate under this workspace's lint levels and lint configuration, so the hook applies the workspace's rules without building the workspace. It also holds a stand-in `xtask` crate that takes the place of the content rules.

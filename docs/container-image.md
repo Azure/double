@@ -194,4 +194,4 @@ Reading the document from standard input works too: `podman exec -i double azure
 
 ## The behavior test
 
-The [`container_image`](../xtask/tests/container_image.rs) test builds this image, runs it with `--network none` and a read-only root file system, waits for the readiness answer, and checks that the container runs as `65532:65532`, answers a management operation, and writes the installation root under `XDG_STATE_HOME`. See [Contributing](../CONTRIBUTING.md) for the command.
+The [`container_image`](../xtask/tests/container_image.rs) test builds this image, runs it with `--network none` and a read-only root file system, waits for the readiness answer, and checks that the container runs as `65532:65532`, answers a management operation, and writes the installation root under `XDG_STATE_HOME`. See [Run the checks locally](local-checks.md#container-image-test) for the command.

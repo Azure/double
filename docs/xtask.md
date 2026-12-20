@@ -575,7 +575,7 @@ This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`
 
 The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all eight steps pass, the last line is `all 8 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
 
-`cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](../CONTRIBUTING.md#check-each-commit) runs it.
+`cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](local-checks.md#pre-commit-hook) runs it.
 
 The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, content, or dependency-policy failure without waiting for the whole suite.
 
