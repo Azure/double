@@ -24,7 +24,8 @@
 //! assert_eq!(public.resource_manager_audience(), "https://management.core.windows.net/");
 //!
 //! let own = CloudProfile::azure_double("azure-double.localhost").unwrap();
-//! assert_eq!(own.key_vault_dns_suffix, "vault.azure-double.localhost");
+//! assert_eq!(public.key_vault_dns_suffix, None);
+//! assert_eq!(own.key_vault_dns_suffix.as_deref(), Some("vault.azure-double.localhost"));
 //! assert!(CloudProfile::azure_double("example.com").is_err());
 //! ```
 //!
@@ -82,8 +83,12 @@ pub enum Kind {
 
 /// The endpoints and identities of one cloud.
 ///
-/// Host names carry no scheme or port: a listener's port comes from its origin. Audiences and
-/// resource IDs are written as the cloud publishes them.
+/// Address fields name where a service listens: Azure Double's own cloud derives each from its
+/// suffix, and the public profile leaves them `None`, because its services listen at the running
+/// origins and never at a public host. Identity fields (issuers, audiences, resource and
+/// application IDs) hold the values tokens and clients use in either profile. Host names carry no
+/// scheme or port: a listener's port comes from its origin. Audiences and resource IDs are
+/// written as the cloud publishes them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct CloudProfile {
@@ -95,29 +100,31 @@ pub struct CloudProfile {
     /// The DNS suffix of Azure Double's own names, such as `azure-double.localhost`, or `None`
     /// for the public cloud.
     pub suffix: Option<String>,
-    /// The sign-in authority's host.
-    pub authority_host: String,
+    /// The sign-in authority's host, or `None` when the authority is a running origin.
+    pub authority_host: Option<String>,
     /// The v1.0 token issuer before the tenant ID: the issuer is this, the tenant, and `/`.
     pub v1_issuer_prefix: String,
-    /// Resource Manager's host.
-    pub resource_manager_host: String,
+    /// Resource Manager's host, or `None` when Resource Manager is a running origin.
+    pub resource_manager_host: Option<String>,
     /// Resource Manager's token audiences as the cloud metadata publishes them, the one the Azure
     /// CLI asks for first.
     pub resource_manager_audiences: Vec<String>,
-    /// Microsoft Graph's host.
-    pub graph_host: String,
+    /// Microsoft Graph's host, or `None` when Graph is a running origin.
+    pub graph_host: Option<String>,
     /// Microsoft Graph's resource ID, with its final `/` as the Azure CLI writes it.
     pub graph_resource_id: String,
     /// Microsoft Graph's application ID audience.
     pub graph_app_id: &'static str,
-    /// The DNS suffix a vault's name goes before, such as `vault.azure.net`.
-    pub key_vault_dns_suffix: String,
+    /// The DNS suffix a vault's name goes before, such as `vault.azure-double.localhost`, or
+    /// `None` when the Key Vault origin decides vault addresses.
+    pub key_vault_dns_suffix: Option<String>,
     /// Key Vault's URL audience.
     pub key_vault_audience: String,
     /// Key Vault's application ID audience.
     pub key_vault_app_id: &'static str,
-    /// The DNS suffix a storage account's service host ends with, such as `core.windows.net`.
-    pub storage_dns_suffix: String,
+    /// The DNS suffix a storage account's service host ends with, such as
+    /// `core.azure-double.localhost`, or `None` when the Storage origin decides them.
+    pub storage_dns_suffix: Option<String>,
     /// The Storage audience every cloud accepts. The per-account audience is the account's
     /// service URL under [`CloudProfile::storage_dns_suffix`].
     pub storage_audience: &'static str,
@@ -125,27 +132,28 @@ pub struct CloudProfile {
 
 impl CloudProfile {
     /// The public cloud's identities, as the Azure CLI's built-in `AzureCloud` and Resource
-    /// Manager's public metadata give them.
+    /// Manager's public metadata give them, with no addresses: its services are at the running
+    /// origins.
     #[must_use]
     pub fn public() -> Self {
         Self {
             kind: Kind::Public,
             name: CLOUD_NAME.to_owned(),
             suffix: None,
-            authority_host: "login.microsoftonline.com".to_owned(),
+            authority_host: None,
             v1_issuer_prefix: "https://sts.windows.net/".to_owned(),
-            resource_manager_host: "management.azure.com".to_owned(),
+            resource_manager_host: None,
             resource_manager_audiences: vec![
                 "https://management.core.windows.net/".to_owned(),
                 "https://management.azure.com/".to_owned(),
             ],
-            graph_host: "graph.microsoft.com".to_owned(),
+            graph_host: None,
             graph_resource_id: "https://graph.microsoft.com/".to_owned(),
             graph_app_id: GRAPH_APP_ID,
-            key_vault_dns_suffix: "vault.azure.net".to_owned(),
+            key_vault_dns_suffix: None,
             key_vault_audience: "https://vault.azure.net".to_owned(),
             key_vault_app_id: KEY_VAULT_APP_ID,
-            storage_dns_suffix: "core.windows.net".to_owned(),
+            storage_dns_suffix: None,
             storage_audience: STORAGE_AUDIENCE,
         }
     }
@@ -163,7 +171,7 @@ impl CloudProfile {
                 suffix: suffix.to_owned(),
             });
         }
-        let name = |service: &str| format!("{service}.{suffix}");
+        let name = |service: &str| Some(format!("{service}.{suffix}"));
         let url = |service: &str| format!("https://{service}.{suffix}");
         Ok(Self {
             kind: Kind::AzureDouble,
@@ -269,20 +277,63 @@ mod tests {
     fn every_name_of_the_own_cloud_derives_from_its_suffix() {
         let own = CloudProfile::azure_double("contoso.localhost").expect("a valid suffix");
         assert_eq!(own.name, "contoso.localhost");
-        assert_eq!(own.authority_host, "login.contoso.localhost");
-        assert_eq!(own.resource_manager_host, "management.contoso.localhost");
+        assert_eq!(
+            own.authority_host.as_deref(),
+            Some("login.contoso.localhost")
+        );
+        assert_eq!(
+            own.resource_manager_host.as_deref(),
+            Some("management.contoso.localhost")
+        );
         assert_eq!(
             own.resource_manager_audiences,
             ["https://management.contoso.localhost/"]
         );
         assert_eq!(own.graph_resource_id, "https://graph.contoso.localhost/");
-        assert_eq!(own.key_vault_dns_suffix, "vault.contoso.localhost");
-        assert_eq!(own.storage_dns_suffix, "core.contoso.localhost");
+        assert_eq!(
+            own.key_vault_dns_suffix.as_deref(),
+            Some("vault.contoso.localhost")
+        );
+        assert_eq!(
+            own.storage_dns_suffix.as_deref(),
+            Some("core.contoso.localhost")
+        );
         assert_eq!(own.v1_issuer("t"), "https://sts.contoso.localhost/t/");
         let default = CloudProfile::azure_double(DEFAULT_SUFFIX).expect("the default suffix");
         assert_eq!(
-            format!("*.{}", default.key_vault_dns_suffix),
+            format!(
+                "*.{}",
+                default.key_vault_dns_suffix.expect("a vault suffix")
+            ),
             KEY_VAULT_WILDCARD
+        );
+    }
+
+    /// The public profile is identities only: its services' addresses are the running origins,
+    /// so no address field holds a public host. Azure Double's own cloud derives each from its
+    /// suffix.
+    #[test]
+    fn only_the_own_cloud_names_addresses() {
+        let addresses = |profile: &CloudProfile| {
+            [
+                format!("{:?}", profile.authority_host),
+                format!("{:?}", profile.resource_manager_host),
+                format!("{:?}", profile.graph_host),
+                format!("{:?}", profile.key_vault_dns_suffix),
+                format!("{:?}", profile.storage_dns_suffix),
+            ]
+        };
+        assert_eq!(addresses(&CloudProfile::public()), ["None"; 5]);
+        let own = CloudProfile::azure_double("contoso.localhost").expect("a valid suffix");
+        assert_eq!(
+            addresses(&own),
+            [
+                r#"Some("login.contoso.localhost")"#,
+                r#"Some("management.contoso.localhost")"#,
+                r#"Some("graph.contoso.localhost")"#,
+                r#"Some("vault.contoso.localhost")"#,
+                r#"Some("core.contoso.localhost")"#,
+            ]
         );
     }
 
