@@ -589,11 +589,7 @@ impl Session<'_> {
         );
         let change = match existing {
             Some(listed) if !same_azure_cli_cloud(listed, registration) => {
-                return Err(format!(
-                    "The Azure CLI already has a cloud named {cloud} with other endpoints, so \
-                     azure-double cloud register changed nothing in it. Run 'azure-double cloud \
-                     unregister --client azure-cli' to remove that cloud, then run register again."
-                ));
+                return Err(azure_cli_other_endpoints(cloud, active == cloud));
             }
             Some(_) if active == cloud => {
                 return Ok(Some(
@@ -798,9 +794,8 @@ impl Session<'_> {
             }
             return Err(format!(
                 "Azure PowerShell already has an environment named {cloud} with other endpoints, \
-                 so azure-double cloud register changed nothing in it. Run 'azure-double cloud \
-                 unregister --client azure-powershell' to remove that environment, then run \
-                 register again."
+                 so azure-double cloud register changed nothing in it. To remove that \
+                 environment, run 'Remove-AzEnvironment -Name {cloud}', then run register again."
             ));
         }
         let previous = match recorded {
@@ -1201,6 +1196,26 @@ fn same_endpoint(listed: &Value, expected: &str) -> bool {
     listed
         .as_str()
         .is_some_and(|listed| listed.trim_end_matches('/') == expected.trim_end_matches('/'))
+}
+
+/// The refusal when the Azure CLI has a cloud named `cloud` with other endpoints. Register didn't
+/// add that cloud, so `cloud unregister` wouldn't remove it: the message names the Azure CLI's own
+/// commands, which refuse to unregister the selected cloud.
+fn azure_cli_other_endpoints(cloud: &str, selected: bool) -> String {
+    if selected {
+        format!(
+            "The Azure CLI already has a cloud named {cloud} with other endpoints, and has \
+             it selected, so azure-double cloud register changed nothing in it. To remove that \
+             cloud, run 'az cloud set --name {AZURE_CLI_DEFAULT_CLOUD}', then 'az cloud \
+             unregister --name {cloud}', then run register again."
+        )
+    } else {
+        format!(
+            "The Azure CLI already has a cloud named {cloud} with other endpoints, so \
+             azure-double cloud register changed nothing in it. To remove that cloud, run 'az \
+             cloud unregister --name {cloud}', then run register again."
+        )
+    }
 }
 
 /// Whether a cloud `az cloud list` lists has this registration's endpoints.
