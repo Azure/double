@@ -8,6 +8,7 @@
     "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
     "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
     "official_implementation": { "type": "boolean" },
+    "review/held": { "type": "boolean" },
     "listed": {
       "type": "object",
       "required": ["cause", "clears"],
@@ -20,6 +21,16 @@
     "numbered_cause": { "type": "object", "properties": { "cause": { "const": 0 } } },
     "numbered_clears": { "type": "object", "properties": { "clears": { "enum": [0, true] } } },
     "numbered_input": { "type": "object", "properties": { "input": { "enum": [1, false] } } },
+    "false_cause": { "type": "object", "properties": { "cause": false } },
+    "disjoint_cause": {
+      "type": "object",
+      "properties": { "cause": { "const": "The request names no outcome.", "enum": [0] } }
+    },
+    "closed_without_clears": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "cause": { "type": "string" } }
+    },
     "read_input": {
       "type": "object",
       "required": ["cause", "clears", "input"],

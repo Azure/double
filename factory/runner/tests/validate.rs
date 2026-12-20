@@ -596,7 +596,7 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 9] = [
+const VALID: [(&str, Edit); 10] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -635,6 +635,15 @@ const VALID: [(&str, Edit); 9] = [
         "branch that holds with a required input that may be null",
         |w| {
             holds(w, "block-fields.schema.json", "/nullable_input");
+        },
+    ),
+    (
+        "branch whose condition names a property with `/` through its escape `~1`",
+        |w| {
+            holds(w, "block-fields.schema.json", "/listed");
+            let branches = &mut step(w, "select-scope")["transitions"]["branches"];
+            let last = branches.as_array_mut().unwrap().last_mut().unwrap();
+            last["when"] = "/review~1held".into();
         },
     ),
 ];
@@ -1235,6 +1244,24 @@ const CASES: &[(&str, &str, Edit)] = &[
         |w| holds(w, "block-fields.schema.json", "/numbered_input"),
     ),
     (
+        "hold whose cause admits no value",
+        "step `select-scope`: branch hold `/false_cause` names a block whose `cause` can't be a \
+         string",
+        |w| holds(w, "block-fields.schema.json", "/false_cause"),
+    ),
+    (
+        "hold whose cause const and enum share no value",
+        "step `select-scope`: branch hold `/disjoint_cause` names a block whose `cause` can't be \
+         a string",
+        |w| holds(w, "block-fields.schema.json", "/disjoint_cause"),
+    ),
+    (
+        "hold whose closed block leaves out clears",
+        "step `select-scope`: branch hold `/closed_without_clears` names a property that can't \
+         hold a block: an object with `cause` and `clears`",
+        |w| holds(w, "block-fields.schema.json", "/closed_without_clears"),
+    ),
+    (
         "hold whose required input names no input the step reads",
         "step `select-scope`: branch hold `/unread_input` names a block whose required `input` \
          lists no workflow input that the step reads",
@@ -1277,6 +1304,9 @@ const CHECKER_ONLY: &[&str] = &[
     "hold whose cause is a constant number",
     "hold whose clears lists no string",
     "hold whose input lists neither a string nor null",
+    "hold whose cause admits no value",
+    "hold whose cause const and enum share no value",
+    "hold whose closed block leaves out clears",
     "hold whose required input names no input the step reads",
 ];
 
