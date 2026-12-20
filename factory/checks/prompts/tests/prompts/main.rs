@@ -96,6 +96,10 @@ const TESTS: &[harness::Test] = &[
         early::scenario_client_was_analyzed,
     ),
     (
+        "scenario_sender_was_selected",
+        early::scenario_sender_was_selected,
+    ),
+    (
         "locked_scenario_names_its_client",
         early::locked_scenario_names_its_client,
     ),

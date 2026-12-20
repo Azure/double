@@ -324,6 +324,7 @@ fn check_step(
                 &output,
                 input("references"),
                 input("discover-behavior"),
+                input("select-scope"),
             ));
             if contract >= 5 {
                 defects.extend(scenarios::pack(&output));
