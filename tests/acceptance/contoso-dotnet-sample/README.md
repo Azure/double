@@ -4,7 +4,7 @@ This test runs the [Contoso Expenses sample](../../../samples/contoso-dotnet) th
 
 The browser runs in the portal check image, the [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) image that [portal/Containerfile.test](../../../portal/Containerfile.test) builds with the portal's locked `playwright-core` and a checksum-verified Microsoft Edge. Build it once as the [portal README](../../../portal/README.md#check-the-built-pages) describes. Then build the sample's image from the repository root with the sample's [Containerfile](../../../samples/contoso-dotnet/.devcontainer/Containerfile), which compiles Azure Double from the checkout and takes several minutes:
 
-```sh
+```bash
 podman build --build-arg-file <(sh xtask/ci/build-args.sh) --file samples/contoso-dotnet/.devcontainer/Containerfile --tag localhost/contoso-dotnet-sample:test .
 ```
 

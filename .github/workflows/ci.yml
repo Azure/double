@@ -248,7 +248,7 @@ jobs:
       - name: Build the portal check image
         run: |
           podman pull "$(cat xtask/ci/azure-linux-image)"
-          sh xtask/ci/build-args.sh "$RUNNER_TEMP/build-args"
+          sh xtask/ci/build-args.sh > "$RUNNER_TEMP/build-args"
           podman build --pull=never --build-arg-file "$RUNNER_TEMP/build-args" -f .devcontainer/Containerfile \
             -t localhost/double-portal-toolchain .devcontainer
           image="localhost/portal-check:$(git rev-parse --short HEAD)"

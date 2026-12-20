@@ -286,9 +286,16 @@ jobs:
 
       # The release job's inputs can't read a file, so this step reads its image from
       # xtask/ci/azure-linux-image and its toolchain from rust-toolchain.toml, in the build commit.
+      # The reader comes from this workflow's revision, because a build commit from before the
+      # reader existed still has both files but not the reader.
       - name: Read the release job's image and toolchain
         id: build-args
-        run: sh xtask/ci/build-args.sh >> "$GITHUB_OUTPUT"
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          git fetch --quiet --no-tags --depth 1 origin "$WORKFLOW_SHA"
+          git show "$WORKFLOW_SHA:xtask/ci/build-args.sh" > "$RUNNER_TEMP/build-args.sh"
+          sh "$RUNNER_TEMP/build-args.sh" "$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
 
       - name: Download the Linux x86-64 files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -182,7 +182,7 @@ Provisioning and checking are separate. Building the image downloads the system 
 
 To build the image and run the checks from a terminal, run these commands from the repository root in Bash. The workspace runs from a volume that holds a clone of the repository, so build output stays out of your working tree.
 
-```shell
+```bash
 podman build --tag azure-double-dev --build-arg-file <(sh xtask/ci/build-args.sh) --build-arg "CARGO_REGISTRY_MIRROR=${CARGO_REGISTRY_MIRROR:-}" --file .devcontainer/Containerfile .devcontainer
 podman run --rm --network none azure-double-dev sh -c 'grep -E "^(ID|VERSION_ID)=" /etc/os-release && id -un'
 podman volume create azure-double-workspace

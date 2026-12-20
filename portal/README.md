@@ -85,9 +85,9 @@ The suite runs one test file at a time and takes about ten minutes.
 
 ## Check the built pages
 
-Run the following commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). The image restores the npm packages from the public npm registry; to use another registry, set `NPM_REGISTRY` to its URL. If you use a crate mirror, set `CARGO_REGISTRY_MIRROR` to its `sparse+` URL. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example-with-faults` from the checked-in `portal/dist` in the [Azure Linux development image](../.devcontainer/Containerfile), verifies the browser package's signature and checksum, and installs the locked npm packages. Both images take the base image and Rust toolchain as build arguments with no default, which [xtask/ci/build-args.sh](../xtask/ci/build-args.sh) reads from [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) and [rust-toolchain.toml](../rust-toolchain.toml). Only provisioning needs network access.
+Run the following Bash commands from the workspace root on an x86-64 machine with [Podman](https://podman.io/). The image restores the npm packages from the public npm registry; to use another registry, set `NPM_REGISTRY` to its URL. If you use a crate mirror, set `CARGO_REGISTRY_MIRROR` to its `sparse+` URL. The [test image recipe](Containerfile.test) builds `azure-double` and `azure-double-example-with-faults` from the checked-in `portal/dist` in the [Azure Linux development image](../.devcontainer/Containerfile), verifies the browser package's signature and checksum, and installs the locked npm packages. The development image takes the base image and the Rust toolchain as build arguments with no default. The test image takes only the base image, for its final stage, and builds in the development image, which has the toolchain. [xtask/ci/build-args.sh](../xtask/ci/build-args.sh) prints both from [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) and [rust-toolchain.toml](../rust-toolchain.toml); the commands pass its output to both builds, so run them in Bash. Only provisioning needs network access.
 
-```shell
+```bash
 toolchain="localhost/double-portal-toolchain:$$"
 image="localhost/portal-check:$(git rev-parse --short HEAD)-$$"
 podman pull "$(cat xtask/ci/azure-linux-image)"

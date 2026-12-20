@@ -1,6 +1,6 @@
 {
   "name": "Azure Double",
-  "initializeCommand": ["git", "-c", "alias.dev-container-build-args=!sh xtask/ci/build-args.sh .devcontainer/build-args", "dev-container-build-args"],
+  "initializeCommand": ["git", "-c", "alias.dev-container-build-args=!sh xtask/ci/build-args.sh > .devcontainer/build-args", "dev-container-build-args"],
   "build": {
     "dockerfile": "Containerfile",
     "context": ".",
