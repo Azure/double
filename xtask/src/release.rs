@@ -82,7 +82,7 @@ fn is_number(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_version;
+    use super::{is_build_version, is_version};
 
     #[test]
     fn accepts_three_numbers_and_an_optional_pre_release() {
