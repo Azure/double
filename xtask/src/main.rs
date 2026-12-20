@@ -12,6 +12,7 @@ mod dev_container;
 mod flags;
 mod guide_check;
 mod image;
+mod input_cache;
 mod lint_fixtures;
 mod lint_map;
 mod moment;
@@ -80,6 +81,12 @@ Tasks:
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
                  docker-archive there, and add it to SHA256SUMS
+  input-cache <directory> [crates] [npm] [system]
+                 Download the locked crates, the portal's npm packages, and
+                 the system packages of an isolated run into a cache that
+                 DOUBLE_INPUT_CACHE names, with this account's Cargo and npm
+                 settings and the image's package repositories.
+                 --manifest-path <Cargo.toml> reads another workspace
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
                  no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
@@ -125,6 +132,7 @@ fn main() -> ExitCode {
         Some("contoso-sample") => return contoso_sample::run(args),
         Some("deny") => deny::run(args),
         Some("image") => image::run(args),
+        Some("input-cache") => input_cache::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {
             (containerfile, None) => dev_container::run(containerfile.as_deref().map(Path::new)),
             (_, Some(_)) => Err(USAGE.into()),

@@ -209,6 +209,7 @@ jobs:
           - { name: failed check, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_check_preserves_failure_and_removes_resources' }
           - { name: failed cleanup, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_cleanup_makes_a_passing_check_fail' }
           - { name: concurrent worktrees, jobs: 2, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture --test-threads=1' }
+          - { name: input cache, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test input_cache_engine -- --nocapture --test-threads=1' }
     env:
       DOUBLE_TEST_RUNTIME: podman
       # The cleanup-scope lane runs python3 in its containers, and the Azure Linux core image has none.

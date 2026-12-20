@@ -58,6 +58,12 @@ Tasks:
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
                  docker-archive there, and add it to SHA256SUMS
+  input-cache <directory> [crates] [npm] [system]
+                 Download the locked crates, the portal's npm packages, and
+                 the system packages of an isolated run into a cache that
+                 DOUBLE_INPUT_CACHE names, with this account's Cargo and npm
+                 settings and the image's package repositories.
+                 --manifest-path <Cargo.toml> reads another workspace
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
                  no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
@@ -493,6 +499,10 @@ cargo xtask package --target x86_64-unknown-linux-musl
 cargo xtask image
 cargo xtask artifact-check
 ```
+
+## cargo xtask input-cache
+
+This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated workspace checks](hermetic-runs.md#input-cache). It downloads the locked crates with the account's Cargo settings, the portal's locked npm packages with the account's npm settings, and the system packages from the pinned image's repositories, and stores each file by the digest its lockfile records. It names each package the configured source can't supply and asks no other registry.
 
 ## cargo xtask lint
 

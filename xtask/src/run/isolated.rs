@@ -99,8 +99,35 @@ fn checkout(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Pat
     Ok(clone)
 }
 
+/// The volume that mounts the input cache that `DOUBLE_INPUT_CACHE` names, read-only, into the
+/// provisioning container. The cache replaces the Cargo settings that `DOUBLE_CARGO_CONFIG`
+/// copies in, so a run takes one or the other.
+fn input_cache(cache: Option<&OsStr>, cargo_config: bool) -> Result<Option<String>> {
+    let Some(cache) = cache else {
+        return Ok(None);
+    };
+    if cargo_config {
+        return Err("set DOUBLE_INPUT_CACHE or DOUBLE_CARGO_CONFIG, not both".into());
+    }
+    let path = cache
+        .to_str()
+        .filter(|path| Path::new(path).has_root())
+        .ok_or_else(|| {
+            format!(
+                "DOUBLE_INPUT_CACHE names a directory by its full path on the engine's host, \
+                 not {}",
+                cache.display()
+            )
+        })?;
+    Ok(Some(format!("{path}:/input-cache:ro")))
+}
+
 fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Resource> {
     let runtime = run.runtime;
+    let cache = input_cache(
+        env::var_os("DOUBLE_INPUT_CACHE").as_deref(),
+        env::var_os("DOUBLE_CARGO_CONFIG").is_some(),
+    )?;
     let base = BASE.trim();
     if !Command::new(runtime.name())
         .args(["image", "inspect", base])
@@ -114,21 +141,20 @@ fn provision(root: &Path, run: &Manifest, commit: &str, tree: &str) -> Result<Re
     let prep = reserve(root, run, Kind::Container, "provision")?;
     let name = &prep.name;
     let label = format!("{LABEL}={}", run.id);
-    execute(
-        runtime,
-        &[
-            "run",
-            "--pull=never",
-            "--detach",
-            "--name",
-            name,
-            "--label",
-            &label,
-            base,
-            "sleep",
-            "infinity",
-        ],
-    )?;
+    let mut args = vec![
+        "run",
+        "--pull=never",
+        "--detach",
+        "--name",
+        name,
+        "--label",
+        &label,
+    ];
+    if let Some(volume) = &cache {
+        args.extend(["--volume", volume]);
+    }
+    args.extend([base, "sleep", "infinity"]);
+    execute(runtime, &args)?;
     mark_created(root, run, &prep)?;
     inspect(run, &prep)?;
     copy(runtime, clone.as_os_str(), &format!("{name}:/build"))?;
@@ -289,7 +315,36 @@ pub(crate) fn acceptance(runtime: &str) -> Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::build_jobs;
+    use std::ffi::OsStr;
+
+    use super::{build_jobs, input_cache};
+
+    #[test]
+    fn the_input_cache_mounts_read_only_and_only_when_named() {
+        assert_eq!(input_cache(None, true).unwrap(), None);
+        assert_eq!(
+            input_cache(Some(OsStr::new("/srv/cache")), false)
+                .unwrap()
+                .as_deref(),
+            Some("/srv/cache:/input-cache:ro")
+        );
+    }
+
+    #[test]
+    fn an_input_cache_with_cargo_settings_or_a_relative_path_is_refused() {
+        let both = input_cache(Some(OsStr::new("/srv/cache")), true).unwrap_err();
+        assert_eq!(
+            both.to_string(),
+            "set DOUBLE_INPUT_CACHE or DOUBLE_CARGO_CONFIG, not both"
+        );
+        for path in ["cache", "../cache"] {
+            let error = input_cache(Some(OsStr::new(path)), false).unwrap_err();
+            assert!(
+                error.to_string().ends_with(&format!("not {path}")),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn the_container_builds_with_one_job_unless_the_host_asks_for_more() {

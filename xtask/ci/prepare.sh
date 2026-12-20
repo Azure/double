@@ -38,11 +38,18 @@ PUBLIC_NPM_REGISTRY=https://registry.npmjs.org/
 
 portal=${PORTAL:-true}
 
-system() {
-  local packages=(ca-certificates curl gcc git glibc-devel gzip make shadow-utils tar util-linux-script)
+# Prints the system packages that the system step installs, one per line. xtask/ci/provision.sh
+# reads the same list to fill and install from an input cache.
+system_packages() {
+  printf '%s\n' ca-certificates curl gcc git glibc-devel gzip make shadow-utils tar util-linux-script
   if [[ $portal == true ]]; then
-    packages+=(nodejs24 nodejs24-npm)
+    printf '%s\n' nodejs24 nodejs24-npm
   fi
+}
+
+system() {
+  local packages
+  mapfile -t packages < <(system_packages)
   tdnf install -y "${packages[@]}"
   tdnf clean all
 }
