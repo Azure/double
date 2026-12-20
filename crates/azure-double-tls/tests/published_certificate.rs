@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azure_double_tls::{
-    CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, InstallationRoot, ROOT_FILE_NAME, RootError,
+    CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, InstallationRoot, ROOT_FILE_NAME,
+    RootCertificate, RootError,
 };
 
 #[path = "support/access.rs"]
@@ -91,6 +92,33 @@ fn publishing_writes_the_certificate_and_never_the_key() {
             CERTIFICATE_FILE_NAME,
             ROOT_FILE_NAME
         ]
+    );
+}
+
+#[test]
+fn publishing_a_public_root_creates_a_private_directory_without_a_key() {
+    let source = state_directory("public-source");
+    let root = InstallationRoot::load_or_create(&source, now()).unwrap();
+    let public =
+        RootCertificate::from_file_contents(root.certificate_der().as_ref(), now()).unwrap();
+    let directory = state_directory("public");
+
+    let published = public.publish_certificate(&directory).unwrap();
+
+    assert_private(&directory);
+    let name = only_hash_name(published.directory());
+    for path in [
+        published.directory().join(name),
+        published.file().to_owned(),
+    ] {
+        assert_private(&path);
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, root.certificate_pem());
+        assert!(!text.contains("PRIVATE KEY"));
+    }
+    assert_eq!(
+        file_names(&directory),
+        [CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME]
     );
 }
 

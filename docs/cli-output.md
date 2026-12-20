@@ -21,6 +21,7 @@ Commands:
 
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
+  client       Run a client against an explicit test scenario in its own profile.
   cloud        Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.
   directory    Check a tenant document.
   management   Print the reference for the management commands and API.
@@ -88,6 +89,7 @@ Commands:
 
 Command groups:
   certificate  Manage the installation root for HTTPS certificates.
+  client       Run a client against an explicit test scenario in its own profile.
   cloud        Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.
   directory    Check a tenant document.
   management   Print the reference for the management commands and API.
@@ -162,6 +164,8 @@ exit 2
 | `0` | Help or version was written to standard output, `directory check` found the tenant document valid, `init` wrote the seed, a `certificate` command finished or found nothing to change, `start` or `portal start` stopped after Ctrl+C, or a management command succeeded. |
 | `1` | `directory check` found the file unreadable or the tenant document invalid, `init` couldn't create the directory or the seed, a `certificate` command couldn't use the state directory or change the trust store, `start` or `portal start` couldn't bind a listener, `start` couldn't import a seed, or Azure Double refused a management request or didn't answer it, and the CLI reported it on standard error; or the CLI couldn't write its output and printed no message. |
 | `2` | Usage error. Standard error names the problem and where to find the syntax. |
+
+`client run azure-cli` forwards the Azure CLI command's numeric exit status. Its own setup failures use `1`, and argument errors use `2`.
 
 Status `1` appears when standard output can't accept the text, as with a full device:
 

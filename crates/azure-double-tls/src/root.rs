@@ -429,7 +429,7 @@ pub(crate) fn temporary_name(name: &str) -> Result<String, RootError> {
 }
 
 /// PEM with LF line endings on every platform.
-fn pem_config() -> pem::EncodeConfig {
+pub(crate) fn pem_config() -> pem::EncodeConfig {
     pem::EncodeConfig::new().set_line_ending(pem::LineEnding::LF)
 }
 
