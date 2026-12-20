@@ -293,20 +293,19 @@ fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Byt
     } else {
         "localhost"
     };
-    let cloud = cli::Registration::of(origins)
-        .map(|cloud| format!(",\"cloud\":{}", cloud.to_json()))
-        .unwrap_or_default();
-    let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers},\"addressing\":\"{addressing}\",\"endpoints\":{}{cloud}}}\n",
-        env!("AZURE_DOUBLE_BUILD_VERSION"),
-        serde_json::Value::from(cli::CAPABILITIES),
-        serde_json::Value::Object(cli::endpoints(origins)),
-    );
-    let mut response = Response::new(Full::new(Bytes::from(body)));
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
+    let mut body = serde_json::json!({
+        "status": "ready",
+        "version": env!("AZURE_DOUBLE_BUILD_VERSION"),
+        "portal": {"status": "running", "address": portal},
+        "capabilities": cli::CAPABILITIES,
+        "providers": providers,
+        "addressing": addressing,
+        "endpoints": cli::endpoints(origins),
+    });
+    if let Some(cloud) = cli::Registration::of(origins) {
+        body["cloud"] = cloud.to_json();
+    }
+    azure_double_provider::response::json(StatusCode::OK, &body).map(Full::new)
 }
 
 /// Answers 405 with an `Allow` header that lists `methods` in the order their routes are
