@@ -81,8 +81,9 @@ function notStarted(list) {
   const notice = h("p", { role: "status", "aria-live": "polite", className: "hint" });
   const section = h("section", { "aria-labelledby": "not-started-heading" },
     h("h2", { id: "not-started-heading" }, "Services not running"),
-    h("p", {}, "Services this build of Azure Double includes that this instance didn't start. For each one, a request to its listener "
-      + "or its management operations answers 503 ServiceNotStarted. To add one, stop Azure Double and start it again with its option, together with the ones you use now."));
+    h("p", {}, "Services this build of Azure Double includes that this instance didn't start. For each one, a request to its management operations, "
+      + "or to its listener when no running service serves that listener, answers 503 ServiceNotStarted. When a running service serves "
+      + "the same listener, a request that no running service handles answers 501 NotImplemented. To add one, stop Azure Double and start it again with its option, together with the ones you use now."));
   if (list.length === 0) {
     section.append(empty("Every service is running", "This instance runs every service this build includes."));
     return section;

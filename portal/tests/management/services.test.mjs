@@ -64,7 +64,7 @@ test("asked_for_service_shows_why_each_service_runs", async (t) => {
 });
 
 test("services_not_running_show_the_option_that_starts_each", async (t) => {
-  const { portal, report } = await started(t, ["--service", "key-vault"]);
+  const { portal, endpoints, report } = await started(t, ["--service", "key-vault"]);
   const context = await browserIn(t);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(portal).origin });
   const { page } = await openPage(t, portal, "services.html", context);
@@ -74,7 +74,19 @@ test("services_not_running_show_the_option_that_starts_each", async (t) => {
   assert.deepEqual(absent.rows.map((row) => [row.Service, row["Option that starts it"].replace(/Copy$/, "").trim()]),
     report.notStarted.map((service) => [service.name, `--service ${service.name}`]));
   assert.ok(!absent.rows.some((row) => row.Service === "key-vault"));
-  assert.match(absent.text, /a request to its listener or its management operations answers 503 ServiceNotStarted\./);
+  assert.match(absent.text, /a request to its management operations, or to its listener when no running service serves that listener, answers 503 ServiceNotStarted\./);
+  assert.match(absent.text, /When a running service serves the same listener, a request that no running service handles answers 501 NotImplemented\./);
+
+  // The page's sentence is what the server does. arm isn't running, and its only listener,
+  // resourceManager, is one key-vault serves, so an ARM request there answers 501; no running
+  // service serves graph's listener, so a request there answers 503.
+  assert.ok(absent.rows.some((row) => row.Service === "arm"));
+  const answer = async (origin, path) => {
+    const response = await fetch(new URL(path, origin));
+    return [response.status, (await response.json()).error?.code];
+  };
+  assert.deepEqual(await answer(endpoints.resourceManager, "subscriptions?api-version=2022-12-01"), [501, "NotImplemented"]);
+  assert.deepEqual(await answer(endpoints.graph, "v1.0/users"), [503, "ServiceNotStarted"]);
 
   // Each Copy button says what it copies, as its name and as its tooltip.
   for (const service of report.notStarted) {
