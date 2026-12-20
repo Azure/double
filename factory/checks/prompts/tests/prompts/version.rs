@@ -210,6 +210,41 @@ pub(crate) fn behavior_change_needs_a_resolution() {
     check(&tree, step, &tested, &[]).names("compare-versions: resolve-version-mismatch: ");
 }
 
+/// The client versions a comparison hands the service build accept the same compact prerelease
+/// a candidate client version does, and the separated form still passes.
+pub(crate) fn resolve_client_version_accepts_compact_prerelease() {
+    let tree = tree("version-resolve-prerelease");
+    let step = "compare-versions";
+    let mut comparison = changed();
+    let mut candidate = fixture("candidate");
+
+    for version in ["1.10.0-b1", "1.10.0b1", "1.10.0rc2"] {
+        candidate["clients"][0]["version"] = json!(version);
+        comparison["candidate"]["clients"][0]["version"] = json!(version);
+        comparison["resolve"]["versions"]["clients"]["azure-mgmt-resource"] = json!(version);
+        check(&tree, step, &comparison, &[("candidate", &candidate)]).passes(step);
+    }
+
+    let mut comparison = changed();
+    for version in [json!("1.10.0b"), json!("1.10"), json!(110)] {
+        comparison["resolve"]["versions"]["clients"]["azure-mgmt-resource"] = version;
+        let checked = check(&tree, step, &comparison, &[]);
+        let invalid: Vec<&str> = checked
+            .stderr
+            .lines()
+            .filter(|line| line.contains("schema-invalid"))
+            .collect();
+        assert_eq!(invalid.len(), 1, "{}", checked.stderr);
+        assert!(
+            invalid[0].starts_with(
+                "compare-versions: schema-invalid: /resolve/versions/clients/azure-mgmt-resource: "
+            ),
+            "{}",
+            checked.stderr
+        );
+    }
+}
+
 /// The candidate keeps every scenario the tested run required and every affected one, built
 /// for the candidate client.
 pub(crate) fn candidate_keeps_every_required_scenario() {
