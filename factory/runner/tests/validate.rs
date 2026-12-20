@@ -1285,6 +1285,71 @@ const CASES: &[(&str, &str, Edit)] = &[
          `enum` lists only blocks whose `input` isn't a workflow input that the step reads",
         |w| holds(w, "block-fields.schema.json", "/listed_unread_inputs"),
     ),
+    (
+        "hold whose required input lists null outside its type and an input the step doesn't read",
+        "step `select-scope`: branch hold `/typed_null_unread_input` names a block whose required \
+         `input` lists no workflow input that the step reads",
+        |w| holds(w, "block-fields.schema.json", "/typed_null_unread_input"),
+    ),
+    (
+        "hold whose listed blocks pair a null input outside its type with an input the step \
+         doesn't read",
+        "step `select-scope`: branch hold `/listed_typed_null_unread_input` names a block whose \
+         `const` or `enum` lists only blocks whose `input` isn't a workflow input that the step \
+         reads",
+        |w| {
+            holds(
+                w,
+                "block-fields.schema.json",
+                "/listed_typed_null_unread_input",
+            );
+        },
+    ),
+    (
+        "hold whose fixed block has a cause its field doesn't allow",
+        "step `select-scope`: branch hold `/fixed_cause_outside_its_field` names a property that \
+         can't hold a block",
+        |w| {
+            holds(
+                w,
+                "block-fields.schema.json",
+                "/fixed_cause_outside_its_field",
+            );
+        },
+    ),
+    (
+        "hold whose fixed block lacks an input the block requires",
+        "step `select-scope`: branch hold `/fixed_without_required_input` names a property that \
+         can't hold a block",
+        |w| {
+            holds(
+                w,
+                "block-fields.schema.json",
+                "/fixed_without_required_input",
+            );
+        },
+    ),
+    (
+        "hold whose fixed block has a field its closed properties leave out",
+        "step `select-scope`: branch hold `/fixed_outside_closed_properties` names a property \
+         that can't hold a block",
+        |w| {
+            holds(
+                w,
+                "block-fields.schema.json",
+                "/fixed_outside_closed_properties",
+            );
+        },
+    ),
+    (
+        "output schema that climbs through `..`",
+        "output schema `schemas/../schemas/result.schema.json` must stay inside the workflow's \
+         directory",
+        |w| {
+            step(w, "build-the-fake")["output_schema"] =
+                "schemas/../schemas/result.schema.json".into();
+        },
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1328,6 +1393,13 @@ const CHECKER_ONLY: &[&str] = &[
     "hold whose required input names no input the step reads",
     "hold whose fixed block names an input the step doesn't read",
     "hold whose listed blocks name only inputs the step doesn't read",
+    "hold whose required input lists null outside its type and an input the step doesn't read",
+    "hold whose listed blocks pair a null input outside its type with an input the step doesn't \
+     read",
+    "hold whose fixed block has a cause its field doesn't allow",
+    "hold whose fixed block lacks an input the block requires",
+    "hold whose fixed block has a field its closed properties leave out",
+    "output schema that climbs through `..`",
 ];
 
 #[test]
@@ -1458,6 +1530,27 @@ const SUBSET: &[(&str, Option<&str>)] = &[
              object",
         ),
     ),
+    (
+        "/patterned_input",
+        Some(
+            "uses `pattern` at \
+             `schemas/subset.schema.json#/properties/patterned_input/properties/input`",
+        ),
+    ),
+    (
+        "/measured_fixed_cause",
+        Some(
+            "uses `minLength` at \
+             `schemas/subset.schema.json#/properties/measured_fixed_cause/properties/cause`",
+        ),
+    ),
+    (
+        "/listed_long_cause",
+        Some(
+            "uses `maxLength` at \
+             `schemas/subset.schema.json#/properties/listed_long_cause/properties/cause`",
+        ),
+    ),
     ("/guarded/block", None),
     ("/referenced", None),
 ];
@@ -1497,6 +1590,93 @@ fn validate_rejects_drive_relative_output_schema() {
     assert!(
         error.contains(
             "output schema `C:schemas/result.schema.json` must be relative to the workflow"
+        ),
+        "{error}"
+    );
+}
+
+/// A hold follows a `$ref` to another file only when the reference names a file beside the
+/// output schema by its name alone and that file, with its links resolved, is in the same
+/// directory; the validator refuses any other reference before it reads the file. Each refused
+/// name is a file the validator could read where the platform allows the name, so only the
+/// confinement refuses it.
+#[test]
+fn validate_reads_schemas_only_inside_their_directories() {
+    let scratch = Scratch::new("confined");
+    let schemas = scratch.0.join("schemas");
+    let block = json!({ "$defs": { "block": {
+        "type": "object",
+        "required": ["cause", "clears"],
+        "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } }
+    } } })
+    .to_string();
+    let outside = scratch.0.join("outside.schema.json");
+    fs::write(&outside, &block).unwrap();
+    fs::write(schemas.join("beside.schema.json"), &block).unwrap();
+    fs::create_dir(schemas.join("nested")).unwrap();
+    let refused = [
+        "../outside.schema.json",
+        outside.to_str().unwrap(),
+        "nested/../beside.schema.json",
+        "./beside.schema.json",
+        "C:outside.schema.json",
+        r"..\outside.schema.json",
+        r"\\server\share\outside.schema.json",
+        r"\\?\C:\outside.schema.json",
+    ];
+    // A link beside the output schema to a file outside its directory, where links exist.
+    let linked: &[&str] = if cfg!(unix) {
+        &["link.schema.json"]
+    } else {
+        &[]
+    };
+    #[cfg(unix)]
+    for name in &refused[4..] {
+        fs::write(schemas.join(name), &block).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, schemas.join(linked[0])).unwrap();
+    let fields = fs::read_to_string(schemas.join("block-fields.schema.json")).unwrap();
+    let hold = |file: &str| {
+        let mut schema: Value = serde_json::from_str(&fields).unwrap();
+        let reference = format!("{file}#/$defs/block");
+        schema["properties"]["referenced"] = json!({ "$ref": reference });
+        fs::write(schemas.join("references.schema.json"), schema.to_string()).unwrap();
+        let mut workflow = service_build();
+        holds(&mut workflow, "references.schema.json", "/referenced");
+        (reference, scratch.validate(&workflow))
+    };
+    let (_, output) = hold("beside.schema.json");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+    for &file in refused.iter().chain(linked) {
+        let (reference, output) = hold(file);
+        let error = rejected(&output);
+        let expected = format!(
+            "step `select-scope`: branch hold `/referenced` names a schema reference, \
+             `{reference}` at `schemas/references.schema.json#/properties/referenced`, to a \
+             file outside the directory of its output schema"
+        );
+        assert!(error.contains(&expected), "{file}: {error}");
+    }
+}
+
+/// An output schema whose file, its links resolved, is outside the workflow's directory is
+/// refused, though the file it links to is a schema the validator could read.
+#[cfg(unix)]
+#[test]
+fn validate_refuses_an_output_schema_linked_outside_the_workflow() {
+    let scratch = Scratch::new("linked-output");
+    let elsewhere = Scratch::new("linked-output-elsewhere");
+    let target = elsewhere.0.join("schemas").join("result.schema.json");
+    let linked = scratch.0.join("schemas").join("linked.schema.json");
+    std::os::unix::fs::symlink(target, linked).unwrap();
+    let mut workflow = service_build();
+    step(&mut workflow, "build-the-fake")["output_schema"] = "schemas/linked.schema.json".into();
+    let error = rejected(&scratch.validate(&workflow));
+    assert!(
+        error.contains(
+            "output schema `schemas/linked.schema.json` must stay inside the workflow's directory"
         ),
         "{error}"
     );

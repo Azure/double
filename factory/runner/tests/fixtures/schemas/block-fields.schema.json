@@ -46,6 +46,35 @@
       "required": ["cause", "clears", "input"],
       "properties": { "input": { "enum": ["target-base", "select-scope"] } }
     },
+    "typed_null_unread_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "type": "string", "enum": [null, "target-base"] } }
+    },
+    "listed_typed_null_unread_input": {
+      "type": "object",
+      "properties": { "input": { "type": "string" } },
+      "enum": [
+        { "cause": "No outcome.", "clears": "An outcome.", "input": null },
+        { "cause": "No outcome.", "clears": "An outcome.", "input": "target-base" }
+      ]
+    },
+    "fixed_cause_outside_its_field": {
+      "type": "object",
+      "properties": { "cause": { "enum": ["Another cause."] } },
+      "const": { "cause": "No outcome.", "clears": "An outcome." }
+    },
+    "fixed_without_required_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "const": { "cause": "No outcome.", "clears": "An outcome." }
+    },
+    "fixed_outside_closed_properties": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } },
+      "const": { "cause": "No outcome.", "clears": "An outcome.", "note": "Extra." }
+    },
     "fixed_read_input": {
       "const": { "cause": "No outcome.", "clears": "An outcome.", "input": "versions" }
     },

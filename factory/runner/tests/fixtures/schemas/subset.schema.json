@@ -38,6 +38,20 @@
       "properties": { "flag": { "type": "boolean" }, "block": { "$ref": "#/$defs/block" } }
     },
     "referenced": { "$ref": "#/$defs/block", "description": "The block.", "x-note": "Annotated." },
+    "patterned_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "type": "string", "enum": ["versions"], "pattern": "^x" } }
+    },
+    "measured_fixed_cause": {
+      "type": "object",
+      "properties": { "cause": { "type": "string", "const": "No outcome.", "minLength": 20 } }
+    },
+    "listed_long_cause": {
+      "type": "object",
+      "enum": [{ "cause": "The request names no outcome.", "clears": "An outcome." }],
+      "properties": { "cause": { "type": "string", "maxLength": 3 } }
+    },
     "untyped": { "properties": { "block": { "$ref": "#/$defs/block" } } },
     "scalar": { "type": "string", "properties": { "block": { "$ref": "#/$defs/block" } } }
   },
