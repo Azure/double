@@ -15,12 +15,16 @@ use std::{
     process::{self, Command, Output, Stdio},
 };
 
-/// What every case shares: the runner under test, the workflow, and the fixtures directory.
+/// What every case shares: the runner under test, the workflow, the fixtures directory, the
+/// files copied into every working directory, each as its source and its relative path there,
+/// and `base`, the current directory those paths are relative to and must resolve below.
 #[derive(Debug)]
 pub(crate) struct Setup {
     pub(crate) runner: PathBuf,
     pub(crate) workflow: PathBuf,
     pub(crate) fixtures: PathBuf,
+    pub(crate) with: Vec<(PathBuf, PathBuf)>,
+    pub(crate) base: PathBuf,
 }
 
 /// One case's result in the report.
@@ -112,7 +116,8 @@ pub(crate) fn play(setup: &Setup, name: &str, case: &Case) -> Outcome {
 }
 
 impl Play<'_> {
-    /// Creates empty scratch directories and copies the fixtures' `workdir` into the working one.
+    /// Creates empty scratch directories, copies the fixtures' `workdir` into the working one,
+    /// and copies each `--with` file or folder to its relative path there.
     fn prepare(&self, root: &Path) -> Result<(), String> {
         let scratch = |error: io::Error| format!("cannot prepare `{}`: {error}", root.display());
         if root.exists() {
@@ -120,7 +125,19 @@ impl Play<'_> {
         }
         fs::create_dir_all(&self.state).map_err(scratch)?;
         fs::create_dir_all(&self.work).map_err(scratch)?;
-        copy(&self.setup.fixtures.join("workdir"), &self.work).map_err(scratch)
+        copy(&self.setup.fixtures.join("workdir"), &self.work).map_err(scratch)?;
+        if self.setup.with.is_empty() {
+            return Ok(());
+        }
+        let base = self.setup.base.canonicalize().map_err(|error| {
+            let base = self.setup.base.display();
+            format!("cannot resolve the current directory `{base}`: {error}")
+        })?;
+        for (source, relative) in &self.setup.with {
+            include(source, &self.work.join(relative), &base, &mut Vec::new())
+                .map_err(|error| format!("cannot copy `{}`: {error}", source.display()))?;
+        }
+        Ok(())
     }
 
     fn fixture(&self, relative: &str) -> PathBuf {
@@ -409,6 +426,40 @@ fn input(name: &str, file: &Path) -> OsString {
     let mut pair = OsString::from(format!("{name}="));
     pair.push(file.as_os_str());
     pair
+}
+
+/// Copies the file or directory `from` to `to`, as the content it resolves to. `from`, and each
+/// file and directory inside it, must resolve below `base`, the current directory, so a symbolic
+/// link that leads outside is refused and never read, and a directory that leads back into one
+/// being copied, through `open`, is refused rather than copied without end. A missing `from` is
+/// an error.
+fn include(from: &Path, to: &Path, base: &Path, open: &mut Vec<PathBuf>) -> io::Result<()> {
+    let real = from.canonicalize()?;
+    let shown = || (from.display(), real.display());
+    if !real.starts_with(base) {
+        let (from, real) = shown();
+        let refusal = format!("`{from}` resolves to `{real}`, outside the current directory");
+        return Err(io::Error::other(refusal));
+    }
+    if real.is_dir() {
+        if open.iter().any(|dir| dir.starts_with(&real)) {
+            let (from, real) = shown();
+            let refusal = format!("`{from}` leads back into `{real}`, which is being copied");
+            return Err(io::Error::other(refusal));
+        }
+        fs::create_dir_all(to)?;
+        open.push(real);
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            include(&entry.path(), &to.join(entry.file_name()), base, open)?;
+        }
+        open.pop();
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(to, fs::read(&real)?)
 }
 
 /// Copies the files under `from` into `to`. A missing `from` copies nothing.
