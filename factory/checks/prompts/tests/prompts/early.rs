@@ -378,9 +378,10 @@ fn leaves_out_the_open_case(tree: &Tree, scenarios: &Value, row: &str, location:
 /// Under the `both` outcome a taken-over case locks only when its expected result is settled.
 /// While its authorized reference run is pending it stays unchanged and unlocked, and the run
 /// holds. When that run didn't pass it, the sources disagree, or the official case's expected
-/// result is itself a question, it stays open, with the question as its only change. Each still
-/// counts as taken over, and the build leaves each out and reports it with its reason. A question
-/// in place of the expected result takes nothing over under any validation but `open`.
+/// result is itself a question that no passing reference run answers, it stays open, with the
+/// question as its only change. Each still counts as taken over, and the build leaves each out
+/// and reports it with its reason. A question in place of the expected result takes nothing over
+/// under any validation but `open`.
 pub(crate) fn both_outcome_takes_over_an_unsettled_case_unlocked() {
     let tree = Tree::new("outcome-unsettled");
     let scope = both_scope();
@@ -479,6 +480,216 @@ pub(crate) fn both_outcome_takes_over_an_unsettled_case_unlocked() {
         ],
     )
     .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+}
+
+/// The references input whose authorized run `rg-reference-1` passed `rg-delete`, recording
+/// `answer` as the expected result it observed, or no answer.
+fn passing_reference(answer: Option<&Value>) -> Value {
+    let mut references = authorized("rg-delete");
+    references["authorizations"][0]["result"] = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": ["rg-delete"]
+    });
+    if let Some(answer) = answer {
+        references["authorizations"][0]["result"]["answers"] =
+            json!([{ "case": "rg-delete", "expected_result": answer }]);
+    }
+    references
+}
+
+/// An `azure` validation citing the run [`passing_reference`] records.
+fn azure_validation() -> Value {
+    json!({
+        "kind": "azure",
+        "authorization": "rg-reference-1",
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json"
+    })
+}
+
+/// The scenarios fixture with `rg-delete` expecting `expected` under `validation`, locked and
+/// Azure-validated exactly when the validation is `azure`.
+fn written_with(expected: &Value, validation: &Value) -> Value {
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let entry = scenario(&mut scenarios, "rg-delete");
+    let locks = validation["kind"] == "azure";
+    entry["case"]["expected_result"] = expected.clone();
+    entry["validation"] = validation.clone();
+    entry["locked"] = json!(locks);
+    entry["azure_validated"] = json!(locks);
+    scenarios
+}
+
+/// Under the `both` outcome, when the official case's expected result is a question and an
+/// authorized reference run passed the case, the scenarios settle the question with the answer
+/// that run records for the case under `azure`, as the only change, or keep the question `open`
+/// when the run records no answer. The pass alone never locks the question, an answer changes
+/// nothing else, a settled official case doesn't open when the run's answer agrees with it, and a
+/// failed run settles nothing.
+pub(crate) fn both_outcome_settles_an_official_question_only_from_a_passing_reference() {
+    let tree = Tree::new("outcome-question-reference");
+    let scope = both_scope();
+    let step = "write-and-validate-scenarios";
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let settled = fixture("integrate-before-double");
+    let answer = settled["cases"][0]["expected_result"].clone();
+    let mut asked = settled.clone();
+    asked["cases"][0]["expected_result"] = question.clone();
+    let passed = passing_reference(None);
+    let answered = passing_reference(Some(&answer));
+    let mut failed = passed.clone();
+    failed["authorizations"][0]["result"]["passed"] = json!([]);
+    let azure = azure_validation();
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The passing reference run doesn't answer the question."
+    });
+    for (row, references, scenarios) in [
+        ("answered", &answered, written_with(&answer, &azure)),
+        ("unanswered", &passed, written_with(&question, &open)),
+    ] {
+        let inputs = [
+            ("references", references),
+            ("select-scope", &scope),
+            ("integrate-before-double", &asked),
+        ];
+        let checked = tree.check_with(step, &scenarios, &inputs);
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+    }
+    let mut more = written_with(&answer, &azure);
+    let action = json!("check_existence(resource_group_name).");
+    scenario(&mut more, "rg-delete")["case"]["action"] = action;
+    let other = json!("Status 204 once the deletion completes.");
+    let refused = [
+        (
+            "question-locked",
+            &asked,
+            &answered,
+            written_with(&question, &azure),
+        ),
+        ("takeover-missing", &asked, &answered, more),
+        (
+            "takeover-missing",
+            &settled,
+            &answered,
+            written_with(&other, &azure),
+        ),
+        (
+            "validation-mismatch",
+            &settled,
+            &answered,
+            written_with(&question, &open),
+        ),
+        (
+            "validation-mismatch",
+            &asked,
+            &failed,
+            written_with(&answer, &azure),
+        ),
+    ];
+    for (defect, official, references, scenarios) in refused {
+        let inputs = [
+            ("references", references),
+            ("select-scope", &scope),
+            ("integrate-before-double", official),
+        ];
+        tree.check_with(step, &scenarios, &inputs)
+            .names(&format!("{step}: {defect}: rg-delete: "));
+    }
+}
+
+/// A reference run that passed a case but records no answer for it doesn't say what the case
+/// expects. The case can't lock `azure` on the pass alone, whether the scenarios wrote it or took
+/// it over from an official question, so any expected result in its place fails; it stays `open`
+/// with its question.
+pub(crate) fn a_passing_reference_without_an_answer_leaves_the_case_open() {
+    let tree = Tree::new("reference-unanswered");
+    let step = "write-and-validate-scenarios";
+    let both = both_scope();
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let mut asked = fixture("integrate-before-double");
+    asked["cases"][0]["expected_result"] = question.clone();
+    let passed = passing_reference(None);
+    let invented = json!("Status 202, then 404 once the deletion completes.");
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The passing reference run records no answer for the case."
+    });
+    let own = [("references", &passed)];
+    let taken = [
+        ("references", &passed),
+        ("select-scope", &both),
+        ("integrate-before-double", &asked),
+    ];
+    let rows: [(&str, &[(&str, &Value)]); 2] = [("own case", &own), ("official question", &taken)];
+    for (row, inputs) in rows {
+        let locked = written_with(&invented, &azure_validation());
+        tree.check_with(step, &locked, inputs)
+            .names(&format!("{step}: validation-mismatch: rg-delete: "));
+        let kept = written_with(&question, &open);
+        let checked = tree.check_with(step, &kept, inputs);
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+    }
+}
+
+/// An `azure` validation locks only the expected result the passing reference run records for
+/// the case, and cites that run. Another result in its place fails, whether the scenarios wrote
+/// the case or took it over from an official question, and so does a validation citing another
+/// run. Under the `both` outcome, a settled official case the run's answer contradicts can't
+/// change, so it stays `open` with its question.
+pub(crate) fn azure_validation_locks_only_the_answer_the_reference_records() {
+    let tree = Tree::new("reference-contradicted");
+    let step = "write-and-validate-scenarios";
+    let both = both_scope();
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let settled = fixture("integrate-before-double");
+    let answer = settled["cases"][0]["expected_result"].clone();
+    let mut asked = settled.clone();
+    asked["cases"][0]["expected_result"] = question.clone();
+    let other = json!("Status 204 once the deletion completes.");
+    let mut contradicted = settled;
+    contradicted["cases"][0]["expected_result"] = other.clone();
+    let answered = passing_reference(Some(&answer));
+    let azure = azure_validation();
+    let mut elsewhere = azure.clone();
+    elsewhere["run_id"] = json!("rg-reference-run-2");
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The reference run's answer contradicts the official case."
+    });
+    let own = [("references", &answered)];
+    let taken = |official| {
+        [
+            ("references", &answered),
+            ("select-scope", &both),
+            ("integrate-before-double", official),
+        ]
+    };
+    let (asking, contradicting) = (taken(&asked), taken(&contradicted));
+    let refused: [(&[(&str, &Value)], Value); 4] = [
+        (&own, written_with(&other, &azure)),
+        (&asking, written_with(&other, &azure)),
+        (&own, written_with(&answer, &elsewhere)),
+        (&contradicting, written_with(&other, &azure)),
+    ];
+    for (inputs, scenarios) in refused {
+        tree.check_with(step, &scenarios, inputs)
+            .names(&format!("{step}: validation-mismatch: rg-delete: "));
+    }
+    let accepts = |row: &str, inputs: &[(&str, &Value)], scenarios: &Value| {
+        let checked = tree.check_with(step, scenarios, inputs);
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+    };
+    accepts("own case", &own, &written_with(&answer, &azure));
+    accepts("official question", &asking, &written_with(&answer, &azure));
+    let kept = written_with(&question, &open);
+    accepts("contradicted official case", &contradicting, &kept);
 }
 
 /// Under the `both` outcome a case copied from the official result keeps the source that result

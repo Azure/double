@@ -167,6 +167,18 @@ const TESTS: &[harness::Test] = &[
         early::both_outcome_takes_over_an_unsettled_case_unlocked,
     ),
     (
+        "both_outcome_settles_an_official_question_only_from_a_passing_reference",
+        early::both_outcome_settles_an_official_question_only_from_a_passing_reference,
+    ),
+    (
+        "a_passing_reference_without_an_answer_leaves_the_case_open",
+        early::a_passing_reference_without_an_answer_leaves_the_case_open,
+    ),
+    (
+        "azure_validation_locks_only_the_answer_the_reference_records",
+        early::azure_validation_locks_only_the_answer_the_reference_records,
+    ),
+    (
         "both_outcome_keeps_the_official_source_of_a_copied_case",
         early::both_outcome_keeps_the_official_source_of_a_copied_case,
     ),
@@ -1092,6 +1104,10 @@ const TESTS: &[harness::Test] = &[
     (
         "both_outcome_holds_for_a_pending_reference_and_resumes",
         walk::both_outcome_holds_for_a_pending_reference_and_resumes,
+    ),
+    (
+        "both_outcome_settles_an_official_question_from_a_passing_reference",
+        walk::both_outcome_settles_an_official_question_from_a_passing_reference,
     ),
     (
         "both_outcome_blocks_when_both_sides_leave_an_operation_out",

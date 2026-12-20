@@ -804,7 +804,7 @@ pub(crate) fn both_outcome_blocks_without_the_takeover() {
 /// Under the `both` outcome a required case the emulator failed, whose authorized reference run
 /// hasn't run, stays unchanged and unlocked, so the scenarios pass and the run holds before the
 /// build. Supplying the reference result runs the scenarios again, without redoing the steps
-/// before them; the case then locks from the reference run, and the run completes.
+/// before them; the case then locks from the reference run's answer, and the run completes.
 pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
     let official = fixture("integrate-before-double");
     let step = "write-and-validate-scenarios";
@@ -818,7 +818,11 @@ pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
         "run_id": "rg-reference-run-1",
         "executed_on": "2026-12-14",
         "artifact": "runs/rg-reference/result.json",
-        "passed": ["rg-delete"]
+        "passed": ["rg-delete"],
+        "answers": [{
+            "case": "rg-delete",
+            "expected_result": official["cases"][0]["expected_result"]
+        }]
     });
     let mut locked = fixture(step);
     let entry = scenario(&mut locked, "rg-delete");
@@ -874,6 +878,115 @@ pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
     let mut expected = held.to_vec();
     expected.extend_from_slice(&AGENT_STEPS[2..]);
     assert_eq!(walk.steps(), expected);
+}
+
+/// Under the `both` outcome the official case for a required scenario the emulator failed can
+/// carry a question as its expected result. While its authorized reference run is pending the
+/// case stays unchanged and the run holds. When the supplied result passes the case and records
+/// its answer, the scenarios settle the expected result with that answer, as the only change,
+/// and lock it `azure`, and the run completes; or, when the result records no answer, they keep
+/// the question and leave the case `open`, and the run goes on to the build.
+pub(crate) fn both_outcome_settles_an_official_question_from_a_passing_reference() {
+    let step = "write-and-validate-scenarios";
+    let mut official = fixture("integrate-before-double");
+    let answer = official["cases"][0]["expected_result"].clone();
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    official["cases"][0]["expected_result"] = question.clone();
+    let mut waiting = fixture(step);
+    waiting["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut waiting, "rg-delete");
+    entry["case"]["expected_result"] = question.clone();
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    let result = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": ["rg-delete"]
+    });
+    let mut settled = fixture(step);
+    let entry = scenario(&mut settled, "rg-delete");
+    entry["validation"] = json!({
+        "kind": "azure",
+        "authorization": "rg-reference-1",
+        "run_id": result["run_id"],
+        "executed_on": result["executed_on"],
+        "artifact": result["artifact"]
+    });
+    entry["azure_validated"] = json!(true);
+    let mut open = waiting.clone();
+    open["awaiting_reference"] = json!(false);
+    scenario(&mut open, "rg-delete")["validation"] = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The passing reference run doesn't answer the question."
+    });
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    for outcome in published["outcomes"].as_array_mut().unwrap() {
+        if outcome["id"] == "rg-delete" {
+            outcome["azure_validated"] = json!(true);
+        }
+    }
+    let listed = published["azure_validated_open"].as_array_mut().unwrap();
+    listed.retain(|id| id != "rg-delete");
+    let held = [
+        "select-scope",
+        "integrate-before-double",
+        "discover-behavior",
+        step,
+    ];
+    for (run, answered) in [("rg-settled", settled), ("rg-open", open)] {
+        let answers = [
+            ("select-scope", vec![both_scope()]),
+            ("integrate-before-double", vec![official.clone()]),
+            (step, vec![waiting.clone(), answered]),
+            ("publish-results", vec![published.clone()]),
+        ];
+        let references = authorized("rg-delete");
+        let walk = Walk::requesting(&format!("walk-{run}"), BOTH, &references, &answers);
+        let out = checked(&walk.run(run));
+        assert_eq!(out.code, Some(3), "{run}: {}{}", out.stdout, out.stderr);
+        assert_eq!(walk.steps(), held, "{run}");
+
+        let mut ran = references;
+        ran["authorizations"][0]["result"] = result.clone();
+        if run == "rg-settled" {
+            ran["authorizations"][0]["result"]["answers"] =
+                json!([{ "case": "rg-delete", "expected_result": answer }]);
+        }
+        let file = walk.tree.write("references-run", &ran);
+        let supplied = format!("references={}", file.display());
+        walk.runner(run, "supply", &["--input", &supplied]);
+        let mut expected = held.to_vec();
+        expected.push(step);
+        if run == "rg-settled" {
+            let out = checked(&walk.resume(run));
+            assert_eq!(out.code, Some(0), "{run}: {}{}", out.stdout, out.stderr);
+            expected.extend_from_slice(&AGENT_STEPS[3..]);
+        } else {
+            let out = walk
+                .runner_command()
+                .args(["run", "--state", &walk.state(), "--run", run])
+                .args(["--stop-before", "build-the-fake", "--"])
+                .arg(env::current_exe().unwrap())
+                .arg("dispatch")
+                .arg(&walk.script)
+                .output()
+                .unwrap();
+            let out = checked(&out);
+            assert_eq!(out.code, Some(4), "{run}: {}{}", out.stdout, out.stderr);
+            assert!(
+                out.stdout
+                    .contains(r#"{"stopped":{"before":"build-the-fake"}}"#),
+                "{run}: {}",
+                out.stdout
+            );
+            expected.push("build-protocol-crates");
+        }
+        assert_eq!(walk.steps(), expected, "{run}");
+    }
 }
 
 /// A run pinned to the workflow from before outcomes passes select-scope no request and routes

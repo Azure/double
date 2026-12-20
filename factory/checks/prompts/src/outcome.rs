@@ -249,13 +249,17 @@ fn pinned(scope: &Value) -> Option<Defect> {
 /// didn't pass keeps, unchanged, the case the official result carries for it, so the double runs
 /// the same test: the same starting state, conditions, API version, action, expected result,
 /// comparison rules, kind, source, and client. The scenarios check locks it only when its
-/// expected result is settled, by a reference run that passed it, a recording, or the contract.
-/// Otherwise it stays unlocked and still counts as taken over: unchanged while its authorized
-/// reference run is pending, which holds the run, and `open`, with its question as the only
-/// change, when the reference run didn't pass it, the sources disagree, or the official case's
-/// expected result is itself a question. The build implements only locked scenarios and reports
-/// each open one with its reason. A selected operation the official result lists as unsupported
-/// is covered by such a scenario.
+/// expected result is settled, by the answer a passing reference run records, a recording, or the
+/// contract.
+/// When the official case's expected result is a question and an authorized reference run passed
+/// the case and records its answer, that answer settles it: the only change, validated `azure`,
+/// which the scenario rules compare with the answer the run records. Otherwise it stays unlocked
+/// and still counts as taken over: unchanged while its authorized reference run is pending, which
+/// holds the run, and `open`, with its question as the only change, when the reference run didn't
+/// pass it or records no answer, when the run's answer contradicts the official case's, or when no
+/// reference run covers it and the sources disagree.
+/// The build implements only locked scenarios and reports each open one with its reason. A
+/// selected operation the official result lists as unsupported is covered by such a scenario.
 pub(crate) fn takeover(
     scenarios: &Value,
     scope: Option<&Value>,
@@ -301,7 +305,9 @@ pub(crate) fn takeover(
                      the double takes it over as a required scenario whose case equals the \
                      official result's case in every field, including its starting state, \
                      conditions, API version, action, and expected result, which only an `open` \
-                     validation replaces with its question, and doesn't list it as unsupported"
+                     validation replaces with its question, or an `azure` validation replaces \
+                     with the answer the passing reference run records for the official case's \
+                     question, and doesn't list it as unsupported"
                 ),
             ));
         }
@@ -336,8 +342,10 @@ pub(crate) fn takeover(
     defects
 }
 
-/// Whether the double's scenario `entry` keeps the official result's `case`: unchanged, or, under
-/// an `open` validation, unchanged but for the question in place of its expected result.
+/// Whether the double's scenario `entry` keeps the official result's `case`: unchanged, or
+/// unchanged but for its expected result, which an `open` validation replaces with its question
+/// and an `azure` validation replaces with the answer to the official case's question. Which
+/// answer is the scenario rules' to judge: only the one the passing reference run records.
 fn kept(entry: &Value, case: &Value) -> bool {
     let ours = &entry["case"];
     if ours == case {
@@ -345,8 +353,14 @@ fn kept(entry: &Value, case: &Value) -> bool {
     }
     let mut asked = case.clone();
     asked["expected_result"] = ours["expected_result"].clone();
-    let open = text(&entry["validation"], "kind") == "open";
-    open && ours["expected_result"].is_object() && *ours == asked
+    if *ours != asked {
+        return false;
+    }
+    match text(&entry["validation"], "kind") {
+        "open" => ours["expected_result"].is_object(),
+        "azure" => case["expected_result"].is_object() && ours["expected_result"].is_string(),
+        _ => false,
+    }
 }
 
 /// The published result reports the official side's checked result as `official`, unchanged,
