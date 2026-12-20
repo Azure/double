@@ -75,7 +75,7 @@ List each question the sources don't settle in `gaps`, such as a response the sp
 
 ## Questions from the build
 
-`{input:build-the-fake}` is `none` unless the build routed back to this step. When it isn't, read its `needs_evidence` entry for `discover-behavior`: each question names information the build needs that this step should have produced, and the scenarios that wait for it. Redo this step with those questions in mind, and answer each one in `evidence_answers` with the `question` as the build wrote it, the `answer`, and the `sources` that settle it. When no source settles a question, say so in the `answer`, cite the locations you read, and record it in `gaps`. The build then leaves the waiting scenarios unimplemented and reports what stays unsettled. The run returns to the build when this step passes, so the build reads your answers.
+`{input:build-the-fake}` is `none` unless the build routed back to this step. When it isn't, read its `needs_evidence` entry for `discover-behavior`: each question names information the build needs that this step should have produced, and the scenarios that wait for it. Redo this step with those questions in mind, and answer every one in `evidence_answers` with the `question` exactly as the build wrote it, and either the `answer` with the `sources` that settle it, or a `gap` that says why no source settles it with the `sources` you read. Record each gap in `gaps` as well. The check fails a reply that leaves a question without an entry. The build then leaves the waiting scenarios unimplemented and reports what stays unsettled. The run returns to the build when this step passes, so the build reads your answers.
 
 ## Credentials
 

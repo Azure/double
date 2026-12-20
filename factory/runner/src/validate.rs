@@ -114,7 +114,7 @@ fn names(workflow: &Workflow) -> Vec<String> {
 fn contract(workflow: &Workflow, step: &Step, dir: &Path) -> Vec<String> {
     let mut findings = performer(step);
     findings.extend(inputs(workflow, step));
-    findings.extend(placeholders(step));
+    findings.extend(placeholders(workflow, step));
     let schema = output_schema(step, dir, &mut findings);
     match &step.validation {
         None => findings.push("no validation command".into()),
@@ -184,9 +184,10 @@ fn inputs(workflow: &Workflow, step: &Step) -> Vec<String> {
         .collect()
 }
 
-/// Reports each `{input:NAME}` argument that names no input of the step. The runner leaves
-/// such an argument as it is written, so the program would receive the placeholder itself.
-fn placeholders(step: &Step) -> Vec<String> {
+/// Reports each `{input:NAME}` argument that names no input of the step and no step that routes
+/// back to it. The runner leaves such an argument as it is written, so the program would receive
+/// the placeholder itself.
+fn placeholders(workflow: &Workflow, step: &Step) -> Vec<String> {
     let Some(inputs) = &step.inputs else {
         return Vec::new();
     };
@@ -200,6 +201,11 @@ fn placeholders(step: &Step) -> Vec<String> {
         .flatten()
         .filter_map(|arg| cited_input(arg))
         .filter(|name| !inputs.iter().any(|input| input == name))
+        .filter(|name| {
+            !workflow
+                .routed_from(&step.id)
+                .any(|source| source.id == *name)
+        })
         .map(|name| format!("`{{input:{name}}}` names no input of the step"))
         .collect()
 }

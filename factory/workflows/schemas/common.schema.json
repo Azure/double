@@ -19,15 +19,17 @@
       }
     },
     "evidence_answers": {
-      "description": "An answer to each question the build routed back to this step, with the locations that settle it, or that no Microsoft source does.",
+      "description": "One entry for each question the build routed back to this step, with the question as the build wrote it: the `answer` and the locations that settle it, or a `gap` that says no Microsoft source settles it, with the locations read.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["question", "answer", "sources"],
+        "required": ["question", "sources"],
+        "oneOf": [{ "required": ["answer"] }, { "required": ["gap"] }],
         "properties": {
           "question": { "$ref": "#/$defs/text" },
           "answer": { "$ref": "#/$defs/text" },
+          "gap": { "$ref": "#/$defs/text" },
           "sources": { "$ref": "#/$defs/cited" }
         }
       }

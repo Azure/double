@@ -115,6 +115,10 @@ const TESTS: &[harness::Test] = &[
         late::scenario_waiting_for_evidence_may_stay_unimplemented,
     ),
     (
+        "routed_back_questions_need_an_answer_or_a_gap",
+        early::routed_back_questions_need_an_answer_or_a_gap,
+    ),
+    (
         "unimplemented_scenario_needs_a_reason",
         late::unimplemented_scenario_needs_a_reason,
     ),

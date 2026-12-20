@@ -263,6 +263,13 @@ impl Tree {
             };
             paths.push((*name, path));
         }
+        // An input the production workflow passes only during a route back, such as the build's
+        // questions to scope or discovery, is passed only when the test gives it.
+        for (name, value) in inputs {
+            if !inputs_of(step).contains(name) {
+                paths.push((*name, self.write(&format!("input-{name}"), value)));
+            }
+        }
         let mut args = vec![
             "--workflow",
             WORKFLOW,

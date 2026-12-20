@@ -97,7 +97,19 @@ pub(crate) struct Branch {
 }
 
 impl Workflow {
-    /// The steps that route back to `id`, whose outputs `id` reads once one of them has.
+    /// Whether step `id` has a branch that routes back.
+    pub(crate) fn routes_back(&self, id: &str) -> bool {
+        self.steps.iter().any(|step| {
+            step.id == id
+                && step
+                    .transitions
+                    .branches
+                    .iter()
+                    .any(|branch| branch.route_back.is_some())
+        })
+    }
+
+    /// The steps that route back to `id`, whose outputs `id` reads while a route back is active.
     pub(crate) fn routed_from(&self, id: &str) -> impl Iterator<Item = &Step> {
         self.steps.iter().filter(move |step| {
             step.transitions

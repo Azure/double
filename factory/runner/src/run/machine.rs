@@ -15,7 +15,7 @@ pub(crate) use interruption::Recovered;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Status, StepResult, Store};
+use super::record::{Block, Cause, Pending, Record, Route, Status, StepResult, Store};
 use crate::schema::{
     workflow::{Kind, Step, Workflow},
     yaml,
@@ -176,6 +176,7 @@ impl Run {
                 invocations: vec![evidence::invocation(command.to_vec(), None)?],
                 actions: Vec::new(),
                 checks: BTreeMap::new(),
+                walk: None,
             },
             workflow,
             stop_before: None,
@@ -243,8 +244,8 @@ impl Run {
                 }
             };
             if let Some(result) = self.reusable(&id, &inputs).filter(|_| self.walking(&id)) {
-                let next = result.next.clone();
-                self.advance(&id, next, true, true, None)?;
+                let (next, route) = self.replayed(step, result)?;
+                self.advance(&id, next, true, true, None, route)?;
                 continue;
             }
             if self.stop_before.as_deref() == Some(id.as_str()) {
@@ -345,8 +346,8 @@ impl Run {
     }
 
     /// Maps each step input to its retained file: a workflow input's latest version, or the
-    /// output of another step's latest passing result. A step that another step routes back to
-    /// also reads the output of that step's latest result that routed here, once there is one.
+    /// output of another step's latest passing result. While a route back to the step is active,
+    /// it also reads the output of the result that routed here.
     fn resolve(&self, step: &Step) -> Result<BTreeMap<String, String>, String> {
         let mut inputs = BTreeMap::new();
         for name in step.inputs.iter().flatten() {
@@ -365,13 +366,15 @@ impl Run {
             };
             inputs.insert(name.clone(), cited.ok_or_else(|| name.clone())?);
         }
-        for source in self.workflow.routed_from(&step.id) {
-            let routed =
-                self.record.results.iter().rev().find(|result| {
-                    result.step == source.id && result.passed && result.next == step.id
-                });
+        if let Some(caller) = self.called_by(&step.id) {
+            let routed = self.record.results.iter().rev().find(|result| {
+                result.step == caller
+                    && result.passed
+                    && result.route == Some(Route::Back)
+                    && result.next == step.id
+            });
             if let Some(output) = routed.and_then(|result| result.output.clone()) {
-                inputs.insert(source.id.clone(), output);
+                inputs.insert(caller, output);
             }
         }
         Ok(inputs)
@@ -394,12 +397,46 @@ impl Run {
             .any(|transition| transition.from == id)
     }
 
+    /// The latest passing result of `id` on `inputs`. A result that answered a route back also
+    /// read the asking step's output; it matches when its other inputs do and no route back is
+    /// active, so a walk keeps the answer.
     fn reusable(&self, id: &str, inputs: &BTreeMap<String, String>) -> Option<&StepResult> {
-        self.record
-            .results
-            .iter()
-            .rev()
-            .find(|result| result.step == id && result.passed && &result.inputs == inputs)
+        let routed: Vec<&str> = self
+            .workflow
+            .routed_from(id)
+            .map(|source| source.id.as_str())
+            .filter(|source| !inputs.contains_key(*source))
+            .collect();
+        self.record.results.iter().rev().find(|result| {
+            result.step == id
+                && result.passed
+                && result
+                    .inputs
+                    .iter()
+                    .filter(|(name, _)| !routed.contains(&name.as_str()))
+                    .eq(inputs.iter())
+        })
+    }
+
+    /// Where a reused result leads: where it led before, except that a result that answered a
+    /// route back returns to the step that asked only while that route back is active in this
+    /// walk, and otherwise takes the step's ordinary transition.
+    fn replayed(
+        &self,
+        step: &Step,
+        result: &StepResult,
+    ) -> Result<(String, Option<Route>), String> {
+        if result.route != Some(Route::Return) {
+            return Ok((result.next.clone(), result.route));
+        }
+        if let Some(caller) = self.called_by(&step.id) {
+            return Ok((caller, Some(Route::Return)));
+        }
+        let bytes = match &result.output {
+            Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string())?,
+            None => Vec::new(),
+        };
+        Ok((finish::ordinary(step, &bytes), None))
     }
 
     /// Runs a command step whose reservation is recorded, then checks and records its output.

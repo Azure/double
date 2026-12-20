@@ -3,7 +3,7 @@
 use super::pins::Program;
 use super::process::{limit, outcome};
 use super::{CANNOT_START, Run};
-use crate::run::record::{Cause, Checking, Pending, Repair, Status, StepResult, Transition};
+use crate::run::record::{Cause, Checking, Pending, Repair, Route, Status, StepResult, Transition};
 use crate::schema::workflow::{BLOCKED, COMPLETE, Step};
 use serde_json::Value;
 use std::{collections::BTreeSet, fs};
@@ -67,7 +67,8 @@ impl Run {
                     .map(|detail| (validation.clone(), detail))
             }
         };
-        let (next, exhausted) = self.next_step(step, &pending.step, failure.is_some(), &bytes);
+        let (next, exhausted, route) =
+            self.next_step(step, &pending.step, failure.is_some(), &bytes);
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
             self.record.repairs.push(Repair {
@@ -94,6 +95,7 @@ impl Run {
             prompt_file: self.prompt_file(),
             interrupted: false,
             revalidated: None,
+            route,
         });
         self.record.pending = None;
         let passed = failure.is_none();
@@ -103,101 +105,92 @@ impl Run {
                 to: BLOCKED.to_owned(),
                 passed,
                 reused: false,
+                route: None,
             });
             return self.block(&pending.step, Cause::Attempts, when, Some("Noor".into()));
         }
         let unstarted = failure
             .map(|(_, detail)| detail)
             .filter(|detail| detail.starts_with(CANNOT_START));
-        self.advance(&pending.step, next, passed, false, unstarted)
+        self.advance(&pending.step, next, passed, false, unstarted, route)
     }
 
-    /// The step a settled result moves to, and, when a route back is over its limit, what the
-    /// blocked run waits for. A failure takes the failure transition, a step answering a route
-    /// back returns to its caller, and otherwise the first chosen branch or success applies.
+    /// The step a settled result moves to, what the blocked run waits for when a route back is
+    /// over its limit, and how the move takes part in a route back. A failure takes the failure
+    /// transition, a step answering an active route back returns to the step that asked, and
+    /// otherwise the first chosen branch or success applies.
     fn next_step(
         &self,
         step: &Step,
         id: &str,
         failed: bool,
         bytes: &[u8],
-    ) -> (String, Option<String>) {
-        let rules = &step.transitions;
-        let mut exhausted = None;
-        let next = if failed {
-            rules.failure.clone()
-        } else if let Some(caller) = self.called_by(id) {
-            Some(caller)
-        } else {
-            let checked: Option<Value> = serde_json::from_slice(bytes).ok();
-            let asked = |when: &str| {
-                checked
-                    .as_ref()
-                    .and_then(|value| value.pointer(when))
-                    .cloned()
-            };
-            let taken = rules
-                .branches
-                .iter()
-                .find(|branch| asked(&branch.when).is_some_and(|value| chosen(&value)));
-            match taken {
-                Some(branch) => match branch.route_back {
-                    Some(limit) if self.routed_back(step) >= limit => {
-                        let open = asked(&branch.when)
-                            .map(|value| questions(&value))
-                            .unwrap_or_default();
-                        exhausted = Some(format!(
-                            "answers to what `{id}` still needs from `{}` after {limit} route \
-                             backs: {open}",
-                            branch.to
-                        ));
-                        Some(BLOCKED.to_owned())
-                    }
-                    _ => Some(branch.to.clone()),
-                },
-                None => rules.success.clone(),
-            }
+    ) -> (String, Option<String>, Option<Route>) {
+        if failed {
+            let next = step.transitions.failure.clone();
+            return (next.unwrap_or_else(|| BLOCKED.to_owned()), None, None);
+        }
+        if let Some(caller) = self.called_by(id) {
+            return (caller, None, Some(Route::Return));
+        }
+        let checked: Option<Value> = serde_json::from_slice(bytes).ok();
+        let asked = |when: &str| {
+            checked
+                .as_ref()
+                .and_then(|value| value.pointer(when))
+                .cloned()
         };
-        (next.unwrap_or_else(|| BLOCKED.to_owned()), exhausted)
+        let taken = step
+            .transitions
+            .branches
+            .iter()
+            .find(|branch| asked(&branch.when).is_some_and(|value| chosen(&value)));
+        match taken.map(|branch| (branch, branch.route_back)) {
+            Some((branch, Some(limit))) if self.routed_back(id) >= limit => {
+                let open = asked(&branch.when)
+                    .map(|value| questions(&value))
+                    .unwrap_or_default();
+                let when = format!(
+                    "answers to what `{id}` still needs from `{}` after {limit} route backs: \
+                     {open}",
+                    branch.to
+                );
+                (BLOCKED.to_owned(), Some(when), None)
+            }
+            Some((branch, Some(_))) => (branch.to.clone(), None, Some(Route::Back)),
+            _ => (ordinary(step, bytes), None, None),
+        }
     }
 
-    /// The step that routed back to `id` when `id` runs to answer it: the latest transition into
-    /// `id` from another step, past `id`'s own retries, is that step's route back.
-    fn called_by(&self, id: &str) -> Option<String> {
+    /// The transitions of the current walk: those since the latest changed input restarted the
+    /// run from the start step, or all of them.
+    fn walked(&self) -> &[Transition] {
+        let transitions = &self.record.transitions;
+        let start = self.record.walk.unwrap_or(0).min(transitions.len());
+        &transitions[start..]
+    }
+
+    /// The step whose route back to `id` is active: the latest transition into `id` in this walk
+    /// from another step, past `id`'s own retries, took that step's `route_back` branch.
+    pub(super) fn called_by(&self, id: &str) -> Option<String> {
         let into = self
-            .record
-            .transitions
+            .walked()
             .iter()
             .rev()
             .filter(|transition| transition.from != id)
             .find(|transition| transition.to == id)?;
-        let routed = into.passed
-            && !into.reused
-            && self
-                .workflow
-                .routed_from(id)
-                .any(|step| step.id == into.from);
-        routed.then(|| into.from.clone())
+        (into.route == Some(Route::Back)).then(|| into.from.clone())
     }
 
-    /// How many times `step` has routed back in this run.
-    fn routed_back(&self, step: &Step) -> u32 {
-        let targets: BTreeSet<&str> = step
-            .transitions
-            .branches
-            .iter()
-            .filter(|branch| branch.route_back.is_some())
-            .map(|branch| branch.to.as_str())
-            .collect();
+    /// How many times `id` has taken a `route_back` branch in this run, not counting a walk
+    /// that reused the result.
+    fn routed_back(&self, id: &str) -> u32 {
         let count = self
             .record
             .transitions
             .iter()
             .filter(|transition| {
-                transition.from == step.id
-                    && transition.passed
-                    && !transition.reused
-                    && targets.contains(transition.to.as_str())
+                transition.from == id && transition.route == Some(Route::Back) && !transition.reused
             })
             .count();
         u32::try_from(count).unwrap_or(u32::MAX)
@@ -221,12 +214,14 @@ impl Run {
         passed: bool,
         reused: bool,
         unstarted: Option<String>,
+        route: Option<Route>,
     ) -> Result<(), String> {
         self.record.transitions.push(Transition {
             from: from.to_owned(),
             to: next.clone(),
             passed,
             reused,
+            route,
         });
         if next == BLOCKED {
             let when = unstarted.map_or_else(
@@ -269,6 +264,25 @@ impl Run {
             .map(|check| format!("`{check}`"))
             .collect()
     }
+}
+
+/// Where a passing result goes outside a route back: the first chosen branch that isn't a route
+/// back, or the step's success target.
+pub(super) fn ordinary(step: &Step, bytes: &[u8]) -> String {
+    let checked: Option<Value> = serde_json::from_slice(bytes).ok();
+    step.transitions
+        .branches
+        .iter()
+        .filter(|branch| branch.route_back.is_none())
+        .find(|branch| {
+            checked
+                .as_ref()
+                .and_then(|value| value.pointer(&branch.when))
+                .is_some_and(chosen)
+        })
+        .map(|branch| branch.to.clone())
+        .or_else(|| step.transitions.success.clone())
+        .unwrap_or_else(|| BLOCKED.to_owned())
 }
 
 /// Whether a branch's `when` value takes the branch: `true`, or an array with something in it,

@@ -1634,11 +1634,11 @@ fn state_inside_the_tree_through_a_symbolic_link_is_refused() {
     assert!(!s.work.join("inner/state").exists());
 }
 
-/// Discovery, scenarios, and a build that routes back to discovery with the questions it can't
-/// settle, at most three times in a run.
+/// Discovery, scenarios that also read the references, and a build that routes back to discovery
+/// with the questions it can't settle, at most three times in a run.
 const ROUTED: &str = r#"
 name: routed
-inputs: [scope]
+inputs: [scope, references]
 required_checks: [built]
 start: discover
 steps:
@@ -1654,7 +1654,7 @@ steps:
   - id: scenarios
     kind: agent
     agent: Sage
-    inputs: [discover]
+    inputs: [discover, references]
     output_schema: any.schema.json
     validation: [git, hash-object, "{output}"]
     transitions: { success: build, failure: scenarios }
@@ -1681,6 +1681,9 @@ steps:
 /// What a build asks when the scope and discovery it read leave a list's behavior open.
 const ASKED: &str = r#"{"needs_evidence": [{"question": "What does the list return when the tenant has no subscriptions?", "scenarios": ["list-empty"]}]}"#;
 
+/// Discovery's answer to `ASKED`.
+const ANSWERED: &str = r#"{"found": 1, "evidence_answers": [{"question": "What does the list return when the tenant has no subscriptions?", "answer": "An empty value array", "sources": ["spec"]}]}"#;
+
 /// A scratch folder for the `ROUTED` workflow, with a discovery prompt that cites the build's
 /// questions, started and run through discovery and scenarios to the build's first dispatch.
 fn routed(test: &str) -> Scratch {
@@ -1691,7 +1694,9 @@ fn routed(test: &str) -> Scratch {
     let prompts = s.work.join("factory/prompts/routed");
     fs::create_dir_all(&prompts).unwrap();
     fs::write(prompts.join("discover.md"), "Answer `{input:build}`.\n").unwrap();
-    s.start("r", ROUTED, "100", &["scope=scope.txt"]);
+    fs::write(s.work.join("references.txt"), "none recorded\n").unwrap();
+    let inputs = ["scope=scope.txt", "references=references.txt"];
+    s.start("r", ROUTED, "100", &inputs);
     let first = s.next("r");
     assert_eq!(first["step"], "discover", "{first}");
     let prompt = fs::read_to_string(first["prompt"].as_str().unwrap()).unwrap();
@@ -1718,7 +1723,7 @@ fn needs_evidence_routes_back_and_resumes_the_build() {
     let prompt = fs::read_to_string(asked["prompt"].as_str().unwrap()).unwrap();
     assert_eq!(prompt.trim(), format!("Answer `{questions}`."));
 
-    let answer = r#"{"found": 1, "evidence_answers": [{"question": "What does the list return when the tenant has no subscriptions?", "answer": "An empty value array", "sources": ["spec"]}]}"#;
+    let answer = ANSWERED;
     s.submit("r", "discover", answer, "1");
     let resumed = s.next("r");
     assert_eq!(resumed["step"], "build", "{resumed}");
@@ -1758,4 +1763,126 @@ fn route_back_limit_blocks_with_the_questions() {
     );
     assert_eq!(s.results("r", "discover").len(), 4);
     assert_eq!(s.results("r", "scenarios").len(), 1);
+}
+
+/// Runs the `ROUTED` build through one route back to discovery and its answer, to completion.
+fn answered(test: &str) -> Scratch {
+    let s = routed(test);
+    s.submit("r", "build", ASKED, "1");
+    assert_eq!(s.next("r")["step"], "discover");
+    s.submit("r", "discover", ANSWERED, "1");
+    assert_eq!(s.next("r")["step"], "build");
+    s.submit("r", "build", r#"{"implemented": ["list-empty"]}"#, "1");
+    assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+    s
+}
+
+/// After a route back, a changed input that only the scenarios read runs the scenarios again.
+/// The walk reuses discovery's answer, but takes discovery's ordinary transition instead of
+/// following its old return straight to the build.
+#[test]
+fn changed_input_after_a_route_back_keeps_the_step_order() {
+    let s = answered("route-back-walk");
+    fs::write(s.work.join("references.txt"), "recorded\n").unwrap();
+    s.ok("r", "supply", &["--input", "references=references.txt"]);
+
+    let order = s.next("r");
+    assert_eq!(order["step"], "scenarios", "{order}");
+    let discovered = order["inputs"]["discover"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(discovered).unwrap(), ANSWERED);
+    assert_eq!(s.results("r", "discover").len(), 2);
+}
+
+/// A changed input ends a route back to the start step. Discovery runs again on the new scope
+/// without the build's old questions, and when it passes the run goes on to the scenarios
+/// instead of returning to the build.
+#[test]
+fn changed_input_ends_a_route_back_to_the_start_step() {
+    let s = answered("route-back-restart");
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+
+    let rerun = s.next("r");
+    assert_eq!(rerun["step"], "discover", "{rerun}");
+    assert!(rerun["inputs"].get("build").is_none(), "{rerun}");
+    let prompt = fs::read_to_string(rerun["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with("Answer `none`."), "{prompt}");
+    s.submit("r", "discover", r#"{"found": 2}"#, "1");
+    assert_eq!(s.next("r")["step"], "scenarios");
+}
+
+/// A build whose ordinary success goes to discovery, the same step its route back goes to.
+/// Discovery finishes the run when it reports `done`.
+const SHARED: &str = r#"
+name: shared
+inputs: [scope]
+required_checks: [found]
+start: discover
+steps:
+  - id: discover
+    kind: agent
+    agent: Marin
+    inputs: [scope]
+    output_schema: discover.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [found]
+    transitions:
+      success: build
+      failure: discover
+      branches:
+        - when: /done
+          to: complete
+    limits: { attempts: 9, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [discover]
+    output_schema: build.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: discover
+      failure: build
+      branches:
+        - when: /needs_evidence
+          to: discover
+          route_back: 1
+    limits: { attempts: 9, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// An ordinary success to the step a route back also goes to is not a route back: the step
+/// takes its own transitions instead of returning, and the move doesn't count toward the limit.
+#[test]
+fn ordinary_success_to_the_route_back_target_is_not_a_route_back() {
+    let s = Scratch::new("route-back-shared");
+    let discover = r#"{"type":"object","properties":{"done":{"type":"boolean"}}}"#;
+    fs::write(s.work.join("discover.schema.json"), discover).unwrap();
+    let build = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("build.schema.json"), build).unwrap();
+    let asked_nothing = r#"{"needs_evidence": []}"#;
+
+    s.start("a", SHARED, "100", &["scope=scope.txt"]);
+    s.next("a");
+    s.submit("a", "discover", "{}", "1");
+    assert_eq!(s.next("a")["step"], "build");
+    s.submit("a", "build", asked_nothing, "1");
+    assert_eq!(s.next("a")["step"], "discover");
+    s.submit("a", "discover", r#"{"done": true}"#, "1");
+    assert_eq!(s.next("a"), Value::String("run `a` is complete".into()));
+
+    s.start("b", SHARED, "100", &["scope=scope.txt"]);
+    s.next("b");
+    s.submit("b", "discover", "{}", "1");
+    assert_eq!(s.next("b")["step"], "build");
+    s.submit("b", "build", asked_nothing, "1");
+    assert_eq!(s.next("b")["step"], "discover");
+    s.submit("b", "discover", "{}", "1");
+    assert_eq!(s.next("b")["step"], "build");
+    s.submit("b", "build", ASKED, "1");
+    let asked = s.next("b");
+    assert_eq!(asked["step"], "discover", "{asked}");
+    assert!(asked["inputs"]["build"].is_string(), "{asked}");
+    s.submit("b", "discover", ANSWERED, "1");
+    assert_eq!(s.next("b")["step"], "build");
 }

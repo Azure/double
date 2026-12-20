@@ -410,3 +410,40 @@ pub(crate) fn open_case_states_its_question() {
     tree.check("write-and-validate-scenarios", &scenarios)
         .names("write-and-validate-scenarios: open-guessed: rg-created-vs-existing");
 }
+
+/// When the build routes back to scope or discovery, that step answers each question the build
+/// asked it: an answer, or a gap that says no source settles it, with the sources read. A reply
+/// that leaves a question out fails, and so does an entry with neither an answer nor a gap.
+pub(crate) fn routed_back_questions_need_an_answer_or_a_gap() {
+    let tree = Tree::new("evidence-answers");
+    let question = "What does the list return when the tenant has no subscriptions?";
+    for step in ["select-scope", "discover-behavior"] {
+        let mut build = fixture("build-the-fake");
+        let mut needs = json!({});
+        needs[step] = json!([{ "question": question }]);
+        build["needs_evidence"] = needs;
+        let routed = [("build-the-fake", &build)];
+        let mut reply = fixture(step);
+        tree.check_with(step, &reply, &routed)
+            .names(&format!("{step}: question-unanswered: {question}"));
+
+        reply["evidence_answers"] = json!([{
+            "question": question,
+            "gap": "No Microsoft source describes the list for a tenant with no subscriptions.",
+            "sources": ["https://learn.microsoft.com/rest/api/resources/subscriptions/list"]
+        }]);
+        tree.check_with(step, &reply, &routed).passes(step);
+
+        reply["evidence_answers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("gap");
+        let checked = tree.check_with(step, &reply, &routed);
+        checked.names(&format!("{step}: "));
+        assert!(
+            !checked.stderr.contains("question-unanswered"),
+            "{}",
+            checked.stderr
+        );
+    }
+}

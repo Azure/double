@@ -37,6 +37,10 @@ pub(crate) struct Record {
     /// A check runs only the file it is pinned to; `runner pin` changes a pin.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) checks: BTreeMap<String, Check>,
+    /// How many transitions came before the walk from the start step that the latest changed
+    /// input began, once an input has changed. A route back taken before it has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) walk: Option<usize>,
 }
 
 /// A runner command that started, resumed, or changed the run, with every argument as it was
@@ -225,6 +229,9 @@ pub(crate) struct StepResult {
     /// Set when `revalidate` turned this passing result into a failing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,
+    /// Set when the result took a `route_back` branch, or answered one and returned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) route: Option<Route>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,6 +240,19 @@ pub(crate) struct Transition {
     pub(crate) to: String,
     pub(crate) passed: bool,
     pub(crate) reused: bool,
+    /// Set when the transition took a `route_back` branch, or returned to the step that did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) route: Option<Route>,
+}
+
+/// How a transition takes part in a route back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Route {
+    /// The step asked an earlier step for what it needs.
+    Back,
+    /// The earlier step answered and the run returns to the step that asked.
+    Return,
 }
 
 /// Why the run can't take its next step, and what lets the same run continue.

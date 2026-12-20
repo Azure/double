@@ -13,6 +13,26 @@ pub(crate) fn text<'v>(value: &'v Value, key: &str) -> &'v str {
     value[key].as_str().unwrap_or_default()
 }
 
+/// Each question the build routed back to `step` has an entry in `evidence_answers` with the
+/// question as the build wrote it: an answer, or a gap that says no source settles it, with the
+/// sources read. The schema requires the answer or gap and the sources.
+pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec<Defect> {
+    let Some(build) = build else {
+        return Vec::new();
+    };
+    let answers = items(output, "evidence_answers");
+    items(&build["needs_evidence"], step)
+        .iter()
+        .map(|question| text(question, "question"))
+        .filter(|question| {
+            !answers
+                .iter()
+                .any(|answer| text(answer, "question") == *question)
+        })
+        .map(|question| defect("question-unanswered", question))
+        .collect()
+}
+
 /// Choices that need the service's own behavior discovered before scenarios are written.
 pub(crate) const DISCOVERED: [&str; 3] = ["emulate", "local-runtime", "review-surface"];
 

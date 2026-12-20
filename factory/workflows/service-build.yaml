@@ -14,7 +14,7 @@ steps:
     agent: Linden
     inputs: [service, use-case, versions]
     output_schema: schemas/scope.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "5", --input, use-case, "{input:use-case}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "5", --input, use-case, "{input:use-case}", --input, build-the-fake, "{input:build-the-fake}"]
     transitions:
       success: discover-behavior
       failure: select-scope
@@ -41,7 +41,7 @@ steps:
     agent: Marin
     inputs: [select-scope, versions]
     output_schema: schemas/discovery.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "5", --input, select-scope, "{input:select-scope}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "5", --input, select-scope, "{input:select-scope}", --input, build-the-fake, "{input:build-the-fake}"]
     transitions: { success: write-and-validate-scenarios, failure: discover-behavior }
     limits: { attempts: 3, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
