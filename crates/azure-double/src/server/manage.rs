@@ -454,10 +454,8 @@ fn error_response(error: &ManagementError) -> Response<Full<Bytes>> {
 }
 
 fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
-    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
-    *response.status_mut() = status;
+    let mut response = azure_double_provider::response::json(status, body).map(Full::new);
     let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     secure(headers);
     response
 }

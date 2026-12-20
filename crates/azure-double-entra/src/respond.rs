@@ -90,12 +90,7 @@ pub(super) fn coded_error(code: &str, message: &str, codes: &[u32], now: u64) ->
 }
 
 pub(super) fn json_response(status: StatusCode, body: &Value) -> Response {
-    let mut response = Response::new(Bytes::from(body.to_string()));
-    *response.status_mut() = status;
-    response.headers_mut().insert(
-        CONTENT_TYPE,
-        "application/json".parse().expect("static type"),
-    );
+    let mut response = azure_double_provider::response::json(status, body);
     response.headers_mut().insert(
         "cache-control",
         "no-store".parse().expect("static cache policy"),

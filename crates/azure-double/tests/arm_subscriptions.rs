@@ -567,6 +567,10 @@ fn an_unknown_subscription_is_not_found_at_the_gateway() {
     assert_eq!(missing.status, 404, "{}", missing.body);
     assert_eq!(missing.header("x-ms-failure-cause"), Some("gateway"));
     assert_eq!(
+        missing.header("content-type"),
+        Some("application/json; charset=utf-8")
+    );
+    assert_eq!(
         missing.json(),
         json!({"error": {"code": "SubscriptionNotFound",
             "message": format!("The subscription '{UNKNOWN}' could not be found.")}})

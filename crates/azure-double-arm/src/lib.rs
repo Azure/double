@@ -368,11 +368,12 @@ fn gateway(status: StatusCode, code: &str, message: &str) -> Response {
 }
 
 fn json_response(status: StatusCode, body: &Value) -> Response {
-    http::Response::builder()
-        .status(status)
-        .header("content-type", "application/json; charset=utf-8")
-        .body(body.to_string().into())
-        .expect("static response headers are valid")
+    let mut response = azure_double_provider::response::json(status, body);
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
 }
 
 /// Unix seconds as the invariant culture's `M/d/yyyy h:mm:ss tt` in UTC.

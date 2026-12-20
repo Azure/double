@@ -3,9 +3,10 @@
 //! and answers an unsupported one with its own error.
 
 use azure_double_provider::http::StatusCode;
-use azure_double_provider::http::header::{CONTENT_TYPE, HeaderValue, LOCATION, RETRY_AFTER};
+use azure_double_provider::http::header::{HeaderValue, LOCATION, RETRY_AFTER};
+pub(crate) use azure_double_provider::response::json as json_response;
 use azure_double_provider::{Bytes, Call, Response};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// The only `api-version` the routes accept.
 const VERSION: &str = "2026-01-01";
@@ -68,13 +69,4 @@ fn error(code: &str, message: &str) -> Response {
         StatusCode::BAD_REQUEST,
         &json!({ "error": { "code": code, "message": message } }),
     )
-}
-
-pub(crate) fn json_response(status: StatusCode, body: &Value) -> Response {
-    let mut response = Response::new(Bytes::from(body.to_string()));
-    *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
 }

@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use azure_double::LISTENING;
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Resource, Tenant};
-use azure_double_provider::http::{self, Method, StatusCode};
+use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     Ask, Call, Decision, Host, Plane, Principal, Provider, Refusal, Response, Route, Stage, Verdict,
@@ -200,7 +200,7 @@ impl Graph {
             },
         };
         match answer(call, &identity) {
-            Ok(value) => response(StatusCode::OK, &value),
+            Ok(value) => azure_double_provider::response::json(StatusCode::OK, &value),
             Err(failure) => failure.render(self.clock.now(), &self.request_id()),
         }
     }
@@ -604,14 +604,6 @@ fn page_with_size(
     Ok(Value::Object(body))
 }
 
-fn response(status: StatusCode, body: &Value) -> Response {
-    http::Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
-        .body(body.to_string().into())
-        .expect("static response headers are valid")
-}
-
 /// A Graph error answer, dated with the service time when it is sent.
 pub(super) struct Failure {
     status: StatusCode,
@@ -625,7 +617,7 @@ impl Failure {
         let date = time::OffsetDateTime::from(now)
             .format(&time::format_description::well_known::Rfc3339)
             .expect("UTC time is representable");
-        let mut result = response(
+        let mut result = azure_double_provider::response::json(
             self.status,
             &json!({"error":{"code":self.code,"message":self.message,
             "innerError":{"request-id":id,"date":date,"client-request-id":self.client}}}),
