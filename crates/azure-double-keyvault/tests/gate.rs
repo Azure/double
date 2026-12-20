@@ -364,6 +364,50 @@ fn a_vault_under_another_suffix_challenges_for_that_suffix() {
     );
 }
 
+/// A vault under the suffix challenges for its own name without the vault's label, the DNS
+/// suffix a client registers for the wildcard origin, whatever label the wildcard sits under.
+#[test]
+fn a_vault_challenges_for_the_dns_suffix_its_wildcard_registers() {
+    let vault = contoso();
+    let gate = Gate::standard();
+    let origins = Origins::new(vec![(
+        Host::KeyVault,
+        "https://*.keys.other.localhost:7404/".to_owned(),
+    )])
+    .with_cloud(CloudProfile::azure_double("other.localhost").expect("a valid suffix"));
+    let request = http::Request::builder()
+        .method(http::Method::GET)
+        .uri("/secrets/s1?api-version=7.5")
+        .header("host", "contoso.keys.other.localhost:7404")
+        .body(Bytes::new())
+        .expect("a valid request");
+
+    let response = vault.handle(&Call::new(
+        "get-secret",
+        &[("name", "s1".to_owned())],
+        &request,
+        &origins,
+        &gate,
+    ));
+
+    assert_eq!(response.status(), http::StatusCode::UNAUTHORIZED);
+    let challenge = response
+        .headers()
+        .get(WWW_AUTHENTICATE)
+        .expect("a challenge")
+        .to_str()
+        .expect("text");
+    assert!(
+        challenge.contains(&format!(
+            r#"resource="https://{0}", scope="https://{0}/.default""#,
+            origins
+                .key_vault_dns_suffix()
+                .expect("a wildcard origin has a DNS suffix")
+        )),
+        "{challenge}"
+    );
+}
+
 /// A gate whose authorizer lets a refusal through serves the same two calls, a set and a get,
 /// with no token, and the gate reports that it overrode the vault.
 #[test]

@@ -1457,6 +1457,58 @@ mod tests {
         );
     }
 
+    /// Under Azure Double's own cloud, the registration adds the Key Vault DNS suffix, and gives
+    /// Azure PowerShell the resource a vault under it challenges for: the suffix, such as
+    /// `vault.<name-suffix>` with the vault's port, after `https://`. Azure PowerShell asks for
+    /// Key Vault tokens for that resource, so any other value fails its sign-in to the vault.
+    #[test]
+    fn named_registration_adds_the_key_vault_suffix() {
+        for (label, resource) in [
+            ("vault", "https://vault.team.localhost:17404"),
+            ("keys", "https://keys.team.localhost:17404"),
+        ] {
+            let origins = Origins::new(vec![
+                (
+                    Host::ResourceManager,
+                    "https://management.team.localhost:17401/".to_owned(),
+                ),
+                (
+                    Host::Authority,
+                    "https://login.team.localhost:17402/".to_owned(),
+                ),
+                (
+                    Host::Graph,
+                    "https://graph.team.localhost:17403/".to_owned(),
+                ),
+                (
+                    Host::KeyVault,
+                    format!("https://*.{label}.team.localhost:17404/"),
+                ),
+            ])
+            .with_cloud(CloudProfile::azure_double("team.localhost").expect("a valid suffix"));
+            let registration = Registration::of(&origins).expect("the cloud's hosts run");
+            assert_eq!(
+                registration.azure_cli_arguments().join(" "),
+                format!(
+                    "cloud register --name team.localhost --endpoint-resource-manager \
+                     https://management.team.localhost:17401/ --endpoint-active-directory \
+                     https://login.team.localhost:17402 --endpoint-active-directory-resource-id \
+                     https://management.team.localhost/ --endpoint-microsoft-graph-resource-id \
+                     https://graph.team.localhost:17403/ --suffix-keyvault-dns \
+                     .{label}.team.localhost:17404 --skip-endpoint-discovery"
+                )
+            );
+            assert!(
+                registration.add_az_environment().ends_with(&format!(
+                    " -AzureKeyVaultDnsSuffix '{label}.team.localhost:17404' \
+                     -AzureKeyVaultServiceEndpointResourceId '{resource}'"
+                )),
+                "{}",
+                registration.add_az_environment()
+            );
+        }
+    }
+
     #[test]
     fn the_record_reads_back_what_it_writes_and_refuses_anything_else() {
         let mut record = Record::default();

@@ -267,13 +267,14 @@ impl KeyVault {
     ///
     /// Under a wildcard origin every vault shares the parent resource that
     /// [`vault_origin::wildcard_resource`] gives, as public-cloud vaults share
-    /// `https://vault.azure.net`. A vault at `<vault>.vault.<suffix>`, under the cloud profile's
-    /// suffix (`DEFAULT_SUFFIX` under the public profile), challenges for `vault.<suffix>` the same
-    /// way, as a public vault at `<vault>.vault.azure.net` does for `vault.azure.net`; a vault
-    /// created through the Resource Manager is one of them. Any other name under the suffix
-    /// challenges for the suffix itself. Released clients accept a challenge resource only when the
-    /// vault's host ends with a dot followed by the resource's host. Python compares the two with
-    /// their ports
+    /// `https://vault.azure.net`. Any other vault under the cloud profile's suffix
+    /// (`DEFAULT_SUFFIX` under the public profile) challenges for its own name without its first
+    /// label the same way, so a vault at `<vault>.vault.<suffix>` challenges for `vault.<suffix>`,
+    /// as a public vault at `<vault>.vault.azure.net` does for `vault.azure.net`; a vault created
+    /// through the Resource Manager is one of them. That is the DNS suffix a client registers for
+    /// the wildcard origin, and Azure PowerShell asks for Key Vault tokens for it. Released clients
+    /// accept a challenge resource only when the vault's host ends with a dot followed by the
+    /// resource's host. Python compares the two with their ports
     /// ([`_validate_challenge_resource`](https://github.com/Azure/azure-sdk-for-python/blob/3ccd4b2c0c59326bd139347a9c969b53614c2420/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/challenge_auth_policy.py#L155-L167)),
     /// so the resource keeps the origin's port.
     pub(crate) fn audience(&self, call: &Call<'_>) -> String {
@@ -295,26 +296,20 @@ impl KeyVault {
             .suffix
             .as_deref()
             .unwrap_or(azure_double_provider::cloud::DEFAULT_SUFFIX);
-        let below = |parent: &str| {
-            host.strip_suffix(parent)
-                .and_then(|name| name.strip_suffix('.'))
-                .is_some_and(|name| !name.is_empty())
-        };
-        let vaults = format!("vault.{suffix}");
-        let resource = if below(&vaults) {
-            vaults.as_str()
-        } else if below(suffix) {
-            suffix
-        } else {
-            return format!("{}://{}", origin.scheme_str().unwrap_or("https"), host);
-        };
-        format!(
-            "{}://{resource}{}",
-            origin.scheme_str().unwrap_or("https"),
-            origin
-                .port_u16()
-                .map_or_else(String::new, |port| format!(":{port}")),
-        )
+        let under_suffix = host
+            .strip_suffix(suffix)
+            .and_then(|name| name.strip_suffix('.'))
+            .is_some_and(|name| !name.is_empty());
+        let scheme = origin.scheme_str().unwrap_or("https");
+        match host.split_once('.') {
+            Some((_, parent)) if under_suffix => format!(
+                "{scheme}://{parent}{}",
+                origin
+                    .port_u16()
+                    .map_or_else(String::new, |port| format!(":{port}")),
+            ),
+            _ => format!("{scheme}://{host}"),
+        }
     }
 
     fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
