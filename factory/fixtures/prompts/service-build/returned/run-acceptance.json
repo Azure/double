@@ -81,11 +81,11 @@
   "control": {
     "run": "control-4f1e",
     "scenarios": [
-      { "id": "rg-create-or-update", "outcome": "error" },
-      { "id": "rg-check-existence-absent", "outcome": "error" },
-      { "id": "rg-check-existence-present", "outcome": "error" },
-      { "id": "rg-list-follows-next-link", "outcome": "error" },
-      { "id": "rg-delete", "outcome": "error" }
+      { "id": "rg-create-or-update", "outcome": "failed", "detail": "ConnectionResetError: the product closed the connection" },
+      { "id": "rg-check-existence-absent", "outcome": "failed", "detail": "ConnectionResetError: the product closed the connection" },
+      { "id": "rg-check-existence-present", "outcome": "failed", "detail": "ConnectionResetError: the product closed the connection" },
+      { "id": "rg-list-follows-next-link", "outcome": "failed", "detail": "ConnectionResetError: the product closed the connection" },
+      { "id": "rg-delete", "outcome": "failed", "detail": "ConnectionResetError: the product closed the connection" }
     ]
   },
   "accepted": true,

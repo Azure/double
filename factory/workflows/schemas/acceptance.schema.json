@@ -63,7 +63,7 @@
       }
     },
     "control": {
-      "description": "The same suite run against a control product that accepts and closes every connection. A required scenario that passes here never reached the product.",
+      "description": "The same suite run against a control product that accepts and closes every connection. Each required scenario must fail here with a recorded failure; a pass, a skip, an error, or no result shows nothing about whether its test reaches the product.",
       "type": "object",
       "required": ["run", "scenarios"],
       "properties": {
@@ -75,7 +75,8 @@
             "required": ["id", "outcome"],
             "properties": {
               "id": { "$ref": "common.schema.json#/$defs/text" },
-              "outcome": { "$ref": "common.schema.json#/$defs/text" }
+              "outcome": { "$ref": "common.schema.json#/$defs/text" },
+              "detail": { "type": "string" }
             }
           }
         }

@@ -254,8 +254,26 @@ fn exercise(output: &Value, prepared: &Value, comparison: &Value) -> Vec<Defect>
         defects.push(defect("control-missing", "the run has no control run"));
     }
     for scenario in control {
-        if text(scenario, "outcome") == "passed" {
-            defects.push(defect("control-passed", text(scenario, "id")));
+        match text(scenario, "outcome") {
+            "failed" => (),
+            "passed" => defects.push(defect("control-passed", text(scenario, "id"))),
+            outcome => defects.push(defect(
+                "control-inconclusive",
+                format!(
+                    "{}: {outcome} under the control product, not a recorded failure",
+                    text(scenario, "id")
+                ),
+            )),
+        }
+    }
+    if !control.is_empty() {
+        for id in &scenarios {
+            if !control.iter().any(|scenario| text(scenario, "id") == *id) {
+                defects.push(defect(
+                    "control-inconclusive",
+                    format!("{id}: no result under the control product"),
+                ));
+            }
         }
     }
     if output["accepted"] != true {

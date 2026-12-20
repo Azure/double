@@ -407,6 +407,10 @@ const TESTS: &[harness::Test] = &[
         proof::implemented_claim_needs_its_tests_run,
     ),
     (
+        "implemented_claim_needs_a_recorded_control_failure",
+        proof::implemented_claim_needs_a_recorded_control_failure,
+    ),
+    (
         "pinned_runs_prove_implemented_claims",
         proof::pinned_runs_prove_implemented_claims,
     ),
@@ -533,6 +537,10 @@ const TESTS: &[harness::Test] = &[
     (
         "candidate_run_uses_the_candidate_client",
         version::candidate_run_uses_the_candidate_client,
+    ),
+    (
+        "candidate_control_needs_a_recorded_failure",
+        version::candidate_control_needs_a_recorded_failure,
     ),
     (
         "resolution_reports_the_candidate_or_a_gap",
