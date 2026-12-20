@@ -20,11 +20,14 @@ use std::time::Duration;
 
 use child::Child;
 
-/// The limit each check gives the helper.
+/// The limit each check gives the wait it tests.
 const LIMIT: Duration = Duration::from_millis(300);
-/// How long each check may take in all: well above [`LIMIT`] and the cleanup after it, and well
-/// below [`HOLD`].
-const BOUND: Duration = Duration::from_secs(5);
+/// The limit for the line a script prints once it's started, generous so a busy machine doesn't
+/// fail a check before the wait it tests.
+const STARTED: Duration = Duration::from_secs(3);
+/// How long each check may take in all: well above [`STARTED`], [`LIMIT`] and the cleanup after
+/// it, and well below [`HOLD`].
+const BOUND: Duration = Duration::from_secs(10);
 /// How long, in seconds, the processes below hold on.
 const HOLD: &str = "30";
 
@@ -72,8 +75,9 @@ fn message(payload: &(dyn Any + Send)) -> String {
 #[test]
 fn a_process_that_never_gets_ready_is_killed_and_reaped() {
     let failure = gives_up(
-        &format!("echo starting >&2; exec sleep {HOLD}"),
+        &format!("echo starting >&2; echo started; exec sleep {HOLD}"),
         |child, _| {
+            child.line_within(STARTED);
             child.line_within(LIMIT);
         },
     );
@@ -96,7 +100,7 @@ fn a_process_that_never_exits_is_killed_and_reaped() {
 #[test]
 fn an_output_a_started_process_holds_open_doesnt_stall_the_exit() {
     let failure = gives_up(&format!("sleep {HOLD} & echo $!; exit 0"), |child, left| {
-        let _ = left.send(child.line_within(LIMIT));
+        let _ = left.send(child.line_within(STARTED));
         child.exit_within(LIMIT);
     });
     assert!(failure.contains("exited (exit status: 0)"), "{failure}");
@@ -110,7 +114,7 @@ fn an_output_a_started_process_holds_open_doesnt_stall_the_cleanup() {
     let failure = gives_up(
         &format!("sleep {HOLD} & echo $!; exec sleep {HOLD}"),
         |child, left| {
-            let _ = left.send(child.line_within(LIMIT));
+            let _ = left.send(child.line_within(STARTED));
             child.exit_within(LIMIT);
         },
     );

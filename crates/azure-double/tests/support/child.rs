@@ -33,6 +33,9 @@ pub struct Child {
     errors: Receiver<Vec<u8>>,
     /// Standard error read so far.
     stderr: Vec<u8>,
+    /// Whether standard error has had its final read, so dropping the helper doesn't wait for it
+    /// again.
+    stderr_read: bool,
 }
 
 impl Child {
@@ -52,6 +55,7 @@ impl Child {
             lines,
             errors,
             stderr: Vec::new(),
+            stderr_read: false,
         };
         let stdout = child
             .process
@@ -121,7 +125,7 @@ impl Child {
         };
         self.kill();
         self.read_stderr_within(polls(limit));
-        let stderr = String::from_utf8_lossy(&self.stderr);
+        let stderr = self.take_stderr_lossy();
         panic!("azure-double printed no line ({reason}); standard error: {stderr}");
     }
 
@@ -137,7 +141,7 @@ impl Child {
     pub fn stop(&mut self) -> String {
         self.kill();
         if !self.read_stderr_within(polls(HANG_LIMIT)) {
-            let stderr = String::from_utf8_lossy(&self.stderr);
+            let stderr = self.take_stderr_lossy();
             panic!(
                 "standard error stayed open {HANG_LIMIT:?} after azure-double stopped, so a \
                  process it started holds it; standard error so far: {stderr}"
@@ -159,7 +163,7 @@ impl Child {
             if polls == 0 {
                 self.kill();
                 self.read_stderr_within(self::polls(limit));
-                let stderr = String::from_utf8_lossy(&self.stderr);
+                let stderr = self.take_stderr_lossy();
                 panic!("azure-double did not exit within {limit:?}; standard error: {stderr}");
             }
             polls -= 1;
@@ -183,8 +187,9 @@ impl Child {
             polls -= 1;
             thread::sleep(POLL);
         };
+        self.stderr_read = true;
         if !ended {
-            let stderr = String::from_utf8_lossy(&self.stderr);
+            let stderr = self.take_stderr_lossy();
             panic!(
                 "azure-double exited ({status}), but its output stayed open past {limit:?}, so a \
                  process it started holds it; standard error so far: {stderr}"
@@ -202,8 +207,9 @@ impl Child {
     }
 
     /// Reads standard error into [`Child::stderr`] until it ends, checking `polls` more times
-    /// after the first, and returns whether it ended.
+    /// after the first, and returns whether it ended. This is the final read either way.
     fn read_stderr_within(&mut self, mut polls: u128) -> bool {
+        self.stderr_read = true;
         loop {
             if self.read_stderr() {
                 return true;
@@ -214,6 +220,11 @@ impl Child {
             polls -= 1;
             thread::sleep(POLL);
         }
+    }
+
+    /// Takes the standard error read so far, for a failure message.
+    fn take_stderr_lossy(&mut self) -> String {
+        String::from_utf8_lossy(&mem::take(&mut self.stderr)).into_owned()
     }
 
     /// Reads the standard error that has arrived into [`Child::stderr`], and returns whether it
@@ -239,7 +250,9 @@ impl Drop for Child {
     fn drop(&mut self) {
         self.kill();
         if thread::panicking() {
-            self.read_stderr_within(polls(HANG_LIMIT));
+            if !self.stderr_read {
+                self.read_stderr_within(polls(HANG_LIMIT));
+            }
             if !self.stderr.is_empty() {
                 report(&String::from_utf8_lossy(&self.stderr));
             }
