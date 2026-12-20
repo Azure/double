@@ -26,10 +26,9 @@ or --portal-bind names other addresses. The portal serves plain HTTP. Resource M
 sign-in authority, and Microsoft Graph serve HTTPS at the origins the addressing gives them, and
 Key Vault and Azure DevOps serve plain HTTP, unless a port or origin option chooses otherwise.
 The managed identity listener, when it runs, listens on the address its origin names instead,
-which can be 169.254.169.254. Once every
-listener accepts connections, standard output lists each endpoint and the 'az cloud register'
-command that points the Azure CLI at them. Ctrl+C, SIGINT, or SIGTERM stops every listener, and
-the command exits with status 0.
+which can be 169.254.169.254. Once every listener accepts connections, standard output lists
+each endpoint and the 'az cloud register' command that points the Azure CLI at them. Ctrl+C,
+SIGINT, or SIGTERM stops every listener, and the command exits with status 0.
 
 Options:
 ";
