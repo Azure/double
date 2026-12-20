@@ -225,19 +225,22 @@ fn an_addressing_or_name_suffix_that_cant_be_served_is_refused() {
 }
 
 /// Azure Double names every service it serves under the name suffix, or at `localhost`, so it
-/// refuses an origin or a certificate name under `.localhost` but outside the suffix.
+/// refuses an origin or a certificate name under `.localhost` but outside the suffix, and names
+/// the one under the suffix to use instead.
 #[test]
 fn a_name_under_localhost_outside_the_name_suffix_is_refused() {
     for (args, message) in [
         (
             vec!["--graph-origin", "https://graph.localhost:0"],
             "The Microsoft Graph origin https://graph.localhost:0 must use localhost, 127.0.0.1, \
-             or a name under azure-double.localhost, the name suffix.",
+             or a name under azure-double.localhost, the name suffix. Use \
+             https://graph.azure-double.localhost:0 instead.",
         ),
         (
             vec!["--key-vault-origin", "https://*.vault.localhost:0"],
             "The Key Vault origin https://*.vault.localhost:0 must use localhost, 127.0.0.1, or a \
-             name under azure-double.localhost, the name suffix.",
+             name under azure-double.localhost, the name suffix. Use \
+             https://*.vault.azure-double.localhost:0 instead.",
         ),
         (
             vec![
@@ -249,7 +252,8 @@ fn a_name_under_localhost_outside_the_name_suffix_is_refused() {
                 "https://graph.azure-double.localhost:0",
             ],
             "The Microsoft Graph origin https://graph.azure-double.localhost:0 must use \
-             localhost, 127.0.0.1, or a name under other.localhost, the name suffix.",
+             localhost, 127.0.0.1, or a name under other.localhost, the name suffix. Use \
+             https://graph.other.localhost:0 instead.",
         ),
         (
             vec![
@@ -259,7 +263,17 @@ fn a_name_under_localhost_outside_the_name_suffix_is_refused() {
                 "contoso.localhost=missing.pem,missing-key.pem",
             ],
             "--host-certificate name contoso.localhost must be localhost or a name under \
-             azure-double.localhost, the name suffix.",
+             azure-double.localhost, the name suffix. Use contoso.azure-double.localhost instead.",
+        ),
+        (
+            vec![
+                "--key-vault-origin",
+                "https://*.vault.azure-double.localhost:0",
+                "--host-certificate",
+                "*.vault.localhost=missing.pem,missing-key.pem",
+            ],
+            "--host-certificate name *.vault.localhost must be localhost or a name under \
+             azure-double.localhost, the name suffix. Use *.vault.azure-double.localhost instead.",
         ),
     ] {
         let mut start = vec!["start", "--portal-port", "0"];

@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::cloud::{CloudProfile, DEFAULT_SUFFIX};
 use azure_double_provider::{Host, usage_error};
 use azure_double_tls::is_served_name;
 
@@ -266,9 +266,22 @@ fn origin_problem(
         let wildcard = origin.host.starts_with("*.");
         let served = origin.host == "127.0.0.1" || is_served_name(&origin.host, suffix);
         if !served || (wildcard && service.host != Host::KeyVault) {
+            let instead = if wildcard && service.host != Host::KeyVault {
+                None
+            } else {
+                name_under_suffix(&origin.host, suffix)
+            };
+            let instead = instead.map_or_else(String::new, |host| {
+                let port = if origin.port == 443 {
+                    String::new()
+                } else {
+                    format!(":{}", origin.port)
+                };
+                format!(" Use https://{host}{port} instead.")
+            });
             return Some(format!(
                 "The {} origin {} must use localhost, 127.0.0.1, or a name under {suffix}, the \
-                 name suffix.",
+                 name suffix.{instead}",
                 service.listener, origin.given
             ));
         }
@@ -277,13 +290,30 @@ fn origin_problem(
         .iter()
         .find(|files| !is_served_name(&files.name, suffix))
     {
+        let instead = name_under_suffix(&files.name, suffix)
+            .map_or_else(String::new, |name| format!(" Use {name} instead."));
         return Some(format!(
             "--host-certificate name {} must be localhost or a name under {suffix}, the name \
-             suffix.",
+             suffix.{instead}",
             files.name
         ));
     }
     None
+}
+
+/// The name under the name suffix `suffix` that takes the place of `name`, a name under
+/// `.localhost` that Azure Double doesn't serve, if one does: its labels before `.localhost`, or
+/// before the default suffix, then `suffix`. For `*.vault.localhost` it's
+/// `*.vault.azure-double.localhost` under the default suffix.
+fn name_under_suffix(name: &str, suffix: &str) -> Option<String> {
+    let name = name.to_ascii_lowercase();
+    let labels = name
+        .strip_suffix(DEFAULT_SUFFIX)
+        .and_then(|labels| labels.strip_suffix('.'))
+        .or_else(|| name.strip_suffix(".localhost"))
+        .filter(|labels| !labels.is_empty() && *labels != "*" && name != suffix)?;
+    let instead = format!("{labels}.{suffix}");
+    is_served_name(&instead, suffix).then_some(instead)
 }
 
 /// Why two of the addresses `--bind` names can't both be bound, if any two can't. A listener binds
