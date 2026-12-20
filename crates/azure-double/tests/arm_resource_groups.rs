@@ -2,7 +2,8 @@
 //! own sign-in authority creates and reads the groups of a subscription its tenant holds, and a
 //! request that fails a gateway check changes nothing.
 //!
-//! The operations are `ResourceGroups_CreateOrUpdate` and `ResourceGroups_Get` from
+//! The operations are `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get` and
+//! `ResourceGroups_CheckExistence` from
 //! `Microsoft.Resources` at api-version 2024-11-01, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
 //! The bodies and statuses are the ones in the
@@ -499,8 +500,57 @@ fn only_one_api_version_is_served() {
     assert_eq!(server.read(FIRST, "v", &token), 404);
 }
 
+/// The existence check is `204` for a group, under its name in any case, and the gateway's
+/// `404` for a missing one, each without a body or a content type, as `az group exists` and
+/// `az group wait` see them in the
+/// [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L150-L294).
+/// A refused check keeps the refusal's status and headers and drops its body.
+#[test]
+fn the_existence_check_answers_with_a_status_only() {
+    let server = Server::start();
+    let token = server.token();
+    let missing = server.send("HEAD", &group(FIRST, "probe"), &Value::Null, Some(&token));
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    assert_eq!(missing.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(missing.header("content-type"), None);
+    assert_eq!(missing.body, "");
+
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "probe"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let present = server.send("HEAD", &group(FIRST, "PROBE"), &Value::Null, Some(&token));
+    assert_eq!(present.status, 204, "{}", present.body);
+    assert_eq!(present.header("x-ms-failure-cause"), None);
+    assert_eq!(present.header("content-type"), None);
+    assert_eq!(present.body, "");
+
+    let anonymous = server.send("HEAD", &group(FIRST, "probe"), &Value::Null, None);
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+    assert_eq!(anonymous.header("x-ms-failure-cause"), Some("gateway"));
+    assert!(
+        anonymous
+            .header("www-authenticate")
+            .is_some_and(|challenge| challenge.contains(TENANT)),
+        "{:?}",
+        anonymous.headers
+    );
+    assert_eq!(anonymous.body, "");
+
+    let other = server.send(
+        "HEAD",
+        &format!("/subscriptions/{FIRST}/resourcegroups/probe?api-version=2022-09-01"),
+        &Value::Null,
+        Some(&token),
+    );
+    assert_eq!(other.status, 501, "{}", other.body);
+    assert_eq!(other.body, "");
+}
 /// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` and
-/// `DELETE` of a group stay unrouted, so neither is an event.
+/// `DELETE` of a group stay unrouted, and a `HEAD` isn't a write, so none is an event.
 #[test]
 fn a_group_write_is_in_the_activity_log() {
     let server = Server::start();
@@ -516,6 +566,8 @@ fn a_group_write_is_in_the_activity_log() {
         let answer = server.send(method, &group(FIRST, "logged"), &json!({}), Some(&token));
         assert_eq!(answer.status, 405, "{method}: {}", answer.body);
     }
+    let checked = server.send("HEAD", &group(FIRST, "logged"), &Value::Null, Some(&token));
+    assert_eq!(checked.status, 204);
 
     let events = server
         .instance

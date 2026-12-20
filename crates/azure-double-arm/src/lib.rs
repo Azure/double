@@ -1,6 +1,6 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
 //! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
-//! the tenant list, `Tenants_List`, and the creation and reading of resource groups.
+//! the tenant list, `Tenants_List`, and the creation, reading and existence check of resource groups.
 
 mod resource_groups;
 

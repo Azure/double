@@ -1,5 +1,5 @@
-//! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate` and `ResourceGroups_Get`
-//! from `Microsoft.Resources` at api-version 2024-11-01, in
+//! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get` and
+//! `ResourceGroups_CheckExistence` from `Microsoft.Resources` at api-version 2024-11-01, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
 //!
 //! Each request first passes [`admit`]: the api-version, the gateway's token check, the
@@ -10,7 +10,9 @@
 //! of `az group create` and `az group show`: a new group is `201`, a repeated create is `200`,
 //! and a read is `200` with the group. A read of a missing group is the gateway's
 //! `404 ResourceGroupNotFound`, as in
-//! [another Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L100-L149).
+//! [another Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L100-L149),
+//! and the existence check of `az group exists` and `az group wait` in the same recording is
+//! `204` for a group and `404` for a missing one, each without a body.
 //!
 //! A request that no published Azure response covers gets Azure Double's own `501
 //! NotImplemented`, naming the operation and the case, instead of an imitation of an Azure error.
@@ -20,7 +22,7 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, Directory};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::{
-    Ask, Call, Decision, Host, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
+    Ask, Bytes, Call, Decision, Host, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
 };
 use azure_double_state::{Precondition, Store};
 use serde_json::{Map, Value, json};
@@ -50,6 +52,7 @@ pub(crate) fn routes() -> Vec<Route> {
     [
         ("group-create", Method::PUT, GROUP),
         ("group-get", Method::GET, GROUP),
+        ("group-check", Method::HEAD, GROUP),
     ]
     .into_iter()
     .map(|(id, method, path)| Route {
@@ -96,10 +99,15 @@ impl Groups {
         let name = decode(call.param("resourceGroupName").unwrap_or_default());
         let scope = format!("/subscriptions/{subscription}/resourceGroups/{name}");
         if let Err(refused) = admit(call, directory, clock, &scope) {
-            return refused;
+            return if call.route == "group-check" {
+                bodiless(refused)
+            } else {
+                refused
+            };
         }
         match call.route {
             "group-create" => self.create(call, subscription, &name),
+            "group-check" => self.check(subscription, &name),
             _ => self.get(subscription, &name),
         }
     }
@@ -200,6 +208,27 @@ impl Groups {
                 return json_response(status, &Value::Object(group));
             }
         }
+    }
+
+    /// `ResourceGroups_CheckExistence`: `204` for a group and the gateway's `404` for a missing
+    /// one, each without a body or a content type, as the
+    /// [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L150-L294)
+    /// of `az group exists` and `az group wait` shows.
+    fn check(&self, subscription: &str, name: &str) -> Response {
+        let status = if self.store.get(&key(subscription, name)).is_some() {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        let mut response = http::Response::new(Bytes::new());
+        *response.status_mut() = status;
+        if status == StatusCode::NOT_FOUND {
+            response.headers_mut().insert(
+                "x-ms-failure-cause",
+                http::HeaderValue::from_static("gateway"),
+            );
+        }
+        response
     }
 
     /// `ResourceGroups_Get`: `200` with the group, or `404 ResourceGroupNotFound`.
@@ -494,6 +523,13 @@ fn not_found(name: &str) -> Response {
     )
 }
 
+/// `response` without its body, for an existence check: the status and every header, including
+/// the content type of a refusal the authorization point wrote, stay as they are.
+fn bodiless(response: Response) -> Response {
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, Bytes::new())
+}
+
 /// Azure Double's own answer to a resource-group request it doesn't emulate: `501
 /// NotImplemented`, naming the method, the path and the `case`.
 fn not_emulated(call: &Call<'_>, case: &str) -> Response {
@@ -581,10 +617,10 @@ mod tests {
         name: &str,
         body: &Value,
     ) -> Response {
-        let route = if *method == Method::PUT {
-            "group-create"
-        } else {
-            "group-get"
+        let route = match *method {
+            Method::PUT => "group-create",
+            Method::HEAD => "group-check",
+            _ => "group-get",
         };
         let params = [
             ("subscriptionId", SUB.to_owned()),
@@ -686,11 +722,16 @@ mod tests {
     }
 
     /// When the authorization point refuses, each operation sends its answer, headers and body,
-    /// and writes nothing.
+    /// and writes nothing. The existence check sends the answer's status and headers, including
+    /// its content type, without the body.
     #[test]
     fn each_operation_answers_as_a_refusing_gate_decides() {
         let groups = Groups::default();
         let refusing = Gate::new(Arc::new(RefusesEverything));
+        let checked = send(&groups, &refusing, &Method::HEAD, "g", &Value::Null);
+        assert_eq!(checked.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(checked.headers()["content-type"], "text/plain");
+        assert!(checked.body().is_empty());
         for method in [Method::PUT, Method::GET] {
             let answer = send(&groups, &refusing, &method, "g", &westus());
             assert_eq!(answer.status(), StatusCode::IM_A_TEAPOT, "{method}");
@@ -722,7 +763,7 @@ mod tests {
         let groups = Groups::default();
         let (sender, asked) = mpsc::channel();
         let gate = Gate::new(Arc::new(Records(sender)));
-        for method in [Method::PUT, Method::GET] {
+        for method in [Method::PUT, Method::GET, Method::HEAD] {
             let _ = send(&groups, &gate, &method, "My%28Group%29", &westus());
         }
         let scope = format!("/subscriptions/{SUB}/resourceGroups/My(Group)");
@@ -731,6 +772,7 @@ mod tests {
             asked,
             [
                 "Microsoft.Resources/subscriptions/resourceGroups/write",
+                "Microsoft.Resources/subscriptions/resourceGroups/read",
                 "Microsoft.Resources/subscriptions/resourceGroups/read",
             ]
             .map(|action| (action.to_owned(), scope.clone()))
@@ -793,5 +835,29 @@ mod tests {
             send(&groups, &gate, &Method::PUT, "a-b_c.d(e)9", &westus()).status(),
             StatusCode::CREATED
         );
+    }
+
+    /// The existence check is `204` for a group and the gateway's `404` for a missing one, each
+    /// without a body or a content type, and the check writes nothing.
+    #[test]
+    fn the_existence_check_answers_without_a_body() {
+        let groups = Groups::default();
+        let gate = Gate::new(Arc::new(LetsRefusalsThrough));
+        let absent = send(&groups, &gate, &Method::HEAD, "g", &Value::Null);
+        assert_eq!(absent.status(), StatusCode::NOT_FOUND);
+        assert_eq!(absent.headers()["x-ms-failure-cause"], "gateway");
+        assert!(absent.headers().get("content-type").is_none());
+        assert!(absent.body().is_empty());
+        assert_eq!(
+            send(&groups, &gate, &Method::GET, "g", &Value::Null).status(),
+            StatusCode::NOT_FOUND
+        );
+
+        let _ = send(&groups, &gate, &Method::PUT, "g", &westus());
+        let present = send(&groups, &gate, &Method::HEAD, "G", &Value::Null);
+        assert_eq!(present.status(), StatusCode::NO_CONTENT);
+        assert!(present.headers().get("x-ms-failure-cause").is_none());
+        assert!(present.headers().get("content-type").is_none());
+        assert!(present.body().is_empty());
     }
 }
