@@ -673,6 +673,57 @@ fn workflow_scripts(yaml: &yaml_rust2::Yaml, scripts: &mut Vec<String>) {
     }
 }
 
+/// The `run` scripts of each workflow file in `folder`. Only `.yml` and
+/// `.yaml` files are workflows; an agentic workflow's `.md` source sits beside
+/// its compiled `.lock.yml` and isn't YAML.
+fn workflow_run_scripts(folder: &Path) -> Vec<(PathBuf, Vec<String>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).expect("the workflows folder reads") {
+        let path = entry.expect("a workflow entry").path();
+        if !matches!(
+            path.extension().and_then(|extension| extension.to_str()),
+            Some("yml" | "yaml")
+        ) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).expect("the workflow reads");
+        let mut scripts = Vec::new();
+        for doc in yaml_rust2::YamlLoader::load_from_str(&text).expect("the workflow parses") {
+            workflow_scripts(&doc, &mut scripts);
+        }
+        found.push((path, scripts));
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_restore_check_reads_only_yaml_workflows() {
+    let scratch = Scratch::new("workflow-files");
+    fs::write(
+        scratch.path("command.md"),
+        "---\non: issue_comment\n---\n\n# Review\n\n`npm ci` restores packages.\n",
+    )
+    .expect("the agentic source is written");
+    fs::write(
+        scratch.path("command.lock.yml"),
+        "jobs:\n  a:\n    steps:\n      - run: npm ci\n",
+    )
+    .expect("the lock file is written");
+    fs::write(
+        scratch.path("ci.yaml"),
+        "jobs:\n  b:\n    steps:\n      - run: echo ok\n",
+    )
+    .expect("the workflow is written");
+    assert_eq!(
+        workflow_run_scripts(&scratch.0),
+        [
+            (scratch.path("ci.yaml"), vec!["echo ok".to_owned()]),
+            (scratch.path("command.lock.yml"), vec!["npm ci".to_owned()]),
+        ]
+    );
+}
+
 /// The portal test image and the workflows restore the portal's packages only
 /// through the portal step, so every restore uses the same registry rule.
 #[test]
@@ -689,14 +740,7 @@ fn every_portal_restore_goes_through_the_portal_step() {
             .any(|run| run.contains("xtask/ci/prepare.sh portal")),
         "portal/Containerfile.test doesn't run the portal step: {runs:?}"
     );
-    let workflows = root().join(".github/workflows");
-    for entry in fs::read_dir(&workflows).expect("the workflows folder reads") {
-        let path = entry.expect("a workflow entry").path();
-        let text = fs::read_to_string(&path).expect("the workflow reads");
-        let mut scripts = Vec::new();
-        for doc in yaml_rust2::YamlLoader::load_from_str(&text).expect("the workflow parses") {
-            workflow_scripts(&doc, &mut scripts);
-        }
+    for (path, scripts) in workflow_run_scripts(&root().join(".github/workflows")) {
         for script in scripts {
             assert!(
                 !runs_npm_restore(&script),
