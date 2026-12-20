@@ -7,8 +7,11 @@ use crate::run::record::{
     Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
 };
 use crate::schema::workflow::{BLOCKED, Branch, COMPLETE, Step};
-use serde_json::Value;
-use std::{collections::BTreeSet, fs};
+use serde_json::{Value, value::RawValue};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
 
 impl Run {
     /// Settles spending, runs the validation command on the retained output, and takes the
@@ -125,21 +128,16 @@ impl Run {
         failed: bool,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<Why>) {
-        let checked = match read_checked(step, bytes) {
-            Ok(checked) => checked,
-            Err(problem) if !failed => {
-                return (
-                    BLOCKED.to_owned(),
-                    None,
-                    None,
-                    Some(Why::Held(Err(problem))),
-                );
-            }
-            Err(_) => None,
-        };
+        if !failed && let Err(problem) = read_checked(step, bytes) {
+            return (
+                BLOCKED.to_owned(),
+                None,
+                None,
+                Some(Why::Held(Err(problem))),
+            );
+        }
         let (next, exhausted, route, branch) = self.next_step(step, id, failed, bytes);
-        let holds = branch
-            .and_then(|branch| hold_of(step, &self.workflow.inputs, branch, checked.as_ref()));
+        let holds = branch.and_then(|branch| hold_of(step, &self.workflow.inputs, branch, bytes));
         (next, exhausted, route, holds)
     }
 
@@ -292,11 +290,10 @@ impl Run {
     /// The caller passes the branch that chose the move's destination, so the hold comes from the
     /// same selection.
     pub(super) fn held(&self, step: &Step, branch: Option<&Branch>, bytes: &[u8]) -> Option<Why> {
-        let checked = match read_checked(step, bytes) {
-            Ok(checked) => checked,
-            Err(problem) => return Some(Why::Held(Err(problem))),
-        };
-        hold_of(step, &self.workflow.inputs, branch?, checked.as_ref())
+        if let Err(problem) = read_checked(step, bytes) {
+            return Some(Why::Held(Err(problem)));
+        }
+        hold_of(step, &self.workflow.inputs, branch?, bytes)
     }
 
     /// The role that receives a repair task: the agent of the step the failure leads to, the
@@ -492,30 +489,26 @@ fn taken<'a>(step: &'a Step, checked: Option<&Value>, route_backs: bool) -> Opti
         })
 }
 
-/// The block at the branch's `hold` pointer in the checked output, or why it can't be read or
-/// can't resume the run. A block that names an input names a workflow input `step` reads,
-/// because only a new version of such an input runs the step again. `None` when the branch
-/// names no block.
-fn hold_of(
-    step: &Step,
-    inputs: &[String],
-    branch: &Branch,
-    checked: Option<&Value>,
-) -> Option<Why> {
+/// The block at the branch's `hold` pointer in `checked`, the checked output, or why it can't
+/// be read or can't resume the run. A block that names an input names a workflow input `step`
+/// reads, because only a new version of such an input runs the step again. `None` when the
+/// branch names no block.
+fn hold_of(step: &Step, inputs: &[String], branch: &Branch, checked: &[u8]) -> Option<Why> {
     let pointer = branch.hold.as_deref()?;
     let reads = |input: &str| {
         inputs.iter().any(|name| name == input)
             && step.inputs.iter().flatten().any(|read| read == input)
     };
-    let block = checked
-        .and_then(|value| value.pointer(pointer))
+    let text = std::str::from_utf8(checked).ok();
+    let block = text
+        .and_then(|text| written_at(text, pointer))
         .ok_or_else(|| format!("the checked output has no block at `{pointer}`"))
         .and_then(|block| {
-            Hold::read(block)
+            Hold::read(block.get())
                 .map_err(|error| format!("the block at `{pointer}` is malformed: {error}"))
         })
         .and_then(|block| match block.input() {
-            Some(input) if !reads(input) => Err(format!(
+            Some(input) if !reads(&input) => Err(format!(
                 "the block at `{pointer}` names input `{input}`, which isn't a workflow input \
                  that step `{}` reads, so a new version of it can't resume the run",
                 step.id
@@ -523,4 +516,24 @@ fn hold_of(
             _ => Ok(block),
         });
     Some(Why::Held(block))
+}
+
+/// The JSON text at `pointer` in `text`, one JSON value, where `Value::pointer` finds a value: a
+/// token reads an object's member, the last of that name, or an array's item by its index.
+fn written_at<'a>(text: &'a str, pointer: &str) -> Option<&'a RawValue> {
+    let root: &RawValue = serde_json::from_str(text).ok()?;
+    if pointer.is_empty() {
+        return Some(root);
+    }
+    let mut tokens = pointer.strip_prefix('/')?.split('/');
+    tokens.try_fold(root, |value: &'a RawValue, token| {
+        let token = token.replace("~1", "/").replace("~0", "~");
+        if let Ok(object) = serde_json::from_str::<BTreeMap<String, &RawValue>>(value.get()) {
+            return object.get(&token).copied();
+        }
+        let list: Vec<&RawValue> = serde_json::from_str(value.get()).ok()?;
+        let leading = token.starts_with('+') || (token.starts_with('0') && token.len() > 1);
+        list.get(token.parse::<usize>().ok().filter(|_| !leading)?)
+            .copied()
+    })
 }

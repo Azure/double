@@ -4,7 +4,7 @@ use crate::{
         clock,
         dispatch::{self, Outcome},
         machine::{Run, Start, Stop},
-        record::Cause,
+        record::{Block, Cause},
     },
     schema, validate,
 };
@@ -311,15 +311,19 @@ fn drive(flags: &Flags<'_>, program: &[String]) -> Result<(String, u8), String> 
     run.kept()?;
     Ok(match outcome {
         Outcome::Complete => (format!("run `{id}` is complete"), 0),
-        Outcome::Blocked(block) => {
-            let line = serde_json::json!({ "blocked": block }).to_string();
-            (line, BLOCKED)
-        }
+        Outcome::Blocked(block) => (blocked(&block)?, BLOCKED),
         Outcome::Paused(step) => {
             let line = serde_json::json!({ "stopped": { "before": step } }).to_string();
             (line, PAUSED)
         }
     })
+}
+
+/// The line `{"blocked": BLOCK}`, written from the block itself, so its hold keeps the block as
+/// the checked output wrote it.
+fn blocked(block: &Block) -> Result<String, String> {
+    let block = serde_json::to_string(block).map_err(|error| error.to_string())?;
+    Ok(format!(r#"{{"blocked":{block}}}"#))
 }
 
 /// Starts a run from the flags `start` and `run` share, and keeps the whole command line as the
@@ -364,7 +368,7 @@ fn next(flags: &Flags<'_>) -> Result<String, String> {
     run.kept()?;
     Ok(match halt {
         Stop::Dispatch(order) => order.to_string(),
-        Stop::Blocked(block) => serde_json::json!({ "blocked": block }).to_string(),
+        Stop::Blocked(block) => blocked(&block)?,
         Stop::Complete => format!("run `{id}` is complete"),
         Stop::Paused(step) => serde_json::json!({ "stopped": { "before": step } }).to_string(),
     })
@@ -381,8 +385,7 @@ fn submit(flags: &Flags<'_>) -> Exit {
     let passed = run.submit(step, output, spent, flags.line.to_vec())?;
     let changed = run.record.blocked.as_ref();
     if let Some(block) = changed.filter(|block| block.cause == Cause::CheckBinaryChanged) {
-        let line = serde_json::json!({ "blocked": block }).to_string();
-        return Ok((line, BLOCKED));
+        return Ok((blocked(block)?, BLOCKED));
     }
     let verdict = if passed {
         "passed its check"

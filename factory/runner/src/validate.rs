@@ -346,7 +346,8 @@ const SUBSET: &str = "this check reads only `type`, `properties`, `required`, \
                       `$defs` on the way to the block and in it; `const`, `enum`, and a `$ref` \
                       with only annotations beside it, to a JSON pointer in the file or in a file \
                       beside it, in the block and in its `cause`, `clears`, and `input`; \
-                      `pattern`, `minLength`, and `maxLength` in those fields; and, on the way \
+                      `pattern`, `minLength`, and `maxLength` in a `cause` or `clears` that is \
+                      free text, with no `const` or `enum` on it or on the block; and, on the way \
                       to the block, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, and `else` \
                       that name the next property only in `required`";
 
@@ -523,20 +524,31 @@ fn type_of(value: &Value) -> &'static str {
     }
 }
 
-/// Whether a schema node admits a value of one of `kinds`: its `type` allows that kind and, when
-/// it has a `const` or an `enum`, one of the values they allow is of that kind and `readable`.
-fn admits(node: &Value, kinds: &[&str], readable: impl Fn(&Value) -> bool) -> bool {
-    let typed = |kind: &str| match node.get("type") {
+/// Whether a schema node's `type` allows values of the JSON Schema type `kind`. A node without a
+/// `type` allows every kind, unless it is `false`.
+fn typed(node: &Value, kind: &str) -> bool {
+    match node.get("type") {
         None => node != &Value::Bool(false),
         Some(Value::String(named)) => named == kind,
         Some(Value::Array(list)) => list.iter().any(|named| named == kind),
         Some(_) => false,
-    };
+    }
+}
+
+/// Whether a schema node allows `value` by its `type`, `const`, and `enum`.
+fn takes(node: &Value, value: &Value) -> bool {
+    typed(node, type_of(value)) && allowed(node).is_none_or(|values| values.contains(&value))
+}
+
+/// Whether a schema node admits a value of one of `kinds`: its `type` allows that kind and, when
+/// it has a `const` or an `enum`, one of the values they allow is of that kind and `readable`.
+fn admits(node: &Value, kinds: &[&str], readable: impl Fn(&Value) -> bool) -> bool {
     let Some(values) = allowed(node) else {
-        return kinds.iter().any(|kind| typed(kind));
+        return kinds.iter().any(|kind| typed(node, kind));
     };
-    let fits =
-        |value: &Value| kinds.contains(&type_of(value)) && typed(type_of(value)) && readable(value);
+    let fits = |value: &Value| {
+        kinds.contains(&type_of(value)) && typed(node, type_of(value)) && readable(value)
+    };
     values.into_iter().any(fits)
 }
 
@@ -615,24 +627,61 @@ fn unfit_hold(
 
 /// Why the block at `block` can't hold the run, or `None` when it can. A block is an object
 /// that, when its properties are closed, declares `cause` and `clears`, and a `const` or an
-/// `enum` on it lists such an object that a hold can read and whose `input`, when it names one,
-/// is in `resumable`. Each of `cause` and `clears` that it declares admits the string the runner
-/// reads, and an `input` it declares admits a string or null. When the block requires an `input`
-/// that can only be one of some strings, one of them is in `resumable`, a workflow input that the
-/// step reads, so that its new version resumes the run.
+/// `enum` on it lists such an object that a hold can read, that fits the block, and whose
+/// `input`, when it names one, is in `resumable`. A listed object fits the block when it has
+/// every property the block requires, only properties the block declares when it closes them,
+/// and a `cause`, `clears`, and `input` that their schemas allow by `type`, `const`, and `enum`.
+/// Each of `cause` and `clears` that the block declares admits the string the runner reads, and
+/// an `input` it declares admits a string or null. When the block requires an `input` that can
+/// only be one of some values, one of them that its `type` allows is null or in `resumable`, a
+/// workflow input that the step reads, so that its new version resumes the run. `pattern`,
+/// `minLength`, and `maxLength` stand only in a `cause` or `clears` that is free text, never in
+/// `input` or beside a `const` or an `enum` on the field or the block, because the check doesn't
+/// test values against them.
 fn unfit_block(block: &Located, resumable: &[&str]) -> Option<String> {
     let node = &block.node;
-    let required = node.get("required").and_then(Value::as_array);
-    let required = required.is_some_and(|all| all.iter().any(|name| name == "input"));
-    let declared = |name: &str| node.get("properties").and_then(|p| p.get(name));
+    let required: Vec<&str> = node
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|all| all.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let properties = node.get("properties").and_then(Value::as_object);
+    let declared = |name: &str| properties.and_then(|all| all.get(name));
     let closed = node.get("additionalProperties") == Some(&Value::Bool(false));
     let lacks = closed && (declared("cause").is_none() || declared("clears").is_none());
-    if !admits(node, &["object"], |value| Hold::read(value).is_ok()) || lacks {
+    let read: [(&str, &[&str]); 3] = [
+        ("cause", &["string"]),
+        ("clears", &["string"]),
+        ("input", &["string", "null"]),
+    ];
+    let fields: Vec<_> = read
+        .into_iter()
+        .map(|(field, kinds)| {
+            let here = declared(field);
+            let here = here.map(|schema| follow(block.property(field, schema), Role::Field));
+            (field, kinds, here)
+        })
+        .collect();
+    let fits = |value: &Value| {
+        let Some(object) = value.as_object() else {
+            return false;
+        };
+        required.iter().all(|name| object.contains_key(*name))
+            && (!closed || object.keys().all(|name| declared(name).is_some()))
+            && fields
+                .iter()
+                .all(|(field, _, here)| match (object.get(*field), here) {
+                    (Some(value), Some(Ok(here))) => takes(&here.node, value),
+                    _ => true,
+                })
+    };
+    let holds = |value: &Value| Hold::check(value).is_ok() && fits(value);
+    if !admits(node, &["object"], holds) || lacks {
         return Some(CANT_HOLD.into());
     }
     let resumed = |value: &Value| {
         let input = value.get("input").and_then(Value::as_str);
-        Hold::read(value).is_ok() && input.is_none_or(|input| resumable.contains(&input))
+        holds(value) && input.is_none_or(|input| resumable.contains(&input))
     };
     if !admits(node, &["object"], resumed) {
         return Some(
@@ -641,35 +690,50 @@ fn unfit_block(block: &Located, resumable: &[&str]) -> Option<String> {
                 .into(),
         );
     }
-    let fields: [(&str, &[&str]); 3] = [
-        ("cause", &["string"]),
-        ("clears", &["string"]),
-        ("input", &["string", "null"]),
-    ];
-    fields.into_iter().find_map(|(field, kinds)| {
-        let here = block.property(field, declared(field)?);
-        match follow(here, Role::Field) {
-            Err(problem) => Some(problem),
-            Ok(here) if !admits(&here.node, kinds, |_| true) => {
-                let kinds = kinds.join(" or ");
-                Some(format!("names a block whose `{field}` can't be a {kinds}"))
-            }
-            Ok(here) if field == "input" && required && !resumes(&here.node, resumable) => Some(
+    let required = required.contains(&"input");
+    let listed = allowed(node).is_some();
+    fields.into_iter().find_map(|(field, kinds, here)| {
+        let here = match here? {
+            Err(problem) => return Some(problem),
+            Ok(here) => here,
+        };
+        if let Some(found) = untested(field, &here, listed) {
+            Some(outside(&found))
+        } else if !admits(&here.node, kinds, |_| true) {
+            let kinds = kinds.join(" or ");
+            Some(format!("names a block whose `{field}` can't be a {kinds}"))
+        } else if field == "input" && required && !resumes(&here.node, resumable) {
+            Some(
                 "names a block whose required `input` lists no workflow input that the step reads"
                     .into(),
-            ),
-            Ok(_) => None,
+            )
+        } else {
+            None
         }
     })
 }
 
-/// Whether an `input` schema node can name an input in `resumable`, or isn't limited to a list
-/// of strings.
+/// The first of `pattern`, `minLength`, and `maxLength` in the block's `field` at `here` that the
+/// hold check would have to test values against, as a finding names it: any of them in `input`,
+/// whose value is null or a workflow input name, and in a `cause` or `clears` that has a `const`
+/// or an `enum`, or whose block has one, when `listed`.
+fn untested(field: &str, here: &Located, listed: bool) -> Option<String> {
+    let tested = field == "input" || listed || allowed(&here.node).is_some();
+    let object = here.node.as_object().filter(|_| tested)?;
+    let keyword = ["pattern", "minLength", "maxLength"]
+        .into_iter()
+        .find(|keyword| object.contains_key(*keyword))?;
+    Some(format!("`{keyword}` at `{}`", here.at))
+}
+
+/// Whether an `input` schema node can be null or name an input in `resumable`, by the values its
+/// `const` and `enum` list that its `type` allows, or isn't limited to a list of values.
 fn resumes(node: &Value, resumable: &[&str]) -> bool {
-    let named = |value: &&Value| value.as_str().is_some_and(|name| resumable.contains(&name));
-    allowed(node).is_none_or(|values| {
-        !values.iter().all(|value| value.is_string()) || values.iter().any(named)
-    })
+    let resuming = |value: &&Value| {
+        typed(node, type_of(value))
+            && (value.is_null() || value.as_str().is_some_and(|name| resumable.contains(&name)))
+    };
+    allowed(node).is_none_or(|values| values.iter().any(resuming))
 }
 
 /// Follows a JSON pointer through the schema's `properties` and reports whether its `type` is

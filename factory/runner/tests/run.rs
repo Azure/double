@@ -1458,6 +1458,38 @@ fn a_held_branch_repeats_a_null_input_as_written() {
     }
 }
 
+/// `hold` keeps the block's numbers as the checked output wrote them, beyond what a 64-bit integer
+/// or a double holds, when `next` prints it, in the record, and when the record is read again.
+/// A block written over several lines prints on one line.
+#[test]
+fn a_held_branch_keeps_the_numbers_of_its_block_as_written() {
+    let s = Scratch::new("held-digits");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    s.start("r", HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.next("r");
+    let fields = [
+        r#""cause": "No outcome.""#,
+        r#""count": 123456789012345678901"#,
+        r#""ratio": 0.12345678901234567891"#,
+        r#""clears": "An outcome.""#,
+    ];
+    let written = format!(
+        "{{\n  \"held\": true,\n  \"block\": {{\n    {}\n  }}\n}}\n",
+        fields.join(",\n    ")
+    );
+    s.submit("r", "choose", &written, "1");
+    let block = format!("{{{}}}", fields.join(",").replace("\": ", "\":"));
+    for walk in ["first", "again"] {
+        let line = s.ok("r", "next", &[]);
+        assert_eq!(line.lines().count(), 1, "{walk}: {line}");
+        let ends = format!(r#""hold":{block}}}}}"#);
+        assert!(line.trim_end().ends_with(&ends), "{walk}: {line}");
+    }
+    let status = s.ok("r", "status", &[]);
+    assert!(status.contains(&format!(r#""hold": {block}"#)), "{status}");
+}
+
 /// Each `supply` of a new `notes`, which `choose` doesn't read, walks the run again and reuses
 /// the hold once more: a walk that ended on a reused hold doesn't make the next walk dispatch the
 /// start step again, charge it, or use up its attempts.
