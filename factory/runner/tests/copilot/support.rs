@@ -101,11 +101,13 @@ impl Scratch {
     pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.stand_in.join("read.md")).unwrap_or_default()
     }
-    /// A process in the working directory, with the stand-in in place of Copilot.
+    /// A process in the working directory, with the stand-in in place of Copilot and a Copilot
+    /// home of its own, where the stand-in keeps its session records.
     fn process(&self, program: &str) -> Command {
         let mut process = Command::new(program);
         process
             .env(stand_in::VAR, &self.stand_in)
+            .env("COPILOT_HOME", self.root.join("copilot-home"))
             .env_remove("FACTORY_RUNNER_MINUTE")
             .current_dir(&self.work)
             .stdin(Stdio::null());
@@ -154,13 +156,19 @@ impl Scratch {
 
     /// Runs `copilot-dispatch` on its own with `order` as the work order, as the runner would.
     pub(crate) fn dispatch(&self, order: &Value, options: &[String]) -> Output {
+        self.dispatcher(order, options).output().unwrap()
+    }
+
+    /// The `copilot-dispatch` process that [`Scratch::dispatch`] runs, not yet started, so a
+    /// test can change its environment first.
+    pub(crate) fn dispatcher(&self, order: &Value, options: &[String]) -> Command {
         let dir = self.root.join("order");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("order.json");
         fs::write(&file, order.to_string()).unwrap();
         let mut dispatch = self.process(env!("CARGO_BIN_EXE_copilot-dispatch"));
         dispatch.args(options).arg(&file);
-        dispatch.output().unwrap()
+        dispatch
     }
 
     /// A work order for the plan step, as the runner writes one.

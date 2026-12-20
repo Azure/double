@@ -1,8 +1,9 @@
-//! Copilot's report, in its process logs, that it dropped events from a session's stream. The
-//! reply Copilot prints comes from that stream, so after a drop the reply can be missing parts
-//! and still parse.
+//! Copilot's report, in its process logs, that it dropped events from a session's stream, and
+//! Copilot's own record of that session. After a drop, the printed reply can be missing parts
+//! and still parse, unless the session's record shows the reply whole.
+use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -36,12 +37,15 @@ impl Logs {
     }
 
     /// The `reply-incomplete` reason when the lines logged since [`Logs::before`] say Copilot
-    /// dropped events from the reply's stream: how many it dropped and which logs say so.
-    /// Copilot 1.0.125 writes each drop as a router warning that says `dropped events` and
-    /// counts them as `"dropped":N`.
-    pub(super) fn dropped(&self) -> Option<String> {
+    /// dropped events from a session's stream and Copilot's record of that session, under
+    /// `home`, doesn't show `reply` whole: how many events it dropped, which logs say so, and
+    /// what the record lacks. Copilot 1.0.125 writes each drop as a router warning that says
+    /// `dropped events`, names the session as `"session_id":"ID"`, and counts the events as
+    /// `"dropped":N`.
+    pub(super) fn incomplete(&self, reply: &str, home: Option<&Path>) -> Option<String> {
         let mut events = 0;
         let mut named = Vec::new();
+        let mut sessions = BTreeSet::new();
         for file in files(&self.dir) {
             let Ok(bytes) = fs::read(&file) else {
                 continue;
@@ -60,12 +64,23 @@ impl Logs {
                 .collect();
             if !drops.is_empty() {
                 events += drops.iter().map(|line| count(line)).sum::<u64>();
+                sessions.extend(drops.iter().map(|line| session(line)));
                 named.push(format!("`{}`", file.display()));
             }
         }
         if named.is_empty() {
             return None;
         }
+        let why = sessions.iter().find_map(|session| match (session, home) {
+            (None, _) => Some(
+                "the warning names no session whose name holds only letters, digits, and hyphens"
+                    .to_owned(),
+            ),
+            (Some(_), None) => {
+                Some("neither `COPILOT_HOME` nor a home directory locates its record".to_owned())
+            }
+            (Some(id), Some(home)) => whole(reply, home, id).err(),
+        })?;
         let events = if events == 0 {
             "events".to_owned()
         } else {
@@ -73,8 +88,53 @@ impl Logs {
         };
         Some(format!(
             "{INCOMPLETE}: Copilot dropped {events} from the stream it prints the reply from, \
-             as {} says, so the reply can be missing parts and the step has no output",
+             as {} says, and {why}, so the reply can be missing parts and the step has no output",
             named.join(" and ")
+        ))
+    }
+}
+
+/// Whether Copilot's record of session `id` under `home`, `session-state/ID/events.jsonl`,
+/// shows `reply` whole: every line is a JSON event, the session shut down, the session's last
+/// assistant message has text, and `reply` ends with it. The error says what the record lacks.
+fn whole(reply: &str, home: &Path, id: &str) -> Result<(), String> {
+    let path = home.join("session-state").join(id).join("events.jsonl");
+    let shown = path.display();
+    let text = fs::read_to_string(&path).map_err(|error| {
+        format!("Copilot's record of the session, `{shown}`, can't be read: {error}")
+    })?;
+    let mut shutdown = false;
+    let mut last = None;
+    // Every line is an event, so a blank line inside the record fails to parse. `lines` doesn't
+    // yield the empty piece after the final newline.
+    for (at, line) in text.lines().enumerate() {
+        let event: Value = serde_json::from_str(line)
+            .map_err(|error| format!("line {} of `{shown}` isn't JSON: {error}", at + 1))?;
+        match event["type"].as_str() {
+            Some("session.shutdown") => shutdown = true,
+            // The last assistant message is the one to match, even when it has no text.
+            Some("assistant.message") => {
+                last = Some(
+                    event["data"]["content"]
+                        .as_str()
+                        .filter(|content| !content.trim().is_empty())
+                        .map(|content| content.trim_end().to_owned()),
+                );
+            }
+            _ => {}
+        }
+    }
+    if !shutdown {
+        return Err(format!("`{shown}` has no `session.shutdown` event"));
+    }
+    let last = last
+        .ok_or_else(|| format!("`{shown}` has no assistant message"))?
+        .ok_or_else(|| format!("`{shown}` ends with an assistant message that has no text"))?;
+    if reply.trim_end().ends_with(&last) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the printed reply doesn't end with the last assistant message in `{shown}`"
         ))
     }
 }
@@ -98,4 +158,13 @@ fn count(line: &str) -> u64 {
         let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         after[..digits].parse().unwrap_or(0)
     })
+}
+
+/// The session a warning names after `"session_id":"`, or none when it names none or the name
+/// holds anything but letters, digits, and hyphens, which couldn't name a session's folder.
+fn session(line: &str) -> Option<String> {
+    let (_, after) = line.split_once("\"session_id\":\"")?;
+    let (id, _) = after.split_once('"')?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then(|| id.to_owned())
 }

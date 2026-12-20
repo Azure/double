@@ -119,6 +119,42 @@ const TESTS: &[harness::Test] = &[
         "dropped_events_fail_the_attempt",
         streams::dropped_events_fail_the_attempt,
     ),
+    (
+        "recorded_session_keeps_the_reply",
+        streams::recorded_session_keeps_the_reply,
+    ),
+    (
+        "reply_short_of_its_record_keeps_no_output",
+        streams::reply_short_of_its_record_keeps_no_output,
+    ),
+    (
+        "unfinished_or_unreadable_record_keeps_no_output",
+        streams::unfinished_or_unreadable_record_keeps_no_output,
+    ),
+    (
+        "record_with_a_blank_line_keeps_no_output",
+        streams::record_with_a_blank_line_keeps_no_output,
+    ),
+    (
+        "record_ending_in_a_message_without_text_keeps_no_output",
+        streams::record_ending_in_a_message_without_text_keeps_no_output,
+    ),
+    (
+        "drop_without_a_session_keeps_no_output",
+        streams::drop_without_a_session_keeps_no_output,
+    ),
+    (
+        "drop_with_a_path_for_a_session_keeps_no_output",
+        streams::drop_with_a_path_for_a_session_keeps_no_output,
+    ),
+    (
+        "drop_without_a_home_keeps_no_output",
+        streams::drop_without_a_home_keeps_no_output,
+    ),
+    (
+        "record_without_a_message_keeps_no_output",
+        streams::record_without_a_message_keeps_no_output,
+    ),
 ];
 
 #[expect(
