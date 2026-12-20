@@ -239,9 +239,9 @@ fn a_refused_check_stores_nothing() {
 fn a_checked_put_keeps_the_precondition() {
     let store = Store::new();
     let first = store.put("a", "first", Precondition::None).unwrap();
-    let checked = |_: &Snapshot<&'static str>| Err::<(), _>("checked");
-
-    let stale = store.put_checked("a", "stale", Precondition::Absent, checked);
+    let stale = store.put_checked::<()>("a", "stale", Precondition::Absent, |_| {
+        panic!("the check ran despite a failed precondition")
+    });
     assert_eq!(
         stale,
         Err(PutRefused::Precondition(PreconditionFailed {

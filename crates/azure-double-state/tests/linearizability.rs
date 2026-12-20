@@ -141,7 +141,11 @@ fn conditional_writes_on_one_version_are_linearizable() {
     check(
         &[Op::Put("a", 1, Precondition::None)],
         &[
-            &[Op::Put("a", 2, Precondition::Matches(FIRST)), Op::Get("a")],
+            &[
+                Op::Put("a", 2, Precondition::Matches(FIRST)),
+                Op::Get("a"),
+                Op::PutChecked("a", 5, Precondition::Absent, "b"),
+            ],
             &[
                 Op::Put("a", 3, Precondition::Matches(FIRST)),
                 Op::Delete("a", Precondition::Exists),

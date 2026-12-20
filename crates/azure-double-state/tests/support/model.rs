@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use azure_double_state::{Precondition, PreconditionFailed, Snapshot, Store, Version};
+use azure_double_state::{Precondition, PreconditionFailed, PutRefused, Snapshot, Store, Version};
 
 /// One operation on a store. A restore names a saved snapshot by the order of its save.
 #[derive(Clone, Debug)]
 pub enum Op {
     Get(&'static str),
     Put(&'static str, u8, Precondition),
+    /// Refuse the write with the last key's version if that key is present.
+    PutChecked(&'static str, u8, Precondition, &'static str),
     Delete(&'static str, Precondition),
     List,
     Save,
@@ -21,6 +23,7 @@ pub enum Op {
 pub enum Outcome {
     Got(Option<(u8, Version)>),
     Put(Result<Version, PreconditionFailed>),
+    PutChecked(Result<Version, PutRefused<Version>>),
     Deleted(Result<bool, PreconditionFailed>),
     Listed(Vec<(String, u8, Version)>),
     /// The keys, values, and versions in the snapshot a save took.
@@ -42,13 +45,17 @@ impl Model {
     pub fn apply(&mut self, op: &Op) -> Outcome {
         match *op {
             Op::Get(key) => Outcome::Got(self.entries.get(key).copied()),
-            Op::Put(key, value, precondition) => {
-                Outcome::Put(self.check(key, precondition).map(|()| {
-                    self.issued += 1;
-                    let version = Version::new(self.issued);
-                    self.entries.insert(key, (value, version));
-                    version
-                }))
+            Op::Put(key, value, precondition) => Outcome::Put(
+                self.check(key, precondition)
+                    .map(|()| self.write(key, value)),
+            ),
+            Op::PutChecked(key, value, precondition, other) => {
+                let result = match (self.check(key, precondition), self.entries.get(other)) {
+                    (Err(failed), _) => Err(PutRefused::Precondition(failed)),
+                    (Ok(()), Some(&(_, version))) => Err(PutRefused::Check(version)),
+                    (Ok(()), None) => Ok(self.write(key, value)),
+                };
+                Outcome::PutChecked(result)
             }
             Op::Delete(key, precondition) => Outcome::Deleted(
                 self.check(key, precondition)
@@ -68,6 +75,13 @@ impl Model {
                 Outcome::Done
             }
         }
+    }
+
+    fn write(&mut self, key: &'static str, value: u8) -> Version {
+        self.issued += 1;
+        let version = Version::new(self.issued);
+        self.entries.insert(key, (value, version));
+        version
     }
 
     fn listing(&self) -> Vec<(String, u8, Version)> {
@@ -98,6 +112,14 @@ pub fn execute(store: &Store<u8>, saved: &mut Vec<Snapshot<u8>>, op: &Op) -> Out
     match *op {
         Op::Get(key) => Outcome::Got(store.get(key).map(|entry| (*entry.value, entry.version))),
         Op::Put(key, value, precondition) => Outcome::Put(store.put(key, value, precondition)),
+        Op::PutChecked(key, value, precondition, other) => {
+            Outcome::PutChecked(store.put_checked(key, value, precondition, |snapshot| {
+                match snapshot.get(other) {
+                    Some(entry) => Err(entry.version),
+                    None => Ok(()),
+                }
+            }))
+        }
         Op::Delete(key, precondition) => Outcome::Deleted(store.delete(key, precondition)),
         Op::List => Outcome::Listed(listing(&store.snapshot())),
         Op::Save => {
