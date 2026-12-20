@@ -427,6 +427,72 @@
     },
     {
       "case": {
+        "id": "certificate-client-credentials",
+        "kind": "positive",
+        "initial_state": "A fictional tenant imported through the management surface. Its application registers the public part of a throwaway self-signed RSA certificate generated at test time, and its service principal has set and get. The vault's configured authority is the product's own HTTPS sign-in listener.",
+        "action": "Sign in with ClientCertificateCredential holding the registered certificate, then set and get a secret through SecretClient.",
+        "expected_result": "MSAL.NET's instance discovery request to login.microsoftonline.com gets no response, and the client continues without network instance metadata. Every sign-in response is 200 from the tenant's v2.0 token endpoint. The vault accepts the issued token for its /.default scope, and SET and GET return 200 with the stored value.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-16",
+          "content": "A confidential client authenticates with a JWT client assertion signed by a certificate registered on its application; the header names the certificate by its thumbprint, and iss and sub carry the client ID."
+        },
+        "comparison_rules": "Compare statuses, request paths and the secret value exactly. Prescribe no token contents, lifetime or request IDs.",
+        "api_version": "2026-04-01",
+        "conditions": "Run in direct mode against the released binary with the network off. Use fresh credential caches, the credential's default instance discovery and authority validation, the product's sign-in origin as the authority host and HTTPS certificate checks on. Use no secret, wrapped credential or patched SDK. Retain no tokens or key material.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "unregistered-certificate-refused",
+        "kind": "negative",
+        "initial_state": "A fictional tenant imported through the management surface. Its application registers the public part of a throwaway self-signed RSA certificate generated at test time, and its service principal has set and get. The vault's configured authority is the product's own HTTPS sign-in listener.",
+        "action": "Sign in with ClientCertificateCredential holding a second throwaway certificate that isn't registered, then attempt GetSecret.",
+        "expected_result": "MSAL.NET's instance discovery request to login.microsoftonline.com gets no response, and the client continues without network instance metadata. The token endpoint returns 401 invalid_client with error_codes [700027] and no access token. The client surfaces AuthenticationFailedException wrapping MsalServiceException, and no authenticated request reaches the vault.",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes",
+          "license": "Microsoft Learn documentation",
+          "retrieved_on": "2026-12-16",
+          "content": "The invalid_client error means client authentication failed, and AADSTS700027 means the client assertion failed signature validation."
+        },
+        "comparison_rules": "Compare the status, error and error_codes exactly. Prescribe no error_description wording, trace or correlation IDs.",
+        "api_version": "2026-04-01",
+        "conditions": "Run in direct mode against the released binary with the network off. Use fresh credential caches, the credential's default instance discovery and authority validation, the product's sign-in origin as the authority host and HTTPS certificate checks on. Use no secret, wrapped credential or patched SDK. Retain no tokens or key material.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-certificate-needs-instance-discovery",
+        "kind": "negative",
+        "initial_state": "A fictional tenant imported through the management surface. Its application registers the public part of a throwaway self-signed RSA certificate generated at test time, and its service principal has set and get. The vault's configured authority is the product's own HTTPS sign-in listener.",
+        "action": "Create CertificateCredential holding the registered certificate as PEM, once with the product's sign-in origin as the authority and once with a dstsv2 path on that origin, then attempt set_secret through SecretClient with each.",
+        "expected_result": "At the sign-in origin, the credential's only sign-in request is GET https://login.microsoftonline.com/common/discovery/instance with api-version 1.0 and the tenant's authorize endpoint on localhost, which the loopback-only transport refuses. Under the dstsv2 path, its only sign-in request is GET for the OpenID Connect discovery document under that path, and the product returns 501 NotImplemented. Each time, the client raises ClientAuthenticationError, sends no token request and sends no authenticated request to the vault.",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/authority.py",
+          "license": "MIT",
+          "retrieved_on": "2026-12-16",
+          "content": "For an authority host that isn't a well-known Microsoft host, MSAL for Python requests instance discovery from login.microsoftonline.com before tenant discovery, and an authority whose path starts with dstsv2 is read as an OpenID Connect authority from its own discovery document."
+        },
+        "comparison_rules": "Compare the sign-in request hosts, paths, query parameters and statuses exactly, and the raised exception type. Prescribe no exception message wording.",
+        "api_version": "2026-04-01",
+        "conditions": "Run in direct mode against the released binary with the network off. Use fresh credential caches, the credential's default instance discovery and authority validation, the product's sign-in origin as the authority host and HTTPS certificate checks on. Use no secret, wrapped credential or patched SDK. Retain no tokens or key material.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
         "id": "advanced-authorization-evidence",
         "kind": "state-transition",
         "initial_state": "Independent synthetic nested-group, group-overage and inherited-RBAC fixtures, without a direct secret permission grant.",

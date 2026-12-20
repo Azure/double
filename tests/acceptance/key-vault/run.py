@@ -1,6 +1,7 @@
 """Public HTTPS behavior tests with released Azure clients and an in-memory issuer."""
 
 import base64
+import datetime
 import ipaddress
 import json
 import os
@@ -13,11 +14,15 @@ import unittest
 from urllib.parse import urlparse, parse_qs
 import uuid
 
-from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
+from azure.core.exceptions import ClientAuthenticationError, HttpResponseError, ResourceNotFoundError
 from azure.core.pipeline.transport import RequestsTransport
-from azure.identity import ClientSecretCredential
+from azure.identity import CertificateCredential, ClientSecretCredential
 from azure.keyvault.secrets import SecretClient
 from azure.keyvault.secrets import __version__ as secrets_version
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3 import PoolManager
@@ -32,6 +37,26 @@ USER = "44444444-4444-4444-8444-444444444444"
 GROUP = "55555555-5555-4555-8555-555555555555"
 TIME = int(time.time())
 PERMISSIONS = ["set", "get", "list", "delete", "recover", "purge", "backup", "restore"]
+CERTIFICATE_TENANT = "88888888-8888-4888-8888-888888888888"
+CERTIFICATE_CLIENT = "99999999-9999-4999-8999-999999999999"
+CERTIFICATE_PRINCIPAL = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+def throwaway_certificate():
+    """A self-signed RSA certificate made for one test: its PEM key and certificate, and its DER."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic Certificate Client")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                   .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                   .not_valid_before(now - datetime.timedelta(minutes=5))
+                   .not_valid_after(now + datetime.timedelta(hours=1))
+                   .sign(key, hashes.SHA256()))
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    return (pem + certificate.public_bytes(serialization.Encoding.PEM),
+            certificate.public_bytes(serialization.Encoding.DER))
+
 
 class LocalConnection(HTTPSConnection):
     """Keep the original TLS/SNI hostname; only socket connection selection is local."""
@@ -72,9 +97,12 @@ class Observe(RequestsTransport):
         self.calls = []
 
     def send(self, request, **kwargs):
+        destination = urlparse(request.url)
         call = {
-            "method": request.method, "path": urlparse(request.url).path,
-            "query": parse_qs(urlparse(request.url).query),
+            "method": request.method, "scheme": destination.scheme,
+            "host": destination.hostname, "path": destination.path,
+            "port": destination.port,
+            "query": parse_qs(destination.query),
             "authenticated": "Authorization" in request.headers,
             "content": bool(request.body),
         }
@@ -87,6 +115,8 @@ class Observe(RequestsTransport):
         if response.body():
             document = json.loads(response.text())
             call["error_body"] = isinstance(document.get("error"), dict)
+            if isinstance(document.get("error"), str):
+                call["oauth_error"] = (document["error"], document.get("error_codes"))
             call["secret_value"] = "value" in document and isinstance(document["value"], str)
             items = document.get("value")
             if isinstance(items, list):
@@ -114,8 +144,10 @@ class Cases(unittest.TestCase):
         self.issuer_root.write_text(authority["root"], encoding="ascii")
         endpoints, root = self.start_product(
             "https://vault.azure-double.localhost:0", self.scratch.name,
-            authority["hostCertificate"])
+            authority["hostCertificate"],
+            sign_in=self._testMethodName.startswith("test_python_certificate"))
         self.vault, self.portal = endpoints["keyVault"], endpoints["portal"]
+        self.sign_in = endpoints["authority"]
         self.audience = f"https://azure-double.localhost:{urlparse(self.vault).port}"
         self.trust = str(Path(self.scratch.name) / "public-roots.pem")
         Path(self.trust).write_text(root + authority["root"], encoding="ascii")
@@ -151,7 +183,7 @@ class Cases(unittest.TestCase):
         self.client = self.make_client()
         self.addCleanup(self.client.close)
 
-    def start_product(self, origin, state, host_certificate=None):
+    def start_product(self, origin, state, host_certificate=None, sign_in=False):
         """Start the product with its Key Vault listener at `origin` and its state in `state`, and
         return its endpoints and its exported root."""
         binary = os.environ.get("AZURE_DOUBLE_BIN", "azure-double")
@@ -159,11 +191,16 @@ class Cases(unittest.TestCase):
         env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
         env.pop("AZURE_DOUBLE_SEED", None)
         command = [binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
-                   "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", origin]
+                   "--authority-origin", "https://localhost:0", "--graph-port", "0",
+                   "--key-vault-origin", origin]
         if host_certificate is not None:
             command += ["--host-certificate", host_certificate]
-        command += ["--trust-root", str(self.issuer_root), "--service", "key-vault",
-                    "--output", "json"]
+        command += ["--trust-root", str(self.issuer_root)]
+        # The certificate cases sign in at the product's own authority, so only they start it.
+        services = ["key-vault", "authority"] if sign_in else ["key-vault"]
+        for service in services:
+            command += ["--service", service]
+        command += ["--output", "json"]
         product = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.stop, product)
         endpoints = json.loads(product.stdout.readline())["endpoints"]
@@ -175,7 +212,7 @@ class Cases(unittest.TestCase):
             status = http.get(endpoints["portal"] + "api/status", timeout=10).json()
         self.assertEqual(
             sorted(service["name"] for service in status["providers"]["running"]),
-            ["clock", "directory", "faults", "key-vault"])
+            sorted(["clock", "directory", "faults", *services]))
         return endpoints, root
 
     @staticmethod
@@ -811,6 +848,79 @@ class Cases(unittest.TestCase):
         self.client.begin_recover_deleted_secret(secret.name).wait()
         self.assertEqual(self.client.get_secret(secret.name, secret.properties.version).value,
                          "synthetic-protected")
+
+    def register_certificate_client(self, certificate):
+        """Import a fictional tenant whose application registers only the public `certificate`,
+        then point the vault at the product's own authority and grant the client set and get."""
+        document = {
+            "organization": {"id": CERTIFICATE_TENANT, "displayName": "Synthetic Certificate Tenant",
+                             "verifiedDomains": [{"name": "certificate.example", "isDefault": True}]},
+            "applications": [{
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "appId": CERTIFICATE_CLIENT,
+                "displayName": "Synthetic Certificate Client",
+                "keyCredentials": [{"keyId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                                    "type": "AsymmetricX509Cert", "usage": "Verify",
+                                    "key": base64.b64encode(certificate).decode("ascii")}]}],
+            "servicePrincipals": [
+                {"id": CERTIFICATE_PRINCIPAL, "appId": CERTIFICATE_CLIENT,
+                 "displayName": "Synthetic Certificate Client"},
+                {"id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                 "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "displayName": "Synthetic Key Vault",
+                 "servicePrincipalNames": [self.audience]}],
+        }
+        response = self.http.post(self.portal + "api/management/tenants", json={"document": document}, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        self.configuration = {
+            "tenant": CERTIFICATE_TENANT, "authority": self.sign_in,
+            "grants": {CERTIFICATE_PRINCIPAL: ["set", "get"]},
+        }
+        self.configure()
+
+    def certificate_client(self, pem, authority):
+        """A Secrets client whose released certificate credential, with its production defaults,
+        signs in at `authority`."""
+        sign_in = Observe(self.trust)
+        credential = CertificateCredential(
+            CERTIFICATE_TENANT, CERTIFICATE_CLIENT, certificate_data=pem, authority=authority,
+            transport=sign_in, connection_verify=self.trust)
+        self.addCleanup(credential.close)
+        vault = Observe(self.trust)
+        client = SecretClient(self.vault, credential, connection_verify=self.trust, transport=vault)
+        self.addCleanup(client.close)
+        return client, sign_in, vault
+
+    def test_python_certificate_needs_instance_discovery(self):
+        """MSAL for Python 1.40.0 sends its first request for the product's authority to Microsoft
+        Entra instance discovery at login.microsoftonline.com, which the loopback-only transport
+        refuses. Under a dstsv2 path, it reads an OpenID Connect discovery document that the
+        product answers with 501. Neither route reaches a token request."""
+        pem, der = throwaway_certificate()
+        self.register_certificate_client(der)
+        origin = self.sign_in.rstrip("/")
+        tenant = f"/{CERTIFICATE_TENANT}"
+        routes = (
+            (origin, ("login.microsoftonline.com", "/common/discovery/instance", {
+                "authorization_endpoint": [f"https://localhost{tenant}/oauth2/v2.0/authorize"],
+                "api-version": ["1.0"]}, None)),
+            (origin + "/dstsv2", ("localhost", f"/dstsv2{tenant}/.well-known/openid-configuration", {}, 501)),
+        )
+        for authority, request in routes:
+            with self.subTest(authority=authority):
+                client, sign_in, vault = self.certificate_client(pem, authority)
+                with self.assertRaises(ClientAuthenticationError):
+                    client.set_secret("certificate-secret", "synthetic-certificate")
+                self.assertEqual([(call["method"], call["scheme"], call["host"], call["path"],
+                                   call["query"], call.get("status")) for call in sign_in.calls],
+                                 [("GET", "https", *request)])
+                self.assertFalse(any(call["authenticated"] for call in vault.calls))
+                for call in sign_in.calls:
+                    port = f":{call['port']}" if call["port"] else ""
+                    evidence = {
+                        "destination": f"{call['scheme']}://{call['host']}{port}", "method": call["method"],
+                        "path": call["path"].replace(tenant, "/{tenant}"), "status": call.get("status"),
+                        "authenticated": call["authenticated"],
+                    }
+                    print(f"request-evidence: {json.dumps(evidence)}")
 
 
 if __name__ == "__main__":
