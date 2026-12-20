@@ -167,6 +167,10 @@ const TESTS: &[harness::Test] = &[
         early::both_outcome_takes_over_an_unsettled_case_unlocked,
     ),
     (
+        "both_outcome_keeps_the_official_source_of_a_copied_case",
+        early::both_outcome_keeps_the_official_source_of_a_copied_case,
+    ),
+    (
         "missing_ambient_condition_is_named",
         early::missing_ambient_condition_is_named,
     ),

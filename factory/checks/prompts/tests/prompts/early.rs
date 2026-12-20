@@ -481,6 +481,37 @@ pub(crate) fn both_outcome_takes_over_an_unsettled_case_unlocked() {
     .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
 }
 
+/// Under the `both` outcome a case copied from the official result keeps the source that result
+/// records for the same case ID, though discovery didn't read it. A source in neither place, or
+/// the official source of another case, is still untraced.
+pub(crate) fn both_outcome_keeps_the_official_source_of_a_copied_case() {
+    let tree = Tree::new("outcome-official-source");
+    let scope = both_scope();
+    let step = "write-and-validate-scenarios";
+    let unread = |name: &str| json!(format!("https://example.org/specification/{name}.json"));
+    let mut official = fixture("integrate-before-double");
+    official["cases"][0]["source"]["location"] = unread("official");
+    let mut scenarios = fixture(step);
+    scenario(&mut scenarios, "rg-delete")["case"] = official["cases"][0].clone();
+    let check = |scenarios: &Value| {
+        tree.check_with(
+            step,
+            scenarios,
+            &[
+                ("select-scope", &scope),
+                ("integrate-before-double", &official),
+            ],
+        )
+    };
+    check(&scenarios).passes(step);
+    let mut neither = scenarios.clone();
+    scenario(&mut neither, "rg-delete")["case"]["source"]["location"] = unread("unread");
+    check(&neither).names("write-and-validate-scenarios: untraced-source: rg-delete: ");
+    let mut other = scenarios;
+    scenario(&mut other, "rg-create-or-update")["case"]["source"]["location"] = unread("official");
+    check(&other).names("write-and-validate-scenarios: untraced-source: rg-create-or-update: ");
+}
+
 pub(crate) fn missing_ambient_condition_is_named() {
     let tree = Tree::new("ambient-missing");
     let mut discovery = fixture("discover-behavior");

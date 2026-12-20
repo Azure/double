@@ -712,6 +712,7 @@ fn write_scenarios<'v>(
         input("references"),
         input("discover-behavior"),
         input("select-scope").filter(|_| contract >= 7),
+        input("integrate-before-double"),
     );
     if contract >= 7 && input("select-scope").is_none() {
         defects.push(defect("input-missing", "select-scope"));

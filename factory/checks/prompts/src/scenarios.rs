@@ -68,7 +68,8 @@ fn selected(scope: &Value, client: &Value) -> bool {
         .any(|entry| entry["package"] == client["name"] && entry["version"] == client["version"])
 }
 
-/// The scenarios follow the references input, every case cites a location discovery read, and
+/// The scenarios follow the references input, every case cites a location discovery read or,
+/// copied from the `official` result, the source that result records for the same case ID, and
 /// every locked or required case names the client release that sends its request, one the scope
 /// selected. The check passes `scope` from contract 7, so a run pinned to an earlier contract
 /// keeps the senders it accepted.
@@ -77,6 +78,7 @@ pub(crate) fn check(
     references: Option<&Value>,
     discovery: Option<&Value>,
     scope: Option<&Value>,
+    official: Option<&Value>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let read = discovery.map(sources::read).unwrap_or_default();
@@ -132,11 +134,13 @@ pub(crate) fn check(
                 format!("{id}: an open case states its question, not a guessed result"),
             ));
         }
-        if discovery.is_some() && !read.contains(&normalize(text(&case["source"], "location"))) {
+        let location = normalize(text(&case["source"], "location"));
+        if discovery.is_some() && !read.contains(&location) && !copied(official, id, &location) {
             defects.push(defect(
                 "untraced-source",
                 format!(
-                    "{id}: {} isn't a location discovery read",
+                    "{id}: {} isn't a location discovery read, or the source the official \
+                     result records for this case",
                     text(&case["source"], "location")
                 ),
             ));
@@ -149,6 +153,17 @@ pub(crate) fn check(
         ));
     }
     defects
+}
+
+/// Whether the `official` result records `location` as the source of its case `id`, so the case
+/// the double copies from it keeps its source though discovery didn't read it.
+fn copied(official: Option<&Value>, id: &str, location: &str) -> bool {
+    official
+        .map(|official| items(official, "cases"))
+        .unwrap_or_default()
+        .iter()
+        .filter(|case| text(case, "id") == id)
+        .any(|case| normalize(text(&case["source"], "location")) == location)
 }
 
 /// A locked or required case names a client release, and that release is one the scope selected,
