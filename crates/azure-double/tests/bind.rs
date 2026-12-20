@@ -15,15 +15,11 @@ mod unseeded;
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::process::{Command, ExitStatus};
 #[cfg(target_os = "linux")]
 use std::{collections::HashSet, io, io::ErrorKind, net::IpAddr, path::Path};
 
@@ -33,13 +29,15 @@ use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use socket2::{Domain, Protocol, Socket, Type};
 
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/instance.rs"]
 #[expect(dead_code, reason = "these tests need only send_to, and only on Linux")]
 mod instance;
 
+use child::{Child, HANG_LIMIT};
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// The services `start` reports, in order.
 const SERVICES: [&str; 5] = [
     "portal",
@@ -78,25 +76,8 @@ impl Server {
     }
 
     fn spawn(mut command: Command) -> Self {
-        let mut child = command
-            .args(["--output", "json"])
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let stderr = stop(&mut child);
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
-        let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
+        let mut child = Child::spawn(command.args(["--output", "json"]));
+        let ready = child.ready();
         Self {
             child: RefCell::new(child),
             ready,
@@ -106,7 +87,7 @@ impl Server {
     /// Stops the server and returns what it wrote to standard error.
     #[cfg(target_os = "linux")]
     fn stop(mut self) -> String {
-        stop(self.child.get_mut())
+        self.child.get_mut().stop()
     }
 
     /// Each service's `hosts` entry, in [`SERVICES`] order.
@@ -132,14 +113,6 @@ impl Server {
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let child = self.child.get_mut();
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
 fn assert_child_running(child: &mut Child, address: &str, port: u16) {
     let pid = child.id();
     match child.try_wait() {
@@ -147,17 +120,6 @@ fn assert_child_running(child: &mut Child, address: &str, port: u16) {
         Ok(Some(status)) => panic!("child {pid} exited ({status}) while probing {address}:{port}"),
         Err(error) => panic!("cannot check child {pid} while probing {address}:{port}: {error}"),
     }
-}
-
-/// Kills `child` and returns what it wrote to standard error.
-fn stop(child: &mut Child) -> String {
-    let _ = child.kill();
-    let _ = child.wait();
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    stderr
 }
 
 /// Let the child bind ephemeral ports directly, without a gap between allocation and bind.
@@ -175,32 +137,14 @@ fn start_command(args: &[&str]) -> Command {
             command.args([port, "0"]);
         }
     }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     command
 }
 
 /// Runs `start` with `args` for a command that's expected to stop before it's ready, and returns
 /// its status, standard output, and standard error.
 fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    let child = start_command(args).spawn().expect("azure-double starts");
-    let (sender, receiver) = mpsc::channel();
-    let id = child.id();
-    thread::spawn(move || {
-        let _ = sender.send(child.wait_with_output());
-    });
-    let Ok(output) = receiver.recv_timeout(HANG_LIMIT) else {
-        panic!("azure-double (process {id}) did not exit within {HANG_LIMIT:?}");
-    };
-    let output = output.expect("the output is readable");
-    (
-        output.status,
-        String::from_utf8(output.stdout).expect("standard output is UTF-8"),
-        String::from_utf8(output.stderr).expect("standard error is UTF-8"),
-    )
+    Child::spawn(&mut start_command(args)).exit_within(HANG_LIMIT)
 }
 
 /// An empty state home for one test, openable only by its owner.
@@ -822,7 +766,7 @@ fn bind_addresses_must_not_overlap() {
 #[cfg(target_os = "linux")]
 #[test]
 fn parallel_servers_keep_connections_on_their_own_addresses() {
-    let (default, other) = thread::scope(|scope| {
+    let (default, other) = std::thread::scope(|scope| {
         let default = scope.spawn(|| Server::start(&[]));
         let other = scope.spawn(|| Server::start(&["--bind", "127.0.0.2", "--bind", "127.0.0.3"]));
         (
@@ -882,9 +826,7 @@ fn a_negative_probe_rejects_an_exited_child() {
         .bind(&target.into())
         .expect("bind without listening");
 
-    let child = server.child.get_mut();
-    child.kill().expect("stop the ready child");
-    child.wait().expect("reap the ready child");
+    server.child.get_mut().stop();
     let refusal =
         TcpStream::connect(target).expect_err("the negative endpoint refuses a connection");
     assert_eq!(refusal.kind(), ErrorKind::ConnectionRefused);

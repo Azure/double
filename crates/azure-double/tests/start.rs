@@ -5,31 +5,31 @@
 //! Every test sets each port option to 0, so the operating system picks free ports and the tests
 //! never collide with each other or with an Azure Double someone is running.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
+
+use child::{Child, HANG_LIMIT};
 
 #[cfg(target_os = "linux")]
 #[path = "start/listeners.rs"]
 mod listeners;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// The server drains open connections for at most 1 s after a stop request, so it exits well
 /// within this limit.
 #[cfg(unix)]
 const STOP_LIMIT: Duration = Duration::from_secs(3);
-/// How often a test checks whether a child process has exited.
-const POLL: Duration = Duration::from_millis(10);
 /// The endpoint names in `--output json`, in the order the tests list them.
 const ENDPOINTS: [&str; 5] = [
     "portal",
@@ -41,8 +41,8 @@ const ENDPOINTS: [&str; 5] = [
 
 #[test]
 fn start_reports_every_endpoint_as_json() {
-    let mut server = Server::start(&["--output", "json"]);
-    let ready: Value = serde_json::from_str(&server.next_line())
+    let mut server = start_server(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.line())
         .unwrap_or_else(|error| panic!("the first line is JSON: {error}"));
 
     assert_eq!(ready["ready"], true, "{ready}");
@@ -82,10 +82,10 @@ fn start_reports_every_endpoint_as_json() {
 
 #[test]
 fn service_origins_use_native_localhost_without_a_vault_dns_suffix() {
-    let mut server = Server::start(&[]);
+    let mut server = start_server(&[]);
     let mut lines = Vec::new();
     loop {
-        let line = server.next_line();
+        let line = server.line();
         let done = line.trim() == "Press Ctrl+C to stop.";
         lines.push(line);
         if done {
@@ -143,8 +143,8 @@ fn service_origins_use_native_localhost_without_a_vault_dns_suffix() {
 
 #[test]
 fn only_the_portal_listener_serves_the_portal() {
-    let mut server = Server::start(&["--output", "json"]);
-    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    let mut server = start_server(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.line()).expect("the first line is JSON");
     let endpoints = &ready["endpoints"];
     let portal = port_of(&endpoints["portal"]);
 
@@ -167,8 +167,8 @@ fn only_the_portal_listener_serves_the_portal() {
 /// doesn't exist, and azure-core doesn't retry it.
 #[test]
 fn an_unrouted_path_on_a_service_listener_answers_501_naming_the_request() {
-    let mut server = Server::start(&["--output", "json"]);
-    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    let mut server = start_server(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.line()).expect("the first line is JSON");
     let endpoints = &ready["endpoints"];
 
     for name in ["resourceManager", "authority", "graph", "keyVault"] {
@@ -215,8 +215,8 @@ fn an_unrouted_path_on_a_service_listener_answers_501_naming_the_request() {
 /// the body before it answers instead of resetting the connection.
 #[test]
 fn a_late_body_to_an_unrouted_path_gets_the_501() {
-    let mut server = Server::start(&["--output", "json"]);
-    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    let mut server = start_server(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.line()).expect("the first line is JSON");
     let port = port_of(&ready["endpoints"]["resourceManager"]);
 
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
@@ -252,10 +252,10 @@ fn a_late_body_to_an_unrouted_path_gets_the_501() {
 
 #[test]
 fn start_prints_the_endpoints_and_the_azure_cli_registration() {
-    let mut server = Server::start(&[]);
+    let mut server = start_server(&[]);
     let mut lines = Vec::new();
     loop {
-        let line = server.next_line();
+        let line = server.line();
         let done = line.trim() == "Press Ctrl+C to stop.";
         lines.push(line);
         if done {
@@ -339,22 +339,19 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
         .expect("a bound address")
         .port()
         .to_string();
-    let child = unseeded::command(BIN)
-        .args([
-            "start",
-            "--portal-port",
-            "0",
-            "--resource-manager-port",
-            "0",
-        ])
-        .args(["--authority-port", "0", "--graph-port", "0"])
-        .args(["--key-vault-port", &port])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double starts");
-    let (status, stdout, stderr) = finish(child, HANG_LIMIT);
+    let (status, stdout, stderr) = Child::spawn(
+        unseeded::command(BIN)
+            .args([
+                "start",
+                "--portal-port",
+                "0",
+                "--resource-manager-port",
+                "0",
+            ])
+            .args(["--authority-port", "0", "--graph-port", "0"])
+            .args(["--key-vault-port", &port]),
+    )
+    .exit_within(HANG_LIMIT);
 
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
@@ -731,19 +728,12 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
 /// Runs `start` with `args` and every listener's port option that `args` doesn't replace set to
 /// 0, for a command that's expected to stop before it's ready.
 fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    finish(
-        start_command(args).spawn().expect("azure-double starts"),
-        HANG_LIMIT,
-    )
+    Child::spawn(&mut start_command(args)).exit_within(HANG_LIMIT)
 }
 
 /// [`run_start`], with `state` as the state directory that holds the installation root.
 fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, String) {
-    let child = start_command(args)
-        .env("XDG_STATE_HOME", state)
-        .spawn()
-        .expect("azure-double starts");
-    finish(child, HANG_LIMIT)
+    Child::spawn(start_command(args).env("XDG_STATE_HOME", state)).exit_within(HANG_LIMIT)
 }
 
 fn start_command(args: &[&str]) -> Command {
@@ -762,11 +752,7 @@ fn start_command(args: &[&str]) -> Command {
             command.args([port, "0"]);
         }
     }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     command
 }
 
@@ -775,8 +761,8 @@ fn start_command(args: &[&str]) -> Command {
 #[cfg(unix)]
 #[test]
 fn interrupt_stops_start_and_releases_every_port() {
-    let mut server = Server::start(&["--output", "json"]);
-    let ready: Value = serde_json::from_str(&server.next_line()).expect("the first line is JSON");
+    let mut server = start_server(&["--output", "json"]);
+    let ready: Value = serde_json::from_str(&server.line()).expect("the first line is JSON");
     let ports: Vec<u16> = ENDPOINTS
         .iter()
         .map(|name| port_of(&ready["endpoints"][name]))
@@ -791,7 +777,7 @@ fn interrupt_stops_start_and_releases_every_port() {
         .status()
         .expect("sh runs");
     assert!(sent.success());
-    let (status, _, stderr) = finish(server.take(), STOP_LIMIT);
+    let (status, _, stderr) = server.exit_within(STOP_LIMIT);
     assert_eq!(status.code(), Some(0), "{stderr}");
     drop(idle);
     #[cfg(target_os = "linux")]
@@ -803,15 +789,10 @@ fn interrupt_stops_start_and_releases_every_port() {
     }
 }
 
-/// A server started by a test. Dropping it kills and reaps the process.
-struct Server {
-    child: Option<Child>,
-    lines: Receiver<String>,
-}
-
-impl Server {
-    fn start(output: &[&str]) -> Self {
-        let mut child = unseeded::command(BIN)
+/// Starts a server with every listener on a free port, then `output`.
+fn start_server(output: &[&str]) -> Child {
+    Child::spawn(
+        unseeded::command(BIN)
             .args([
                 "start",
                 "--portal-port",
@@ -821,90 +802,8 @@ impl Server {
             ])
             .args(["--authority-port", "0", "--graph-port", "0"])
             .args(["--key-vault-port", "0"])
-            .args(output)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Self {
-            child: Some(child),
-            lines,
-        }
-    }
-
-    /// The next line of standard output. Panics with standard error if none arrives in time.
-    fn next_line(&mut self) -> String {
-        if let Ok(line) = self.lines.recv_timeout(HANG_LIMIT) {
-            return line;
-        }
-        let mut child = self.take();
-        let _ = child.kill();
-        let (_, _, stderr) = finish(child, HANG_LIMIT);
-        panic!("azure-double printed no line in time; standard error: {stderr}");
-    }
-
-    fn take(&mut self) -> Child {
-        self.child.take().expect("the server is still running")
-    }
-
-    #[cfg(unix)]
-    fn id(&self) -> u32 {
-        self.child
-            .as_ref()
-            .expect("the server is still running")
-            .id()
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Waits up to `limit` for `child` to exit and returns its status, standard output, and standard
-/// error. Kills it and panics if it doesn't exit in time.
-fn finish(mut child: Child, limit: Duration) -> (ExitStatus, String, String) {
-    let polls = limit.as_millis() / POLL.as_millis();
-    for _ in 0..polls {
-        if let Some(status) = child.try_wait().expect("the exit status is readable") {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                pipe.read_to_string(&mut stdout)
-                    .expect("standard output is UTF-8");
-            }
-            if let Some(mut pipe) = child.stderr.take() {
-                pipe.read_to_string(&mut stderr)
-                    .expect("standard error is UTF-8");
-            }
-            return (status, stdout, stderr);
-        }
-        thread::sleep(POLL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    panic!("azure-double did not exit within {limit:?}");
+            .args(output),
+    )
 }
 
 fn keys(value: &Value) -> Vec<&str> {

@@ -12,23 +12,21 @@
 //! loopback addresses, and check that it refuses 169.254.169.254 clearly when the address is
 //! missing.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
-use std::time::Duration;
+use std::process::{Command, ExitStatus};
 
 use serde_json::{Value, json};
 
+use child::{Child, HANG_LIMIT};
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
-/// How often a test checks whether a child process has exited.
-const POLL: Duration = Duration::from_millis(10);
 /// An IMDS token request's path and query.
 const IMDS_TOKEN: &str =
     "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
@@ -46,7 +44,7 @@ const OTHERS: [&str; 5] = [
 
 #[test]
 fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
-    let mut server = Server::start(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let mut server = start_server(&["--managed-identity-origin", "http://127.0.0.1:0"]);
     let ready = server.ready();
 
     assert_eq!(
@@ -110,7 +108,7 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
 /// at that origin as it reaches the real endpoint.
 #[test]
 fn the_listener_listens_on_the_address_its_origin_names() {
-    let mut server = Server::start(&["--managed-identity-origin", "http://127.0.0.2:0/"]);
+    let mut server = start_server(&["--managed-identity-origin", "http://127.0.0.2:0/"]);
     let ready = server.ready();
     let origin = endpoint(&ready);
     let port = port_of("127.0.0.2", &origin);
@@ -130,7 +128,7 @@ fn the_listener_listens_on_the_address_its_origin_names() {
 /// generates its own.
 #[test]
 fn readiness_gives_the_app_service_settings() {
-    let mut first = Server::start(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let mut first = start_server(&["--managed-identity-origin", "http://127.0.0.1:0"]);
     let ready = first.ready();
     let origin = endpoint(&ready);
     assert_eq!(keys(&ready["managedIdentity"]), ["appService"], "{ready}");
@@ -154,7 +152,7 @@ fn readiness_gives_the_app_service_settings() {
         "{header}"
     );
 
-    let mut second = Server::start(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let mut second = start_server(&["--managed-identity-origin", "http://127.0.0.1:0"]);
     assert_ne!(
         identity_header(&second.ready()),
         header,
@@ -167,7 +165,7 @@ fn readiness_gives_the_app_service_settings() {
 /// any provider sees the request, and lets one that carries it through.
 #[test]
 fn the_listener_checks_the_app_service_secret() {
-    let mut server = Server::start(&[
+    let mut server = start_server(&[
         "--managed-identity-origin",
         "http://127.0.0.1:0",
         "--managed-identity-header",
@@ -205,7 +203,7 @@ fn the_listener_checks_the_app_service_secret() {
 /// diagnosing a client's 401 sees that its `IDENTITY_HEADER` is wrong, not that a route refused it.
 #[test]
 fn the_request_log_names_the_secret_check() {
-    let mut server = Server::start(&[
+    let mut server = start_server(&[
         "--managed-identity-origin",
         "http://127.0.0.1:0",
         "--managed-identity-header",
@@ -246,7 +244,7 @@ fn the_request_log_names_the_secret_check() {
 /// runs out, the secret check answers again. The `410` and its body are the test's own.
 #[test]
 fn a_fault_rule_answers_before_the_secret_check() {
-    let mut server = Server::start(&[
+    let mut server = start_server(&[
         "--managed-identity-origin",
         "http://127.0.0.1:0",
         "--managed-identity-header",
@@ -288,7 +286,7 @@ fn a_fault_rule_answers_before_the_secret_check() {
 
 #[test]
 fn the_banner_lists_the_listener_and_the_app_service_settings() {
-    let mut server = Server::start_banner(&[
+    let mut server = start_banner(&[
         "--managed-identity-origin",
         "http://127.0.0.1:0",
         "--managed-identity-header",
@@ -296,7 +294,7 @@ fn the_banner_lists_the_listener_and_the_app_service_settings() {
     ]);
     let mut lines = Vec::new();
     loop {
-        let line = server.next_line();
+        let line = server.line();
         let done = line.trim() == "Press Ctrl+C to stop.";
         lines.push(line);
         if done {
@@ -335,7 +333,7 @@ fn the_banner_lists_the_listener_and_the_app_service_settings() {
 /// The request log names the check, and a request that carries the header passes it.
 #[test]
 fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
-    let mut server = Server::start(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let mut server = start_server(&["--managed-identity-origin", "http://127.0.0.1:0"]);
     let ready = server.ready();
     let port = port_of("127.0.0.1", &endpoint(&ready));
 
@@ -394,7 +392,7 @@ fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
 /// reported.
 #[test]
 fn start_without_the_origin_runs_no_managed_identity_listener() {
-    let mut server = Server::start(&[]);
+    let mut server = start_server(&[]);
     let ready = server.ready();
     assert_eq!(keys(&ready), ["endpoints", "hosts", "ready"], "{ready}");
     assert!(
@@ -409,9 +407,9 @@ fn start_without_the_origin_runs_no_managed_identity_listener() {
         .collect();
     assert_eq!(services, OTHERS, "{ready}");
 
-    let mut banner = Server::start_banner(&[]);
+    let mut banner = start_banner(&[]);
     loop {
-        let line = banner.next_line();
+        let line = banner.line();
         assert!(!line.contains("Managed identity"), "{line}");
         assert!(!line.contains("IDENTITY_"), "{line}");
         if line.trim() == "Press Ctrl+C to stop." {
@@ -559,8 +557,7 @@ fn start_help_describes_the_managed_identity_options() {
 /// Runs `start` with every other listener's port set to 0 and `args`, for a command that's
 /// expected to stop before it's ready.
 fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    let child = start_command(args).spawn().expect("azure-double starts");
-    finish(child, HANG_LIMIT)
+    Child::spawn(&mut start_command(args)).exit_within(HANG_LIMIT)
 }
 
 fn start_command(args: &[&str]) -> Command {
@@ -577,103 +574,20 @@ fn start_command(args: &[&str]) -> Command {
             command.args([option, "0"]);
         }
     }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     command
 }
 
-/// A server started by a test. Dropping it kills and reaps the process.
-struct Server {
-    child: Option<Child>,
-    lines: Receiver<String>,
+/// Starts a server with `args` and `--output json`.
+fn start_server(args: &[&str]) -> Child {
+    let mut all = args.to_vec();
+    all.extend(["--output", "json"]);
+    start_banner(&all)
 }
 
-impl Server {
-    /// Starts with `--output json`.
-    fn start(args: &[&str]) -> Self {
-        let mut all = args.to_vec();
-        all.extend(["--output", "json"]);
-        Self::start_banner(&all)
-    }
-
-    /// Starts with `args`, and the banner unless they ask for JSON.
-    fn start_banner(args: &[&str]) -> Self {
-        let mut child = start_command(args).spawn().expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Self {
-            child: Some(child),
-            lines,
-        }
-    }
-
-    /// The readiness object on the first line.
-    fn ready(&mut self) -> Value {
-        let line = self.next_line();
-        serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"))
-    }
-
-    /// The next line of standard output. Panics with standard error if none arrives in time.
-    fn next_line(&mut self) -> String {
-        if let Ok(line) = self.lines.recv_timeout(HANG_LIMIT) {
-            return line;
-        }
-        let mut child = self.child.take().expect("the server is still running");
-        let _ = child.kill();
-        let (_, _, stderr) = finish(child, HANG_LIMIT);
-        panic!("azure-double printed no line in time; standard error: {stderr}");
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Waits up to `limit` for `child` to exit and returns its status, standard output, and standard
-/// error. Kills it and panics if it doesn't exit in time.
-fn finish(mut child: Child, limit: Duration) -> (ExitStatus, String, String) {
-    let polls = limit.as_millis() / POLL.as_millis();
-    for _ in 0..polls {
-        if let Some(status) = child.try_wait().expect("the exit status is readable") {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                pipe.read_to_string(&mut stdout)
-                    .expect("standard output is UTF-8");
-            }
-            if let Some(mut pipe) = child.stderr.take() {
-                pipe.read_to_string(&mut stderr)
-                    .expect("standard error is UTF-8");
-            }
-            return (status, stdout, stderr);
-        }
-        thread::sleep(POLL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    panic!("azure-double did not exit within {limit:?}");
+/// Starts a server with `args`, which prints the banner unless they ask for JSON.
+fn start_banner(args: &[&str]) -> Child {
+    Child::spawn(&mut start_command(args))
 }
 
 /// The managed identity listener's endpoint in readiness.

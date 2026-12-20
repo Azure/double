@@ -13,6 +13,9 @@
     reason = "instance discovery needs only the host and plain requests"
 )]
 mod authority;
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 

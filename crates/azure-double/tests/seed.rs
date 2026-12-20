@@ -2,6 +2,9 @@
 //! document they name before any listener binds, so the first request to the sign-in authority
 //! finds each tenant, and the banner names each tenant and the users who can sign in to it.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/instance.rs"]
 mod instance;
 #[path = "support/unseeded.rs"]
@@ -10,15 +13,15 @@ mod unseeded;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read};
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::process::{Command, Output};
 use std::thread;
 use std::time::Duration;
 
-use instance::{HANG_LIMIT, Instance, send, send_on};
+use child::{Child, HANG_LIMIT};
+use instance::{Instance, send, send_on};
 use serde_json::{Value, json};
 use socket2::{Domain, Socket, Type};
 
@@ -38,7 +41,6 @@ const SIGN_IN_CONSENT: &str = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd";
 const CALLBACK: &str = "http://127.0.0.1:5381/callback";
 /// The S256 challenge of the code verifier in RFC 7636, appendix B.
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-const POLL: Duration = Duration::from_millis(10);
 
 /// A fictional tenant document with one user who can sign in and an app to sign in to that every
 /// user has consented to for `openid`. It gives each field in the form the tenant stores it, so
@@ -198,10 +200,7 @@ fn command(extra: &[&str], variables: &[(&str, &OsStr)]) -> Command {
     ] {
         command.args([option, "0"]);
     }
-    command
-        .args(extra)
-        .envs(variables.iter().copied())
-        .stdin(Stdio::null());
+    command.args(extra).envs(variables.iter().copied());
     command
 }
 
@@ -213,23 +212,13 @@ fn run_start(extra: &[&str]) -> Output {
 
 /// Runs `start` as [`run_start`] does, with the environment variables `variables` set.
 fn run_start_with(extra: &[&str], variables: &[(&str, &OsStr)]) -> Output {
-    let mut child = command(extra, variables)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double starts");
-    for _ in 0..HANG_LIMIT.as_millis() / POLL.as_millis() {
-        if child.try_wait().expect("the exit status").is_some() {
-            return child.wait_with_output().expect("the output");
-        }
-        thread::sleep(POLL);
+    let (status, stdout, stderr) =
+        Child::spawn(&mut command(extra, variables)).exit_within(HANG_LIMIT);
+    Output {
+        status,
+        stdout: stdout.into_bytes(),
+        stderr: stderr.into_bytes(),
     }
-    let _ = child.kill();
-    let output = child.wait_with_output().expect("the output");
-    panic!(
-        "start kept running; standard output: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
 }
 
 fn stderr(output: &Output) -> String {
@@ -239,43 +228,17 @@ fn stderr(output: &Output) -> String {
 /// Runs `start` with every listener on a free port, then `extra`, without `--output json`, and
 /// returns its banner up to "Press Ctrl+C to stop.", which it must print within the hang limit.
 fn start_banner(extra: &[&str]) -> String {
-    let mut child = command(extra, &[])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double starts");
-    let stdout = child.stdout.take().expect("standard output is piped");
-    let (sender, lines) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    let mut child = Child::spawn(&mut command(extra, &[]));
     let mut banner = String::new();
     loop {
-        match lines.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) => {
-                banner.extend([line.as_str(), "\n"]);
-                if line == "Press Ctrl+C to stop." {
-                    break;
-                }
-            }
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the banner ended early ({other:?}): {banner}; standard error: {stderr}");
-            }
+        let line = child.line();
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        banner.extend([line, "\n"]);
+        if line == "Press Ctrl+C to stop." {
+            return banner;
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    banner
 }
 
 #[test]

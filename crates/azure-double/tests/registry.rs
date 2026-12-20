@@ -2,6 +2,9 @@
 //! the running services in `GET /api/status` and `GET /api/management/service`, the answers for a
 //! service that was not started, and the refusal of a plan before any listener binds.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/instance.rs"]
 #[expect(
     dead_code,
@@ -13,10 +16,9 @@ mod unseeded;
 
 use std::net::TcpListener;
 use std::process::Stdio;
-use std::thread;
-use std::time::Duration;
 
-use instance::{HANG_LIMIT, Instance, send};
+use child::{Child, HANG_LIMIT};
+use instance::{Instance, send};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
@@ -202,37 +204,23 @@ fn an_unknown_service_name_fails_before_any_listener_binds() {
 /// process exits with an error, prints no ready line, and the message names the variable.
 #[test]
 fn an_invalid_graph_seed_stops_start() {
-    let mut child = unseeded::command(BIN)
-        .args(["start", "--service", "graph"])
-        .args([
-            "--portal-port",
-            "0",
-            "--authority-port",
-            "0",
-            "--graph-port",
-            "0",
-        ])
-        .env("AZURE_DOUBLE_GRAPH_SEED", "0x2a")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double runs");
-    let poll = Duration::from_millis(20);
-    let mut waited = Duration::ZERO;
-    while child.try_wait().expect("the status").is_none() {
-        if waited > HANG_LIMIT {
-            child.kill().expect("the hung process stops");
-            panic!("start kept running with an invalid AZURE_DOUBLE_GRAPH_SEED");
-        }
-        thread::sleep(poll);
-        waited += poll;
-    }
-    let output = child.wait_with_output().expect("the output");
+    let (status, stdout, stderr) = Child::spawn(
+        unseeded::command(BIN)
+            .args(["start", "--service", "graph"])
+            .args([
+                "--portal-port",
+                "0",
+                "--authority-port",
+                "0",
+                "--graph-port",
+                "0",
+            ])
+            .env("AZURE_DOUBLE_GRAPH_SEED", "0x2a"),
+    )
+    .exit_within(HANG_LIMIT);
 
-    assert_ne!(output.status.code(), Some(0));
-    assert!(output.stdout.is_empty(), "no ready line is printed");
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(status.code(), Some(0));
+    assert!(stdout.is_empty(), "no ready line is printed");
     assert!(
         stderr.contains("AZURE_DOUBLE_GRAPH_SEED is 0x2a,"),
         "the message names the variable: {stderr}"
