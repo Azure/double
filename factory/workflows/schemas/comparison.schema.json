@@ -96,7 +96,7 @@
             "clients": {
               "type": "object",
               "minProperties": 1,
-              "additionalProperties": { "$ref": "common.schema.json#/$defs/version" }
+              "additionalProperties": { "$ref": "common.schema.json#/$defs/release" }
             }
           }
         }

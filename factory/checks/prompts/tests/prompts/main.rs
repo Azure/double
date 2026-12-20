@@ -523,6 +523,10 @@ const TESTS: &[harness::Test] = &[
         version::behavior_change_needs_a_resolution,
     ),
     (
+        "resolve_client_version_accepts_compact_prerelease",
+        version::resolve_client_version_accepts_compact_prerelease,
+    ),
+    (
         "candidate_keeps_every_required_scenario",
         version::candidate_keeps_every_required_scenario,
     ),
