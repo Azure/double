@@ -36,10 +36,9 @@ Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-po
 
 Registers the cloud a running Azure Double serves in the clients on this machine that keep a
 list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
-instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble under
-the default, and named after the name suffix under Azure Double's own cloud. Before each change,
-the command states the change, what it affects, and the command that undoes it. It changes
-nothing else.
+instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble.
+Before each change, the command states the change, what it affects, and the command that undoes
+it. It changes nothing else.
 
 Commands:
   register    Add the cloud to the Azure CLI and select it, and add it as an environment to
@@ -47,7 +46,8 @@ Commands:
               environment when you sign in: Connect-AzAccount -Environment <name>. When no
               instance answers, register changes nothing.
   unregister  Remove the cloud register added from each client, and select again the cloud or
-              context that was selected before register.
+              context that was selected before register. A cloud or environment that was
+              there before register stays.
 
 Options:
   --portal <url>
@@ -57,7 +57,8 @@ Options:
            this option names must be installed. Without it, the command changes each installed
            client and skips the others.
   --output json
-           Print one JSON document that lists each client's outcome instead of text.
+           Print one JSON document that lists each client's outcome, with the change, what it
+           affects, and its undo, instead of text.
   --help   Show this help.
 ";
 
@@ -616,11 +617,15 @@ impl Session<'_> {
             )),
         };
         let registers = change.is_some();
+        // Unregister removes only a cloud register added, in this run or an earlier one, and
+        // leaves one the person registered.
+        let added = registers || recorded.as_ref().is_some_and(|earlier| earlier.added);
         let previous = recorded.map_or_else(|| active.clone(), |earlier| earlier.previous);
         record.azure_cli.insert(
             self.record_key(),
             AzureCliEntry {
                 cloud: cloud.to_owned(),
+                added,
                 previous: previous.clone(),
                 portal: self.portal.clone(),
             },
@@ -652,6 +657,8 @@ impl Session<'_> {
             .with("cloud", cloud)
             .with("selected", true)
             .with("previous", previous)
+            .with("change", change)
+            .with("affects", affects)
             .with("undo", undo),
         ))
     }
@@ -701,13 +708,22 @@ impl Session<'_> {
                 .unwrap_or(AZURE_CLI_DEFAULT_CLOUD)
                 .to_owned()
         });
-        let change = match &restore {
-            Some(previous) => format!(
-                "Select the cloud {previous} in the Azure CLI, then remove the cloud {cloud} \
-                 from it."
-            ),
-            None => format!("Remove the cloud {cloud} from the Azure CLI."),
-        };
+        if !entry.added && restore.is_none() {
+            record.azure_cli.remove(&key);
+            self.write_record(&record)?;
+            return Ok(Some(
+                Outcome::new(
+                    client,
+                    "unchanged",
+                    format!(
+                        "The Azure CLI no longer selects the cloud {cloud}, and register didn't \
+                         add it, so it stays. Nothing changed."
+                    ),
+                )
+                .with("cloud", cloud),
+            ));
+        }
+        let (change, line) = azure_cli_unregister_texts(cloud, restore.as_deref(), entry.added);
         let affects = format!(
             "Azure CLI commands that use the configuration in {} no longer reach Azure Double.",
             self.azure_cli_configuration()
@@ -717,18 +733,25 @@ impl Session<'_> {
         if let Some(previous) = &restore {
             azure_cli(&["cloud", "set", "--name", previous])?;
         }
-        azure_cli(&["cloud", "unregister", "--name", cloud])?;
+        if entry.added {
+            azure_cli(&["cloud", "unregister", "--name", cloud])?;
+        }
         record.azure_cli.remove(&key);
         self.write_record(&record)?;
-        let line = match &restore {
-            Some(previous) => format!(
-                "Selected the cloud {previous} in the Azure CLI and removed the cloud {cloud}."
-            ),
-            None => format!("Removed the cloud {cloud} from the Azure CLI."),
-        };
-        let mut outcome = Outcome::new(client, "unregistered", line)
-            .with("cloud", cloud)
-            .with("undo", undo);
+        let mut outcome = Outcome::new(
+            client,
+            if entry.added {
+                "unregistered"
+            } else {
+                "restored"
+            },
+            line,
+        )
+        .with("cloud", cloud)
+        .with("removed", entry.added)
+        .with("change", change)
+        .with("affects", affects)
+        .with("undo", undo);
         if let Some(previous) = restore {
             outcome = outcome.with("restored", previous);
         }
@@ -807,15 +830,12 @@ impl Session<'_> {
             ),
             None => selects,
         };
-        self.announce(
-            &format!(
-                "Add the environment {cloud} to Azure PowerShell, with Resource Manager at {} and \
-                 the authority at {}.",
-                registration.resource_manager, registration.authority
-            ),
-            &affects,
-            &undo,
-        )?;
+        let change = format!(
+            "Add the environment {cloud} to Azure PowerShell, with Resource Manager at {} and the \
+             authority at {}.",
+            registration.resource_manager, registration.authority
+        );
+        self.announce(&change, &affects, &undo)?;
         azure_powershell(&format!("{} | Out-Null", registration.add_az_environment()))
             .and_then(|ran| {
                 ran.ok_or_else(|| "Azure PowerShell stopped being available.".to_owned())
@@ -831,7 +851,9 @@ impl Session<'_> {
         )
         .with("cloud", cloud)
         .with("selected", false)
-        .with("signIn", sign_in);
+        .with("signIn", sign_in)
+        .with("change", change)
+        .with("affects", affects);
         if let Some(previous) = previous {
             outcome = outcome.with("previous", previous);
         }
@@ -889,11 +911,9 @@ impl Session<'_> {
             None => format!("Remove the environment {cloud} from Azure PowerShell."),
         };
         let undo = Self::register_undo(client, &entry.portal);
-        self.announce(
-            &change,
-            &format!("Azure PowerShell sessions can no longer sign in with -Environment {cloud}."),
-            &undo,
-        )?;
+        let affects =
+            format!("Azure PowerShell sessions can no longer sign in with -Environment {cloud}.");
+        self.announce(&change, &affects, &undo)?;
         let select = restore
             .as_ref()
             .map(|previous| format!("Select-AzContext -Name {} | Out-Null; ", quote(previous)))
@@ -914,6 +934,8 @@ impl Session<'_> {
         };
         let mut outcome = Outcome::new(client, "unregistered", line)
             .with("cloud", cloud)
+            .with("change", change)
+            .with("affects", affects)
             .with("undo", undo);
         if let Some(previous) = restore {
             outcome = outcome.with("restored", previous);
@@ -962,11 +984,14 @@ impl Session<'_> {
     }
 }
 
-/// The cloud `register` added to one Azure CLI configuration, the cloud selected before, and
-/// the portal of the instance the cloud came from.
+/// The cloud `register` selected in one Azure CLI configuration, whether `register` added it,
+/// the cloud selected before, and the portal of the instance the cloud came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AzureCliEntry {
     cloud: String,
+    /// Whether `register` ran `az cloud register`. When it didn't, the cloud was there before,
+    /// so `unregister` selects the previous cloud again and leaves this one.
+    added: bool,
     previous: String,
     portal: String,
 }
@@ -1002,6 +1027,7 @@ impl Record {
             for (directory, entry) in configurations.as_object()? {
                 let entry = AzureCliEntry {
                     cloud: text(entry, "cloud")?,
+                    added: entry.get("added")?.as_bool()?,
                     previous: text(entry, "previous")?,
                     portal: text(entry, "portal")?,
                 };
@@ -1036,6 +1062,7 @@ impl Record {
                         directory.clone(),
                         json!({
                             "cloud": entry.cloud,
+                            "added": entry.added,
                             "previous": entry.previous,
                             "portal": entry.portal,
                         }),
@@ -1075,10 +1102,24 @@ fn create_state_directory(state: &Path) -> io::Result<()> {
 /// The program that runs the Azure CLI.
 const AZURE_CLI: &str = if cfg!(windows) { "az.cmd" } else { "az" };
 
-/// Runs `program` with `args`. `None` means the program isn't installed.
+/// The documented settings that keep the Azure CLI and PowerShell from sending telemetry or
+/// checking for a newer version while Azure Double runs them, so no data leaves the machine
+/// (P2). They apply only to the programs Azure Double starts and change no setting of the
+/// person's. Azure PowerShell's own data collection is turned off in the same process by
+/// [`azure_powershell`].
+const CLIENT_OPT_OUTS: [(&str, &str); 4] = [
+    ("AZURE_CORE_COLLECT_TELEMETRY", "false"),
+    ("AZURE_CORE_CHECK_VERSION", "false"),
+    ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
+    ("POWERSHELL_UPDATECHECK", "Off"),
+];
+
+/// Runs `program` with `args` and [`CLIENT_OPT_OUTS`]. `None` means the program isn't
+/// installed.
 fn run_program(program: &str, args: &[&str]) -> Result<Option<process::Output>, String> {
     match process::Command::new(program)
         .args(args)
+        .envs(CLIENT_OPT_OUTS)
         .stdin(Stdio::null())
         .output()
     {
@@ -1124,6 +1165,33 @@ fn active_cloud(clouds: &[Value]) -> Option<&str> {
         .iter()
         .find(|cloud| cloud["isActive"] == true)
         .and_then(|cloud| cloud["name"].as_str())
+}
+
+/// The change unregister announces in the Azure CLI, and the line it reports once it's made,
+/// for a cloud it selects `restore` in place of, and removes when register `added` it.
+fn azure_cli_unregister_texts(cloud: &str, restore: Option<&str>, added: bool) -> (String, String) {
+    match (restore, added) {
+        (Some(previous), true) => (
+            format!(
+                "Select the cloud {previous} in the Azure CLI, then remove the cloud {cloud} \
+                 from it."
+            ),
+            format!(
+                "Selected the cloud {previous} in the Azure CLI and removed the cloud {cloud}."
+            ),
+        ),
+        (Some(previous), false) => (
+            format!(
+                "Select the cloud {previous} in the Azure CLI in place of {cloud}, which stays \
+                 registered: register didn't add it."
+            ),
+            format!("Selected the cloud {previous} in the Azure CLI."),
+        ),
+        (None, _) => (
+            format!("Remove the cloud {cloud} from the Azure CLI."),
+            format!("Removed the cloud {cloud} from the Azure CLI."),
+        ),
+    }
 }
 
 /// Two endpoints are the same when they differ at most by a trailing `/`.
@@ -1206,11 +1274,16 @@ fn marked_lines(stdout: &[u8]) -> Vec<String> {
 
 /// Runs `script` in PowerShell with Az.Accounts imported. The outer `None` means PowerShell or
 /// Az.Accounts isn't installed. The lines are the ones the script prints after [`MARKER`].
+///
+/// Before the script, `Update-AzConfig -EnableDataCollection $false -Scope Process` turns off
+/// Azure PowerShell's data collection for this process only, so no telemetry leaves the machine
+/// (P2) and the person's own setting stays as it is.
 fn azure_powershell(script: &str) -> Result<Option<Vec<String>>, String> {
     let script = format!(
         "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; \
          if (-not (Get-Module -ListAvailable -Name Az.Accounts)) {{ '{MARKER}absent'; exit 0 }}; \
-         Import-Module Az.Accounts -WarningAction SilentlyContinue | Out-Null; {script}; \
+         Import-Module Az.Accounts -WarningAction SilentlyContinue | Out-Null; \
+         Update-AzConfig -EnableDataCollection $false -Scope Process | Out-Null; {script}; \
          '{MARKER}done'"
     );
     let args = [
@@ -1316,6 +1389,7 @@ mod tests {
     use std::ffi::OsString;
 
     use azure_double_provider::cloud::CloudProfile;
+    use azure_double_provider::{Host, Origins};
 
     use super::{
         AzureCliEntry, AzurePowerShellEntry, Client, Command, Found, Record, Registration, Request,
@@ -1346,33 +1420,34 @@ mod tests {
     }
 
     #[test]
-    fn named_registration_adds_the_key_vault_suffix() {
-        let cloud = CloudProfile::azure_double("team.localhost").expect("a suffix");
-        let registration = Registration::for_listeners(
-            &cloud,
-            "https://management.team.localhost/",
-            "https://login.team.localhost/",
-            "https://graph.team.localhost/",
-            Some("vault.team.localhost".to_owned()),
-        );
+    fn a_wildcard_key_vault_origin_registers_its_dns_suffix() {
+        let origins = Origins::new(vec![
+            (Host::ResourceManager, "https://localhost:17401/".to_owned()),
+            (Host::Authority, "https://localhost:17402/".to_owned()),
+            (Host::Graph, "https://localhost:17403/".to_owned()),
+            (
+                Host::KeyVault,
+                "https://*.vault.azure-double.localhost:17404/".to_owned(),
+            ),
+        ]);
+        let registration = Registration::of(&origins).expect("the cloud's hosts run");
         assert_eq!(
             registration.azure_cli_arguments().join(" "),
-            "cloud register --name team.localhost --endpoint-resource-manager \
-             https://management.team.localhost/ --endpoint-active-directory \
-             https://login.team.localhost --endpoint-active-directory-resource-id \
-             https://management.team.localhost/ --endpoint-microsoft-graph-resource-id \
-             https://graph.team.localhost/ --suffix-keyvault-dns .vault.team.localhost \
-             --skip-endpoint-discovery"
+            "cloud register --name AzureDouble --endpoint-resource-manager \
+             https://localhost:17401/ --endpoint-active-directory https://localhost:17402 \
+             --endpoint-active-directory-resource-id https://management.core.windows.net/ \
+             --endpoint-microsoft-graph-resource-id https://localhost:17403/ \
+             --suffix-keyvault-dns .vault.azure-double.localhost:17404 --skip-endpoint-discovery"
         );
         assert_eq!(
             registration.add_az_environment(),
-            "Add-AzEnvironment -Name 'team.localhost' -ResourceManagerEndpoint \
-             'https://management.team.localhost/' -ActiveDirectoryEndpoint \
-             'https://login.team.localhost/' -ActiveDirectoryServiceEndpointResourceId \
-             'https://management.team.localhost/' -MicrosoftGraphUrl \
-             'https://graph.team.localhost/' -MicrosoftGraphEndpointResourceId \
-             'https://graph.team.localhost/' -AzureKeyVaultDnsSuffix 'vault.team.localhost' \
-             -AzureKeyVaultServiceEndpointResourceId 'https://vault.team.localhost'"
+            "Add-AzEnvironment -Name 'AzureDouble' -ResourceManagerEndpoint \
+             'https://localhost:17401/' -ActiveDirectoryEndpoint 'https://localhost:17402/' \
+             -ActiveDirectoryServiceEndpointResourceId 'https://management.core.windows.net/' \
+             -MicrosoftGraphUrl 'https://localhost:17403/' -MicrosoftGraphEndpointResourceId \
+             'https://localhost:17403/' -AzureKeyVaultDnsSuffix \
+             'vault.azure-double.localhost:17404' -AzureKeyVaultServiceEndpointResourceId \
+             'https://vault.azure-double.localhost:17404'"
         );
         assert_eq!(
             Registration::from_json(&registration.to_json()),
@@ -1387,6 +1462,7 @@ mod tests {
             String::new(),
             AzureCliEntry {
                 cloud: "AzureDouble".to_owned(),
+                added: true,
                 previous: "AzureChinaCloud".to_owned(),
                 portal: "http://127.0.0.1:17400/".to_owned(),
             },
@@ -1402,6 +1478,7 @@ mod tests {
             &b"not json"[..],
             br#"{"azureCli":{"":"AzureCloud"}}"#,
             br#"{"azureCli":{"":{"cloud":"AzureDouble","previous":"AzureCloud"}}}"#,
+            br#"{"azureCli":{"":{"cloud":"AzureDouble","previous":"AzureCloud","portal":"http://127.0.0.1:7400/"}}}"#,
             br#"{"azurePowerShell":{"previousContext":"previous"}}"#,
         ] {
             assert_eq!(Record::from_json(unreadable), None);
