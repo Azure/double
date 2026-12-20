@@ -1177,6 +1177,18 @@ const CASES: &[(&str, &str, Edit)] = &[
             );
         },
     ),
+    (
+        "hold whose cause is an integer",
+        "step `select-scope`: branch hold `/block` names a block whose `cause` can't be a string",
+        |w| {
+            let select = step(w, "select-scope");
+            select["output_schema"] = "schemas/integer-cause.schema.json".into();
+            let hold = json!({
+                "when": "/official_implementation", "to": "blocked", "hold": "/block"
+            });
+            push(&mut select["transitions"]["branches"], hold);
+        },
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1210,6 +1222,7 @@ const CHECKER_ONLY: &[&str] = &[
     "step that lists itself as an optional input",
     "hold that names no output property",
     "hold that names a boolean",
+    "hold whose cause is an integer",
 ];
 
 #[test]

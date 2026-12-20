@@ -72,7 +72,8 @@ impl Run {
         let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
         let branch = taken(step, checked.as_ref(), true)
             .filter(|_| failure.is_none() && route.is_none() && exhausted.is_none());
-        let holds = branch.and_then(|branch| hold_of(branch, checked.as_ref()));
+        let holds = branch
+            .and_then(|branch| hold_of(step, &self.workflow.inputs, branch, checked.as_ref()));
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
             self.record.repairs.push(Repair {
@@ -270,10 +271,8 @@ impl Run {
         let cited = self.record.results.get(at)?.output.as_deref()?;
         let bytes = fs::read(self.store.path(cited)).ok()?;
         let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
-        hold_of(
-            taken(step, checked.as_ref(), route_backs)?,
-            checked.as_ref(),
-        )
+        let branch = taken(step, checked.as_ref(), route_backs)?;
+        hold_of(step, &self.workflow.inputs, branch, checked.as_ref())
     }
 
     /// The role that receives a repair task: the agent of the step the failure leads to, the
@@ -453,16 +452,34 @@ fn taken<'a>(step: &'a Step, checked: Option<&Value>, route_backs: bool) -> Opti
         })
 }
 
-/// The block at the branch's `hold` pointer in the checked output, or why it can't be read.
-/// `None` when the branch names no block.
-fn hold_of(branch: &Branch, checked: Option<&Value>) -> Option<Why> {
+/// The block at the branch's `hold` pointer in the checked output, or why it can't be read or
+/// can't resume the run. A block that names an input names a workflow input `step` reads,
+/// because only a new version of such an input runs the step again. `None` when the branch
+/// names no block.
+fn hold_of(
+    step: &Step,
+    inputs: &[String],
+    branch: &Branch,
+    checked: Option<&Value>,
+) -> Option<Why> {
     let pointer = branch.hold.as_deref()?;
+    let reads = |input: &String| {
+        inputs.contains(input) && step.inputs.iter().flatten().any(|read| read == input)
+    };
     let block = checked
         .and_then(|value| value.pointer(pointer))
         .ok_or_else(|| format!("the checked output has no block at `{pointer}`"))
         .and_then(|block| {
-            serde_json::from_value(block.clone())
+            serde_json::from_value::<Hold>(block.clone())
                 .map_err(|error| format!("the block at `{pointer}` is malformed: {error}"))
+        })
+        .and_then(|block| match &block.input {
+            Some(input) if !reads(input) => Err(format!(
+                "the block at `{pointer}` names input `{input}`, which isn't a workflow input \
+                 that step `{}` reads, so a new version of it can't resume the run",
+                step.id
+            )),
+            _ => Ok(block),
         });
     Some(Why::Held(block))
 }

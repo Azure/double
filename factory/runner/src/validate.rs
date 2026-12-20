@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     fs,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 /// Reads and checks one workflow file, returning a summary or every finding.
@@ -274,7 +274,8 @@ fn target(workflow: &Workflow, to: &str) -> bool {
     [COMPLETE, BLOCKED].contains(&to) || workflow.steps.iter().any(|step| step.id == to)
 }
 
-/// Follows a JSON pointer through the schema's `properties` to the property it names.
+/// Follows a JSON pointer through the schema's `properties` to the property it names. Each token
+/// decodes `~1` to `/` and then `~0` to `~`, as JSON Pointer does.
 fn property<'a>(schema: &'a Value, pointer: &str) -> Option<&'a Value> {
     crate::pointer::tokens(pointer)
         .filter(|_| pointer.starts_with('/'))?
@@ -283,12 +284,13 @@ fn property<'a>(schema: &'a Value, pointer: &str) -> Option<&'a Value> {
 }
 
 /// Follows the node's `$ref` chain, within the schema or to a schema file relative to `base`,
-/// up to eight references deep. `None` when a reference doesn't resolve.
-fn resolved(schema: &Value, base: &Path, node: &Value) -> Option<Value> {
+/// up to eight references deep. Returns the node with the schema and the directory that its
+/// own references are relative to. `None` when a reference doesn't resolve.
+fn resolved(schema: &Value, base: &Path, node: &Value) -> Option<(Value, PathBuf, Value)> {
     let (mut root, mut base, mut node) = (schema.clone(), base.to_path_buf(), node.clone());
     for _ in 0..8 {
         let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
-            return Some(node);
+            return Some((root, base, node));
         };
         let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
         if !file.is_empty() {
@@ -301,18 +303,46 @@ fn resolved(schema: &Value, base: &Path, node: &Value) -> Option<Value> {
     None
 }
 
-/// Whether a schema node admits a block: an object, and when its properties are closed, one
-/// that declares `cause` and `clears`.
-fn holds_block(node: &Value) -> bool {
-    let object = match node.get("type") {
+/// Whether a schema node's `type` admits a value of one of `kinds`.
+fn admits(node: &Value, kinds: &[&str]) -> bool {
+    match node.get("type") {
         None => node != &Value::Bool(false),
-        Some(Value::String(kind)) => kind == "object",
-        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "object"),
+        Some(Value::String(kind)) => kinds.contains(&kind.as_str()),
+        Some(Value::Array(list)) => list
+            .iter()
+            .any(|kind| kind.as_str().is_some_and(|kind| kinds.contains(&kind))),
         Some(_) => false,
-    };
-    let declares = |name: &str| node.get("properties").and_then(|p| p.get(name)).is_some();
+    }
+}
+
+/// Why a schema node, resolved within `schema` relative to `base`, can't hold a block, or `None`
+/// when it can. A block is an object that, when its properties are closed, declares `cause` and
+/// `clears`. Each of those it declares admits the string the runner reads, and an `input` it
+/// declares admits a string or null.
+fn unfit_block(schema: &Value, base: &Path, node: &Value) -> Option<String> {
+    let declared = |name: &str| node.get("properties").and_then(|p| p.get(name));
     let closed = node.get("additionalProperties") == Some(&Value::Bool(false));
-    object && (!closed || (declares("cause") && declares("clears")))
+    let lacks = closed && (declared("cause").is_none() || declared("clears").is_none());
+    if !admits(node, &["object"]) || lacks {
+        return Some(
+            "names a property that can't hold a block: an object with `cause` and `clears`".into(),
+        );
+    }
+    let fields: [(&str, &[&str]); 3] = [
+        ("cause", &["string"]),
+        ("clears", &["string"]),
+        ("input", &["string", "null"]),
+    ];
+    fields.into_iter().find_map(|(field, kinds)| {
+        let field_node = declared(field)?;
+        match resolved(schema, base, field_node) {
+            None => Some("names a schema reference that doesn't resolve".into()),
+            Some((_, _, field_node)) if !admits(&field_node, kinds) => {
+                Some(format!("names a block whose `{field}` can't be a string"))
+            }
+            Some(_) => None,
+        }
+    })
 }
 
 /// Follows a JSON pointer through the schema's `properties` and reports whether its `type` is
@@ -405,11 +435,11 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<(&Value, &Path)>
             Some(None) => findings.push(format!(
                 "branch hold `{hold}` names a schema reference that doesn't resolve"
             )),
-            Some(Some(node)) if !holds_block(&node) => findings.push(format!(
-                "branch hold `{hold}` names a property that can't hold a block: an object with \
-                 `cause` and `clears`"
-            )),
-            Some(Some(_)) => {}
+            Some(Some((root, base, node))) => {
+                if let Some(problem) = unfit_block(&root, &base, &node) {
+                    findings.push(format!("branch hold `{hold}` {problem}"));
+                }
+            }
         }
     }
     findings

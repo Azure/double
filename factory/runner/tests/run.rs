@@ -1280,6 +1280,83 @@ fn a_held_branch_without_its_block_asks_for_a_corrected_output() {
     assert_eq!(s.next("r")["blocked"]["resume_when"], malformed);
 }
 
+/// A block resumes the run only through a workflow input that the holding step reads. A block
+/// that names `notes`, which `choose` doesn't read, asks for a corrected output, because a new
+/// `notes` would reuse the same result and block again. A block that names `scope` holds the run
+/// until a new `scope` runs `choose` again.
+#[test]
+fn a_held_branch_resumes_only_on_an_input_its_step_reads() {
+    let s = Scratch::new("held-unread");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    s.start("r", HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    let held = |input: &str| {
+        let block = json!({ "cause": "No outcome.", "input": input, "clears": "An outcome." });
+        json!({ "held": true, "block": block }).to_string()
+    };
+    s.next("r");
+    s.submit("r", "choose", &held("notes"), "1");
+    let blocked = s.next("r")["blocked"].clone();
+    let unread = "a corrected output: the block at `/block` names input `notes`, which isn't a \
+                  workflow input that step `choose` reads, so a new version of it can't resume \
+                  the run";
+    assert_eq!(
+        (&blocked["resume_when"], &blocked["hold"]),
+        (&json!(unread), &Value::Null)
+    );
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["step"], "choose");
+    s.submit("r", "choose", &held("scope"), "1");
+    assert_eq!(s.next("r")["blocked"]["resume_when"], "a new `scope` input");
+
+    fs::write(s.work.join("scope.txt"), "sprockets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["step"], "choose");
+    s.submit("r", "choose", "{\"held\": false}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+    assert_eq!(s.results("r", "choose").len(), 3);
+}
+
+/// A `hold` pointer names a property whose name holds `/` or `~` with the JSON Pointer escapes
+/// `~1` and `~0`, decoded in that order: `runner validate` finds `review/block` through
+/// `/review~1block` and `notes~1draft` through `/notes~01draft`, and the run holds with the block
+/// the pointer names.
+#[test]
+fn a_hold_pointer_decodes_escaped_property_names() {
+    let s = Scratch::new("held-escaped");
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "held": { "type": "boolean" },
+            "review/block": { "type": "object" },
+            "notes~1draft": { "type": "object" },
+        },
+    });
+    fs::write(s.work.join("held.schema.json"), schema.to_string()).unwrap();
+    for pointer in ["/review~1block", "/notes~01draft"] {
+        let workflow = HELD.replace("hold: /block", &format!("hold: {pointer}"));
+        fs::write(s.work.join("escaped.yaml"), workflow).unwrap();
+        let out = s.runner(&["validate", "--workflow", "escaped.yaml"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{pointer}: {stderr}");
+    }
+
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    let workflow = HELD.replace("hold: /block", "hold: /review~1block");
+    s.start("r", &workflow, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.next("r");
+    let block = json!({ "cause": "No outcome.", "input": "scope", "clears": "An outcome." });
+    let output = json!({ "held": true, "review/block": block }).to_string();
+    s.submit("r", "choose", &output, "1");
+    let blocked = s.next("r")["blocked"].clone();
+    assert_eq!(
+        (&blocked["resume_when"], &blocked["hold"]),
+        (&json!("a new `scope` input"), &block)
+    );
+}
+
 #[test]
 fn authorization_increase_keeps_spending() {
     let s = Scratch::new("authorize");
