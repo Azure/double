@@ -320,27 +320,9 @@ fn check_step(
             defects.extend(scope::kept(&output, input(step)));
         }
         "write-and-validate-scenarios" => {
-            defects.extend(scenarios::check(
-                &output,
-                input("references"),
-                input("discover-behavior"),
-                input("select-scope"),
-            ));
-            if contract >= 5 {
-                defects.extend(scenarios::pack(&output));
-                defects.extend(forms::covered(&output, input("discover-behavior")));
-            }
-            if let Some(scope) = input("select-scope") {
-                if current {
-                    defects.extend(coverage::check(
-                        &output,
-                        scope,
-                        input("discover-behavior"),
-                        &Registry::load(workflow)?,
-                    ));
-                }
-                defects.extend(usecase::cover(&output, scope));
-            }
+            defects.extend(write_scenarios(
+                &output, workflow, contract, current, &input,
+            )?);
         }
         "build-the-fake" => {
             defects.extend(late::build(
@@ -409,6 +391,38 @@ fn replay<'v>(
             .map(|(name, _)| defect("input-missing", name))
             .collect(),
     }
+}
+
+/// The `write-and-validate-scenarios` rules, which read the scope and discovery they build on.
+fn write_scenarios<'v>(
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    current: bool,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    let mut defects = scenarios::check(
+        output,
+        input("references"),
+        input("discover-behavior"),
+        input("select-scope"),
+    );
+    if contract >= 5 {
+        defects.extend(scenarios::pack(output));
+        defects.extend(forms::covered(output, input("discover-behavior")));
+    }
+    if let Some(scope) = input("select-scope") {
+        if current {
+            defects.extend(coverage::check(
+                output,
+                scope,
+                input("discover-behavior"),
+                &Registry::load(workflow)?,
+            ));
+        }
+        defects.extend(usecase::cover(output, scope));
+    }
+    Ok(defects)
 }
 
 /// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
