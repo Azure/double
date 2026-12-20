@@ -46,6 +46,12 @@ An unresolved requirement never stops the build. Build every locked scenario, li
 
 Stop only when the requirements contradict each other or a locked expected result, so that no implementation can meet them all. Then don't build the behaviors in conflict. Set `scenario_review` to `true`, and in `review` list the scenarios involved, state the contradiction as the `reason`, and cite where each side is stated in `sources`. The run stops as blocked with the contradiction stated.
 
+## Missing information goes back to the step that owns it
+
+When the use case states no requirement for a behavior a locked scenario needs, and scope or discovery should have recorded it but didn't, ask that step instead of guessing. For example, discovery owns how the service treats an empty list, a missing API version or token, filtering, and paging; scope owns which operations, versions, and requirements are in the build. Put each question under that step's name in `needs_evidence`, `select-scope` or `discover-behavior`, with the `question` and the `scenarios` that wait for its answer. Build everything that doesn't wait, and leave each waiting scenario `not-implemented` with the question as its `reason` and `sources` as step 5 says.
+
+The run routes back to the step you named, which answers each question in its `evidence_answers`, and then this step runs again with the answers in its inputs. The steps between them don't run again. Read the answers and implement what they settle for locked scenarios. An answer doesn't lock an open scenario, so a stated requirement whose scenario stays open stays in `unresolved`. Leave `needs_evidence` out when you have no question. The run allows three route backs; after that, a question stops the run as blocked with the question named, so ask only what your inputs can't settle.
+
 ## Expected results are fixed
 
 The scenarios' expected results are fixed. Copy each one into your output unchanged. Never edit a scenario's expected result, a comparison rule, or an acceptance case to make the build pass.
@@ -58,4 +64,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/build.schema.json`: `commit`, `base`, `branch`, `scenario_review`, `review` when you request one, `scenarios` with the named released-client tests for each implemented one, a `validator` for each one that issues or accepts a token, and a `reason` and `sources` for each one that's `not-implemented`, `unresolved` for each stated requirement whose scenarios stay open, `tests`, `documentation`, and `package`.
+Return one JSON object that matches `factory/workflows/schemas/build.schema.json`: `commit`, `base`, `branch`, `scenario_review`, `review` when you request one, `scenarios` with the named released-client tests for each implemented one, a `validator` for each one that issues or accepts a token, and a `reason` and `sources` for each one that's `not-implemented`, `unresolved` for each stated requirement whose scenarios stay open, `needs_evidence` when a question goes back to scope or discovery, `tests`, `documentation`, and `package`.

@@ -83,12 +83,29 @@ pub(crate) struct Transitions {
     pub(crate) branches: Vec<Branch>,
 }
 
-/// A success target taken instead of `success` when a boolean in the checked output is true.
+/// A success target taken instead of `success` when the value at `when` in the checked output is
+/// `true` or a non-empty array.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Branch {
     pub(crate) when: String,
     pub(crate) to: String,
+    /// Makes the branch a route back: `to` reads this step's output as an input named after
+    /// this step, answers the array at `when`, and the run returns here when it passes. The
+    /// number is how many times the step may route back in a run, all its route backs together.
+    pub(crate) route_back: Option<u32>,
+}
+
+impl Workflow {
+    /// The steps that route back to `id`, whose outputs `id` reads once one of them has.
+    pub(crate) fn routed_from(&self, id: &str) -> impl Iterator<Item = &Step> {
+        self.steps.iter().filter(move |step| {
+            step.transitions
+                .branches
+                .iter()
+                .any(|branch| branch.route_back.is_some() && branch.to == id)
+        })
+    }
 }
 
 /// Bounds on one step: attempts, minutes per attempt, and authorized spending in budget units.

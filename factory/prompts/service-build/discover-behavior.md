@@ -10,6 +10,7 @@ Surfaces don't share one shape. An Azure control plane usually follows the Azure
 
 - The selected scope, with operations, API versions, and pinned clients: `{input:select-scope}`
 - The released client packages and versions: `{input:versions}`
+- The build's questions for this step, or `none` when the build hasn't routed back here: `{input:build-the-fake}`
 
 ## 1. Read the published service contract
 
@@ -72,10 +73,14 @@ For example, an Azure App Service build that emulates `az webapp deploy` records
 
 List each question the sources don't settle in `gaps`, such as a response the specification omits, sources that disagree, or a recording that doesn't match the pinned versions.
 
+## Questions from the build
+
+`{input:build-the-fake}` is `none` unless the build routed back to this step. When it isn't, read its `needs_evidence` entry for `discover-behavior`: each question names information the build needs that this step should have produced, and the scenarios that wait for it. Redo this step with those questions in mind, and answer each one in `evidence_answers` with the `question` as the build wrote it, the `answer`, and the `sources` that settle it. When no source settles a question, say so in the `answer`, cite the locations you read, and record it in `gaps`. The build then leaves the waiting scenarios unimplemented and reports what stays unsettled. The run returns to the build when this step passes, so the build reads your answers.
+
 ## Credentials
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, `gaps`, `credential_forms`, `external_operations` when a client calls another service, and `dependencies` when this service sends a request to another service. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.
+Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, `gaps`, `credential_forms`, `external_operations` when a client calls another service, and `dependencies` when this service sends a request to another service, and `evidence_answers` when the build routed back here. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.

@@ -18,7 +18,7 @@ Each step declares these fields:
 | `output_schema` | The JSON Schema file for the step's output, relative to the workflow file. |
 | `validation` | The program and arguments that decide whether the output passes. An agent's statement of success does not count. |
 | `checks` | The required checks that a passing result establishes. Optional; most steps establish none. |
-| `transitions` | The `success` and `failure` targets, each a step, `complete`, or `blocked`. Each entry in the optional `branches` list replaces `success` when the boolean at its `when` JSON pointer in the checked output is true. |
+| `transitions` | The `success` and `failure` targets, each a step, `complete`, or `blocked`. Each entry in the optional `branches` list replaces `success` when the value at its `when` JSON pointer in the checked output is `true` or a non-empty array. A branch with `route_back: N` is a route back, described below. |
 | `limits` | `attempts`, `minutes` for the step, and authorized `spending` in the run's budget units. |
 | `after_interruption` | `{ mode: rerun }` for a step that changes nothing outside the run. `{ mode: verify, command: [...] }` for a step that does; the command checks whether the interrupted action took effect. |
 
@@ -38,7 +38,7 @@ An invalid definition exits with status `1` and writes every finding to standard
 - A field the schema doesn't define, at any level. A misspelled field is reported as an error.
 - A malformed or repeated name, a step that reuses `complete`, `blocked`, or an input's name, and a missing start step.
 - A step without one of the fields above, or with an unknown input, transition target, or check.
-- An output schema path that is absolute, or names a file that is missing or isn't a JSON object, and a branch whose `when` pointer doesn't name a boolean property in that schema.
+- An output schema path that is absolute, or names a file that is missing or isn't a JSON object, a branch whose `when` pointer doesn't name a boolean property in that schema, and a route back whose `when` pointer doesn't name an array property, or that goes to `complete`, `blocked`, or its own step.
 - A failure transition to `complete`.
 - A missing or zero attempt or time limit, and a missing spending limit. Attempts and minutes fit in 32 bits; spending is at most 2^63 - 1.
 - A required check that no step establishes, a step that the start step can't reach, and a workflow with no path to `complete`.
@@ -130,12 +130,27 @@ A step's repair tasks are those from its own failed attempts on its current inpu
           to: scenario-review    # Sage reviews the scenario
 ```
 
+A step that finds information missing that an earlier step should have produced routes back to that step instead of stopping. A branch with `route_back: N` names the earlier step in `to` and an array in the checked output at `when`, such as the questions the step asks. When the array has something in it, the earlier step runs again and reads the routing step's output as an input named after that step; in its prompt, `{input:STEP}` is the path of that output, or `none` before the step routes back. When the earlier step passes, the run returns to the step that routed back, which runs again with the answer in its inputs. The steps between them don't run again, and a walk from `supply` reuses the earlier step's result and returns the same way. The step may route back `N` times in a run, all its route backs counted together. The next time it asks, the run blocks on `attempts` and names the questions in `resume_when`:
+
+```yaml
+  - id: build
+    kind: agent
+    agent: Rowan
+    transitions:
+      success: check
+      failure: build
+      branches:
+        - when: /needs_evidence/discover
+          to: discover           # Marin answers, then the build runs again
+          route_back: 3
+```
+
 A run blocks for one of these causes:
 
 | Cause | When | What continues the run |
 |---|---|---|
 | `missing-input` | A workflow input wasn't supplied. A step's output can't be missing, because `start` refuses a definition in which a step reads it before that step passes. | `supply` the input. |
-| `attempts` | The step used its attempt limit on the same inputs. Interrupted attempts that were charged something don't count toward the limit; ones charged nothing do. | A corrected input after diagnosis by Noor. |
+| `attempts` | The step used its attempt limit on the same inputs, or asked to route back once more than its `route_back` limit allows. Interrupted attempts that were charged something don't count toward the limit; ones charged nothing do. | A corrected input after diagnosis by Noor. |
 | `failure-transition` | A failed check's transition is `blocked`. | A corrected input. When a program of the step couldn't start, the block names the start error, and a new run whose step programs start. |
 | `unknown-outcome` | An interrupted step's verification command exited with a status other than 0 or 1, or ran past the step's time limit. | A corrected input after diagnosis by Noor. The step runs again on the changed input, so the diagnosis must settle that running it again is safe. |
 | `missing-checks` | The run reached `complete` without a passing result for every required check. | A corrected input. |

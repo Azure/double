@@ -39,7 +39,9 @@ fn named_test(test: &str) -> bool {
 /// implemented scenario also cites is evidence for at most one of them. Under the current
 /// contract, every scenario left unimplemented also says why and cites a location discovery read.
 /// A scenario that names a token validator names a client discovery recorded. A requirement the
-/// build lists as `unresolved` names only scenarios the build leaves not implemented.
+/// build lists as `unresolved` names only scenarios the build leaves not implemented. A scenario a
+/// question in `needs_evidence` names waits for the answer, so it may stay unimplemented, and
+/// the package may fail while the build waits.
 pub(crate) fn build(
     build: &Value,
     scenarios: Option<&Value>,
@@ -52,8 +54,16 @@ pub(crate) fn build(
     };
     let cases = by_id(Some(scenarios));
     let review = build["scenario_review"].as_bool() == Some(true);
-    let reviewed =
-        |id: &str| review && items(&build["review"], "scenarios").iter().any(|r| r == id);
+    let asked: Vec<&Value> = ["select-scope", "discover-behavior"]
+        .iter()
+        .flat_map(|step| items(&build["needs_evidence"], step))
+        .collect();
+    let reviewed = |id: &str| {
+        (review && items(&build["review"], "scenarios").iter().any(|r| r == id))
+            || asked
+                .iter()
+                .any(|question| items(question, "scenarios").iter().any(|s| s == id))
+    };
     let read = discovery.filter(|_| current).map(sources::read);
     let clients: Vec<&Value> = discovery
         .map(|discovery| items(discovery, "clients"))
@@ -133,7 +143,7 @@ pub(crate) fn build(
             format!("{test}: {}", ids.join(", ")),
         ));
     }
-    if text(&build["package"], "result") != "passed" && !review {
+    if text(&build["package"], "result") != "passed" && !review && asked.is_empty() {
         defects.push(defect("package-failed", text(&build["package"], "command")));
     }
     defects

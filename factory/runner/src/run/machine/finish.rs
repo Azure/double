@@ -68,21 +68,38 @@ impl Run {
             }
         };
         let rules = &step.transitions;
+        let mut exhausted = None;
         let next = if failure.is_some() {
             rules.failure.clone()
+        } else if let Some(caller) = self.called_by(&pending.step) {
+            Some(caller)
         } else {
             let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
-            rules
-                .branches
-                .iter()
-                .find(|branch| {
-                    checked
-                        .as_ref()
-                        .and_then(|value| value.pointer(&branch.when))
-                        == Some(&Value::Bool(true))
-                })
-                .map(|branch| branch.to.clone())
-                .or_else(|| rules.success.clone())
+            let taken = rules.branches.iter().find(|branch| {
+                checked
+                    .as_ref()
+                    .and_then(|value| value.pointer(&branch.when))
+                    .is_some_and(chosen)
+            });
+            match taken {
+                Some(branch) => match branch.route_back {
+                    Some(limit) if self.routed_back(step) >= limit => {
+                        let asked = checked
+                            .as_ref()
+                            .and_then(|value| value.pointer(&branch.when))
+                            .map(questions)
+                            .unwrap_or_default();
+                        exhausted = Some(format!(
+                            "answers to what `{}` still needs from `{}` after {limit} route \
+                             backs: {asked}",
+                            pending.step, branch.to
+                        ));
+                        Some(BLOCKED.to_owned())
+                    }
+                    _ => Some(branch.to.clone()),
+                },
+                None => rules.success.clone(),
+            }
         }
         .unwrap_or_else(|| BLOCKED.to_owned());
         if let Some((program, actual)) = &failure {
@@ -114,10 +131,61 @@ impl Run {
         });
         self.record.pending = None;
         let passed = failure.is_none();
+        if let Some(when) = exhausted {
+            self.record.transitions.push(Transition {
+                from: pending.step.clone(),
+                to: BLOCKED.to_owned(),
+                passed,
+                reused: false,
+            });
+            return self.block(&pending.step, Cause::Attempts, when, Some("Noor".into()));
+        }
         let unstarted = failure
             .map(|(_, detail)| detail)
             .filter(|detail| detail.starts_with(CANNOT_START));
         self.advance(&pending.step, next, passed, false, unstarted)
+    }
+
+    /// The step that routed back to `id` when `id` runs to answer it: the latest transition into
+    /// `id` from another step, past `id`'s own retries, is that step's route back.
+    fn called_by(&self, id: &str) -> Option<String> {
+        let into = self
+            .record
+            .transitions
+            .iter()
+            .rev()
+            .filter(|transition| transition.from != id)
+            .find(|transition| transition.to == id)?;
+        let routed = into.passed
+            && !into.reused
+            && self
+                .workflow
+                .routed_from(id)
+                .any(|step| step.id == into.from);
+        routed.then(|| into.from.clone())
+    }
+
+    /// How many times `step` has routed back in this run.
+    fn routed_back(&self, step: &Step) -> u32 {
+        let targets: BTreeSet<&str> = step
+            .transitions
+            .branches
+            .iter()
+            .filter(|branch| branch.route_back.is_some())
+            .map(|branch| branch.to.as_str())
+            .collect();
+        let count = self
+            .record
+            .transitions
+            .iter()
+            .filter(|transition| {
+                transition.from == step.id
+                    && transition.passed
+                    && !transition.reused
+                    && targets.contains(transition.to.as_str())
+            })
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
     }
 
     /// The role that receives a repair task: the agent of the step the failure leads to, the
@@ -186,4 +254,30 @@ impl Run {
             .map(|check| format!("`{check}`"))
             .collect()
     }
+}
+
+/// Whether a branch's `when` value takes the branch: `true`, or an array with something in it,
+/// such as the questions a route back asks.
+fn chosen(value: &Value) -> bool {
+    match value {
+        Value::Bool(taken) => *taken,
+        Value::Array(items) => !items.is_empty(),
+        _ => false,
+    }
+}
+
+/// The questions a route back asks, each as its `question` text or as written, joined with `; `.
+fn questions(value: &Value) -> String {
+    let asked: Vec<String> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| match item.get("question").and_then(Value::as_str) {
+            Some(question) => question.to_owned(),
+            None => item
+                .as_str()
+                .map_or_else(|| item.to_string(), str::to_owned),
+        })
+        .collect();
+    asked.join("; ")
 }

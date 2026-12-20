@@ -345,7 +345,8 @@ impl Run {
     }
 
     /// Maps each step input to its retained file: a workflow input's latest version, or the
-    /// output of another step's latest passing result.
+    /// output of another step's latest passing result. A step that another step routes back to
+    /// also reads the output of that step's latest result that routed here, once there is one.
     fn resolve(&self, step: &Step) -> Result<BTreeMap<String, String>, String> {
         let mut inputs = BTreeMap::new();
         for name in step.inputs.iter().flatten() {
@@ -363,6 +364,15 @@ impl Run {
                     .and_then(|result| result.output.clone())
             };
             inputs.insert(name.clone(), cited.ok_or_else(|| name.clone())?);
+        }
+        for source in self.workflow.routed_from(&step.id) {
+            let routed =
+                self.record.results.iter().rev().find(|result| {
+                    result.step == source.id && result.passed && result.next == step.id
+                });
+            if let Some(output) = routed.and_then(|result| result.output.clone()) {
+                inputs.insert(source.id.clone(), output);
+            }
         }
         Ok(inputs)
     }

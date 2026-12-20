@@ -8,6 +8,30 @@
     "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
     "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
     "count": { "type": "integer", "minimum": 0 },
+    "evidence_question": {
+      "description": "Information the build needs and an earlier step should have produced, such as how the service treats an empty list or a paging token.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question"],
+      "properties": {
+        "question": { "$ref": "#/$defs/text" },
+        "scenarios": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+      }
+    },
+    "evidence_answers": {
+      "description": "An answer to each question the build routed back to this step, with the locations that settle it, or that no Microsoft source does.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "answer", "sources"],
+        "properties": {
+          "question": { "$ref": "#/$defs/text" },
+          "answer": { "$ref": "#/$defs/text" },
+          "sources": { "$ref": "#/$defs/cited" }
+        }
+      }
+    },
     "id": { "$ref": "../../schemas/pack.schema.json#/$defs/id" },
     "artifact": { "$ref": "../../schemas/pack.schema.json#/$defs/artifact" },
     "version": {

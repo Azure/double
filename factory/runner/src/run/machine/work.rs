@@ -76,6 +76,10 @@ impl Run {
             let file = self.store.path(cited).display().to_string();
             text.replace(&format!("{{input:{name}}}"), &file)
         });
+        // A step reads the output of a step that routes back to it only once one has.
+        for source in self.workflow.routed_from(id) {
+            expanded = expanded.replace(&format!("{{input:{}}}", source.id), "none");
+        }
         expanded.push_str(&self.repair_section(id, inputs));
         let relative = format!("{}/prompt.md", self.dispatch(id));
         self.store.retain(&relative, expanded.as_bytes()).map(Some)

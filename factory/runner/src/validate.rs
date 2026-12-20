@@ -238,14 +238,15 @@ fn target(workflow: &Workflow, to: &str) -> bool {
     [COMPLETE, BLOCKED].contains(&to) || workflow.steps.iter().any(|step| step.id == to)
 }
 
-/// Follows a JSON pointer through the schema's `properties` and reports whether it is boolean.
-fn boolean_property(schema: &Value, pointer: &str) -> bool {
+/// Follows a JSON pointer through the schema's `properties` and reports whether its `type` is
+/// `kind`.
+fn typed_property(schema: &Value, pointer: &str, kind: &str) -> bool {
     let Some(path) = pointer.strip_prefix('/') else {
         return false;
     };
     path.split('/')
         .try_fold(schema, |node, name| node.get("properties")?.get(name))
-        .is_some_and(|node| node.get("type") == Some(&Value::from("boolean")))
+        .is_some_and(|node| node.get("type") == Some(&Value::from(kind)))
 }
 
 fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<String> {
@@ -266,7 +267,26 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<
         }
     }
     for branch in &rules.branches {
-        if schema.is_some_and(|schema| !boolean_property(schema, &branch.when)) {
+        if let Some(limit) = branch.route_back {
+            if limit == 0 {
+                findings.push(format!(
+                    "the route back to `{}` must allow at least 1",
+                    branch.to
+                ));
+            }
+            if [COMPLETE, BLOCKED].contains(&branch.to.as_str()) || branch.to == step.id {
+                findings.push(format!(
+                    "a route back goes to another step, not `{}`",
+                    branch.to
+                ));
+            }
+            if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "array")) {
+                findings.push(format!(
+                    "route back condition `{}` is not an array in the output schema",
+                    branch.when
+                ));
+            }
+        } else if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "boolean")) {
             findings.push(format!(
                 "branch condition `{}` is not a boolean in the output schema",
                 branch.when

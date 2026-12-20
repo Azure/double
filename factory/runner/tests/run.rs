@@ -1633,3 +1633,129 @@ fn state_inside_the_tree_through_a_symbolic_link_is_refused() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!s.work.join("inner/state").exists());
 }
+
+/// Discovery, scenarios, and a build that routes back to discovery with the questions it can't
+/// settle, at most three times in a run.
+const ROUTED: &str = r#"
+name: routed
+inputs: [scope]
+required_checks: [built]
+start: discover
+steps:
+  - id: discover
+    kind: agent
+    agent: Marin
+    inputs: [scope]
+    output_schema: any.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: scenarios, failure: discover }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: scenarios
+    kind: agent
+    agent: Sage
+    inputs: [discover]
+    output_schema: any.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: build, failure: scenarios }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scenarios, discover]
+    output_schema: build.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [built]
+    transitions:
+      success: complete
+      failure: build
+      branches:
+        - when: /needs_evidence
+          to: discover
+          route_back: 3
+    limits: { attempts: 4, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// What a build asks when the scope and discovery it read leave a list's behavior open.
+const ASKED: &str = r#"{"needs_evidence": [{"question": "What does the list return when the tenant has no subscriptions?", "scenarios": ["list-empty"]}]}"#;
+
+/// A scratch folder for the `ROUTED` workflow, with a discovery prompt that cites the build's
+/// questions, started and run through discovery and scenarios to the build's first dispatch.
+fn routed(test: &str) -> Scratch {
+    let s = Scratch::new(test);
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let build = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("build.schema.json"), build).unwrap();
+    let prompts = s.work.join("factory/prompts/routed");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(prompts.join("discover.md"), "Answer `{input:build}`.\n").unwrap();
+    s.start("r", ROUTED, "100", &["scope=scope.txt"]);
+    let first = s.next("r");
+    assert_eq!(first["step"], "discover", "{first}");
+    let prompt = fs::read_to_string(first["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with("Answer `none`."), "{prompt}");
+    s.submit("r", "discover", r#"{"found": 0}"#, "1");
+    assert_eq!(s.next("r")["step"], "scenarios");
+    s.submit("r", "scenarios", r#"{"locked": ["list-empty"]}"#, "1");
+    assert_eq!(s.next("r")["step"], "build");
+    s
+}
+
+/// A build that needs evidence routes back to discovery, which reads the build's questions as
+/// an input. When discovery answers, the run returns to the build without writing the
+/// scenarios again, and the build runs with the answer in its inputs.
+#[test]
+fn needs_evidence_routes_back_and_resumes_the_build() {
+    let s = routed("route-back");
+    s.submit("r", "build", ASKED, "1");
+
+    let asked = s.next("r");
+    assert_eq!(asked["step"], "discover", "{asked}");
+    let questions = asked["inputs"]["build"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(questions).unwrap(), ASKED);
+    let prompt = fs::read_to_string(asked["prompt"].as_str().unwrap()).unwrap();
+    assert_eq!(prompt.trim(), format!("Answer `{questions}`."));
+
+    let answer = r#"{"found": 1, "evidence_answers": [{"question": "What does the list return when the tenant has no subscriptions?", "answer": "An empty value array", "sources": ["spec"]}]}"#;
+    s.submit("r", "discover", answer, "1");
+    let resumed = s.next("r");
+    assert_eq!(resumed["step"], "build", "{resumed}");
+    let discovered = resumed["inputs"]["discover"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(discovered).unwrap(), answer);
+
+    s.submit("r", "build", r#"{"implemented": ["list-empty"]}"#, "1");
+    assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+    assert_eq!(s.results("r", "scenarios").len(), 1);
+    assert_eq!(s.results("r", "discover").len(), 2);
+}
+
+/// Each route back counts toward the branch's limit of three. The fourth time the build asks,
+/// the run blocks on attempts with the questions named, instead of routing back again.
+#[test]
+fn route_back_limit_blocks_with_the_questions() {
+    let s = routed("route-back-limit");
+    for answered in 1..=3 {
+        s.submit("r", "build", ASKED, "1");
+        assert_eq!(s.next("r")["step"], "discover", "route back {answered}");
+        s.submit("r", "discover", &format!(r#"{{"found": {answered}}}"#), "1");
+        assert_eq!(s.next("r")["step"], "build", "return {answered}");
+    }
+    s.submit("r", "build", ASKED, "1");
+    let next = s.next("r");
+    let blocked = &next["blocked"];
+    assert_eq!(
+        (blocked["step"].as_str(), blocked["cause"].as_str()),
+        (Some("build"), Some("attempts")),
+        "{next}"
+    );
+    let when = blocked["resume_when"].as_str().unwrap();
+    assert!(when.contains("after 3 route backs"), "{when}");
+    assert!(
+        when.contains("What does the list return when the tenant has no subscriptions?"),
+        "{when}"
+    );
+    assert_eq!(s.results("r", "discover").len(), 4);
+    assert_eq!(s.results("r", "scenarios").len(), 1);
+}
