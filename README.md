@@ -44,7 +44,7 @@ Open the portal at http://127.0.0.1:7400/ to see what Azure Double holds and cha
 
 With a real Azure account, you run `az login` and `az account list`. Against Azure Double, the [Azure CLI](https://learn.microsoft.com/cli/azure/) signs in as a fictional test app instead of as you, and lists the test tenant's subscriptions. Its default sign-in refuses Azure Double's address, so it runs with instance discovery turned off.
 
-First, follow steps 1 and 2 of [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli): they add a fictional tenant with an app and a subscription, and set up an Azure CLI profile that trusts Azure Double, in Bash. Repeat them after you replace the container, which loses the tenant and makes a new certificate. Then, in the same shell, run the `az cloud register` command that `podman logs double` prints, and these commands, with your tenant's values in place of the quoted placeholders:
+First, follow steps 1 and 2 of [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli): they add a fictional tenant with an app and a subscription, and set up an Azure CLI profile that trusts Azure Double, in Bash. Repeat them after you replace the container, which loses the tenant and makes a new certificate. Then, in the same shell, run the `az cloud register` command that `podman logs double` prints, or, where the `azure-double` CLI is installed, [`azure-double cloud register --portal http://127.0.0.1:7400/`](docs/cli.md#register-azure-double-as-a-cloud), which registers and selects the cloud and has a matching `unregister`. Then run these commands, with your tenant's values in place of the quoted placeholders:
 
 ```shell
 az cloud set -n AzureDouble

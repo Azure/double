@@ -12,6 +12,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 | Connect a client over HTTPS | [Set an HTTPS origin](start-azure-double.md#serve-a-listener-over-https) and [configure certificate trust for the client process](manage-installation-root.md#trust-the-root-in-one-shell) |
 | Validate a tenant file before importing it | [Check a tenant document](check-tenant-document.md) |
 | Load test data, change the service time, or diagnose a failing request | [Manage Azure Double](management.md) and the [management command reference](management-reference.md) |
+| Add Azure Double as a cloud to the Azure CLI and Azure PowerShell, or remove it | [Register Azure Double as a cloud](#register-azure-double-as-a-cloud) |
 | Read help, the version, or an error from a script | [Read CLI output](cli-output.md) |
 
 ## Install the CLI
@@ -75,6 +76,38 @@ See [Trust the root in one browser profile](manage-installation-root.md#trust-th
 ### Trust the root on the system
 
 See [Trust the root on the system](manage-installation-root.md#trust-the-root-on-the-system) for the supported container trust store and how to undo a change.
+
+## Register Azure Double as a cloud
+
+`azure-double cloud register` adds the cloud a running Azure Double serves to the clients on this machine that keep a list of clouds, and `azure-double cloud unregister` removes it. Neither command runs on its own: `start` never changes a client's configuration. The names mirror `az cloud register` and `az cloud unregister`.
+
+```shell
+azure-double cloud register
+azure-double cloud unregister
+```
+
+Register asks the running instance's portal for the cloud it serves, through the `cloud` field of [`GET /api/status`](portal.md#start-the-portal), so it registers the addresses and ports that instance serves at, not the defaults. When no instance answers, it changes nothing and names `azure-double start`. Register changes, for each client that is installed:
+
+| Client | Register | Unregister |
+|---|---|---|
+| The Azure CLI | Runs [`az cloud register`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/_help.py#L25-L48) with the instance's Resource Manager, authority, and Microsoft Graph addresses, the Resource Manager audience, and, when the Key Vault origin is a wildcard such as `https://*.vault.azure-double.localhost:7404/`, the Key Vault DNS suffix, then [`az cloud set`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/_help.py#L49-L58) to select the cloud `AzureDouble`. A cloud of that name with the same endpoints is selected and not registered again. | Selects the cloud that was selected before register, then runs [`az cloud unregister`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/_help.py#L64-L73) when register added the cloud. A cloud that was registered before register stays. |
+| Azure PowerShell (`Az.Accounts`) | Runs [`Add-AzEnvironment`](https://github.com/Azure/azure-powershell/blob/v16.5.0-November2026/src/Accounts/Accounts/help/Add-AzEnvironment.md) with the same values. Azure PowerShell selects an environment when you sign in, so register prints the next step, `Connect-AzAccount -Environment AzureDouble`, and records the default context. An environment of that name with the same endpoints is left as it is. | Selects the recorded context again with [`Select-AzContext`](https://github.com/Azure/azure-powershell/blob/v16.5.0-November2026/src/Accounts/Accounts/help/Select-AzContext.md) when the default context uses the cloud, then runs [`Remove-AzEnvironment`](https://github.com/Azure/azure-powershell/blob/v16.5.0-November2026/src/Accounts/Accounts/help/Remove-AzEnvironment.md). |
+
+Before each change, the command prints a `Change:` line with what it changes, an `Affects:` line with what the change affects, and an `Undo:` line with the command that reverses it, then the result. The undo works as printed: unregister's undo includes `--portal` when register read a portal other than the default.
+
+| Option | Effect |
+|---|---|
+| `--portal <url>` | With register, the portal address of the running instance. The default is `http://127.0.0.1:7400/`. Use the address `azure-double start` prints when the portal runs on another port. |
+| `--client azure-cli`, `--client azure-powershell` | Change only the named client. Repeat it for both. A named client that isn't installed is an error; without `--client`, the command skips a client that isn't installed. |
+| `--output json` | Print one JSON document instead of text. Its `clients` array has one entry for each client, with `client`, `outcome`, and, for each change, `change`, `affects`, and `undo`. |
+
+Register records what it added, and what each client had selected before, in `cloud-registration.json` in the [state directory](manage-installation-root.md). Unregister reads the record to tell what to remove and what to select again, and deletes each client's entry once it has reversed it. When the record can't be read or written, both commands change nothing and say why.
+
+Each command starts the clients with their telemetry and update checks turned off for that run: `AZURE_CORE_COLLECT_TELEMETRY=false`, `AZURE_CORE_CHECK_VERSION=false`, `POWERSHELL_TELEMETRY_OPTOUT=1`, and `POWERSHELL_UPDATECHECK=Off`. In Azure PowerShell, it first runs [`Update-AzConfig -EnableDataCollection $false -Scope Process`](https://github.com/Azure/azure-powershell/blob/v16.5.0-November2026/src/Accounts/Accounts/help/Update-AzConfig.md), which applies to that process only and leaves your saved settings as they are.
+
+On Windows, the command runs Azure PowerShell with `pwsh`. When `pwsh` isn't installed, or has no `Az.Accounts` module, it tries Windows PowerShell, `powershell`.
+
+To sign in, each client also needs to trust the [installation root](manage-installation-root.md#trust-the-root-in-one-shell), and the Azure CLI needs `AZURE_CORE_INSTANCE_DISCOVERY=false` in its environment. `Az.Accounts` 5.5.4 lists subscriptions at sign-in with API versions `2021-01-01` and `2016-06-01`, which Resource Manager doesn't serve yet: it answers `400` with "The api-version '2021-01-01' is invalid. The supported versions are '2022-12-01'." Until it does, sign in with `Connect-AzAccount -Environment AzureDouble -SkipContextPopulation`, and read the subscription with `Invoke-AzRestMethod` at API version `2022-12-01`.
 
 ## Banner
 

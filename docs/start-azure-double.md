@@ -337,7 +337,7 @@ exit 1
 
 ## Register with the Azure CLI
 
-To [discover the local endpoints](services/arm/README.md), give the Azure CLI only the Resource Manager address, without its trailing slash. The command printed at startup instead supplies the endpoints explicitly and skips discovery.
+To [discover the local endpoints](services/arm/README.md), give the Azure CLI only the Resource Manager address, without its trailing slash. The command printed at startup instead supplies the endpoints explicitly and skips discovery. To register the running instance's cloud in the Azure CLI and Azure PowerShell in one command, and remove it again, run [`azure-double cloud register`](cli.md#register-azure-double-as-a-cloud).
 
 `az cloud register` records the endpoints of a cloud in the Azure CLI's configuration, and `az cloud set` selects the cloud that later commands use. `az cloud set --name AzureCloud` switches back to public Azure. The command that `azure-double start` prints gives a value only for each endpoint that the Azure CLI uses with a service Azure Double emulates. The following table lists those options and what the Azure CLI uses each one for, as [Azure CLI 2.94.1](https://github.com/Azure/azure-cli/tree/4e50574c20036bc712cf918e63d211c2a35eb32a) defines them in [`cloud/__init__.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/cloud/__init__.py#L46-L61) and [`core/cloud.py`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py).
 
