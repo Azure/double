@@ -318,7 +318,7 @@ $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --
 From a second shell, export the installation root and test the Graph endpoint over IPv6 and IPv4. With no bearer token, the Graph provider returns `401` on both connections.
 
 ```bash
-./target/debug/azure-double certificate export > root.pem
+./target/debug/azure-double certificate export --out root.pem
 curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem -6 https://localhost:18443/v1.0/me
 curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem -4 https://localhost:18443/v1.0/me
 ```

@@ -321,6 +321,90 @@ fn export_prints_the_root_certificate_that_env_publishes() {
 }
 
 #[test]
+fn export_out_writes_the_certificate_to_a_file_and_prints_where() {
+    let home = test_directory("export-out");
+    let file = home.join("root.pem");
+    let path = file.to_str().expect("a UTF-8 path");
+    let printed = certificate(&["certificate", "export"], &home, &[]);
+
+    let output = certificate(&["certificate", "export", "--out", path], &home, &[]);
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+    let answer: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("one JSON line on standard output");
+    assert_eq!(answer, serde_json::json!({ "certificate": path }));
+    assert_eq!(
+        fs::read(&file).expect("the file is written"),
+        printed.stdout,
+        "the file holds what export prints"
+    );
+
+    fs::write(&file, "old contents that are longer than nothing\n").expect("a file is written");
+    let again = certificate(&["certificate", "export", "--out", path], &home, &[]);
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(
+        fs::read(&file).expect("the file is replaced"),
+        printed.stdout,
+        "export --out replaces a file that is there"
+    );
+}
+
+#[test]
+fn export_out_names_a_file_it_cannot_write_and_prints_nothing() {
+    let home = test_directory("export-out-failure");
+    for target in [home.join("missing/root.pem"), home.clone()] {
+        let path = target.to_str().expect("a UTF-8 path");
+        let output = certificate(&["certificate", "export", "--out", path], &home, &[]);
+        assert_eq!(output.status.code(), Some(1), "{path}");
+        assert_eq!(output.stdout, b"", "{path}");
+        let message = text(&output.stderr);
+        assert!(
+            message.starts_with(&format!("Could not write {}: ", path.escape_debug())),
+            "{message}"
+        );
+        assert!(message.ends_with(". Name a writable file.\n"), "{message}");
+    }
+}
+
+#[test]
+fn export_out_arguments_are_checked_before_anything_is_written() {
+    let home = test_directory("export-out-usage");
+    let file = home.join("root.pem");
+    let path = file.to_str().expect("a UTF-8 path");
+    for args in [
+        &["certificate", "export", "--out"][..],
+        &["certificate", "export", "--out", ""],
+        &["certificate", "export", "--out", "-root.pem"],
+        &["certificate", "export", "--out", path, "--out", path],
+        &["certificate", "env", "--out", path],
+        &["certificate", "--out", path, "export"],
+    ] {
+        let output = certificate(args, &home, &[]);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+        assert!(
+            text(&output.stderr).contains("Run 'azure-double certificate --help' for usage."),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    assert!(!file.exists(), "a usage error writes no file");
+    assert!(
+        !home.join("azure-double").exists(),
+        "a usage error creates no root"
+    );
+}
+
+#[test]
+fn certificate_help_names_the_out_option() {
+    let home = test_directory("help-out");
+    let output = certificate(&["certificate", "--help"], &home, &[]);
+    let help = text(&output.stdout);
+    assert!(help.contains("  --out <file>\n"), "{help}");
+    assert!(help.contains("{\"certificate\":\"<file>\"}"), "{help}");
+}
+
+#[test]
 fn trust_and_rotate_refuse_to_run_under_sudo() {
     let home = test_directory("sudo");
     for command in ["trust", "rotate"] {

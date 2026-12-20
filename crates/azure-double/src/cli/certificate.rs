@@ -4,6 +4,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,6 +12,7 @@ use std::time::SystemTime;
 
 use azure_double_provider::usage_error;
 use azure_double_tls::InstallationRoot;
+use serde_json::json;
 
 use crate::environment::{Environment, Variable};
 
@@ -50,6 +52,10 @@ Options:
   --certificate <file>
            With trust --browser-profile, read <file> instead of the installation state.
            Accepts only one public installation root certificate, in PEM or DER form.
+           Name a file that starts with - as ./-name.
+  --out <file>
+           With export, write the certificate to <file>, replacing any file there, instead of
+           standard output, and print {\"certificate\":\"<file>\"}.
            Name a file that starts with - as ./-name.
   --help   Show this help.
 ";
@@ -113,6 +119,7 @@ impl Command {
         self,
         browser_profile: Option<&Path>,
         certificate: Option<&Path>,
+        out: Option<&Path>,
         environment: &Environment,
     ) -> io::Result<ExitCode> {
         if matches!(self, Self::Trust | Self::Rotate)
@@ -145,7 +152,7 @@ impl Command {
                 untrust_browser_profile(state.as_deref(), profile, environment)
             }
             (Self::Env, _) => in_state_directory(&|state| env_settings(state, environment)),
-            (Self::Export, _) => in_state_directory(&export),
+            (Self::Export, _) => in_state_directory(&|state| export(state, out)),
             (Self::Trust, _) => in_state_directory(&trust),
             (Self::Untrust, _) => untrust(),
             (Self::Rotate, _) => in_state_directory(&rotate),
@@ -160,6 +167,7 @@ pub(super) fn run(
     let mut command = None;
     let mut browser_profile = None;
     let mut certificate = None;
+    let mut out = None;
     let mut wants_help = false;
     while let Some(arg) = args.next() {
         if arg == "--help" && !wants_help {
@@ -186,6 +194,13 @@ pub(super) fn run(
                 }
                 _ => return usage_error("Missing a file for", &arg, HELP_COMMAND),
             }
+        } else if arg == "--out" && out.is_none() && matches!(command, Some(Command::Export)) {
+            match args.next() {
+                Some(file) if !file.is_empty() && !file.as_encoded_bytes().starts_with(b"-") => {
+                    out = Some(PathBuf::from(file));
+                }
+                _ => return usage_error("Missing a file for", &arg, HELP_COMMAND),
+            }
         } else if command.is_none() && !wants_help {
             let Some(parsed) = Command::parse(&arg) else {
                 return usage_error("Unknown certificate command or option", &arg, HELP_COMMAND);
@@ -206,6 +221,7 @@ pub(super) fn run(
         Some(command) if !wants_help => command.run(
             browser_profile.as_deref(),
             certificate.as_deref(),
+            out.as_deref(),
             environment,
         ),
         _ => {
@@ -394,15 +410,33 @@ fn export_line(name: &str, value: &[u8]) -> Vec<u8> {
     line
 }
 
-fn export(state: &Path) -> io::Result<ExitCode> {
-    match InstallationRoot::load_or_create(state, now()) {
-        Ok(root) => {
-            io::stdout()
-                .lock()
-                .write_all(root.certificate_pem().as_bytes())?;
+/// Prints the root certificate, or writes it to `out` and prints where, so a caller needs no
+/// shell redirection. Windows PowerShell 5.1 redirects text as UTF-16, which no certificate
+/// reader accepts.
+fn export(state: &Path, out: Option<&Path>) -> io::Result<ExitCode> {
+    let root = match InstallationRoot::load_or_create(state, now()) {
+        Ok(root) => root,
+        Err(error) => return fail(error),
+    };
+    let Some(file) = out else {
+        io::stdout()
+            .lock()
+            .write_all(root.certificate_pem().as_bytes())?;
+        return Ok(ExitCode::SUCCESS);
+    };
+    match fs::write(file, root.certificate_pem()) {
+        Ok(()) => {
+            writeln!(
+                io::stdout().lock(),
+                "{}",
+                json!({"certificate": file.to_string_lossy()})
+            )?;
             Ok(ExitCode::SUCCESS)
         }
-        Err(error) => fail(error),
+        Err(error) => fail(format!(
+            "Could not write {}: {error}. Name a writable file.",
+            file.to_string_lossy().escape_debug()
+        )),
     }
 }
 

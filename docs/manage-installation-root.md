@@ -44,14 +44,19 @@ export NODE_EXTRA_CA_CERTS='/home/dev/.local/state/azure-double/installation-roo
 
 Node.js reads only one `NODE_EXTRA_CA_CERTS` file. When the variable already names another file, `env` prints no line for it, and says on standard error that Node.js programs trust the root only if that file also holds the root certificate.
 
-`export` prints the root certificate for a program that takes a certificate file, such as `curl --cacert`:
+`export` prints the root certificate for a program that takes a certificate file, such as `curl --cacert`. `export --out <file>` writes the certificate to the file in place of standard output, replaces a file that is there, and prints where. Put `--out` after `export`, and name a file in a directory that exists. The file gets the mode your umask gives, and it never holds a private key.
+
+It needs no shell redirection. In Windows PowerShell 5.1, `>` [creates UTF-16LE files](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1), which certificate readers reject. The text of an operating system error depends on the system:
 
 ```console
-$ ./target/debug/azure-double certificate export > azure-double-root.pem
-$ echo "exit $?"
-exit 0
+$ ./target/debug/azure-double certificate export --out azure-double-root.pem
+{"certificate":"azure-double-root.pem"}
 $ openssl x509 -in azure-double-root.pem -noout -subject
-subject=O=Azure Double, CN=Azure Double Local Root D731635B
+subject=O=Azure Double, CN=Azure Double Local Root FA34AA61
+$ ./target/debug/azure-double certificate export --out missing/root.pem
+Could not write missing/root.pem: No such file or directory (os error 2). Name a writable file.
+$ echo "exit $?"
+exit 1
 ```
 
 ## Trust the root in one browser profile
