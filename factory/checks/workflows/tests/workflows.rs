@@ -180,3 +180,218 @@ fn workflows_check_names_each_failed_case() {
         (Some(1), Some(2))
     );
 }
+
+/// Runs the check from `dir` on `workflow` and the case files in `dir/cases`, with each `--with`
+/// path in `with`.
+fn check_from(dir: &Path, workflow: &Path, with: &[&str]) -> (Output, Value) {
+    let out = Command::new(env!("CARGO_BIN_EXE_workflows"))
+        .current_dir(dir)
+        .arg("--workflow")
+        .arg(workflow)
+        .args(["--fixtures", "cases", "--runner"])
+        .arg(runner())
+        .args(with.iter().flat_map(|path| ["--with", *path]))
+        .env_remove("FACTORY_RUNNER_MINUTE")
+        .output()
+        .unwrap();
+    let report = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    (out, report)
+}
+
+/// The delivery workflow, whose plan step passes only when the working directory holds the plan
+/// it names.
+fn workflow() -> PathBuf {
+    root().join("factory/fixtures/workflows/delivery.yaml")
+}
+
+/// The plan the delivery workflow's plan step expects.
+fn plan() -> PathBuf {
+    delivery().join("workdir/plan.json")
+}
+
+/// A new scratch directory named after `name`, whose `cases` holds the delivery files and a
+/// `success` case that submits its copy of the plan from `files`. It has no `workdir`, so only
+/// `--with` puts the plan where the plan step's check reads it.
+fn scratch_cases(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    copy(&delivery().join("files"), &dir.join("cases/files"));
+    fs::copy(plan(), dir.join("cases/files/plan.json")).unwrap();
+    let text = fs::read(delivery().join("success.json")).unwrap();
+    let mut success: Value = serde_json::from_slice(&text).unwrap();
+    let output = "/actions/2/submit/output";
+    assert_eq!(success.pointer(output), Some(&json!("workdir/plan.json")));
+    *success.pointer_mut(output).unwrap() = json!("files/plan.json");
+    fs::write(dir.join("cases/success.json"), success.to_string()).unwrap();
+    dir
+}
+
+/// Writes into `dir` the delivery workflow with `from` replaced by `to`, beside the schemas it
+/// names, and returns its path.
+fn scratch_workflow(dir: &Path, from: &str, to: &str) -> PathBuf {
+    let text = fs::read_to_string(workflow()).unwrap();
+    let edited = text.replace(from, to);
+    assert_ne!(edited, text);
+    let file = dir.join("delivery.yaml");
+    fs::write(&file, edited).unwrap();
+    let schemas = root().join("factory/fixtures/workflows/schemas");
+    copy(&schemas, &dir.join("schemas"));
+    file
+}
+
+/// Makes `link` a symbolic link to the file `target`.
+fn symlink(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(target, link).unwrap();
+}
+
+/// Every `--with` path reaches every case. Two cases each need two files: the plan step reads
+/// `plan.json` and the write step reads `change.json`. Without either file both cases fail, and
+/// with both `--with` paths both cases pass, so the check can't keep one flag or seed one case.
+#[test]
+fn with_copies_each_path_into_every_working_directory() {
+    let dir = scratch_cases("workflows-with");
+    fs::copy(plan(), dir.join("plan.json")).unwrap();
+    let change = delivery().join("files/change-plain.json");
+    fs::copy(change, dir.join("change.json")).unwrap();
+    fs::copy(dir.join("cases/success.json"), dir.join("cases/again.json")).unwrap();
+    let workflow = scratch_workflow(
+        &dir,
+        r#"validation: [git, hash-object, "{output}"]"#,
+        r#"validation: [git, diff, --no-index, --quiet, change.json, "{output}"]"#,
+    );
+    let sets: [&[&str]; 4] = [
+        &[],
+        &["plan.json"],
+        &["change.json"],
+        &["plan.json", "change.json"],
+    ];
+    let runs = sets.map(|with| (with, check_from(&dir, &workflow, with)));
+    fs::remove_dir_all(&dir).unwrap();
+    for (with, (out, report)) in runs {
+        let both = with.len() == 2;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), both, "{with:?}: {stderr}\n{report:#}");
+        for name in ["again", "success"] {
+            let passed = &case(&report, name)["passed"];
+            assert_eq!(passed, both, "{with:?}: {name}: {report:#}");
+        }
+    }
+}
+
+/// A `--with` directory is copied whole to the same relative path. With the plan step reading
+/// `plans/plan.json`, the `success` case fails without `--with plans` and passes with it.
+#[test]
+fn with_copies_a_directory_whole() {
+    let dir = scratch_cases("workflows-with-directory");
+    fs::create_dir_all(dir.join("plans")).unwrap();
+    fs::copy(plan(), dir.join("plans/plan.json")).unwrap();
+    let nested_workflow =
+        scratch_workflow(&dir, "--quiet, plan.json,", "--quiet, plans/plan.json,");
+    let (without, missing) = check_from(&dir, &nested_workflow, &[]);
+    let (with, copied) = check_from(&dir, &nested_workflow, &["plans"]);
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(without.status.code(), Some(1), "{missing:#}");
+    assert_eq!(case(&missing, "success")["passed"], false, "{missing:#}");
+    let stderr = String::from_utf8_lossy(&with.stderr);
+    assert!(with.status.success(), "{stderr}\n{copied:#}");
+    assert_eq!(case(&copied, "success")["passed"], true, "{copied:#}");
+}
+
+/// A `--with` path that doesn't exist fails each case before it starts, and the failure names
+/// the path.
+#[test]
+fn with_path_that_is_missing_fails_each_case() {
+    let dir = scratch_cases("workflows-with-missing");
+    let (out, report) = check_from(&dir, &workflow(), &["missing.json"]);
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{report:#}");
+    assert_eq!(case(&report, "success")["passed"], false, "{report:#}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.starts_with("case `success` failed: cannot copy `")
+            && stderr.contains("missing.json`: "),
+        "{stderr}"
+    );
+}
+
+/// A `--with` path that is empty or absolute, or has a `.` or `..` part, is a usage error that
+/// names the path and says how to write it. A path below the current directory is accepted, so
+/// the check goes on and fails only because the fixtures directory is missing.
+#[test]
+fn with_paths_stay_below_the_current_directory() {
+    let run = |path: &str| {
+        Command::new(env!("CARGO_BIN_EXE_workflows"))
+            .current_dir(root())
+            .args(["--workflow", "w.yaml", "--fixtures", "f", "--with", path])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run("factory").status.code(), Some(1));
+    for path in [
+        "../factory",
+        "/factory",
+        "",
+        "./factory",
+        "factory/../factory",
+        "factory/./checks",
+        "factory/.",
+    ] {
+        let out = run(path);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{path}: {stderr}");
+        let refusal = format!(
+            "--with `{path}`: write the path relative to the current directory and below it, \
+             without `.` or `..` parts\nusage: workflows "
+        );
+        assert!(stderr.starts_with(&refusal), "{path}: {stderr}");
+    }
+}
+
+/// The copy stays below the current directory. A `--with` path that is a symbolic link to a
+/// file outside it, or a copied directory that holds such a link, fails each case before it
+/// starts and names the link, so nothing is read through it. A link that stays below the
+/// current directory is copied as the file it points to.
+#[test]
+fn with_refuses_links_that_leave_the_current_directory() {
+    let dir = scratch_cases("workflows-with-links");
+    let outside = dir.with_file_name(format!("workflows-with-outside-{}", process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    fs::copy(plan(), outside.join("plan.json")).unwrap();
+    symlink(&outside.join("plan.json"), &dir.join("plan.json"));
+    let top = check_from(&dir, &workflow(), &["plan.json"]);
+
+    fs::create_dir_all(dir.join("kept")).unwrap();
+    fs::copy(plan(), dir.join("kept/plan.json")).unwrap();
+    fs::create_dir_all(dir.join("plans")).unwrap();
+    symlink(&dir.join("kept/plan.json"), &dir.join("plans/plan.json"));
+    let nested_workflow =
+        scratch_workflow(&dir, "--quiet, plan.json,", "--quiet, plans/plan.json,");
+    let (inside, kept) = check_from(&dir, &nested_workflow, &["plans"]);
+    symlink(&outside.join("plan.json"), &dir.join("plans/secret.json"));
+    let nested = check_from(&dir, &nested_workflow, &["plans"]);
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&outside).unwrap();
+
+    let stderr = String::from_utf8_lossy(&inside.stderr);
+    assert!(inside.status.success(), "{stderr}\n{kept:#}");
+    let links = [
+        (top, PathBuf::from("plan.json")),
+        (nested, Path::new("plans").join("secret.json")),
+    ];
+    for ((out, report), link) in links {
+        let link = link.display();
+        assert_eq!(out.status.code(), Some(1), "{link}: {report:#}");
+        assert_eq!(case(&report, "success")["passed"], false, "{report:#}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.starts_with("case `success` failed: cannot copy `")
+                && stderr.contains(&format!("{link}` resolves to `"))
+                && stderr.contains("`, outside the current directory"),
+            "{link}: {stderr}"
+        );
+    }
+}

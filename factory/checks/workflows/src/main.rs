@@ -9,11 +9,12 @@ use serde::Serialize;
 use std::{
     env, fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: workflows --workflow <file> --fixtures <dir> [--runner <file>]";
+const USAGE: &str =
+    "usage: workflows --workflow <file> --fixtures <dir> [--runner <file>] [--with <path>]...";
 
 /// The check's report: every case's outcome and the counts.
 #[derive(Debug, Serialize)]
@@ -30,8 +31,9 @@ struct Report {
 )]
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let Some(setup) = options(&args) else {
-        return say(&mut io::stderr().lock(), USAGE, 2);
+    let setup = match options(&args, env::current_dir()) {
+        Ok(setup) => setup,
+        Err(refusal) => return say(&mut io::stderr().lock(), &refusal, 2),
     };
     match check(setup) {
         Ok(report) => {
@@ -64,16 +66,26 @@ fn say(out: &mut impl Write, line: &str, code: u8) -> ExitCode {
     }
 }
 
-/// Reads the flags. Each takes one value and appears at most once; `--runner` defaults to the
-/// runner beside this program.
-fn options(args: &[String]) -> Option<Setup> {
+/// Reads the flags, or returns the lines that say why they're wrong. Each flag takes one value.
+/// `--with` may repeat and every other flag appears at most once; `--runner` defaults to the
+/// runner beside this program. `base` is the current directory, which `--with` paths are
+/// relative to.
+fn options(args: &[String], base: io::Result<PathBuf>) -> Result<Setup, String> {
+    let usage = || USAGE.to_owned();
     let mut flags: Vec<(&str, &str)> = Vec::new();
+    let mut with = Vec::new();
     for pair in args.chunks(2) {
-        let [flag, value] = pair else { return None };
+        let [flag, value] = pair else {
+            return Err(usage());
+        };
+        if flag == "--with" {
+            with.push(included(value)?);
+            continue;
+        }
         if !["--workflow", "--fixtures", "--runner"].contains(&flag.as_str())
             || flags.iter().any(|(seen, _)| seen == flag)
         {
-            return None;
+            return Err(usage());
         }
         flags.push((flag, value));
     }
@@ -86,12 +98,36 @@ fn options(args: &[String]) -> Option<Setup> {
     let runner = value("--runner").or_else(|| {
         let name = format!("runner{}", env::consts::EXE_SUFFIX);
         env::current_exe().ok().map(|exe| exe.with_file_name(name))
-    })?;
-    Some(Setup {
-        runner: std::path::absolute(runner).ok()?,
-        workflow: std::path::absolute(value("--workflow")?).ok()?,
-        fixtures: std::path::absolute(value("--fixtures")?).ok()?,
+    });
+    let absolute = |path: Option<PathBuf>| path.and_then(|path| std::path::absolute(path).ok());
+    Ok(Setup {
+        runner: absolute(runner).ok_or_else(usage)?,
+        workflow: absolute(value("--workflow")).ok_or_else(usage)?,
+        fixtures: absolute(value("--fixtures")).ok_or_else(usage)?,
+        with,
+        base: base.map_err(|error| format!("cannot read the current directory: {error}"))?,
     })
+}
+
+/// A `--with` path: relative, below the current directory, and copied to the same relative path
+/// in each case's working directory. An empty or absolute path, or one with a `.` or `..` part,
+/// is refused with the path, how to write it, and the usage line. The parts are read as
+/// written, because `components` drops a `.` that isn't the first part.
+fn included(value: &str) -> Result<(PathBuf, PathBuf), String> {
+    let relative = PathBuf::from(value);
+    let mut parts = relative.components().peekable();
+    let dotted = value
+        .split(std::path::is_separator)
+        .any(|part| part == "." || part == "..");
+    let below =
+        !dotted && parts.peek().is_some() && parts.all(|part| matches!(part, Component::Normal(_)));
+    match std::path::absolute(&relative) {
+        Ok(source) if below => Ok((source, relative)),
+        _ => Err(format!(
+            "--with `{value}`: write the path relative to the current directory and below it, \
+             without `.` or `..` parts\n{USAGE}"
+        )),
+    }
 }
 
 /// Plays every case file directly under the fixtures directory, in name order.
