@@ -591,16 +591,13 @@ fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Outp
     output
 }
 
-/// Writes a stand-in for Cargo that reports the version after the manifest's as the manifest's, as
-/// after a release, and runs the Cargo that runs the test for everything else. Returns its path
-/// and the version of a build of this checkout with the next version, which
-/// `cargo xtask version` prints through the stand-in.
+/// The version of `azure-double` that the workspace manifest sets.
 #[cfg(target_arch = "x86_64")]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
-fn next_version_cargo(scratch: &Scratch) -> (PathBuf, String) {
+fn manifest_version() -> String {
     let real = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let metadata = succeeded(
         &run(
@@ -612,7 +609,7 @@ fn next_version_cargo(scratch: &Scratch) -> (PathBuf, String) {
     );
     let metadata: serde_json::Value =
         serde_json::from_str(&metadata).expect("cargo metadata prints JSON");
-    let version = metadata["packages"]
+    metadata["packages"]
         .as_array()
         .and_then(|packages| {
             packages
@@ -620,21 +617,44 @@ fn next_version_cargo(scratch: &Scratch) -> (PathBuf, String) {
                 .find(|package| package["name"] == "azure-double")
         })
         .and_then(|package| package["version"].as_str())
-        .expect("cargo metadata lists the version of azure-double");
-    let (major_minor, patch) = version
+        .expect("cargo metadata lists the version of azure-double")
+        .to_owned()
+}
+
+/// The unstamped version whose patch number follows `version`'s, without `version`'s
+/// pre-release or build metadata, such as `0.1.1` after `0.1.0` or `0.1.0-next.3`.
+#[cfg(target_arch = "x86_64")]
+fn unstamped_after(version: &str) -> String {
+    let core = version
+        .split(['-', '+'])
+        .next()
+        .expect("split gives at least one part");
+    let (major_minor, patch) = core
         .rsplit_once('.')
         .expect("the version has a patch number");
-    let next = format!(
+    format!(
         "{major_minor}.{}",
         patch.parse::<u32>().expect("a patch number") + 1
-    );
-    let cargo = scratch.path("cargo");
+    )
+}
+
+/// Writes the stand-in for Cargo `name` that reports `version` as the manifest's version of
+/// `azure-double`, and runs the Cargo that runs the test for everything else.
+#[cfg(target_arch = "x86_64")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn manifest_cargo(scratch: &Scratch, name: &str, version: &str) -> PathBuf {
+    let real = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let manifest = manifest_version();
+    let cargo = scratch.path(name);
     fs::write(
         &cargo,
         format!(
             "#!/bin/sh\n\
              if [ \"$1\" = metadata ]; then\n\
-             \x20 '{real}' \"$@\" | sed 's/\"name\":\"azure-double\",\"version\":\"{version}\"/\"name\":\"azure-double\",\"version\":\"{next}\"/'\n\
+             \x20 '{real}' \"$@\" | sed 's/\"name\":\"azure-double\",\"version\":\"{manifest}\"/\"name\":\"azure-double\",\"version\":\"{version}\"/'\n\
              else\n\
              \x20 exec '{real}' \"$@\"\n\
              fi\n"
@@ -642,6 +662,16 @@ fn next_version_cargo(scratch: &Scratch) -> (PathBuf, String) {
     )
     .expect("the stand-in for Cargo is written");
     succeeded(&run("chmod", &["755", utf8(&cargo)], &scratch.0), "chmod");
+    cargo
+}
+
+/// Writes a stand-in for Cargo that reports the unstamped version after `from` as the manifest's,
+/// as after a release, and returns its path and the version of a build of this checkout with that
+/// version, which `cargo xtask version` prints through the stand-in.
+#[cfg(target_arch = "x86_64")]
+fn next_version_cargo(scratch: &Scratch, from: &str) -> (PathBuf, String) {
+    let next = unstamped_after(from);
+    let cargo = manifest_cargo(scratch, "cargo", &next);
     let build = succeeded(
         &xtask_with_cargo(&["version"], Some(&cargo)),
         "version with the next manifest version",
@@ -654,6 +684,36 @@ fn next_version_cargo(scratch: &Scratch) -> (PathBuf, String) {
     (cargo, build)
 }
 
+/// From a plain manifest version and from a stamped one, the next version is an unstamped
+/// version, so a checkout with it builds a development version, while the stamped manifest's
+/// build keeps its exact version.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn the_next_version_is_unstamped_after_a_plain_or_stamped_manifest() {
+    let scratch = Scratch::new("next-version");
+    let manifest = manifest_version();
+    let plain = manifest
+        .split(['-', '+'])
+        .next()
+        .expect("split gives at least one part")
+        .to_owned();
+    let stamped = format!("{plain}-next.3");
+    let stamped_cargo = manifest_cargo(&scratch, "stamped-cargo", &stamped);
+    let stamped_build = succeeded(
+        &xtask_with_cargo(&["version"], Some(&stamped_cargo)),
+        "version with a stamped manifest version",
+    );
+    assert_eq!(
+        stamped_build.trim_end(),
+        stamped,
+        "a stamped build keeps its version"
+    );
+    let next = unstamped_after(&plain);
+    for from in [&plain, &stamped] {
+        assert_eq!(unstamped_after(from), next, "the version after {from}");
+        next_version_cargo(&scratch, from);
+    }
+}
 /// The x86-64 Linux release and the arm64 files that another machine built merge into one release
 /// through `--merge`, and `artifact-check --version` checks it after the manifest has moved to the
 /// next version. The check runs the x86-64 build and reads the arm64 files without running them.
@@ -661,7 +721,7 @@ fn next_version_cargo(scratch: &Scratch) -> (PathBuf, String) {
 /// next version as the manifest's, and returns that stand-in.
 #[cfg(target_arch = "x86_64")]
 fn refuses_the_next_version(scratch: &Scratch, release: &Release, out: &Path) -> PathBuf {
-    let (cargo, next) = next_version_cargo(scratch);
+    let (cargo, next) = next_version_cargo(scratch, &manifest_version());
     let manifest_version = xtask_with_cargo(&["artifact-check", "--dir", utf8(out)], Some(&cargo));
     assert_eq!(
         manifest_version.status.code(),

@@ -193,11 +193,11 @@ The rule takes the first case that applies, where `0.1.0` stands for the version
 | Any other commit, with no changed tracked file | `0.1.0-dev+<commit>`, such as `0.1.0-dev+3f2c9a1b4d5e` |
 | Any other commit, with a changed tracked file | `0.1.0-dev+<commit>.dirty`, such as `0.1.0-dev+3f2c9a1b4d5e.dirty` |
 
-`<commit>` is the first 12 hex digits of the checked-out commit, so every clone of a commit, shallow or full, on a laptop or in CI, gives it the same version. A staged or unstaged change to a tracked file makes the build dirty. An untracked file doesn't. The `-dev` pre-release sorts before the release `0.1.0` and its `-next.<n>` builds.
+`<commit>` is the first 12 hex digits of the checked-out commit. A clean commit of an unstamped manifest with no `v0.1.0` tag in either checkout gets the same version in every clone, shallow or full, on a laptop or in CI. The tag case depends on the clone: a shallow clone without the `v0.1.0` tag gives the tagged commit `0.1.0-dev+<commit>`, while a full clone that has the tag gives it `0.1.0`. A staged or unstaged change to a tracked file makes the build dirty. An untracked file doesn't. The `-dev` pre-release sorts before the release `0.1.0` and its `-next.<n>` builds.
 
 A container image tag can't hold `+`, so the image of a development version has the tag of its version with `-` in place of `+`, such as `localhost/azure-double:0.1.0-dev-3f2c9a1b4d5e`. The image file keeps the version, such as `azure-double-0.1.0-dev+3f2c9a1b4d5e-linux-amd64.tar.gz`.
 
-The executable's build script reads no Git, so it uses `AZURE_DOUBLE_VERSION` or the cases without a commit. `cargo xtask package` sets `AZURE_DOUBLE_VERSION` to the version that names its files, so the executable it packages reports the same version. A plain `cargo build`, `cargo run`, `cargo test`, or `cargo install` reports `0.1.0-dev`.
+The executable's build script reads no Git, so it uses `AZURE_DOUBLE_VERSION` or the cases without a commit. `cargo xtask package` sets `AZURE_DOUBLE_VERSION` to the version that names its files, so the executable it packages reports the same version. Without a nonempty `AZURE_DOUBLE_VERSION`, a plain `cargo build`, `cargo run`, `cargo test`, or `cargo install` of an unstamped manifest reports `0.1.0-dev`, and of a stamped manifest, such as `0.1.0-next.3`, reports that version exactly.
 
 ## Recover a failed run
 
