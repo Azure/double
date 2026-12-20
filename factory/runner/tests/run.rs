@@ -1161,6 +1161,49 @@ fn an_optional_input_reads_only_the_current_walk() {
     assert_eq!(s.results("r", "write")[1]["validation"][3], "");
 }
 
+/// `write` also reads `notes`, which `choose` and `extra` don't. After `supply` of a new `notes`,
+/// the walk reuses `choose` and `extra` without new work, and `write`, which runs again, reads the
+/// output `extra` passed on the earlier walk: a reused result passes its step on the current walk.
+#[test]
+fn an_optional_input_reads_a_result_reused_on_the_current_walk() {
+    let s = Scratch::new("optional-reused");
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(prompts.join("write.md"), "Extra: [{input:extra}]\n").unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    let workflow = OPTIONAL
+        .replace("\ninputs: [scope]\n", "\ninputs: [scope, notes]\n")
+        .replace(
+            "[scope]\n    optional_inputs",
+            "[scope, notes]\n    optional_inputs",
+        );
+    s.start("r", &workflow, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.next("r");
+    s.submit("r", "choose", "{\"expectation\": true}\n", "1");
+    assert_eq!(s.next("r")["step"], "extra");
+    s.submit("r", "extra", "{}\n", "1");
+    let extra = s.next("r")["inputs"]["extra"].clone();
+    let file = extra.as_str().unwrap().to_owned();
+    s.submit("r", "write", "{}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    fs::write(s.work.join("notes.txt"), "second\n").unwrap();
+    s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+    let order = s.next("r");
+    assert_eq!(order["step"], "write");
+    assert_eq!(s.results("r", "choose").len(), 1);
+    assert_eq!(s.results("r", "extra").len(), 1);
+    assert_eq!(order["inputs"]["extra"], extra);
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    assert!(
+        prompt.starts_with(&format!("Extra: [{file}]\n")),
+        "{prompt}"
+    );
+    s.submit("r", "write", "{}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+    assert_eq!(s.results("r", "write")[1]["validation"][3], extra);
+}
+
 /// `choose` holds the run with the block in its checked output. `record` reads `notes`, which
 /// `choose` doesn't read.
 const HELD: &str = r#"
@@ -1355,6 +1398,31 @@ fn a_hold_pointer_decodes_escaped_property_names() {
         (&blocked["resume_when"], &blocked["hold"]),
         (&json!("a new `scope` input"), &block)
     );
+}
+
+/// `hold` repeats the block exactly as the checked output wrote it: an `input` written as null
+/// stays null, and an `input` left out stays absent. Neither names an input, so each run resumes
+/// on a corrected input.
+#[test]
+fn a_held_branch_repeats_a_null_input_as_written() {
+    let s = Scratch::new("held-null");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    let absent = json!({ "cause": "No outcome.", "clears": "An outcome." });
+    let null = json!({ "cause": "No outcome.", "input": null, "clears": "An outcome." });
+    for (run, block) in [("absent", &absent), ("null", &null)] {
+        s.start(run, HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+        s.next(run);
+        let output = json!({ "held": true, "block": block }).to_string();
+        s.submit(run, "choose", &output, "1");
+        let blocked = s.next(run)["blocked"].clone();
+        let expected = (&json!("a corrected input"), block);
+        assert_eq!(
+            (&blocked["resume_when"], &blocked["hold"]),
+            expected,
+            "{run}"
+        );
+    }
 }
 
 #[test]

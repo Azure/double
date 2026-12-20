@@ -596,7 +596,7 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 6] = [
+const VALID: [(&str, Edit); 7] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -619,6 +619,12 @@ const VALID: [(&str, Edit); 6] = [
             hold,
         );
     }),
+    (
+        "branch that holds with a block whose fields list their values",
+        |w| {
+            holds(w, "block-fields.schema.json", "/listed");
+        },
+    ),
 ];
 
 fn remove(workflow: &mut Value, id: &str, object: &str, field: &str) {
@@ -633,6 +639,15 @@ fn remove(workflow: &mut Value, id: &str, object: &str, field: &str) {
 
 fn push(list: &mut Value, item: impl Into<Value>) {
     list.as_array_mut().unwrap().push(item.into());
+}
+
+/// Points `select-scope` at the output schema `schema` and adds a branch that holds the run with
+/// the block at `hold`.
+fn holds(workflow: &mut Value, schema: &str, hold: &str) {
+    let select = step(workflow, "select-scope");
+    select["output_schema"] = format!("schemas/{schema}").into();
+    let branch = json!({ "when": "/official_implementation", "to": "blocked", "hold": hold });
+    push(&mut select["transitions"]["branches"], branch);
 }
 
 /// Edited copies of the fixture, each broken in one way, with the finding the validator reports.
@@ -1189,6 +1204,24 @@ const CASES: &[(&str, &str, Edit)] = &[
             push(&mut select["transitions"]["branches"], hold);
         },
     ),
+    (
+        "hold whose cause is a constant number",
+        "step `select-scope`: branch hold `/numbered_cause` names a block whose `cause` can't be \
+         a string",
+        |w| holds(w, "block-fields.schema.json", "/numbered_cause"),
+    ),
+    (
+        "hold whose clears lists no string",
+        "step `select-scope`: branch hold `/numbered_clears` names a block whose `clears` can't \
+         be a string",
+        |w| holds(w, "block-fields.schema.json", "/numbered_clears"),
+    ),
+    (
+        "hold whose input lists neither a string nor null",
+        "step `select-scope`: branch hold `/numbered_input` names a block whose `input` can't be \
+         a string or null",
+        |w| holds(w, "block-fields.schema.json", "/numbered_input"),
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1223,6 +1256,9 @@ const CHECKER_ONLY: &[&str] = &[
     "hold that names no output property",
     "hold that names a boolean",
     "hold whose cause is an integer",
+    "hold whose cause is a constant number",
+    "hold whose clears lists no string",
+    "hold whose input lists neither a string nor null",
 ];
 
 #[test]

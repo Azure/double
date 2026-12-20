@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope whose blocks list the values of their fields",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operations", "clients", "official_implementation"],
+  "properties": {
+    "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "official_implementation": { "type": "boolean" },
+    "listed": {
+      "type": "object",
+      "required": ["cause", "clears"],
+      "properties": {
+        "cause": { "const": "The request names no outcome." },
+        "clears": { "enum": [0, "One `Outcome:` line in the scope."] },
+        "input": { "enum": [null, "scope"] }
+      }
+    },
+    "numbered_cause": { "type": "object", "properties": { "cause": { "const": 0 } } },
+    "numbered_clears": { "type": "object", "properties": { "clears": { "enum": [0, true] } } },
+    "numbered_input": { "type": "object", "properties": { "input": { "enum": [1, false] } } }
+  }
+}

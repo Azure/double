@@ -329,7 +329,7 @@ impl Run {
                 }
                 Some(Why::Held(Err(problem))) => (format!("a corrected output: {problem}"), None),
                 Some(Why::Held(Ok(hold))) => {
-                    let when = hold.input.as_ref().map_or_else(
+                    let when = hold.input().map_or_else(
                         || "a corrected input".to_owned(),
                         |input| format!("a new `{input}` input"),
                     );
@@ -463,17 +463,18 @@ fn hold_of(
     checked: Option<&Value>,
 ) -> Option<Why> {
     let pointer = branch.hold.as_deref()?;
-    let reads = |input: &String| {
-        inputs.contains(input) && step.inputs.iter().flatten().any(|read| read == input)
+    let reads = |input: &str| {
+        inputs.iter().any(|name| name == input)
+            && step.inputs.iter().flatten().any(|read| read == input)
     };
     let block = checked
         .and_then(|value| value.pointer(pointer))
         .ok_or_else(|| format!("the checked output has no block at `{pointer}`"))
         .and_then(|block| {
-            serde_json::from_value::<Hold>(block.clone())
+            Hold::read(block)
                 .map_err(|error| format!("the block at `{pointer}` is malformed: {error}"))
         })
-        .and_then(|block| match &block.input {
+        .and_then(|block| match block.input() {
             Some(input) if !reads(input) => Err(format!(
                 "the block at `{pointer}` names input `{input}`, which isn't a workflow input \
                  that step `{}` reads, so a new version of it can't resume the run",

@@ -303,16 +303,38 @@ fn resolved(schema: &Value, base: &Path, node: &Value) -> Option<(Value, PathBuf
     None
 }
 
-/// Whether a schema node's `type` admits a value of one of `kinds`.
-fn admits(node: &Value, kinds: &[&str]) -> bool {
-    match node.get("type") {
-        None => node != &Value::Bool(false),
-        Some(Value::String(kind)) => kinds.contains(&kind.as_str()),
-        Some(Value::Array(list)) => list
-            .iter()
-            .any(|kind| kind.as_str().is_some_and(|kind| kinds.contains(&kind))),
-        Some(_) => false,
+/// The JSON Schema type of a value.
+fn type_of(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
+}
+
+/// Whether a schema node admits a value of one of `kinds`: its `type` allows that kind and, when
+/// it has a `const` or an `enum`, one of the values they allow is of that kind.
+fn admits(node: &Value, kinds: &[&str]) -> bool {
+    let typed = |kind: &str| match node.get("type") {
+        None => node != &Value::Bool(false),
+        Some(Value::String(named)) => named == kind,
+        Some(Value::Array(list)) => list.iter().any(|named| named == kind),
+        Some(_) => false,
+    };
+    let (only, listed) = (node.get("const"), node.get("enum"));
+    if only.is_none() && listed.is_none() {
+        return kinds.iter().any(|kind| typed(kind));
+    }
+    let listed = listed.map(|all| all.as_array().map_or(&[][..], Vec::as_slice));
+    let allowed = |value: &&Value| {
+        only.is_none_or(|only| only == *value) && listed.is_none_or(|all| all.contains(value))
+    };
+    let fits = |value: &Value| kinds.contains(&type_of(value)) && typed(type_of(value));
+    let values = only.into_iter().chain(listed.into_iter().flatten());
+    values.filter(allowed).any(fits)
 }
 
 /// Why a schema node, resolved within `schema` relative to `base`, can't hold a block, or `None`
@@ -338,7 +360,8 @@ fn unfit_block(schema: &Value, base: &Path, node: &Value) -> Option<String> {
         match resolved(schema, base, field_node) {
             None => Some("names a schema reference that doesn't resolve".into()),
             Some((_, _, field_node)) if !admits(&field_node, kinds) => {
-                Some(format!("names a block whose `{field}` can't be a string"))
+                let kinds = kinds.join(" or ");
+                Some(format!("names a block whose `{field}` can't be a {kinds}"))
             }
             Some(_) => None,
         }

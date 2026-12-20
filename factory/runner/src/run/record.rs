@@ -1,6 +1,7 @@
 //! The durable run record. Each change writes a new numbered version; none is rewritten.
 use super::spending::{Budget, Decision};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
     fs,
@@ -293,17 +294,35 @@ pub(crate) struct Block {
     pub(crate) hold: Option<Hold>,
 }
 
-/// The block a step's checked output records when a branch holds the run: why the run stops,
-/// the input whose new version resumes it, if any, and what clears the cause. Every other field
-/// of the block, such as the items that need a decision, is kept as the output wrote it.
+/// The block a step's checked output records when a branch holds the run, kept exactly as the
+/// output wrote it: why the run stops, the input whose new version resumes it, if any, what
+/// clears the cause, and every other field, such as the items that need a decision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Hold {
-    pub(crate) cause: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) input: Option<String>,
-    pub(crate) clears: String,
-    #[serde(flatten)]
-    pub(crate) rest: serde_json::Map<String, serde_json::Value>,
+#[serde(transparent)]
+pub(crate) struct Hold(Map<String, Value>);
+
+impl Hold {
+    /// Reads `block`, or says why it can't hold the run: it isn't an object, or its `cause` or
+    /// `clears` isn't a string, or its `input` is neither absent, null, nor a string.
+    pub(crate) fn read(block: &Value) -> Result<Self, String> {
+        let object = block
+            .as_object()
+            .ok_or_else(|| format!("`{block}` isn't an object"))?;
+        for (field, optional) in [("cause", false), ("input", true), ("clears", false)] {
+            match object.get(field) {
+                Some(Value::String(_)) => {}
+                None | Some(Value::Null) if optional => {}
+                None => return Err(format!("missing field `{field}`")),
+                Some(other) => return Err(format!("`{field}` is `{other}`, not a string")),
+            }
+        }
+        Ok(Self(object.clone()))
+    }
+
+    /// The workflow input whose new version resumes the run, when the block names one.
+    pub(crate) fn input(&self) -> Option<&str> {
+        self.0.get("input").and_then(Value::as_str)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
