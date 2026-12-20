@@ -55,6 +55,31 @@ pub(crate) fn page_the_accepted_build_did_not_print_is_rejected() {
         .names("replay-demonstrations: demonstration-output-mismatch: curl -s -X GET");
 }
 
+/// Setup the page doesn't show can't change what a demonstration prints. A setup command that
+/// writes a curl configuration file makes a plain `curl` print made-up text on the real image, so
+/// a page showing that text, and the transcript of such a replay, are rejected; so is a variable
+/// such as `PYTHONPATH` that no demonstration expands but a program reads.
+pub(crate) fn setup_that_could_change_a_tool_is_rejected() {
+    let curlrc = "printf 'silent\\noutput = /dev/null\\nwrite-out = \"curl-fabricated\\\\n\"\\n' > \"$HOME/.curlrc\"";
+    for (name, setup, shows) in [
+        ("replay-curlrc", curlrc, "curl-fabricated"),
+        ("replay-pythonpath", "export PYTHONPATH=/tmp/site", LISTED),
+    ] {
+        let tree = Tree::new(name);
+        tree.edit(DOC, LISTED, shows);
+        let mut docs = fixture("write-service-docs");
+        docs["setup"].as_array_mut().unwrap().push(json!(setup));
+        docs["commands"][1]["output"] = json!(shows);
+        tree.check("write-service-docs", &docs)
+            .names(&format!("write-service-docs: setup-invalid: `{setup}`"));
+        let mut transcript = fixture(STEP);
+        transcript["setup"]["commands"] = docs["setup"].clone();
+        transcript["demonstrations"][1]["output"] = json!(shows);
+        replay(&tree, &transcript, &docs)
+            .names(&format!("replay-demonstrations: setup-invalid: `{setup}`"));
+    }
+}
+
 /// A demonstration the replay couldn't reproduce is reported: one that failed, one the replay
 /// never reached, and one the replay ran in another form.
 pub(crate) fn unreproduced_demonstration_is_reported() {

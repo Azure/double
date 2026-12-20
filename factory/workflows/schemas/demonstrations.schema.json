@@ -15,7 +15,7 @@
       "additionalProperties": { "$ref": "common.schema.json#/$defs/text" }
     },
     "setup": {
-      "description": "The setup commands the replay ran, as the docs output records them, with the setup shell's exit status and everything it printed.",
+      "description": "The setup entries the replay read, as the docs output records them, with status 0 when the replay passed their variables to the demonstrations, or 2 and the reasons as output when it refused them and ran no demonstration.",
       "type": "object",
       "required": ["commands", "status", "output"],
       "properties": {

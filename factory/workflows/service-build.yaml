@@ -138,11 +138,11 @@ steps:
     limits: { attempts: 3, minutes: 90, spending: 15 }
     after_interruption: { mode: rerun }
 
-  # 8. Replay the page's demonstrations offline on the image acceptance accepted: run the setup
-  # the docs output records, then each command the page shows in a `console` block, and record
-  # what each printed. The check compares the page with that transcript, so the output a page
-  # shows comes from the accepted build and not from the step that wrote it. Any difference
-  # returns to step 7 with the transcript.
+  # 8. Replay the page's demonstrations offline on the image acceptance accepted: give a fresh
+  # read-only container the variables the docs output's setup assigns, then run each command
+  # the page shows in a `console` block, and record what each printed. The check compares the
+  # page with that transcript, so the output a page shows comes from the accepted build and not
+  # from the step that wrote it. Any difference returns to step 7 with the transcript.
   - id: replay-demonstrations
     kind: command
     command: [prompts, --replay-demonstrations, --docs, "{input:write-service-docs}", --evaluation, "{input:check-and-repair}", --acceptance, "{input:run-acceptance}"]

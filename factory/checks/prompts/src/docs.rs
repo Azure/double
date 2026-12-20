@@ -891,12 +891,45 @@ pub(crate) fn demonstrations(page: &str) -> Vec<Demonstration> {
     found
 }
 
+/// From contract 6, each `setup` entry assigns a literal value to a variable that a demonstration
+/// on the page expands, as [`crate::setup::environment`] requires, so nothing the page doesn't
+/// show changes what a demonstration prints. An earlier contract has no rule for `setup`.
+pub(crate) fn setup(docs: &Value, workflow: &Path, contract: u8) -> Vec<Defect> {
+    if contract < 6 {
+        return Vec::new();
+    }
+    setup_rules(docs, &crate::workflow::root(workflow))
+}
+
+/// The `setup` rules [`setup`] applies, for the repository at `root`.
+fn setup_rules(docs: &Value, root: &Path) -> Vec<Defect> {
+    let Some(page) = read(root, text(docs, "doc")) else {
+        return Vec::new();
+    };
+    let setup: Vec<String> = items(docs, "setup")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let shown: Vec<String> = demonstrations(&page)
+        .into_iter()
+        .map(|shown| shown.command)
+        .collect();
+    crate::setup::environment(&setup, &shown)
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|reason| defect("setup-invalid", reason))
+        .collect()
+}
+
 /// From contract 6, the page's demonstrations are what the accepted build printed, not what the
 /// docs step says it printed. The `replay-demonstrations` step runs the image the acceptance
-/// report accepted, with no network, runs the setup the docs output records, then runs each
-/// command the page shows, in page order, and records what each printed and its exit status.
-/// This check compares that transcript with the page: the replay ran the accepted image, under
-/// the recorded setup, without an environment finding, and each command the page shows ran,
+/// report accepted, with no network, gives it the variables the docs output's setup assigns,
+/// then runs each command the page shows, in page order, and records what each printed and its
+/// exit status. This check compares that transcript with the page: the setup is one [`setup`]
+/// allows, the replay ran the accepted image, under the recorded setup, without an environment
+/// finding, and each command the page shows ran,
 /// exited 0, and printed the output the page shows under it. In the shown output, a `...` line
 /// stands for any number of lines and `[..]` within a line for any text, such as a time that
 /// differs on every run.
@@ -928,9 +961,10 @@ pub(crate) fn replayed(
     if setup["commands"] != recorded {
         defects.push(defect(
             "replay-setup-mismatch",
-            "the replay ran other setup commands than the docs output records",
+            "the replay read other setup than the docs output records",
         ));
     }
+    defects.extend(setup_rules(docs, root));
     if let Some(status) = setup["status"].as_i64().filter(|status| *status != 0) {
         defects.push(defect(
             "demonstration-setup-failed",

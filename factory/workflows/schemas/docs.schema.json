@@ -67,7 +67,7 @@
       }
     },
     "setup": {
-      "description": "The shell commands, in order, that prepare the page's demonstrations, such as `export ENDPOINT=http://127.0.0.1:8080`. From contract 6, the replay-demonstrations step runs them in one shell in the accepted build's image, then runs every command the page shows in its `console` blocks, in page order, in another shell that receives the environment variables the setup set. An empty list means the demonstrations need no setup.",
+      "description": "The variables a reader sets before the page's demonstrations, such as `export ENDPOINT=http://127.0.0.1:8080`. From contract 6, each entry is `NAME=value` or `export NAME=value` with an upper-case name other than `HOME`, `PATH`, and `PWD`, a value of only letters, digits, and `._:/@%+,=-`, and a name a demonstration on the page expands; the replay-demonstrations step runs no setup command, and passes these variables to a fresh read-only container from the accepted build's image that runs every command the page shows in its `console` blocks, in page order. An empty list means the demonstrations need no setup.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },

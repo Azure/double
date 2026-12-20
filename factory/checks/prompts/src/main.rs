@@ -25,8 +25,8 @@
 //!   contract 5 the scenarios also pass the pack validator acceptance runs. A run that started
 //!   under contract 4 or earlier is not asked for either.
 //!
-//!   From contract 6, write-service-docs records in `setup` the shell commands that prepare its
-//!   demonstrations, and the `replay-demonstrations` step compares the page's demonstrations with
+//!   From contract 6, write-service-docs records in `setup` the literal variable assignments its
+//!   demonstrations run with, each for a variable a demonstration expands, and the `replay-demonstrations` step compares the page's demonstrations with
 //!   what the accepted build printed when they were replayed: the replay ran the image the
 //!   acceptance report accepted, under the recorded setup, and each command the page shows in a
 //!   `console` block exited 0 and printed the output the page shows. A run that started under
@@ -79,6 +79,8 @@ mod run;
 mod scenarios;
 mod schema;
 mod scope;
+#[path = "../../acceptance/src/setup.rs"]
+mod setup;
 #[path = "../../../../xtask/src/guide_check/shown.rs"]
 mod shown;
 mod sources;
@@ -373,6 +375,7 @@ fn check_step(
         "write-service-docs" => {
             let registry = Registry::load(workflow)?;
             defects.extend(docs::check(&registry, &output, workflow, input));
+            defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(late::publish(
             &output,

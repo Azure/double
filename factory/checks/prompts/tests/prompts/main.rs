@@ -473,6 +473,10 @@ const TESTS: &[harness::Test] = &[
         replay::page_the_accepted_build_did_not_print_is_rejected,
     ),
     (
+        "setup_that_could_change_a_tool_is_rejected",
+        replay::setup_that_could_change_a_tool_is_rejected,
+    ),
+    (
         "unreproduced_demonstration_is_reported",
         replay::unreproduced_demonstration_is_reported,
     ),
