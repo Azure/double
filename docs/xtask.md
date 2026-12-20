@@ -510,14 +510,14 @@ $ cargo xtask guide-check
 run 1f92008dc8753ba3-aa7ea2835cae9f9e
 guide docs/building.md
 image mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
-ok docs/building.md:108 $ rm -rf target/package
+ok docs/building.md:108 $ rm -rf target/package && cargo xtask package
 ok copy target/package: SHA256SUMS azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu-install.sh azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu.tar.gz
-ok docs/building.md:123 $ sh target/package/azure-double-*-x86_64-unknown-linux-gnu-install.sh
-skip docs/building.md:136 windows
-ok docs/building.md:151 $ azure-double --version
-ok docs/building.md:163 $ azure-double start (running)
+ok docs/building.md:122 $ sh target/package/azure-double-*-x86_64-unknown-linux-gnu-install.sh
+skip docs/building.md:135 windows
+ok docs/building.md:150 $ azure-double --version
+ok docs/building.md:162 $ azure-double start (running)
 ...
-ok docs/building.md:163 stopped with status 0
+ok docs/building.md:162 stopped with status 0
 ```
 
 When a command fails, or prints other output than the guide shows, the task prints `FAILED`, the guide line, and the reason, removes the containers, and exits with status 1. In this run, a copy of the guide shows the version `"2"` for the Testers group, but the group has version `"3"`:
