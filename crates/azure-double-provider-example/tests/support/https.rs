@@ -2,17 +2,24 @@
 //! exports, a rustls client that trusts only the roots a test names, and an operator's own
 //! certificate authority, as the acceptance harness creates for the Microsoft host names.
 
+#[expect(
+    dead_code,
+    reason = "these tests use only the fallible readiness and exit waits"
+)]
+#[path = "../../../azure-double/tests/support/child.rs"]
+mod child;
 #[path = "../../../azure-double/tests/support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, mpsc};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use std::{env, fs, process, thread};
+use std::{env, fs, process};
 
+use child::Child;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, PublicKeyData, SerialNumber,
@@ -28,11 +35,11 @@ use serde_json::Value;
 /// The example executable, which adds the example provider to Azure Double.
 pub const BIN: &str = env!("CARGO_BIN_EXE_azure-double-example");
 /// Bounds every wait, so a hung server fails the test instead of stalling the run.
-pub const HANG_LIMIT: Duration = Duration::from_secs(10);
+pub use child::HANG_LIMIT;
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and
 /// reaps the process.
 pub struct Server {
-    child: Child,
+    _child: Child,
     pub ready: Value,
 }
 
@@ -63,46 +70,27 @@ impl Server {
         Self::try_start_with(BIN, state, args)
     }
 
-    fn try_start_with(bin: &str, state: &Scratch, args: &[&str]) -> Result<Self, String> {
-        let mut child = unseeded::command(bin)
-            .args(args)
-            .env("XDG_STATE_HOME", state.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double-example starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                return Err(format!(
-                    "the server printed no first line ({other:?}); standard error: {stderr}"
-                ));
-            }
-        };
+    pub(super) fn try_start_with(
+        bin: &str,
+        state: &Scratch,
+        args: &[&str],
+    ) -> Result<Self, String> {
+        let mut child = start_child(bin, state, args);
+        let line = child.try_line_within(HANG_LIMIT)?;
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Ok(Self { child, ready })
+        Ok(Self {
+            _child: child,
+            ready,
+        })
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+fn start_child(bin: &str, state: &Scratch, args: &[&str]) -> Child {
+    Child::spawn(
+        unseeded::command(bin)
+            .args(args)
+            .env("XDG_STATE_HOME", state.path()),
+    )
 }
 
 /// Whether `start` with `args`, which ask for HTTPS, refuses to serve it. Azure Double keeps an
@@ -121,32 +109,14 @@ fn refuses_https_with(bin: &str, state: &Scratch, args: &[&str]) -> bool {
     if cfg!(any(unix, windows)) {
         return false;
     }
+    check_https_refusal(bin, state, args);
+    true
+}
+
+pub(super) fn check_https_refusal(bin: &str, state: &Scratch, args: &[&str]) {
     let root = state.path().join("azure-double");
     let root_existed = root.exists();
-    let mut child = unseeded::command(bin)
-        .args(args)
-        .env("XDG_STATE_HOME", state.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double-example starts");
-    let mut stdout = child.stdout.take().expect("standard output is piped");
-    let mut stderr = child.stderr.take().expect("standard error is piped");
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut err = String::new();
-        let _ = stdout.read_to_end(&mut out);
-        let _ = stderr.read_to_string(&mut err);
-        let _ = sender.send((out, err));
-    });
-    let Ok((stdout, stderr)) = receiver.recv_timeout(HANG_LIMIT) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("start kept running instead of refusing HTTPS on a system that keeps no root");
-    };
-    let status = child.wait().expect("the server's status");
+    let (status, stdout, stderr) = start_child(bin, state, args).exit_within(HANG_LIMIT);
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert!(
         stderr.starts_with(
@@ -157,7 +127,6 @@ fn refuses_https_with(bin: &str, state: &Scratch, args: &[&str]) -> bool {
     );
     assert!(stdout.is_empty(), "{stdout:?}");
     assert_eq!(root.exists(), root_existed, "{}", root.display());
-    true
 }
 
 /// The port of an endpoint written `https://<name>:<port>/`. Port 0 means the server reported

@@ -115,9 +115,15 @@ impl Child {
     /// The next line of standard output, with its line ending, within `limit`. Kills the process
     /// and panics with its standard error when no line arrives in time or the output ends.
     pub fn line_within(&mut self, limit: Duration) -> String {
+        self.try_line_within(limit)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Like [`Child::line_within`], but returns the failure for callers that can retry.
+    pub fn try_line_within(&mut self, limit: Duration) -> Result<String, String> {
         let reason = match self.lines.recv_timeout(limit) {
             Ok(line) => match String::from_utf8(line) {
-                Ok(line) => return line,
+                Ok(line) => return Ok(line),
                 Err(error) => format!("standard output is not UTF-8: {error}"),
             },
             Err(RecvTimeoutError::Timeout) => format!("nothing within {limit:?}"),
@@ -126,7 +132,9 @@ impl Child {
         self.kill();
         self.read_stderr_within(polls(limit));
         let stderr = self.take_stderr_lossy();
-        panic!("azure-double printed no line ({reason}); standard error: {stderr}");
+        Err(format!(
+            "azure-double printed no line ({reason}); standard error: {stderr}"
+        ))
     }
 
     /// The JSON object on the next line of standard output, which `--output json` prints when the

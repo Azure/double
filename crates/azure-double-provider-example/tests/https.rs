@@ -29,6 +29,83 @@ use support::{
 const GRAPH: &str = "graph.azure-double.localhost";
 const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
 
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_returns_an_error_when_a_descendant_holds_stderr_open() {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::thread;
+
+    let state = Scratch::new("open-stderr");
+    let child_pid = state.path().join("child.pid");
+    let parent_pid = state.path().join("parent.pid");
+    let pipe = state.path().join("stderr.pipe");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let result = Server::try_start_with(
+            "sh",
+            &state,
+            &[
+                "-c",
+                "readlink /proc/$$/fd/2 > \"$XDG_STATE_HOME/stderr.pipe\"; \
+                 echo $$ > \"$XDG_STATE_HOME/parent.pid\"; echo starting >&2; \
+                 sleep 30 >/dev/null & echo $! > \"$XDG_STATE_HOME/child.pid\"; exit 1",
+            ],
+        );
+        let _ = sender.send((result.err(), state));
+    });
+    let result = receiver.recv_timeout(HANG_LIMIT * 2);
+    let inherited_pipe = fs::read_to_string(child_pid).ok().and_then(|pid| {
+        let pid: u32 = pid.trim().parse().expect("the child process ID");
+        let inherited_pipe = fs::read_link(format!("/proc/{pid}/fd/2")).ok();
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+        inherited_pipe
+    });
+    let (error, _state) = result.expect("startup returns while the descendant holds stderr open");
+    let error = error.expect("the process did not report readiness");
+    assert!(error.contains("standard output ended"), "{error}");
+    assert!(error.contains("standard error: starting"), "{error}");
+    let pipe = fs::read_to_string(pipe).expect("the direct child reports its standard error pipe");
+    assert!(pipe.starts_with("pipe:["), "{pipe}");
+    assert_eq!(
+        inherited_pipe.as_deref(),
+        Some(Path::new(pipe.trim())),
+        "the descendant still holds the same pipe when startup returns"
+    );
+    let pid = fs::read_to_string(parent_pid).expect("the direct child reports its process ID");
+    assert!(!Path::new(&format!("/proc/{}", pid.trim())).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_https_refusal_check_reads_the_exit_without_creating_a_root() {
+    check_https_refusal("refusal", "");
+}
+
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "unexpected refusal output")]
+fn the_https_refusal_check_rejects_stdout() {
+    check_https_refusal("refusal-stdout", "unexpected refusal output");
+}
+
+#[cfg(unix)]
+fn check_https_refusal(test: &str, stdout: &str) {
+    let state = Scratch::new(test);
+    support::check_https_refusal(
+        "sh",
+        &state,
+        &[
+            "-c",
+            "printf '%s' \"$1\"; echo \"Azure Double can't serve HTTPS: Azure Double keeps an \
+             installation root only on Unix systems\" >&2; exit 1",
+            "refusal",
+            stdout,
+        ],
+    );
+}
+
 /// With port 0 in each origin, every listener reports the port it's bound to. A provider sees
 /// the same origins, and each HTTPS listener serves its routes over TLS with the installation
 /// root's leaf, while the portal stays on plain HTTP.
