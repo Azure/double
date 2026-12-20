@@ -1,7 +1,8 @@
 //! Shows that `azure-double cloud register` adds Azure Double's cloud to the released Azure CLI
 //! and Azure PowerShell, so that each signs in and reads a subscription through it, and that
 //! `azure-double cloud unregister` leaves each client's list of clouds, and its selection, as
-//! it was before.
+//! it was before. Register reads the endpoints from the running instance, so the test runs it on
+//! ports other than the defaults, and register refuses, changing nothing, when no instance runs.
 //!
 //! The test needs the Azure CLI's `az`, and PowerShell's `pwsh` with the `Az.Accounts` module,
 //! on `PATH`, builds only with the `engine` feature, and fails when either is missing. Each
@@ -38,16 +39,19 @@ const ARM_APP: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
 const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const SECRET: &str = "cloud-register-client-secret";
 
-/// Resource Manager's origin under the default addressing.
-const RESOURCE_MANAGER: &str = "https://localhost:7401";
+/// Resource Manager's origin: on `localhost`, as under the default addressing, but not on its
+/// default port, so that only the running instance can tell register where it is.
+const RESOURCE_MANAGER: &str = "https://localhost:17401";
+const AUTHORITY: &str = "https://localhost:17402";
 
-/// The origins `cloud register` names for the default addressing: each listener on `localhost`
-/// at its default port.
 const ORIGINS: [(&str, &str); 3] = [
     ("--resource-manager-origin", RESOURCE_MANAGER),
-    ("--authority-origin", "https://localhost:7402"),
-    ("--graph-origin", "https://localhost:7403"),
+    ("--authority-origin", AUTHORITY),
+    ("--graph-origin", "https://localhost:17403"),
 ];
+
+/// A portal address nothing listens at.
+const NO_PORTAL: &str = "http://127.0.0.1:1/";
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -116,6 +120,25 @@ impl Homes {
 
     fn azure_double(&self, args: &[&str]) -> String {
         self.checked(BIN, args, &[])
+    }
+
+    fn record(&self) -> PathBuf {
+        self.state
+            .join("azure-double")
+            .join("cloud-registration.json")
+    }
+
+    /// Puts a file that isn't a record where register keeps its record.
+    fn write_malformed_record(&self) {
+        let directory = self.state.join("azure-double");
+        fs::create_dir_all(&directory).expect("the state directory is created");
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).expect("mode 0700");
+        fs::write(self.record(), "not a record").expect("the file is written");
+    }
+
+    /// Starts Azure Double on free ports, with these homes' state.
+    fn start(&self) -> Instance {
+        Instance::start_with(BIN, &[], &[("XDG_STATE_HOME", self.state.as_os_str())])
     }
 
     /// The clouds the Azure CLI lists, with the active one marked.
@@ -197,6 +220,16 @@ fn start(homes: &Homes) -> Instance {
     );
     assert_eq!(imported.status, 200, "{}", imported.text());
     instance
+}
+
+/// The arguments that register the cloud of the instance whose portal is at `portal`.
+fn register(portal: &str) -> Vec<&str> {
+    vec!["cloud", "register", "--portal", portal]
+}
+
+/// The test's own directory named `name`.
+fn directory(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
 }
 
 /// The value `certificate env` exports as `name`.
@@ -315,7 +348,7 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
 
 #[test]
 fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
-    let homes = Homes::new(&PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cloud-register"));
+    let homes = Homes::new(&directory("cloud-register"));
     select_other_clouds(&homes);
     let clouds_before = homes.azure_cli_clouds();
     let environments_before = homes.azure_powershell_environments();
@@ -329,12 +362,12 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
         "{environments_before}"
     );
 
-    let _instance = start(&homes);
+    let instance = start(&homes);
     let environment = homes.azure_double(&["certificate", "env"]);
     let root = exported(&environment, "NODE_EXTRA_CA_CERTS");
     let directories = exported(&environment, "SSL_CERT_DIR");
 
-    let registered = homes.azure_double(&["cloud", "register"]);
+    let registered = homes.azure_double(&register(instance.endpoint("portal")));
     // Under the default, every address is one Azure Double listens at: none is the public
     // cloud's.
     for public in [
@@ -360,6 +393,26 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
         homes.azure_cli_clouds().contains("AzureDouble\tTrue"),
         "the Azure CLI uses the registered cloud"
     );
+    // The registered endpoints are the ones the instance serves, ports included.
+    let endpoints = homes.checked(
+        "az",
+        &[
+            "cloud",
+            "show",
+            "--name",
+            "AzureDouble",
+            "--query",
+            "[endpoints.resourceManager, endpoints.activeDirectory]",
+            "--output",
+            "tsv",
+        ],
+        &[],
+    );
+    assert_eq!(
+        endpoints.split_whitespace().collect::<Vec<_>>(),
+        [format!("{RESOURCE_MANAGER}/").as_str(), AUTHORITY],
+        "{registered}"
+    );
 
     read_through_the_registered_cloud(&homes, &root, &directories);
 
@@ -381,11 +434,75 @@ fn registered_clients_sign_in_through_the_cloud_and_unregister_restores_them() {
     assert_eq!(homes.azure_powershell_environments(), environments_before);
     assert_eq!(homes.azure_powershell_context(), "context=previous");
     assert!(
-        !homes
-            .state
-            .join("azure-double")
-            .join("cloud-registration.json")
-            .exists(),
-        "unregister removes the record of what register replaced"
+        !homes.record().exists(),
+        "unregister removes the record of what register changed"
     );
+}
+
+#[test]
+fn register_changes_nothing_when_no_instance_answers() {
+    let homes = Homes::new(&directory("cloud-register-no-instance"));
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+
+    // With no instance running, register has no endpoints to register: it changes nothing and
+    // names the command that starts one.
+    let refused = homes.run(BIN, &register(NO_PORTAL), &[]);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
+    assert!(
+        text(&refused.stderr).contains("'azure-double start'"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert_eq!(homes.azure_powershell_environments(), environments_before);
+    assert!(
+        !homes.record().exists(),
+        "a refused register records nothing"
+    );
+}
+
+#[test]
+fn a_malformed_record_stops_register_before_it_changes_anything() {
+    let homes = Homes::new(&directory("cloud-register-malformed-register"));
+    homes.checked("az", &["cloud", "set", "--name", "AzureChinaCloud"], &[]);
+    let clouds_before = homes.azure_cli_clouds();
+    homes.write_malformed_record();
+    let instance = homes.start();
+
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+    let refused = homes.run(BIN, &args, &[]);
+    assert_ne!(refused.status.code(), Some(0), "{}", text(&refused.stdout));
+    assert!(
+        text(&refused.stderr).contains("isn't a record Azure Double wrote"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+}
+
+#[test]
+fn a_malformed_record_stops_unregister_before_it_changes_anything() {
+    let homes = Homes::new(&directory("cloud-register-malformed-unregister"));
+    homes.checked("az", &["cloud", "set", "--name", "AzureChinaCloud"], &[]);
+    let instance = homes.start();
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+    homes.azure_double(&args);
+    let clouds_registered = homes.azure_cli_clouds();
+    assert!(
+        clouds_registered.contains("AzureDouble\tTrue"),
+        "{clouds_registered}"
+    );
+    homes.write_malformed_record();
+
+    let refused = homes.run(BIN, &["cloud", "unregister", "--client", "azure-cli"], &[]);
+    assert_ne!(refused.status.code(), Some(0), "{}", text(&refused.stdout));
+    assert!(
+        text(&refused.stderr).contains("isn't a record Azure Double wrote"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert_eq!(homes.azure_cli_clouds(), clouds_registered);
 }

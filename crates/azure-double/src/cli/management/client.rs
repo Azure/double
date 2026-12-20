@@ -12,9 +12,9 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 const ANSWER_LIMIT: Duration = Duration::from_secs(60);
 
 /// The portal address a command calls, from `--portal`.
-pub(super) struct Portal {
+pub(in crate::cli) struct Portal {
     /// The address as given, for messages.
-    pub(super) url: String,
+    pub(in crate::cli) url: String,
     /// The host and port, as sent in the `Host` header.
     authority: String,
     /// The host name or address to connect to.
@@ -25,7 +25,7 @@ pub(super) struct Portal {
 impl Portal {
     /// Reads an `http://` address on a loopback host name, with an optional port and an optional
     /// trailing slash, such as `http://127.0.0.1:7400/`. Returns `None` for any other address.
-    pub(super) fn parse(url: &str) -> Option<Self> {
+    pub(in crate::cli) fn parse(url: &str) -> Option<Self> {
         let scheme = url.get(..7)?;
         if !scheme.eq_ignore_ascii_case("http://") {
             return None;
@@ -54,23 +54,23 @@ impl Portal {
 }
 
 /// One HTTP request to the management API.
-pub(super) struct Request<'a> {
-    pub(super) method: &'a str,
+pub(in crate::cli) struct Request<'a> {
+    pub(in crate::cli) method: &'a str,
     /// The path, already percent-encoded.
-    pub(super) path: &'a str,
-    pub(super) if_match: Option<&'a str>,
+    pub(in crate::cli) path: &'a str,
+    pub(in crate::cli) if_match: Option<&'a str>,
     /// The JSON body, sent with `Content-Type: application/json`, or `None` for a read.
-    pub(super) body: Option<&'a str>,
+    pub(in crate::cli) body: Option<&'a str>,
 }
 
 /// The instance's answer: the status code and the body.
-pub(super) struct Answer {
-    pub(super) status: u16,
-    pub(super) body: Vec<u8>,
+pub(in crate::cli) struct Answer {
+    pub(in crate::cli) status: u16,
+    pub(in crate::cli) body: Vec<u8>,
 }
 
 /// Why a request got no answer.
-pub(super) enum Failure {
+pub(in crate::cli) enum Failure {
     /// Nothing accepted the connection.
     Unreachable(io::Error),
     /// The connection failed, or the answer isn't HTTP.
@@ -78,7 +78,7 @@ pub(super) enum Failure {
 }
 
 /// Sends `request` to `portal` and reads the answer.
-pub(super) fn send(portal: &Portal, request: &Request<'_>) -> Result<Answer, Failure> {
+pub(in crate::cli) fn send(portal: &Portal, request: &Request<'_>) -> Result<Answer, Failure> {
     let stream = connect(portal).map_err(Failure::Unreachable)?;
     exchange(stream, portal, request).map_err(Failure::NoAnswer)
 }

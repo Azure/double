@@ -18,6 +18,8 @@ mod management;
 mod portal;
 mod start;
 
+pub(crate) use cloud::Registration;
+
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
 const BUILT_IN_GROUPS: [(&str, &str); 5] = [

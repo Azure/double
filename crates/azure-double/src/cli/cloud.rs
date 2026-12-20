@@ -1,7 +1,8 @@
-//! The `azure-double cloud` command group. `register` adds Azure Double's endpoints, as a cloud
-//! named by the cloud profile of the addressing, to each installed client that keeps a list of clouds: the Azure CLI and
-//! Azure PowerShell. `unregister` removes them. Each command states every change before it makes
-//! it, with the command that undoes it, and changes nothing else.
+//! The `azure-double cloud` command group. `register` adds the cloud a running Azure Double
+//! serves, with the endpoints it serves at, to each installed client that keeps a list of
+//! clouds: the Azure CLI and Azure PowerShell. `unregister` removes what `register` added and
+//! selects again what it replaced. Each command states every change before it makes it, with
+//! the command that undoes it, and changes nothing else.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -10,49 +11,47 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode, Stdio};
 
-use azure_double_provider::cloud::{CloudProfile, DEFAULT_SUFFIX};
-use azure_double_provider::{Host, usage_error};
+use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::{Host, Origins, usage_error};
 use serde_json::{Map, Value, json};
 
 use super::certificate::{NO_STATE_DIRECTORY, state_directory};
 use super::change::state_change;
-use super::start::default_port;
+use super::management::DEFAULT_PORTAL;
+use super::management::client::{self, Failure, Portal};
 use crate::environment::{Environment, Variable};
 
 /// The cloud the Azure CLI selects when nothing else was selected before `register`.
 const AZURE_CLI_DEFAULT_CLOUD: &str = "AzureCloud";
 
-/// The file in Azure Double's state directory that records, for each Azure CLI configuration
-/// directory, the cloud that was selected before `register` selected Azure Double's, so
-/// `unregister` selects it again.
+/// The file in Azure Double's state directory that records what `register` added to each client
+/// and what the client had selected before, so `unregister` removes the one and selects the other
+/// again.
 const RECORD: &str = "cloud-registration.json";
 
 const HELP: &str = "\
-Usage: azure-double cloud register [--addressing localhost|named] [--name-suffix <suffix>]
-                                   [--client azure-cli|azure-powershell]... [--output json]
-       azure-double cloud unregister [--addressing localhost|named] [--name-suffix <suffix>]
-                                     [--client azure-cli|azure-powershell]... [--output json]
+Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-powershell]...
+                                   [--output json]
+       azure-double cloud unregister [--client azure-cli|azure-powershell]... [--output json]
 
-Registers Azure Double as a cloud in the clients on this machine that keep a list of clouds, or
-removes it. The cloud is named AzureDouble under the default, and named after the suffix under
-Azure Double's own cloud. Before each change, the command states the change, what it affects,
-and the command that undoes it. It changes nothing else.
+Registers the cloud a running Azure Double serves in the clients on this machine that keep a
+list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
+instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble under
+the default, and named after the name suffix under Azure Double's own cloud. Before each change,
+the command states the change, what it affects, and the command that undoes it. It changes
+nothing else.
 
 Commands:
   register    Add the cloud to the Azure CLI and select it, and add it as an environment to
               Azure PowerShell, each when it's installed. Azure PowerShell selects an
-              environment when you sign in: Connect-AzAccount -Environment <name>.
-  unregister  Remove the cloud from each client that has it. When the Azure CLI has it
-              selected, first select the cloud that was selected before register.
+              environment when you sign in: Connect-AzAccount -Environment <name>. When no
+              instance answers, register changes nothing.
+  unregister  Remove the cloud register added from each client, and select again the cloud or
+              context that was selected before register.
 
 Options:
-  --addressing <addressing>
-           The addressing Azure Double runs with: localhost (the default), with each service
-           at https://localhost:<port> on its default port, or named, with each service at
-           https://<service>.<suffix>, Azure Double's own cloud.
-  --name-suffix <suffix>
-           With --addressing named, the DNS suffix of the names. It ends in .localhost.
-           The default is azure-double.localhost.
+  --portal <url>
+           With register, the running instance's portal address. Default: http://127.0.0.1:7400/
   --client <client>
            Change only this client: azure-cli or azure-powershell. Repeat it for both. A client
            this option names must be installed. Without it, the command changes each installed
@@ -65,7 +64,8 @@ Options:
 const HELP_COMMAND: &str = "azure-double cloud --help";
 
 /// The endpoints and identifiers a client needs to use Azure Double as a cloud.
-pub(super) struct Registration {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Registration {
     /// The name clients list the cloud under, from the cloud profile.
     pub(super) name: String,
     /// The Resource Manager endpoint, ending in `/`.
@@ -79,38 +79,6 @@ pub(super) struct Registration {
     pub(super) graph: String,
     /// The DNS suffix of vault names, without a leading `.`, when vaults have names under one.
     pub(super) key_vault_suffix: Option<String>,
-}
-
-/// How clients reach Azure Double.
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Addressing {
-    /// Each service at `https://localhost:<port>`, with the public cloud's identifiers.
-    Localhost,
-    /// Each service at `https://<service>.<suffix>`, Azure Double's own cloud, whose profile
-    /// this is.
-    Named(Box<CloudProfile>),
-}
-
-impl Addressing {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Localhost => "localhost",
-            Self::Named(_) => "named",
-        }
-    }
-
-    /// The options that select this addressing on the command line, for the undo command.
-    fn options(&self) -> String {
-        match self {
-            Self::Localhost => String::new(),
-            Self::Named(cloud) => match cloud.suffix.as_deref() {
-                Some(suffix) if suffix != DEFAULT_SUFFIX => {
-                    format!(" --addressing named --name-suffix {suffix}")
-                }
-                _ => " --addressing named".to_owned(),
-            },
-        }
-    }
 }
 
 impl Registration {
@@ -133,29 +101,43 @@ impl Registration {
         }
     }
 
-    /// The registration for `addressing`. Each address is the profile's when it names one, and
-    /// otherwise the listener's on `localhost` at its default port: the public profile names no
-    /// address, so the default never sends a client to a public host.
-    fn for_addressing(addressing: &Addressing) -> Self {
-        let public = CloudProfile::public();
-        let cloud = match addressing {
-            Addressing::Localhost => &public,
-            Addressing::Named(cloud) => cloud,
-        };
-        let origin = |address: Option<&str>, host| match address {
-            Some(name) => format!("https://{name}/"),
-            None => format!("https://localhost:{}/", default_port(host)),
-        };
-        Self::for_listeners(
-            cloud,
-            &origin(
-                cloud.resource_manager_host.as_deref(),
-                Host::ResourceManager,
-            ),
-            &origin(cloud.authority_host.as_deref(), Host::Authority),
-            &origin(cloud.graph_host.as_deref(), Host::Graph),
-            cloud.key_vault_dns_suffix.clone(),
-        )
+    /// The registration of the cloud the hosts at `origins` serve, or `None` when Resource
+    /// Manager, the authority, or Microsoft Graph doesn't run.
+    pub(crate) fn of(origins: &Origins) -> Option<Self> {
+        Some(Self::for_listeners(
+            origins.cloud(),
+            origins.get(Host::ResourceManager)?,
+            origins.get(Host::Authority)?,
+            origins.get(Host::Graph)?,
+            origins.key_vault_dns_suffix(),
+        ))
+    }
+
+    /// The registration as the portal's `/api/status` reports it, in its `cloud` field.
+    pub(crate) fn to_json(&self) -> Value {
+        let mut cloud = json!({
+            "name": self.name,
+            "resourceManager": self.resource_manager,
+            "authority": self.authority,
+            "resourceManagerAudience": self.audience,
+            "graph": self.graph,
+        });
+        if let Some(suffix) = &self.key_vault_suffix {
+            cloud["keyVaultDnsSuffix"] = json!(suffix);
+        }
+        cloud
+    }
+
+    fn from_json(cloud: &Value) -> Option<Self> {
+        let text = |key: &str| -> Option<String> { Some(cloud.get(key)?.as_str()?.to_owned()) };
+        Some(Self {
+            name: text("name")?,
+            resource_manager: text("resourceManager")?,
+            authority: text("authority")?,
+            audience: text("resourceManagerAudience")?,
+            graph: text("graph")?,
+            key_vault_suffix: text("keyVaultDnsSuffix"),
+        })
     }
 
     /// The arguments to `az` that register this cloud, from `cloud register` on. The Key Vault
@@ -244,11 +226,21 @@ enum Command {
     Unregister,
 }
 
+impl Command {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Register => "register",
+            Self::Unregister => "unregister",
+        }
+    }
+}
+
 /// A parsed command line.
 #[derive(Debug, PartialEq, Eq)]
 struct Request {
     command: Command,
-    addressing: Addressing,
+    /// The portal address `--portal` gives, already checked to be one.
+    portal: Option<String>,
     /// The clients `--client` names, or none to mean each installed client.
     clients: Vec<Client>,
     json: bool,
@@ -305,9 +297,20 @@ pub(super) fn run(
         writeln!(io::stderr().lock(), "{NO_STATE_DIRECTORY}")?;
         return Ok(ExitCode::FAILURE);
     };
+    let portal = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
+    let registration = match request.command {
+        Command::Register => match running_registration(portal) {
+            Ok(registration) => Some(registration),
+            Err(message) => {
+                writeln!(io::stderr().lock(), "{message}")?;
+                return Ok(ExitCode::FAILURE);
+            }
+        },
+        Command::Unregister => None,
+    };
     let session = Session {
         request: &request,
-        registration: Registration::for_addressing(&request.addressing),
+        registration,
         record: state.join(RECORD),
         state,
         configuration: environment
@@ -329,7 +332,7 @@ pub(super) fn run(
                 format!(
                     "{} isn't installed, so azure-double cloud {} changed nothing in it.",
                     capitalized(client.label()),
-                    session.command_name()
+                    request.command.name()
                 ),
             ),
             Ok(None) => Outcome::new(
@@ -352,10 +355,12 @@ pub(super) fn run(
     let failed = outcomes.iter().any(|outcome| outcome.failed);
     if request.json {
         let mut document = json!({
-            "cloud": session.registration.name,
             "clients": outcomes.into_iter().map(|outcome| Value::Object(outcome.entry)).collect::<Vec<_>>(),
         });
-        document["addressing"] = json!(request.addressing.name());
+        if let Some(registration) = &session.registration {
+            document["cloud"] = json!(registration.name);
+            document["portal"] = json!(portal);
+        }
         let mut stdout = io::stdout().lock();
         serde_json::to_writer_pretty(&mut stdout, &document)?;
         writeln!(stdout)?;
@@ -364,6 +369,48 @@ pub(super) fn run(
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    })
+}
+
+/// The registration of the cloud the instance whose portal is at `url` serves, which its
+/// `/api/status` reports from the same origins `start` prints.
+fn running_registration(url: &str) -> Result<Registration, String> {
+    let unchanged = "so azure-double cloud register changed nothing";
+    let pass = "pass --portal with the portal address 'azure-double start' prints";
+    let portal = Portal::parse(url)
+        .ok_or_else(|| format!("{url} isn't a loopback http:// address, {unchanged}."))?;
+    let request = client::Request {
+        method: "GET",
+        path: "/api/status",
+        if_match: None,
+        body: None,
+    };
+    let answer = client::send(&portal, &request).map_err(|failure| match failure {
+        Failure::Unreachable(error) => format!(
+            "No Azure Double instance answers at {url} ({error}), {unchanged}. Start one with \
+             'azure-double start', or {pass}."
+        ),
+        Failure::NoAnswer(error) => format!(
+            "Something at {url} accepted the connection but didn't answer as Azure Double does \
+             ({error}), {unchanged}. To register an instance that runs, {pass}."
+        ),
+    })?;
+    let status: Option<Value> = (answer.status == 200)
+        .then(|| serde_json::from_slice(&answer.body).ok())
+        .flatten();
+    let Some(status) = status else {
+        return Err(format!(
+            "{url} didn't answer as Azure Double's portal does (status {}), {unchanged}. To \
+             register an instance that runs, {pass}.",
+            answer.status
+        ));
+    };
+    Registration::from_json(&status["cloud"]).ok_or_else(|| {
+        format!(
+            "The instance at {url} doesn't run Resource Manager, the authority, and Microsoft \
+             Graph, so it serves no cloud to register, {unchanged}. Start an instance that runs \
+             them with 'azure-double start'."
+        )
     })
 }
 
@@ -382,8 +429,7 @@ struct Usage(&'static str, OsString);
 /// Reads the arguments after `cloud`. `None` means the help.
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Usage> {
     let mut command = None;
-    let mut addressing = None;
-    let mut suffix = None;
+    let mut portal = None;
     let mut clients = Vec::new();
     let mut json = false;
     let mut wants_help = false;
@@ -396,15 +442,18 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Us
         };
         if arg == "--help" && !wants_help {
             wants_help = true;
-        } else if arg == "--addressing" && addressing.is_none() && command.is_some() {
+        } else if arg == "--portal" && portal.is_none() && command == Some(Command::Register) {
             let given = value(&mut args)?;
-            addressing = Some(match given.to_str() {
-                Some("localhost") => false,
-                Some("named") => true,
-                _ => return Err(Usage("Unknown addressing", given)),
-            });
-        } else if arg == "--name-suffix" && suffix.is_none() && command.is_some() {
-            suffix = Some(value(&mut args)?);
+            match given.to_str().filter(|url| Portal::parse(url).is_some()) {
+                Some(url) => portal = Some(url.to_owned()),
+                None => {
+                    return Err(Usage(
+                        "--portal must be a loopback http:// address, such as \
+                         http://127.0.0.1:7400/, not",
+                        given,
+                    ));
+                }
+            }
         } else if arg == "--client" && command.is_some() {
             let given = value(&mut args)?;
             match Client::parse(&given) {
@@ -431,34 +480,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Us
     let Some(command) = command.filter(|_| !wants_help) else {
         return Ok(None);
     };
-    let addressing = match (addressing, suffix) {
-        (Some(true), suffix) => {
-            let suffix = suffix.unwrap_or_else(|| OsString::from(DEFAULT_SUFFIX));
-            match suffix
-                .to_str()
-                .and_then(|name| CloudProfile::azure_double(name).ok())
-            {
-                Some(cloud) => Addressing::Named(Box::new(cloud)),
-                None => {
-                    return Err(Usage(
-                        "Expected lowercase DNS labels that end in .localhost for --name-suffix, \
-                         not",
-                        suffix,
-                    ));
-                }
-            }
-        }
-        (_, Some(_)) => {
-            return Err(Usage(
-                "Missing --addressing named for",
-                OsString::from("--name-suffix"),
-            ));
-        }
-        _ => Addressing::Localhost,
-    };
     Ok(Some(Request {
         command,
-        addressing,
+        portal,
         clients,
         json,
     }))
@@ -467,7 +491,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Us
 /// One run of `register` or `unregister`.
 struct Session<'a> {
     request: &'a Request,
-    registration: Registration,
+    /// What `register` registers, or `None` for `unregister`, which reads what to remove from
+    /// the record.
+    registration: Option<Registration>,
     state: PathBuf,
     record: PathBuf,
     /// `AZURE_CONFIG_DIR`, when it's set.
@@ -475,20 +501,15 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
-    fn command_name(&self) -> &'static str {
-        match self.request.command {
-            Command::Register => "register",
-            Command::Unregister => "unregister",
-        }
-    }
-
     /// Makes the change in `client`. `None` means the client isn't installed.
     fn change(&self, client: Client) -> Result<Option<Outcome>, String> {
-        match (self.request.command, client) {
-            (Command::Register, Client::AzureCli) => self.register_azure_cli(),
-            (Command::Unregister, Client::AzureCli) => self.unregister_azure_cli(),
-            (Command::Register, Client::AzurePowerShell) => self.register_azure_powershell(),
-            (Command::Unregister, Client::AzurePowerShell) => self.unregister_azure_powershell(),
+        match (&self.registration, client) {
+            (Some(registration), Client::AzureCli) => self.register_azure_cli(registration),
+            (Some(registration), Client::AzurePowerShell) => {
+                self.register_azure_powershell(registration)
+            }
+            (None, Client::AzureCli) => self.unregister_azure_cli(),
+            (None, Client::AzurePowerShell) => self.unregister_azure_powershell(),
         }
     }
 
@@ -501,15 +522,13 @@ impl Session<'_> {
     }
 
     /// The command that registers again what `unregister` removes.
-    fn register_undo(&self, client: Client) -> String {
+    fn register_undo(client: Client) -> String {
         format!("azure-double cloud register --client {}", client.name())
-            + &self.request.addressing.options()
     }
 
     /// The command that removes what `register` adds.
-    fn unregister_undo(&self, client: Client) -> String {
+    fn unregister_undo(client: Client) -> String {
         format!("azure-double cloud unregister --client {}", client.name())
-            + &self.request.addressing.options()
     }
 
     /// The Azure CLI configuration directory, as the change names it.
@@ -528,26 +547,37 @@ impl Session<'_> {
         self.configuration.clone().unwrap_or_default()
     }
 
-    fn register_azure_cli(&self) -> Result<Option<Outcome>, String> {
-        let cloud = self.registration.name.as_str();
+    fn register_azure_cli(&self, registration: &Registration) -> Result<Option<Outcome>, String> {
+        let cloud = registration.name.as_str();
         let client = Client::AzureCli;
         let Some(clouds) = azure_cli_clouds()? else {
             return Ok(None);
         };
+        // The record is read, and written, before the client changes, so a record that can't be
+        // read or written stops the command before it changes anything.
+        let mut record = self.read_record()?;
+        let recorded = record.azure_cli.get(&self.record_key()).cloned();
+        if let Some(earlier) = recorded.as_ref().filter(|earlier| earlier.cloud != cloud) {
+            return Err(format!(
+                "The Azure CLI configuration in {} has the cloud {} from an earlier \
+                 azure-double cloud register, so register changed nothing in it. Run \
+                 'azure-double cloud unregister --client azure-cli' first.",
+                self.azure_cli_configuration(),
+                earlier.cloud
+            ));
+        }
         let active = active_cloud(&clouds)
             .unwrap_or(AZURE_CLI_DEFAULT_CLOUD)
             .to_owned();
-        let existing = clouds
-            .iter()
-            .find(|cloud| cloud["name"] == self.registration.name.as_str());
-        let undo = self.unregister_undo(client);
+        let existing = clouds.iter().find(|listed| listed["name"] == cloud);
+        let undo = Self::unregister_undo(client);
         let affects = format!(
             "Azure CLI commands that use the configuration in {} send sign-ins and requests to \
              Azure Double until another cloud is selected.",
             self.azure_cli_configuration()
         );
-        let registered = match existing {
-            Some(listed) if !same_azure_cli_cloud(listed, &self.registration) => {
+        let change = match existing {
+            Some(listed) if !same_azure_cli_cloud(listed, registration) => {
                 return Err(format!(
                     "The Azure CLI already has a cloud named {cloud} with other endpoints, so \
                      azure-double cloud register changed nothing in it. Run 'azure-double cloud \
@@ -564,32 +594,40 @@ impl Session<'_> {
                              selected. Nothing changed."
                         ),
                     )
+                    .with("cloud", cloud)
                     .with("selected", true),
                 ));
             }
-            Some(_) => {
-                let change =
-                    format!("Select the cloud {cloud} in the Azure CLI in place of {active}.");
-                self.announce(&change, &affects, &undo)?;
-                false
-            }
-            None => {
-                let change = format!(
-                    "Register the cloud {cloud} in the Azure CLI, with Resource Manager at {}, \
-                     and select it in place of {active}.",
-                    self.registration.resource_manager
-                );
-                self.announce(&change, &affects, &undo)?;
-                azure_cli(&self.registration.azure_cli_arguments())?;
-                true
-            }
+            Some(_) => None,
+            None => Some(format!(
+                "Register the cloud {cloud} in the Azure CLI, with Resource Manager at {} and \
+                 the authority at {}, and select it in place of {active}.",
+                registration.resource_manager, registration.authority
+            )),
         };
-        self.update_record(|record| {
-            record.azure_cli.insert(self.record_key(), active.clone());
+        let registers = change.is_some();
+        let previous = recorded.map_or_else(|| active.clone(), |earlier| earlier.previous);
+        record.azure_cli.insert(
+            self.record_key(),
+            AzureCliEntry {
+                cloud: cloud.to_owned(),
+                previous: previous.clone(),
+            },
+        );
+        self.write_record(&record).map_err(|error| {
+            format!("{error}, so azure-double cloud register changed nothing in the Azure CLI.")
         })?;
-        azure_cli(&["cloud", "set", "--name", cloud])
-            .map_err(|error| format!("{error}\nTo remove what register changed, run '{undo}'."))?;
-        let line = if registered {
+        let change = change.unwrap_or_else(|| {
+            format!("Select the cloud {cloud} in the Azure CLI in place of {active}.")
+        });
+        self.announce(&change, &affects, &undo)?;
+        let with_undo =
+            |error: String| format!("{error}\nTo remove what register changed, run '{undo}'.");
+        if registers {
+            azure_cli(&registration.azure_cli_arguments()).map_err(with_undo)?;
+        }
+        azure_cli(&["cloud", "set", "--name", cloud]).map_err(with_undo)?;
+        let line = if registers {
             format!("Registered the cloud {cloud} in the Azure CLI and selected it.")
         } else {
             format!("Selected the cloud {cloud} in the Azure CLI.")
@@ -597,37 +635,60 @@ impl Session<'_> {
         Ok(Some(
             Outcome::new(
                 client,
-                if registered { "registered" } else { "selected" },
+                if registers { "registered" } else { "selected" },
                 line,
             )
+            .with("cloud", cloud)
             .with("selected", true)
-            .with("previous", active)
+            .with("previous", previous)
             .with("undo", undo),
         ))
     }
 
     fn unregister_azure_cli(&self) -> Result<Option<Outcome>, String> {
-        let cloud = self.registration.name.as_str();
         let client = Client::AzureCli;
         let Some(clouds) = azure_cli_clouds()? else {
             return Ok(None);
         };
-        if !clouds.iter().any(|listed| listed["name"] == cloud) {
+        let mut record = self.read_record()?;
+        let key = self.record_key();
+        let Some(entry) = record.azure_cli.get(&key).cloned() else {
             return Ok(Some(Outcome::new(
                 client,
                 "unchanged",
-                format!("The Azure CLI has no cloud named {cloud}. Nothing changed."),
+                format!(
+                    "azure-double cloud register added no cloud to the Azure CLI configuration \
+                     in {}. Nothing changed.",
+                    self.azure_cli_configuration()
+                ),
             )));
+        };
+        let cloud = entry.cloud.as_str();
+        if !clouds.iter().any(|listed| listed["name"] == cloud) {
+            record.azure_cli.remove(&key);
+            self.write_record(&record)?;
+            return Ok(Some(
+                Outcome::new(
+                    client,
+                    "unchanged",
+                    format!("The Azure CLI has no cloud named {cloud}. Nothing changed."),
+                )
+                .with("cloud", cloud),
+            ));
         }
+        // Writing the record as it is before the client changes shows that it can be written
+        // once the client has changed.
+        self.write_record(&record).map_err(|error| {
+            format!("{error}, so azure-double cloud unregister changed nothing in the Azure CLI.")
+        })?;
         let selected = active_cloud(&clouds) == Some(cloud);
         let restore = selected.then(|| {
-            self.read_record()
-                .ok()
-                .and_then(|record| record.azure_cli.get(&self.record_key()).cloned())
+            Some(entry.previous.as_str())
                 .filter(|previous| {
-                    previous != cloud && clouds.iter().any(|cloud| cloud["name"] == **previous)
+                    *previous != cloud && clouds.iter().any(|listed| listed["name"] == *previous)
                 })
-                .unwrap_or_else(|| AZURE_CLI_DEFAULT_CLOUD.to_owned())
+                .unwrap_or(AZURE_CLI_DEFAULT_CLOUD)
+                .to_owned()
         });
         let change = match &restore {
             Some(previous) => format!(
@@ -640,37 +701,54 @@ impl Session<'_> {
             "Azure CLI commands that use the configuration in {} no longer reach Azure Double.",
             self.azure_cli_configuration()
         );
-        let undo = self.register_undo(client);
+        let undo = Self::register_undo(client);
         self.announce(&change, &affects, &undo)?;
         if let Some(previous) = &restore {
             azure_cli(&["cloud", "set", "--name", previous])?;
         }
         azure_cli(&["cloud", "unregister", "--name", cloud])?;
-        self.update_record(|record| {
-            record.azure_cli.remove(&self.record_key());
-        })?;
+        record.azure_cli.remove(&key);
+        self.write_record(&record)?;
         let line = match &restore {
             Some(previous) => format!(
                 "Selected the cloud {previous} in the Azure CLI and removed the cloud {cloud}."
             ),
             None => format!("Removed the cloud {cloud} from the Azure CLI."),
         };
-        let mut outcome = Outcome::new(client, "unregistered", line).with("undo", undo);
+        let mut outcome = Outcome::new(client, "unregistered", line)
+            .with("cloud", cloud)
+            .with("undo", undo);
         if let Some(previous) = restore {
             outcome = outcome.with("restored", previous);
         }
         Ok(Some(outcome))
     }
 
-    fn register_azure_powershell(&self) -> Result<Option<Outcome>, String> {
-        let cloud = self.registration.name.as_str();
+    fn register_azure_powershell(
+        &self,
+        registration: &Registration,
+    ) -> Result<Option<Outcome>, String> {
+        let cloud = registration.name.as_str();
         let client = Client::AzurePowerShell;
         let Some(found) = azure_powershell_state(cloud)? else {
             return Ok(None);
         };
+        let mut record = self.read_record()?;
+        let recorded = record.azure_powershell.clone();
+        if let Some(earlier) = recorded
+            .as_ref()
+            .filter(|earlier| earlier.environment != cloud)
+        {
+            return Err(format!(
+                "Azure PowerShell has the environment {} from an earlier azure-double cloud \
+                 register, so register changed nothing in it. Run 'azure-double cloud \
+                 unregister --client azure-powershell' first.",
+                earlier.environment
+            ));
+        }
         let sign_in = format!("Connect-AzAccount -Environment {cloud}");
         if let Some(environment) = found.environment {
-            if same_az_environment(&environment, &self.registration) {
+            if same_az_environment(&environment, registration) {
                 return Ok(Some(
                     Outcome::new(
                         client,
@@ -680,6 +758,7 @@ impl Session<'_> {
                              changed. Sign in to use it: {sign_in}"
                         ),
                     )
+                    .with("cloud", cloud)
                     .with("signIn", sign_in),
                 ));
             }
@@ -690,43 +769,55 @@ impl Session<'_> {
                  register again."
             ));
         }
-        let previous = found
-            .context
-            .filter(|context| context.environment != cloud)
-            .map(|context| context.name);
-        let undo = self.unregister_undo(client);
+        let previous = match recorded {
+            Some(earlier) => earlier.previous_context,
+            None => found
+                .context
+                .filter(|context| context.environment != cloud)
+                .map(|context| context.name),
+        };
+        record.azure_powershell = Some(AzurePowerShellEntry {
+            environment: cloud.to_owned(),
+            previous_context: previous.clone(),
+        });
+        self.write_record(&record).map_err(|error| {
+            format!("{error}, so azure-double cloud register changed nothing in Azure PowerShell.")
+        })?;
+        let undo = Self::unregister_undo(client);
+        let selects = format!(
+            "Azure PowerShell lists the environment {cloud} for this user. Register doesn't \
+             select it: a session uses it once it signs in with {sign_in}, which makes its \
+             context the default."
+        );
         let affects = match &previous {
             Some(previous) => format!(
-                "Azure PowerShell lists the environment {cloud} for this user. A session uses it \
-                 only when it signs in with -Environment {cloud}. Unregister selects the context \
-                 {previous} again if a sign-in to {cloud} replaces it."
+                "{selects} Unregister selects the context {previous}, the default now, again."
             ),
-            None => format!(
-                "Azure PowerShell lists the environment {cloud} for this user. A session uses it \
-                 only when it signs in with -Environment {cloud}."
-            ),
+            None => selects,
         };
         self.announce(
             &format!(
-                "Add the environment {cloud} to Azure PowerShell, with Resource Manager at {}.",
-                self.registration.resource_manager
+                "Add the environment {cloud} to Azure PowerShell, with Resource Manager at {} and \
+                 the authority at {}.",
+                registration.resource_manager, registration.authority
             ),
             &affects,
             &undo,
         )?;
-        self.update_record(|record| record.azure_powershell.clone_from(&previous))?;
-        azure_powershell(&format!(
-            "{} | Out-Null",
-            self.registration.add_az_environment()
-        ))?
-        .ok_or_else(|| "Azure PowerShell stopped being available.".to_owned())?;
+        azure_powershell(&format!("{} | Out-Null", registration.add_az_environment()))
+            .and_then(|ran| {
+                ran.ok_or_else(|| "Azure PowerShell stopped being available.".to_owned())
+            })
+            .map_err(|error| format!("{error}\nTo remove what register changed, run '{undo}'."))?;
         let mut outcome = Outcome::new(
             client,
             "registered",
             format!(
-                "Added the environment {cloud} to Azure PowerShell. Sign in to use it: {sign_in}"
+                "Added the environment {cloud} to Azure PowerShell. Next, sign in to use it: \
+                 {sign_in}"
             ),
         )
+        .with("cloud", cloud)
         .with("selected", false)
         .with("signIn", sign_in);
         if let Some(previous) = previous {
@@ -736,29 +827,47 @@ impl Session<'_> {
     }
 
     fn unregister_azure_powershell(&self) -> Result<Option<Outcome>, String> {
-        let cloud = self.registration.name.as_str();
         let client = Client::AzurePowerShell;
+        let mut record = self.read_record()?;
+        let Some(entry) = record.azure_powershell.clone() else {
+            return Ok(azure_powershell("$null")?.map(|_| {
+                Outcome::new(
+                    client,
+                    "unchanged",
+                    "azure-double cloud register added no environment to Azure PowerShell. \
+                     Nothing changed."
+                        .to_owned(),
+                )
+            }));
+        };
+        let cloud = entry.environment.as_str();
         let Some(found) = azure_powershell_state(cloud)? else {
             return Ok(None);
         };
         if found.environment.is_none() {
-            return Ok(Some(Outcome::new(
-                client,
-                "unchanged",
-                format!("Azure PowerShell has no environment named {cloud}. Nothing changed."),
-            )));
+            record.azure_powershell = None;
+            self.write_record(&record)?;
+            return Ok(Some(
+                Outcome::new(
+                    client,
+                    "unchanged",
+                    format!("Azure PowerShell has no environment named {cloud}. Nothing changed."),
+                )
+                .with("cloud", cloud),
+            ));
         }
+        self.write_record(&record).map_err(|error| {
+            format!(
+                "{error}, so azure-double cloud unregister changed nothing in Azure PowerShell."
+            )
+        })?;
         let selected = found
             .context
             .as_ref()
             .is_some_and(|context| context.environment == cloud);
-        let restore = if selected {
-            self.read_record()?
-                .azure_powershell
-                .filter(|previous| found.contexts.contains(previous))
-        } else {
-            None
-        };
+        let restore = entry
+            .previous_context
+            .filter(|previous| selected && found.contexts.contains(previous));
         let quote = azure_double_tls::powershell_string;
         let change = match &restore {
             Some(previous) => format!(
@@ -767,7 +876,7 @@ impl Session<'_> {
             ),
             None => format!("Remove the environment {cloud} from Azure PowerShell."),
         };
-        let undo = self.register_undo(client);
+        let undo = Self::register_undo(client);
         self.announce(
             &change,
             &format!("Azure PowerShell sessions can no longer sign in with -Environment {cloud}."),
@@ -782,7 +891,8 @@ impl Session<'_> {
             quote(cloud)
         ))?
         .ok_or_else(|| "Azure PowerShell stopped being available.".to_owned())?;
-        self.update_record(|record| record.azure_powershell = None)?;
+        record.azure_powershell = None;
+        self.write_record(&record)?;
         let line = match &restore {
             Some(previous) => format!(
                 "Selected the context {previous} in Azure PowerShell and removed the environment \
@@ -790,33 +900,40 @@ impl Session<'_> {
             ),
             None => format!("Removed the environment {cloud} from Azure PowerShell."),
         };
-        let mut outcome = Outcome::new(client, "unregistered", line).with("undo", undo);
+        let mut outcome = Outcome::new(client, "unregistered", line)
+            .with("cloud", cloud)
+            .with("undo", undo);
         if let Some(previous) = restore {
             outcome = outcome.with("restored", previous);
         }
         Ok(Some(outcome))
     }
 
+    /// Reads the record. A record that can't be read stops the command before it changes
+    /// anything, since without it `unregister` can't tell what to remove or select again.
     fn read_record(&self) -> Result<Record, String> {
+        let command = self.request.command.name();
         match fs::read(&self.record) {
             Ok(bytes) => Record::from_json(&bytes).ok_or_else(|| {
                 format!(
-                    "{} isn't a record Azure Double wrote.",
+                    "{} isn't a record Azure Double wrote, so azure-double cloud {command} \
+                     changed nothing. It records what register changed in each client. Move it \
+                     aside, then run the command again.",
                     self.record.display()
                 )
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
-            Err(error) => Err(format!("Could not read {}: {error}", self.record.display())),
+            Err(error) => Err(format!(
+                "Could not read {} ({error}), so azure-double cloud {command} changed nothing.",
+                self.record.display()
+            )),
         }
     }
 
-    /// Changes the record of the selections `register` replaced, and writes it, or removes it
-    /// when it's empty.
-    fn update_record(&self, change: impl FnOnce(&mut Record)) -> Result<(), String> {
-        let mut record = self.read_record()?;
-        change(&mut record);
+    /// Writes the record, or removes it when it's empty.
+    fn write_record(&self, record: &Record) -> Result<(), String> {
         let failed =
-            |error: io::Error| format!("Could not write {}: {error}", self.record.display());
+            |error: io::Error| format!("Could not write {} ({error})", self.record.display());
         if record.azure_cli.is_empty() && record.azure_powershell.is_none() {
             return match fs::remove_file(&self.record) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(error)),
@@ -833,24 +950,55 @@ impl Session<'_> {
     }
 }
 
-/// The selections `register` replaced, which `unregister` selects again.
-#[derive(Default)]
+/// The cloud `register` added to one Azure CLI configuration, and the cloud selected before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AzureCliEntry {
+    cloud: String,
+    previous: String,
+}
+
+/// The environment `register` added to Azure PowerShell, and the name of the default context
+/// before, when there was one on another environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AzurePowerShellEntry {
+    environment: String,
+    previous_context: Option<String>,
+}
+
+/// What `register` added to each client, and what each had selected, which `unregister` removes
+/// and selects again.
+#[derive(Default, Debug, PartialEq, Eq)]
 struct Record {
-    /// For each Azure CLI configuration directory, the cloud selected before.
-    azure_cli: BTreeMap<String, String>,
-    /// The name of Azure PowerShell's default context before.
-    azure_powershell: Option<String>,
+    /// For each Azure CLI configuration directory, by `AZURE_CONFIG_DIR` or `""` for the
+    /// default one.
+    azure_cli: BTreeMap<String, AzureCliEntry>,
+    azure_powershell: Option<AzurePowerShellEntry>,
 }
 
 impl Record {
     fn from_json(bytes: &[u8]) -> Option<Self> {
         let document: Value = serde_json::from_slice(bytes).ok()?;
-        let azure_cli = match document.get("azureCli") {
-            Some(clouds) => serde_json::from_value(clouds.clone()).ok()?,
-            None => BTreeMap::new(),
+        let text = |value: &Value, key: &str| -> Option<String> {
+            Some(value.get(key)?.as_str()?.to_owned())
         };
+        let mut azure_cli = BTreeMap::new();
+        if let Some(configurations) = document.get("azureCli") {
+            for (directory, entry) in configurations.as_object()? {
+                let entry = AzureCliEntry {
+                    cloud: text(entry, "cloud")?,
+                    previous: text(entry, "previous")?,
+                };
+                azure_cli.insert(directory.clone(), entry);
+            }
+        }
         let azure_powershell = match document.get("azurePowerShell") {
-            Some(context) => Some(context.get("previousContext")?.as_str()?.to_owned()),
+            Some(entry) => Some(AzurePowerShellEntry {
+                environment: text(entry, "environment")?,
+                previous_context: match entry.get("previousContext") {
+                    None | Some(Value::Null) => None,
+                    Some(context) => Some(context.as_str()?.to_owned()),
+                },
+            }),
             None => None,
         };
         Some(Self {
@@ -862,12 +1010,25 @@ impl Record {
     fn to_json(&self) -> Value {
         let mut document = Map::new();
         if !self.azure_cli.is_empty() {
-            document.insert("azureCli".to_owned(), json!(self.azure_cli));
+            let configurations: Map<String, Value> = self
+                .azure_cli
+                .iter()
+                .map(|(directory, entry)| {
+                    (
+                        directory.clone(),
+                        json!({ "cloud": entry.cloud, "previous": entry.previous }),
+                    )
+                })
+                .collect();
+            document.insert("azureCli".to_owned(), Value::Object(configurations));
         }
-        if let Some(context) = &self.azure_powershell {
+        if let Some(entry) = &self.azure_powershell {
             document.insert(
                 "azurePowerShell".to_owned(),
-                json!({ "previousContext": context }),
+                json!({
+                    "environment": entry.environment,
+                    "previousContext": entry.previous_context,
+                }),
             );
         }
         Value::Object(document)
@@ -979,6 +1140,47 @@ fn same_az_environment(environment: &Value, registration: &Registration) -> bool
 /// lines Azure PowerShell prints itself don't count.
 const MARKER: &str = "azure-double:";
 
+/// The PowerShell programs that may have Az.Accounts, in the order they're tried. On Windows,
+/// Windows PowerShell keeps its modules apart from PowerShell 7's, so Az.Accounts may be
+/// installed for either.
+const POWERSHELLS: &[&str] = if cfg!(windows) {
+    &["pwsh", "powershell"]
+} else {
+    &["pwsh"]
+};
+
+/// What one PowerShell program has.
+#[derive(Debug, PartialEq, Eq)]
+enum Found<T> {
+    /// The program isn't installed.
+    Missing,
+    /// The program runs, without Az.Accounts.
+    Absent,
+    /// The program runs with Az.Accounts, and this is what it printed.
+    Present(T),
+}
+
+/// Runs `run` with each program in turn until one has Az.Accounts. `None` means none has.
+fn first_with_az_accounts<T>(
+    programs: &[&str],
+    mut run: impl FnMut(&str) -> Result<Found<T>, String>,
+) -> Result<Option<T>, String> {
+    for program in programs {
+        if let Found::Present(printed) = run(program)? {
+            return Ok(Some(printed));
+        }
+    }
+    Ok(None)
+}
+
+/// The lines a script printed after [`MARKER`].
+fn marked_lines(stdout: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix(MARKER).map(str::to_owned))
+        .collect()
+}
+
 /// Runs `script` in PowerShell with Az.Accounts imported. The outer `None` means PowerShell or
 /// Az.Accounts isn't installed. The lines are the ones the script prints after [`MARKER`].
 fn azure_powershell(script: &str) -> Result<Option<Vec<String>>, String> {
@@ -995,21 +1197,21 @@ fn azure_powershell(script: &str) -> Result<Option<Vec<String>>, String> {
         "-Command",
         &script,
     ];
-    let mut output = run_program("pwsh", &args)?;
-    if output.is_none() && cfg!(windows) {
-        output = run_program("powershell", &args)?;
-    }
-    let Some(output) = output else {
+    let found = first_with_az_accounts(POWERSHELLS, |program| {
+        let Some(output) = run_program(program, &args)? else {
+            return Ok(Found::Missing);
+        };
+        let lines = marked_lines(&output.stdout);
+        Ok(if lines.first().is_some_and(|line| line == "absent") {
+            Found::Absent
+        } else {
+            Found::Present((output, lines))
+        })
+    })?;
+    let Some((output, lines)) = found else {
         return Ok(None);
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = stdout
-        .lines()
-        .filter_map(|line| line.trim_end().strip_prefix(MARKER).map(str::to_owned))
-        .collect();
-    if lines.first().is_some_and(|line| line == "absent") {
-        return Ok(None);
-    }
     if !output.status.success() || lines.last().is_none_or(|line| line != "done") {
         return Err(format!(
             "Azure PowerShell failed ({}):\n{}{}",
@@ -1092,33 +1294,44 @@ mod tests {
 
     use azure_double_provider::cloud::CloudProfile;
 
-    use super::{Addressing, Client, Command, Registration, Request, Usage, parse};
-
-    fn named(suffix: &str) -> CloudProfile {
-        CloudProfile::azure_double(suffix).expect("a suffix under .localhost")
-    }
+    use super::{
+        AzureCliEntry, AzurePowerShellEntry, Client, Command, Found, Record, Registration, Request,
+        Usage, first_with_az_accounts, parse,
+    };
 
     fn parsed(args: &[&str]) -> Result<Option<Request>, Usage> {
         parse(args.iter().map(OsString::from))
     }
 
     #[test]
-    fn localhost_registration_matches_the_listeners_on_their_default_ports() {
-        let registration = Registration::for_addressing(&Addressing::Localhost);
+    fn registration_names_the_listeners_it_is_given_ports_and_all() {
+        let registration = Registration::for_listeners(
+            &CloudProfile::public(),
+            "https://localhost:17401/",
+            "https://localhost:17402/",
+            "https://localhost:17403/",
+            None,
+        );
         assert_eq!(
             registration.azure_cli_arguments().join(" "),
             "cloud register --name AzureDouble --endpoint-resource-manager \
-             https://localhost:7401/ --endpoint-active-directory https://localhost:7402 \
+             https://localhost:17401/ --endpoint-active-directory https://localhost:17402 \
              --endpoint-active-directory-resource-id https://management.core.windows.net/ \
-             --endpoint-microsoft-graph-resource-id https://localhost:7403/ \
+             --endpoint-microsoft-graph-resource-id https://localhost:17403/ \
              --skip-endpoint-discovery"
         );
     }
 
     #[test]
-    fn named_registration_derives_every_name_from_the_suffix() {
-        let registration =
-            Registration::for_addressing(&Addressing::Named(Box::new(named("team.localhost"))));
+    fn named_registration_adds_the_key_vault_suffix() {
+        let cloud = CloudProfile::azure_double("team.localhost").expect("a suffix");
+        let registration = Registration::for_listeners(
+            &cloud,
+            "https://management.team.localhost/",
+            "https://login.team.localhost/",
+            "https://graph.team.localhost/",
+            Some("vault.team.localhost".to_owned()),
+        );
         assert_eq!(
             registration.azure_cli_arguments().join(" "),
             "cloud register --name team.localhost --endpoint-resource-manager \
@@ -1138,15 +1351,69 @@ mod tests {
              'https://graph.team.localhost/' -AzureKeyVaultDnsSuffix 'vault.team.localhost' \
              -AzureKeyVaultServiceEndpointResourceId 'https://vault.team.localhost'"
         );
+        assert_eq!(
+            Registration::from_json(&registration.to_json()),
+            Some(registration)
+        );
     }
 
     #[test]
-    fn register_reads_addressing_clients_and_output() {
+    fn the_record_reads_back_what_it_writes_and_refuses_anything_else() {
+        let mut record = Record::default();
+        record.azure_cli.insert(
+            String::new(),
+            AzureCliEntry {
+                cloud: "AzureDouble".to_owned(),
+                previous: "AzureChinaCloud".to_owned(),
+            },
+        );
+        record.azure_powershell = Some(AzurePowerShellEntry {
+            environment: "AzureDouble".to_owned(),
+            previous_context: None,
+        });
+        let written = serde_json::to_vec(&record.to_json()).expect("JSON");
+        assert_eq!(Record::from_json(&written), Some(record));
+        for unreadable in [
+            &b"not json"[..],
+            br#"{"azureCli":{"":"AzureCloud"}}"#,
+            br#"{"azurePowerShell":{"previousContext":"previous"}}"#,
+        ] {
+            assert_eq!(Record::from_json(unreadable), None);
+        }
+    }
+
+    #[test]
+    fn each_powershell_is_tried_until_one_has_az_accounts() {
+        let programs = ["pwsh", "powershell"];
+        for (pwsh, expected) in [
+            (Found::Missing, Some("powershell")),
+            (Found::Absent, Some("powershell")),
+            (Found::Present("pwsh"), Some("pwsh")),
+        ] {
+            let mut pwsh = Some(pwsh);
+            let mut tried = Vec::new();
+            let found = first_with_az_accounts(&programs, |program| {
+                tried.push(program.to_owned());
+                Ok(match program {
+                    "pwsh" => pwsh.take().expect("pwsh runs once"),
+                    _ => Found::Present("powershell"),
+                })
+            });
+            assert_eq!(found, Ok(expected));
+            let all_tried = expected == Some("powershell");
+            assert_eq!(tried.len(), if all_tried { 2 } else { 1 }, "{tried:?}");
+        }
+        let found = first_with_az_accounts(&programs, |_| Ok(Found::<()>::Absent));
+        assert_eq!(found, Ok(None));
+    }
+
+    #[test]
+    fn register_reads_the_portal_clients_and_output() {
         assert_eq!(
             parsed(&[
                 "register",
-                "--addressing",
-                "named",
+                "--portal",
+                "http://127.0.0.1:17400/",
                 "--client",
                 "azure-powershell",
                 "--output",
@@ -1154,31 +1421,16 @@ mod tests {
             ]),
             Ok(Some(Request {
                 command: Command::Register,
-                addressing: Addressing::Named(Box::new(named("azure-double.localhost"))),
+                portal: Some("http://127.0.0.1:17400/".to_owned()),
                 clients: vec![Client::AzurePowerShell],
                 json: true,
-            }))
-        );
-        assert_eq!(
-            parsed(&[
-                "unregister",
-                "--addressing",
-                "named",
-                "--name-suffix",
-                "team.localhost"
-            ]),
-            Ok(Some(Request {
-                command: Command::Unregister,
-                addressing: Addressing::Named(Box::new(named("team.localhost"))),
-                clients: Vec::new(),
-                json: false,
             }))
         );
         assert_eq!(
             parsed(&["unregister"]),
             Ok(Some(Request {
                 command: Command::Unregister,
-                addressing: Addressing::Localhost,
+                portal: None,
                 clients: Vec::new(),
                 json: false,
             }))
@@ -1188,44 +1440,24 @@ mod tests {
     }
 
     #[test]
-    fn register_refuses_suffixes_outside_localhost_and_options_it_does_not_take() {
+    fn register_refuses_portals_off_the_machine_and_options_it_does_not_take() {
         for (args, message) in [
             (
-                &[
-                    "register",
-                    "--addressing",
-                    "named",
-                    "--name-suffix",
-                    "example.com",
-                ][..],
-                "Expected lowercase DNS labels that end in .localhost for --name-suffix, not",
+                &["register", "--portal", "http://example.com:7400/"][..],
+                "--portal must be a loopback http:// address, such as http://127.0.0.1:7400/, not",
             ),
             (
-                &[
-                    "register",
-                    "--addressing",
-                    "named",
-                    "--name-suffix",
-                    "localhost",
-                ],
-                "Expected lowercase DNS labels that end in .localhost for --name-suffix, not",
+                &["unregister", "--portal", "http://127.0.0.1:7400/"],
+                "Unexpected argument",
             ),
             (
-                &["register", "--name-suffix", "team.localhost"],
-                "Missing --addressing named for",
-            ),
-            (
-                &["unregister", "--name-suffix", "team.localhost"],
-                "Missing --addressing named for",
+                &["register", "--addressing", "named"],
+                "Unexpected argument",
             ),
             (&["register", "--client", "terraform"], "Unknown client"),
             (
                 &["register", "--client", "azure-cli", "--client", "azure-cli"],
                 "Repeated client",
-            ),
-            (
-                &["register", "--addressing", "public"],
-                "Unknown addressing",
             ),
             (&["setup"], "Unknown cloud command or option"),
         ] {
