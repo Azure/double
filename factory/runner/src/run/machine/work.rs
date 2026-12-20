@@ -77,12 +77,12 @@ impl Run {
             text.replace(&format!("{{input:{name}}}"), &file)
         });
         // A step reads the output of a step that routes back to it, and its own earlier output,
-        // only during a route back.
+        // only during a route back, or, with `reads_own_output`, once it has an earlier output.
         let routed = self
             .workflow
             .routed_from(id)
             .map(|source| source.id.as_str());
-        let own = self.workflow.routed_to(id).then_some(id);
+        let own = (self.workflow.routed_to(id) || self.workflow.reads_own_output(id)).then_some(id);
         for name in routed.chain(own) {
             expanded = expanded.replace(&format!("{{input:{name}}}"), "none");
         }

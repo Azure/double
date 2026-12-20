@@ -34,6 +34,10 @@ pub(crate) struct Step {
     pub(crate) agent: Option<String>,
     pub(crate) workflow: Option<String>,
     pub(crate) inputs: Option<Vec<String>>,
+    /// The step reads its own latest passing output, when it has one, as an input named after
+    /// itself, so a step that runs again can compare its new output with the one it replaces.
+    #[serde(default)]
+    pub(crate) reads_own_output: bool,
     pub(crate) output_schema: Option<String>,
     pub(crate) validation: Option<Vec<String>>,
     #[serde(default)]
@@ -114,6 +118,13 @@ impl Workflow {
     /// back.
     pub(crate) fn routed_to(&self, id: &str) -> bool {
         self.routed_from(id).next().is_some()
+    }
+
+    /// Whether step `id` reads its own latest passing output, when it has one.
+    pub(crate) fn reads_own_output(&self, id: &str) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step.id == id && step.reads_own_output)
     }
 
     /// The steps that route back to `id`, whose outputs `id` reads while a route back is active.

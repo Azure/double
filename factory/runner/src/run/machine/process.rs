@@ -48,7 +48,7 @@ impl Run {
 
     /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations. An
     /// `{input:STEP}` that names a step routing back, or a step's own earlier output, with no
-    /// route back active, is `none`.
+    /// route back active or no earlier output, is `none`.
     pub(super) fn expand(
         &self,
         argv: &[String],
@@ -61,7 +61,8 @@ impl Run {
                     Some(name)
                         if !inputs.contains_key(name)
                             && (self.workflow.routes_back(name)
-                                || self.workflow.routed_to(name)) =>
+                                || self.workflow.routed_to(name)
+                                || self.workflow.reads_own_output(name)) =>
                     {
                         return "none".to_owned();
                     }

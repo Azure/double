@@ -206,7 +206,9 @@ fn placeholders(workflow: &Workflow, step: &Step) -> Vec<String> {
                 .routed_from(&step.id)
                 .any(|source| source.id == *name)
         })
-        .filter(|name| !(*name == step.id && workflow.routed_to(&step.id)))
+        .filter(|name| {
+            !(*name == step.id && (workflow.routed_to(&step.id) || step.reads_own_output))
+        })
         .map(|name| format!("`{{input:{name}}}` names no input of the step"))
         .collect()
 }

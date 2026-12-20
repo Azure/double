@@ -15,6 +15,7 @@ Each step declares these fields:
 | `id` | The step's name: a lowercase letter, then lowercase letters, digits, or hyphens. `complete` and `blocked` are reserved transition targets. |
 | `kind` | `command`, `agent`, or `workflow`. The field with the same name gives the program and its arguments, the agent's name, or the child workflow's name. |
 | `inputs` | The workflow inputs and other steps whose checked results the step reads. The list can be empty. |
+| `reads_own_output` | Optional. `true` for a step that reads its own latest passing output, when it has one, as an input named after itself, so a step that runs again can compare its new output with the one it replaces. Its `{input:STEP}` for itself is `none` until it first passes. That output doesn't count when a walk decides whether to reuse the step, so only a changed input runs the step again. |
 | `output_schema` | The JSON Schema file for the step's output, relative to the workflow file. |
 | `validation` | The program and arguments that decide whether the output passes. An agent's statement of success does not count. |
 | `checks` | The required checks that a passing result establishes. Optional; most steps establish none. |

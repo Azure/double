@@ -352,7 +352,8 @@ impl Run {
     /// Maps each step input to its retained file: a workflow input's latest version, or the
     /// output of another step's latest passing result. While a route back to the step is active,
     /// it also reads the output of the result that routed here, and its own earlier output under
-    /// its own name, the result the asking step read.
+    /// its own name, the result the asking step read. A step with `reads_own_output` reads its
+    /// latest passing output under its own name whenever it has one.
     fn resolve(&self, step: &Step) -> Result<BTreeMap<String, String>, String> {
         let mut inputs = BTreeMap::new();
         for name in step.inputs.iter().flatten() {
@@ -370,6 +371,17 @@ impl Run {
                     .and_then(|result| result.output.clone())
             };
             inputs.insert(name.clone(), cited.ok_or_else(|| name.clone())?);
+        }
+        if step.reads_own_output {
+            let own = self
+                .record
+                .results
+                .iter()
+                .rev()
+                .find(|result| result.step == step.id && result.passed);
+            if let Some(output) = own.and_then(|result| result.output.clone()) {
+                inputs.insert(step.id.clone(), output);
+            }
         }
         if let Some(caller) = self.called_by(&step.id) {
             let routed = self.record.results.iter().rev().find(|result| {
@@ -411,8 +423,11 @@ impl Run {
 
     /// The latest passing result of `id` on `inputs`. A result that answered a route back also
     /// read the asking step's output and its own earlier output; it matches when its other inputs
-    /// do and no route back is active, so a walk keeps the answer.
+    /// do and no route back is active, so a walk keeps the answer. The earlier output a step
+    /// reads with `reads_own_output` doesn't count: only a changed input runs it again.
     fn reusable(&self, id: &str, inputs: &BTreeMap<String, String>) -> Option<&StepResult> {
+        let reads_own = self.workflow.reads_own_output(id);
+        let other = |name: &str| !(reads_own && name == id);
         let sources = self
             .workflow
             .routed_from(id)
@@ -428,8 +443,8 @@ impl Run {
                 && result
                     .inputs
                     .iter()
-                    .filter(|(name, _)| !routed.contains(&name.as_str()))
-                    .eq(inputs.iter())
+                    .filter(|(name, _)| !routed.contains(&name.as_str()) && other(name))
+                    .eq(inputs.iter().filter(|(name, _)| other(name)))
         })
     }
 
