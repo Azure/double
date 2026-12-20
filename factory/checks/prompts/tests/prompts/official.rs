@@ -17,6 +17,10 @@ const WORKFLOW: &str = "factory/workflows/official-integration.yaml";
 /// The coverage matrix schema the returned result's matrix follows.
 const MATRIX: &str = "factory/schemas/matrix.schema.json";
 
+/// The Microsoft page that states what the emulator serves.
+const LEARN: &str =
+    "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview";
+
 /// A private copy with the official-integration workflow and the matrix schema beside the
 /// service build.
 fn tree(test: &str) -> Tree {
@@ -49,6 +53,18 @@ fn inputs_of(step: &str) -> &'static [&'static str] {
     match step {
         "select-package" => &["select-scope", "package-decisions"],
         "expose-controls" => &["select-package"],
+        "test-client-view" => &[
+            "select-scope",
+            "select-package",
+            "expose-controls",
+            "test-decisions",
+        ],
+        "return-result" => &[
+            "select-scope",
+            "select-package",
+            "expose-controls",
+            "test-client-view",
+        ],
         _ => &[],
     }
 }
@@ -72,6 +88,25 @@ fn check(tree: &Tree, step: &str, output: &Value, inputs: &[(&str, &Value)]) -> 
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     tree.prompts(&args)
+}
+
+/// Checks `output` as the service build's call step does, with the scope it passes.
+fn check_call(tree: &Tree, output: &Value, scope: &Value) -> Checked {
+    let output = tree.write("official-integration", output);
+    let scope = tree.write("input-select-scope", scope);
+    tree.prompts(&[
+        "--workflow",
+        "factory/workflows/service-build.yaml",
+        "--step",
+        "official-integration",
+        "--output",
+        output.to_str().unwrap(),
+        "--contract",
+        "5",
+        "--input",
+        "select-scope",
+        scope.to_str().unwrap(),
+    ])
 }
 
 /// The block a decision clears, for `items` held until `input` decides them.
@@ -110,8 +145,7 @@ pub(crate) fn call_step_takes_the_returned_result() {
     let tree = tree("official-call");
     let result = fixture("return-result");
     check(&tree, "return-result", &result, &[]).passes("return-result");
-    tree.check_with("official-integration", &result, &[])
-        .passes("official-integration");
+    check_call(&tree, &result, &fixture("select-scope")).passes("official-integration");
 }
 
 /// Each package and controls fixture passes its checks with its inputs: the step fixtures, and
@@ -238,4 +272,277 @@ pub(crate) fn controls_come_from_the_package() {
     let mut off = fixture(step);
     off["telemetry_off"] = json!("-e Telemetry:Enabled=false");
     check(&tree, step, &off, &[("select-package", &package)]).passes(step);
+}
+
+/// Each client test and returned-result fixture passes its checks with its inputs, and the
+/// service build's call step accepts each returned result with the scope it passes.
+pub(crate) fn client_fixtures_pass() {
+    let tree = tree("official-client-fixtures");
+    for step in ["test-client-view", "return-result"] {
+        check(&tree, step, &fixture(step), &[]).passes(step);
+    }
+    let entra = fixture("files/decisions-entra");
+    let decided = fixture("files/test-client-view-entra-decided");
+    let step = "test-client-view";
+    check(
+        &tree,
+        step,
+        &fixture("files/test-client-view-entra-limited"),
+        &[],
+    )
+    .passes(step);
+    check(&tree, step, &decided, &[("test-decisions", &entra)]).passes(step);
+    let entra_result = fixture("files/return-result-entra");
+    check(
+        &tree,
+        "return-result",
+        &entra_result,
+        &[("test-client-view", &decided)],
+    )
+    .passes("return-result");
+
+    let scope = fixture("files/select-scope-control-plane");
+    let package = fixture("files/select-package-control-plane-decided");
+    let view = fixture("files/test-client-view-control-plane");
+    let given = [("select-scope", &scope), ("select-package", &package)];
+    check(&tree, "test-client-view", &view, &given).passes("test-client-view");
+    let control_result = fixture("files/return-result-control-plane");
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("test-client-view", &view),
+    ];
+    check(&tree, "return-result", &control_result, &given).passes("return-result");
+
+    let call = "official-integration";
+    check_call(&tree, &entra_result, &fixture("select-scope")).passes(call);
+    check_call(&tree, &control_result, &scope).passes(call);
+}
+
+/// The schema holds a block to what clears it, the client test to the offline environment, the
+/// result to its matrix, and each decision to its kind.
+pub(crate) fn client_outputs_follow_their_schemas() {
+    let tree = tree("official-client-schemas");
+    let mut unclear = fixture("files/test-client-view-entra-limited");
+    unclear["block"].as_object_mut().unwrap().remove("clears");
+    check(&tree, "test-client-view", &unclear, &[])
+        .names("test-client-view: evidence-missing: /block");
+    let mut offline = fixture("test-client-view");
+    offline["offline"] = json!(false);
+    check(&tree, "test-client-view", &offline, &[])
+        .names("test-client-view: schema-invalid: /offline");
+    let mut result = fixture("return-result");
+    result.as_object_mut().unwrap().remove("matrix");
+    check(&tree, "return-result", &result, &[]).names("return-result: evidence-missing: ");
+    let rebuilt = json!({ "decisions": [{
+        "item": "appconfig-entra-read",
+        "decision": "build-replacement",
+        "reason": "The emulator lacks Entra ID authentication."
+    }] });
+    check(
+        &tree,
+        "test-client-view",
+        &fixture("test-client-view"),
+        &[("test-decisions", &rebuilt)],
+    )
+    .names("test-client-view: input-invalid: test-decisions");
+}
+
+/// A limitation of the client test holds the run until a decision in test-decisions settles
+/// it, so its block names that input.
+pub(crate) fn client_view_blocks_name_the_test_decisions() {
+    let tree = tree("official-client-block");
+    let step = "test-client-view";
+    let mut limited = fixture("files/test-client-view-entra-limited");
+    limited["block"]["input"] = json!("package-decisions");
+    check(&tree, step, &limited, &[]).names("test-client-view: block-input: ");
+    limited["block"].as_object_mut().unwrap().remove("input");
+    check(&tree, step, &limited, &[]).names("test-client-view: block-input: ");
+}
+/// The client test runs every command and covers every scope operation with a pinned released
+/// client, and a failure is an integration defect unless it is a cited limitation.
+pub(crate) fn client_view_tells_defects_from_limitations() {
+    let tree = tree("official-view");
+    let step = "test-client-view";
+    check(
+        &tree,
+        step,
+        &fixture("files/test-client-view-unauthorized"),
+        &[],
+    )
+    .names("test-client-view: scenario-failed: appconfig-set-get");
+    let mut skipped = fixture(step);
+    skipped["commands"].as_array_mut().unwrap().pop();
+    check(&tree, step, &skipped, &[]).names("test-client-view: command-untested: ");
+    let mut broken = fixture(step);
+    broken["commands"][0]["outcome"] = json!("failed");
+    check(&tree, step, &broken, &[]).names("test-client-view: command-failed: status");
+    let mut uncovered = fixture(step);
+    uncovered["scenarios"].as_array_mut().unwrap().pop();
+    check(&tree, step, &uncovered, &[])
+        .names("test-client-view: operation-uncovered: DeleteKeyValue");
+    let mut unpinned = fixture(step);
+    unpinned["scenarios"][0]["case"]["client"]["version"] = json!("1.6.0");
+    check(&tree, step, &unpinned, &[])
+        .names("test-client-view: client-unpinned: appconfig-set-get");
+    let mut optional = fixture("files/test-client-view-entra-decided");
+    optional["limitations"][0]["required"] = json!(false);
+    check(&tree, step, &optional, &[])
+        .names("test-client-view: limitation-mismatch: appconfig-entra-read");
+    let mut uncited = fixture("files/test-client-view-entra-limited");
+    uncited["limitations"][0]["sources"] = json!(["https://example.com/emulator-limits"]);
+    check(&tree, step, &uncited, &[])
+        .names("test-client-view: limitation-uncited: appconfig-entra-read");
+    let mut hidden = fixture("files/test-client-view-entra-decided");
+    hidden["limitations"][0]["sources"] = json!([LEARN]);
+    check(&tree, step, &hidden, &[]).names("test-client-view: gap-unreported: ");
+    let mut moved = fixture(step);
+    moved["digest"] = json!(format!("sha256:{}", "e".repeat(64)));
+    check(&tree, step, &moved, &[]).names("test-client-view: digest-mismatch: ");
+}
+
+/// The official implementation's required set is the selected operations and the credential
+/// forms released clients send for them: a scenario that covers a selected operation is
+/// required, and a released-client operation outside the scope is reported without a gap.
+pub(crate) fn client_view_requires_the_selected_operations() {
+    let tree = tree("official-required");
+    let step = "test-client-view";
+    let mut dodged = fixture("files/test-client-view-entra-limited");
+    let scenarios = dodged["scenarios"].as_array_mut().unwrap();
+    scenarios.last_mut().unwrap()["required"] = json!(false);
+    dodged["limitations"][0]["required"] = json!(false);
+    dodged["gap"] = json!(false);
+    dodged.as_object_mut().unwrap().remove("block");
+    check(&tree, step, &dodged, &[])
+        .names("test-client-view: scenario-unrequired: appconfig-entra-read");
+    let outside = fixture("files/test-client-view-outside-scope");
+    check(&tree, step, &outside, &[]).passes(step);
+    let mut required = outside.clone();
+    required["limitations"][0]["required"] = json!(true);
+    check(&tree, step, &required, &[])
+        .names("test-client-view: limitation-mismatch: ConfigurationStores_Create");
+    let reported = fixture("files/return-result-outside-scope");
+    check(
+        &tree,
+        "return-result",
+        &reported,
+        &[("test-client-view", &outside)],
+    )
+    .passes("return-result");
+    let call = "official-integration";
+    check_call(&tree, &reported, &fixture("select-scope")).passes(call);
+}
+
+/// The returned result reports exactly what the client test established, and a required
+/// behavior the official implementation lacks makes it a gap.
+pub(crate) fn returned_result_reports_the_client_view() {
+    let tree = tree("official-result");
+    let step = "return-result";
+    let mut other = fixture(step);
+    other["package"]["digest"] = json!(format!("sha256:{}", "e".repeat(64)));
+    check(&tree, step, &other, &[]).names("return-result: package-mismatch: ");
+    let mut renamed = fixture(step);
+    renamed["command_group"] = json!("appconfig");
+    check(&tree, step, &renamed, &[]).names("return-result: command-unreported: ");
+    let mut clients = fixture(step);
+    clients["versions"]["clients"][0]["version"] = json!("1.6.0");
+    check(&tree, step, &clients, &[]).names("return-result: version-mismatch: ");
+    let mut claimed = fixture(step);
+    claimed["outcomes"][2]["outcome"] = json!("failed");
+    check(&tree, step, &claimed, &[]).names("return-result: result-mismatch: appconfig-delete");
+    let mut counted = fixture(step);
+    counted["passed"] = json!(2);
+    check(&tree, step, &counted, &[]).names("return-result: count-mismatch: passed must be 3");
+    let mut validated = fixture(step);
+    validated["outcomes"][0]["azure_validated"] = json!(true);
+    check(&tree, step, &validated, &[]).names("return-result: level-unearned: appconfig-set-get");
+    let mut closed = fixture(step);
+    closed["azure_validated_open"].as_array_mut().unwrap().pop();
+    check(&tree, step, &closed, &[]).names("return-result: azure-validation-unreported: ");
+    let mut referenced = fixture(step);
+    referenced["matrix"][0]["evidence"]["released_client"] = json!({
+        "result": "passed",
+        "artifact": "runs/app-configuration/azure/appconfig-set-get.json"
+    });
+    check(&tree, step, &referenced, &[]).names("return-result: level-unearned: appconfig-set-get");
+    let mut missing = fixture(step);
+    missing["matrix"].as_array_mut().unwrap().pop();
+    check(&tree, step, &missing, &[]).names("return-result: matrix-mismatch: appconfig-delete");
+    let view = fixture("files/test-client-view-entra-decided");
+    let given = [("test-client-view", &view)];
+    let mut unreported = fixture("files/return-result-entra");
+    unreported["unsupported"] = json!([]);
+    check(&tree, step, &unreported, &given)
+        .names("return-result: limitation-unreported: appconfig-entra-read");
+    let mut uncited = fixture("files/return-result-entra");
+    uncited["unsupported"][0]["sources"] = json!(["https://example.com/emulator-limits"]);
+    check(&tree, step, &uncited, &given)
+        .names("return-result: unsupported-uncited: appconfig-entra-read");
+    let mut replaced = fixture("files/return-result-entra");
+    replaced["gap"] = json!(false);
+    replaced["gaps"] = json!([]);
+    check(&tree, step, &replaced, &given).names("return-result: gap-unflagged: ");
+    let call = check_call(&tree, &replaced, &fixture("select-scope"));
+    call.names("official-integration: gap-unflagged: ");
+}
+
+/// A limitation cites a run that failed. A required scenario that was skipped never ran, so it
+/// can't cite itself.
+pub(crate) fn skipped_runs_are_no_limitation_evidence() {
+    let tree = tree("official-skipped");
+    let step = "test-client-view";
+    let mut skipped = fixture("files/test-client-view-entra-limited");
+    skipped["scenarios"][3]["outcome"] = json!("skipped");
+    skipped["limitations"][0]["sources"] = json!(["appconfig-entra-read"]);
+    check(&tree, step, &skipped, &[])
+        .names("test-client-view: limitation-uncited: appconfig-entra-read");
+    let view = fixture("files/test-client-view-entra-decided");
+    let mut unrun = view.clone();
+    unrun["scenarios"][3]["outcome"] = json!("skipped");
+    let mut result = fixture("files/return-result-entra");
+    result["unsupported"][0]["sources"] = json!(["appconfig-entra-read"]);
+    result["outcomes"][3]["outcome"] = json!("skipped");
+    check(
+        &tree,
+        "return-result",
+        &result,
+        &[("test-client-view", &unrun)],
+    )
+    .names("return-result: unsupported-uncited: appconfig-entra-read");
+}
+
+/// Each scenario appears once in the client test and in the returned result, so a passing
+/// scenario listed twice, with the counts raised to match, fails both checks.
+pub(crate) fn scenario_ids_are_unique() {
+    let tree = tree("official-unique");
+    let step = "test-client-view";
+    let mut view = fixture(step);
+    let first = view["scenarios"][0].clone();
+    view["scenarios"].as_array_mut().unwrap().push(first);
+    check(&tree, step, &view, &[]).names("test-client-view: scenario-duplicate: appconfig-set-get");
+    let step = "return-result";
+    let mut result = fixture(step);
+    let first = result["outcomes"][0].clone();
+    result["outcomes"].as_array_mut().unwrap().push(first);
+    for key in ["required", "passed"] {
+        result[key] = json!(result[key].as_u64().unwrap() + 1);
+    }
+    check(&tree, step, &result, &[("test-client-view", &view)])
+        .names("return-result: scenario-duplicate: appconfig-set-get");
+    check_call(&tree, &result, &fixture("select-scope"))
+        .names("official-integration: scenario-duplicate: appconfig-set-get");
+}
+
+/// The call step reads the scope, so a returned result that lists a selected operation as
+/// unsupported must flag the gap, while an operation outside the scope doesn't.
+pub(crate) fn call_step_flags_an_unserved_scope_operation() {
+    let tree = tree("official-unserved");
+    let scope = fixture("files/select-scope-control-plane");
+    let mut unflagged = fixture("files/return-result-control-plane");
+    unflagged["gap"] = json!(false);
+    unflagged["gaps"] = json!([]);
+    check_call(&tree, &unflagged, &scope)
+        .names("official-integration: gap-unflagged: ConfigurationStores_Create");
+    let outside = fixture("files/return-result-outside-scope");
+    check_call(&tree, &outside, &fixture("select-scope")).passes("official-integration");
 }

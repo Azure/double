@@ -531,6 +531,36 @@ const TESTS: &[harness::Test] = &[
         "controls_come_from_the_package",
         official::controls_come_from_the_package,
     ),
+    ("client_fixtures_pass", official::client_fixtures_pass),
+    (
+        "client_outputs_follow_their_schemas",
+        official::client_outputs_follow_their_schemas,
+    ),
+    (
+        "client_view_blocks_name_the_test_decisions",
+        official::client_view_blocks_name_the_test_decisions,
+    ),
+    (
+        "client_view_tells_defects_from_limitations",
+        official::client_view_tells_defects_from_limitations,
+    ),
+    (
+        "client_view_requires_the_selected_operations",
+        official::client_view_requires_the_selected_operations,
+    ),
+    (
+        "returned_result_reports_the_client_view",
+        official::returned_result_reports_the_client_view,
+    ),
+    (
+        "skipped_runs_are_no_limitation_evidence",
+        official::skipped_runs_are_no_limitation_evidence,
+    ),
+    ("scenario_ids_are_unique", official::scenario_ids_are_unique),
+    (
+        "call_step_flags_an_unserved_scope_operation",
+        official::call_step_flags_an_unserved_scope_operation,
+    ),
 ];
 
 #[expect(

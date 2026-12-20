@@ -1,0 +1,9 @@
+{
+  "decisions": [
+    {
+      "item": "appconfig-entra-read",
+      "decision": "leave-unsupported",
+      "reason": "The tests can authenticate anonymously; the service catalog lists Entra ID reads as unsupported."
+    }
+  ]
+}
