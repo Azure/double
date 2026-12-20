@@ -97,7 +97,25 @@ exit 0
 
 ## Run the check
 
-The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) lists the tools to install and the downloads the check needs. Then run the task from the repository root. When every crate passes, it prints the advisory database commit and one result per check, and exits with status 0:
+The `deny` task runs `cargo deny check licenses bans sources advisories` against the policy in [deny.toml](../deny.toml) and prints the commit of the advisory database the check read. If a fetch changes the database during the check, the task runs the check again. The task and its tests need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and Git.
+
+The task never downloads anything, so prepare the workspace before the first run:
+
+1. Run `cargo install cargo-deny --version 0.22.3 --locked`. Afterwards, `cargo deny --version` prints `cargo-deny 0.22.3`. Use the version pinned in [xtask/ci/prepare.sh](../xtask/ci/prepare.sh), and change both together.
+2. Run `cargo deny fetch db` to download the [RustSec advisory database](https://github.com/rustsec/advisory-db). The command exits with status 0.
+3. Run `cargo fetch --locked` to download every crate in `Cargo.lock`, including crates built only for other platforms. The command exits with status 0.
+
+Run step 2 again when the task reports the database as stale or missing.
+
+The `xtask` alias in [.cargo/config.toml](../.cargo/config.toml) runs `cargo run --package xtask`, and that Cargo builds the task before the task can pass `--offline` to cargo-deny. To keep the build offline as well, run the task in a prepared workspace through Cargo's offline flags:
+
+```shell
+cargo run --offline --locked --package xtask -- deny
+```
+
+Add `--manifest-path <path to Cargo.toml>` after `deny` to check another manifest's dependency graph against the same policy. The task runs cargo-deny in that manifest's directory, so the Cargo configuration beside the manifest applies. The tests use this option to run the task on fixtures in `tests/deny-fixtures` that break the policy.
+
+Run the task from the repository root. When every crate passes, it prints the advisory database commit and one result per check, and exits with status 0:
 
 ```console
 $ cargo xtask deny
@@ -165,7 +183,7 @@ When the advisory database is missing, the task stops before the check and asks 
 
 ## Fix a failing check
 
-The summary line marks the failing check, as in `licenses FAILED`. This table says how to fix each failure, and when to change `deny.toml` instead. Submit a change to `deny.toml` as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes.
+The summary line marks the failing check, as in `licenses FAILED`. This table says how to fix each failure, and when to change `deny.toml` instead. Submit a change to `deny.toml` as [change the policy](#change-the-policy) describes.
 
 | Failing check | Fix | Change `deny.toml` instead when |
 |---|---|---|
@@ -178,6 +196,8 @@ The summary line marks the failing check, as in `licenses FAILED`. This table sa
 ## Test the check
 
 The tests in [xtask/tests/deny.rs](../xtask/tests/deny.rs) run the task on the workspace and on fixtures in [tests/deny-fixtures](../tests/deny-fixtures), one for each way a crate can break the policy. Two fixtures test the [allowed duplicate versions](#allowed-duplicate-versions): one with each allowed pair passes, and one with an unlisted older `rand` fails with a duplicate error that names `rand`. Each run gets a new directory under the system temporary directory, with its own Cargo home and a small advisory database and index built by the test, so the results don't depend on the database on your machine. Each fixture run copies `tests/deny-fixtures` into that directory and checks its copy of the fixture.
+
+The workspace test copies every crate in `Cargo.lock` into its Cargo home with `cargo vendor`, so it needs the crates that `cargo fetch --locked` downloads. To check the workspace against the current advisory database, run the `deny` task.
 
 Cargo and cargo-deny read `.cargo/config.toml` in every directory above the one they run in, so a file there can point crates.io at a mirror the test didn't build. When a directory above a run holds a `.cargo/config.toml`, the test fails with a message that names the file. Move the temporary directory with `TMPDIR`, or `TMP` on Windows, or move the checkout, so that no such file sits above it.
 
@@ -241,8 +261,8 @@ Copyright (c) The example-crate authors
 
 ## Update dependencies
 
-Dependabot proposes new versions of the crates the workspace depends on in pull requests. CI runs `cargo xtask ci`, which includes `cargo xtask deny`, on each proposal. When a Dependabot pull request fails `cargo xtask deny`, fix it as the [failing check table](#fix-a-failing-check) describes, or close it and say why in a comment. The [contribution guide](../CONTRIBUTING.md#continuous-integration) describes its schedule.
+Dependabot proposes new versions of the crates the workspace depends on in pull requests. CI runs `cargo xtask ci`, which includes `cargo xtask deny`, on each proposal. When a Dependabot pull request fails `cargo xtask deny`, fix it as the [failing check table](#fix-a-failing-check) describes, or close it and say why in a comment. [Continuous integration](continuous-integration.md) describes its schedule.
 
 ## Change the policy
 
-The [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) says how to submit a change to `deny.toml`.
+Submit a change to `deny.toml` in its own pull request. The exception is a newly allowed license: add it in the pull request that adds the dependency needing it, with a comment beside it naming that dependency.

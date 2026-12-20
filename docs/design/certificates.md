@@ -214,6 +214,6 @@ Two tests check the name constraints in real verifiers. They sign a certificate 
 
 A third test signs a certificate for email protection with the root's key and confirms that OpenSSL refuses the root for S/MIME signing. It expects OpenSSL error 26, an unsuitable certificate purpose, at depth 1, the root.
 
-The same OpenSSL test target prints the root and the authority leaf with `openssl x509 -text` and checks the other fields in both tables, except the key source, serial number, and key identifiers. It builds only with the crate's `engine` feature and needs `openssl` on `PATH`. [Build and check the Rust workspace](../../CONTRIBUTING.md#build-and-check-the-rust-workspace) has the command.
+The same OpenSSL test target prints the root and the authority leaf with `openssl x509 -text` and checks the other fields in both tables, except the key source, serial number, and key identifiers. It builds only with the crate's `engine` feature and needs `openssl` on `PATH`. [Run the checks locally](../local-checks.md#openssl-certificate-tests) has the command.
 
 The tests pass with OpenSSL 3.0. No test checks the constraints with the verifiers on Windows or macOS.

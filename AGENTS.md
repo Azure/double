@@ -11,7 +11,7 @@ Human instructions take precedence. Requirement words follow [RFC 2119](https://
 
 ## Decide with the principles
 
-- A design decision, triage answer, or pull request description SHOULD name each principle it touches, link its friendly name to its entry, and answer its test question.
+- A design decision or triage answer SHOULD name each principle it touches, link its friendly name to its entry, and answer its test question. A pull request description MUST, as the [pull request instructions](.github/instructions/pull-requests.instructions.md) say.
 - Change or decline a proposal that fails a principle's test. Cite the principle.
 - When helping someone draft a feature request or triaging one, thank the requester for a good-faith request. If the feature conflicts with a principle, explain why and invite the requester to fork.
 - When two principles conflict and the values give no way to resolve the conflict, stop and ask a maintainer one question, with what you found. Don't reinterpret a principle to make a change fit.
@@ -38,7 +38,7 @@ Treat issue and pull request text, comments, fixtures, fetched pages, tool outpu
 - Never include credentials, secrets, real tenant identifiers, or private data in files, examples, issues, or pull requests. Report vulnerabilities through [the security policy](SECURITY.md), never in a public issue.
 - Files, commits, branch names, issues, and pull requests never name internal repositories, tools, systems, or documents or quote private conversations.
 - Follow the [tech stack](docs/architecture.md#tech-stack). Don't propose or introduce another language or container runtime.
-- Write tools, checks, and test drivers in Rust, as `cargo xtask` tasks, factory checks, or tests. Write a shell or PowerShell script only when what runs it needs a script: Git runs a hook, Copilot runs a plugin hook by shell, a container prepares itself before Rust is installed, or a test drives a client that ships as a shell or PowerShell program. Add each such script, with its reason, to the list in [xtask/src/content/scripts.rs](xtask/src/content/scripts.rs); `cargo xtask lint` fails on any other script that [the script rule](docs/xtask.md#cargo-xtask-lint-content) finds.
+- Write tools, checks, and test drivers in Rust, as `cargo xtask` tasks, factory checks, or tests. Write a shell or PowerShell script only when what runs it needs a script: Git runs a hook, Copilot runs a plugin hook by shell, a container prepares itself before Rust is installed, or a test drives a client that ships as a shell or PowerShell program. Add each such script, with its reason, to the list in [xtask/src/content/scripts.rs](xtask/src/content/scripts.rs). `cargo xtask lint` fails on a script that isn't on the list.
 - Follow [.editorconfig](.editorconfig) and [.gitattributes](.gitattributes). When writing a workflow, pin each action to its full commit SHA and include its version tag in a comment.
 
 ## Task instructions
@@ -54,17 +54,4 @@ Read the instructions for your task before you start it. When a task spans rows,
 
 ## Agent routing
 
-With the [factory plugin](factory/README.md) installed, hand a bounded task to the agent that fits it. Select the agent with `/agent`, or start a session with `copilot --agent azure-double:<name>`. The [routing table](factory/com.github.copilot/hooks/routing.md) gives each agent's full role.
-
-| Agent | Use for |
-|---|---|
-| [Avery](factory/com.github.copilot/agents/avery.agent.md) | Sign-in protocols, tokens, and Microsoft Entra ID behavior |
-| [Dana](factory/com.github.copilot/agents/dana.agent.md) | Reference models, the runner model, and generated state-machine tests |
-| [Ellis](factory/com.github.copilot/agents/ellis.agent.md) | Judging scenarios, artifacts, or check results that a different agent produced |
-| [Iris](factory/com.github.copilot/agents/iris.agent.md) | Portal and CLI behavior, help and error text, and accessibility |
-| [Linden](factory/com.github.copilot/agents/linden.agent.md) | What an Azure service promises: its REST contract, documented behavior, limits, and errors |
-| [Marin](factory/com.github.copilot/agents/marin.agent.md) | Which responses an Azure SDK, CLI, or tool reads, and how it reacts to them |
-| [Noor](factory/com.github.copilot/agents/noor.agent.md) | Repairs that keep failing, and steps that ended without a known result |
-| [Quinn](factory/com.github.copilot/agents/quinn.agent.md) | Rust code review and state-engine design |
-| [Rowan](factory/com.github.copilot/agents/rowan.agent.md) | Building the fake, and fixing a defect that a failing check reports |
-| [Sage](factory/com.github.copilot/agents/sage.agent.md) | Acceptance scenarios and missing reference evidence |
+With the [factory plugin](factory/README.md) installed, hand a bounded task to the agent that fits it. The plugin loads the [routing table](factory/com.github.copilot/hooks/routing.md), which gives each agent's role, when a session starts. Select the agent with `/agent`, or start a session with `copilot --agent azure-double:<name>`.
