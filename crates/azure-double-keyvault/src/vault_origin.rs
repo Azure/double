@@ -7,7 +7,7 @@ use azure_double_provider::authority::{target_name, wildcard_target_matches};
 use azure_double_provider::http::Request;
 
 /// The origin of the vault that `call` reaches, given the Key Vault listener's `origin`. A
-/// wildcard origin such as `https://*.vault.localhost:7404/` serves every vault, each at its own
+/// wildcard origin such as `https://*.vault.azure-double.localhost:7404/` serves every vault, each at its own
 /// name, as the public cloud serves each vault at `<vault-name>.vault.azure.net`. The vault's
 /// name from the request's target takes the place of the `*`, in lowercase, so identifiers and
 /// links name the vault the client reached. Any other origin, or a target that the wildcard
@@ -36,7 +36,7 @@ mod tests {
 
     use super::with_vault as render;
 
-    const WILDCARD: &str = "https://*.vault.localhost:7404/";
+    const WILDCARD: &str = "https://*.vault.azure-double.localhost:7404/";
 
     fn with_vault<'a>(origin: &'a str, target: Option<&str>) -> std::borrow::Cow<'a, str> {
         let mut request = Request::get("/");
@@ -50,19 +50,19 @@ mod tests {
     #[test]
     fn a_wildcard_origin_names_the_vault_the_request_reaches() {
         assert_eq!(
-            with_vault(WILDCARD, Some("contoso.vault.localhost:7404")),
-            "https://contoso.vault.localhost:7404/"
+            with_vault(WILDCARD, Some("contoso.vault.azure-double.localhost:7404")),
+            "https://contoso.vault.azure-double.localhost:7404/"
         );
         assert_eq!(
-            with_vault(WILDCARD, Some("Fabrikam-1.Vault.LocalHost")),
-            "https://fabrikam-1.vault.localhost:7404/"
+            with_vault(WILDCARD, Some("Fabrikam-1.Vault.Azure-Double.LocalHost")),
+            "https://fabrikam-1.vault.azure-double.localhost:7404/"
         );
         assert_eq!(
             with_vault(
-                "https://*.vault.localhost/",
-                Some("contoso.vault.localhost")
+                "https://*.vault.azure-double.localhost/",
+                Some("contoso.vault.azure-double.localhost")
             ),
-            "https://contoso.vault.localhost/"
+            "https://contoso.vault.azure-double.localhost/"
         );
     }
 
@@ -70,18 +70,18 @@ mod tests {
     fn an_unmatched_target_or_a_concrete_origin_leaves_the_origin_as_it_is() {
         for target in [
             None,
-            Some("vault.localhost:7404"),
-            Some("a.b.vault.localhost:7404"),
-            Some(".vault.localhost:7404"),
-            Some("contoso.keys.localhost:7404"),
-            Some("con\"toso.vault.localhost:7404"),
+            Some("vault.azure-double.localhost:7404"),
+            Some("a.b.vault.azure-double.localhost:7404"),
+            Some(".vault.azure-double.localhost:7404"),
+            Some("contoso.keys.azure-double.localhost:7404"),
+            Some("con\"toso.vault.azure-double.localhost:7404"),
             Some("127.0.0.1:7404"),
         ] {
             assert_eq!(with_vault(WILDCARD, target), WILDCARD, "{target:?}");
         }
-        let concrete = "https://contoso.vault.localhost:7404/";
+        let concrete = "https://contoso.vault.azure-double.localhost:7404/";
         assert_eq!(
-            with_vault(concrete, Some("fabrikam.vault.localhost:7404")),
+            with_vault(concrete, Some("fabrikam.vault.azure-double.localhost:7404")),
             concrete
         );
         assert_eq!(

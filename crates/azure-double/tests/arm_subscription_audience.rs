@@ -1,11 +1,12 @@
 //! Resource Manager's `Subscriptions_Get` accepts a token for the audience that the instance's
-//! cloud metadata advertises, the local Resource Manager address, and refuses a token for
+//! cloud metadata advertises, and for the local Resource Manager address, and refuses a token for
 //! another local audience.
 //!
-//! `GET /metadata/endpoints` gives the local address as `authentication.audiences`, so a client
-//! registered with `az cloud register` asks the authority for a token for that address. Azure's
-//! own metadata names its public audiences instead; accepting the local one is Azure Double's
-//! rule, inferred from the metadata it serves, not a recorded Azure answer.
+//! `GET /metadata/endpoints` gives the cloud profile's audiences as `authentication.audiences`,
+//! as Azure's own metadata gives its public ones, so a client registered with `az cloud register`
+//! by discovery asks the authority for a token for the first of them, the audience the printed
+//! command names too. Accepting the local address as well is Azure Double's rule, not a recorded
+//! Azure answer.
 
 #[path = "support/authority.rs"]
 #[expect(dead_code, reason = "these tests need only the request helpers")]
@@ -60,8 +61,7 @@ impl Server {
             .as_str()
             .expect("an advertised audience")
             .to_owned();
-        assert_eq!(advertised, instance.endpoint("resourceManager"));
-        assert!(advertised.ends_with('/'), "{advertised}");
+        assert_eq!(advertised, "https://management.core.windows.net/");
         let server = Self {
             instance,
             secret: random(),
@@ -77,7 +77,9 @@ impl Server {
                     "endDateTime": "2099-01-01T00:00:00Z"}]}],
             "servicePrincipals": [{"id": CLIENT_SP, "appId": CLIENT},
                 {"id": ARM_SP, "appId": ARM_APP, "servicePrincipalNames": [ARM_APP,
-                    server.advertised, server.advertised.trim_end_matches('/')]},
+                    server.advertised, server.advertised.trim_end_matches('/'),
+                    server.instance.endpoint("resourceManager"),
+                    server.instance.endpoint("resourceManager").trim_end_matches('/')]},
                 {"id": OTHER_SP, "appId": OTHER_APP, "servicePrincipalNames": [OTHER_APP,
                     graph.trim_end_matches('/')]}],
             "subscriptions": [{"subscriptionId": FIRST, "displayName": "First"}]
@@ -130,13 +132,17 @@ impl Server {
     }
 }
 
-/// A token for the advertised address reads the subscription, whether the token names the
-/// address with its final `/` or without it.
+/// A token for the advertised audience, or for the local address, reads the subscription, whether
+/// the token names it with its final `/` or without it.
 #[test]
 fn a_token_for_the_advertised_audience_reads_the_subscription() {
     let server = Server::start();
     let bare = server.advertised.trim_end_matches('/');
+    let local = server.instance.endpoint("resourceManager").to_owned();
+    let local_bare = local.trim_end_matches('/');
     for (scope, audience) in [
+        (format!("{local_bare}/.default"), local_bare.to_owned()),
+        (format!("{local}/.default"), local.clone()),
         (format!("{bare}/.default"), bare.to_owned()),
         (
             format!("{}/.default", server.advertised),

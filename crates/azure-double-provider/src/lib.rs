@@ -13,6 +13,9 @@ use std::io::{self, Write};
 use std::net::IpAddr;
 use std::process::ExitCode;
 
+use azure_double_cloud::CloudProfile;
+
+pub use azure_double_cloud as cloud;
 pub use bytes::Bytes;
 pub use http;
 pub use rustls;
@@ -298,7 +301,7 @@ impl Host {
 /// names its token endpoint in its discovery document, and a list response links to its next
 /// page. A provider builds those addresses from these origins, which are the addresses the
 /// listeners actually bound, rather than from a request's `Host` header. A wildcard origin keeps
-/// its wildcard, such as `https://*.keys.localhost/`, and a provider puts a name such as the
+/// its wildcard, such as `https://*.keys.azure-double.localhost/`, and a provider puts a name such as the
 /// vault's in place of the `*`.
 ///
 /// The origins also carry the root certificates that Azure Double trusts, and the certificates an
@@ -311,6 +314,7 @@ pub struct Origins {
     addresses: Vec<(Host, IpAddr)>,
     roots: Vec<Vec<u8>>,
     certificates: Vec<(String, Vec<u8>)>,
+    cloud: CloudProfile,
 }
 
 impl Origins {
@@ -324,11 +328,42 @@ impl Origins {
             addresses: Vec::new(),
             roots: Vec::new(),
             certificates: Vec::new(),
+            cloud: CloudProfile::default(),
         }
     }
 
+    /// Records the cloud whose identities the running hosts serve: the audiences they accept and
+    /// the values the cloud metadata publishes. Without it, the hosts serve
+    /// [`CloudProfile::public`].
+    #[must_use]
+    pub fn with_cloud(mut self, cloud: CloudProfile) -> Self {
+        self.cloud = cloud;
+        self
+    }
+
+    /// The cloud whose identities the running hosts serve.
+    #[must_use]
+    pub fn cloud(&self) -> &CloudProfile {
+        &self.cloud
+    }
+
+    /// The Key Vault DNS suffix that a client puts after a vault's name to reach it, with the
+    /// listener's port when its origin names one, such as `vault.azure-double.localhost:7404` for
+    /// the wildcard origin `https://*.vault.azure-double.localhost:7404/`.
+    ///
+    /// Only a wildcard origin serves each vault at its own name, so any other Key Vault origin, or
+    /// none, has no suffix.
+    #[must_use]
+    pub fn key_vault_dns_suffix(&self) -> Option<String> {
+        let origin = self.get(Host::KeyVault)?;
+        let (_, rest) = origin.split_once("://")?;
+        let authority = rest.trim_end_matches('/');
+        let suffix = authority.strip_prefix("*.")?;
+        (!suffix.is_empty() && !suffix.contains(['/', '*'])).then(|| suffix.to_ascii_lowercase())
+    }
+
     /// Records the other origins at which a running host's listener serves it, such as
-    /// `https://authority.localhost:7402/` for an authority whose origin is
+    /// `https://authority.azure-double.localhost:7402/` for an authority whose origin is
     /// `https://localhost:7402/`. [`Origins::fetch`] calls these too; [`Origins::get`] still
     /// returns each host's own origin.
     #[must_use]

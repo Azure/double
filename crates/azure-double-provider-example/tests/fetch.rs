@@ -104,7 +104,7 @@ fn a_provider_fetches_json_over_https_from_a_listener_the_installation_root_sign
 /// operator gave for that name, as it trusts the installation root, with no setting of its own.
 #[test]
 fn a_provider_fetches_over_https_from_a_name_with_an_operators_certificate() {
-    const GRAPH: &str = "graph.localhost";
+    const GRAPH: &str = "graph.azure-double.localhost";
     let state = Scratch::new("fetch-operator");
     let operator = OperatorAuthority::new();
     let graph_files = operator.issue_files(&state, GRAPH);
@@ -119,7 +119,7 @@ fn a_provider_fetches_over_https_from_a_name_with_an_operators_certificate() {
             "--authority-port",
             "0",
             "--graph-origin",
-            "https://graph.localhost:0",
+            "https://graph.azure-double.localhost:0",
             "--key-vault-port",
             "0",
             "--host-certificate",

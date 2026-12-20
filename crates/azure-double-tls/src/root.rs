@@ -235,7 +235,7 @@ impl InstallationRoot {
         hex(digest(&SHA256, &self.certificate).as_ref(), ":")
     }
 
-    /// Issues the authority leaf: a server certificate for `localhost`, `*.vault.localhost`,
+    /// Issues the authority leaf: a server certificate for `localhost`, `*.vault.azure-double.localhost`,
     /// 127.0.0.1, and `::1` with a new key, valid from one hour before `now` for 397 days.
     ///
     /// # Errors
@@ -809,21 +809,24 @@ mod tests {
         }
     }
 
-    /// A Key Vault client reaches a vault at `<vault>.vault.localhost`, so the leaf covers one
-    /// label under `vault.localhost`, and no other name.
+    /// A Key Vault client reaches a vault at `<vault>.vault.azure-double.localhost`, so the leaf covers one
+    /// label under `vault.azure-double.localhost`, and no other name.
     #[test]
     fn authority_leaf_verifies_for_each_vault_name_under_vault_localhost() {
         let root = InstallationRoot::generate(now()).unwrap();
         let leaf = root.issue_authority_leaf(now()).unwrap();
         let roots = [root.certificate_der()];
-        for name in ["contoso.vault.localhost", "fabrikam.vault.localhost"] {
+        for name in [
+            "contoso.vault.azure-double.localhost",
+            "fabrikam.vault.azure-double.localhost",
+        ] {
             verify_server_certificate(&roots, &leaf.cert[0], name, now())
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
         }
         for name in [
-            "vault.localhost",
-            "a.contoso.vault.localhost",
-            "login.localhost",
+            "vault.azure-double.localhost",
+            "a.contoso.vault.azure-double.localhost",
+            "login.azure-double.localhost",
         ] {
             let refused = verify_server_certificate(&roots, &leaf.cert[0], name, now());
             assert!(

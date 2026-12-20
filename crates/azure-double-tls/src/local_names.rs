@@ -2,6 +2,7 @@
 
 use std::net::Ipv6Addr;
 
+use azure_double_cloud::KEY_VAULT_WILDCARD;
 use rcgen::{CidrSubnet, GeneralSubtree, NameConstraints};
 use rustls::pki_types::ServerName;
 
@@ -9,10 +10,11 @@ use rustls::pki_types::ServerName;
 const LOCAL_DNS_NAME: &str = "localhost";
 
 /// The names the authority leaf certifies: the authority host, each vault's host, and the
-/// loopback addresses. A vault's host is its name followed by `.vault.localhost`, as it is its
-/// name followed by `.vault.azure.net` in the public cloud.
+/// loopback addresses. A vault's host is its name followed by `.vault.azure-double.localhost`, the
+/// Key Vault DNS suffix of Azure Double's own cloud, as it is its name followed by `.vault.azure.net`
+/// in the public cloud.
 pub(crate) const AUTHORITY_NAMES: [&str; 4] =
-    [LOCAL_DNS_NAME, "*.vault.localhost", "127.0.0.1", "::1"];
+    [LOCAL_DNS_NAME, KEY_VAULT_WILDCARD, "127.0.0.1", "::1"];
 
 /// The root's name constraints: DNS `localhost` and its subdomains, IPv4 127.0.0.0/8, and IPv6
 /// `::1`.
@@ -49,7 +51,7 @@ pub fn is_local_dns_name(name: &str) -> bool {
         && covers_dns_name(name)
 }
 
-/// Whether a name is a local wildcard such as `*.vault.localhost`.
+/// Whether a name is a local wildcard such as `*.vault.azure-double.localhost`.
 ///
 /// A local wildcard is one leading `*.` label before a concrete name below `localhost`, and covers
 /// each name one label under it. The rest can't be `localhost` itself, so a wildcard never covers
@@ -81,7 +83,7 @@ mod tests {
 
     #[test]
     fn a_local_wildcard_is_one_leading_label_before_a_concrete_local_name() {
-        assert!(is_local_wildcard_name("*.vault.localhost"));
+        assert!(is_local_wildcard_name("*.vault.azure-double.localhost"));
         assert!(is_local_wildcard_name("*.Keys.LocalHost"));
         for name in [
             "*",
@@ -89,12 +91,12 @@ mod tests {
             "*.localhost",
             "*.LOCALHOST",
             "*.*.localhost",
-            "**.vault.localhost",
-            "contoso*.vault.localhost",
+            "**.vault.azure-double.localhost",
+            "contoso*.vault.azure-double.localhost",
             "contoso.*.localhost",
-            "*.vault.localhost.",
+            "*.vault.azure-double.localhost.",
             "*.vault.azure.net",
-            "vault.localhost",
+            "vault.azure-double.localhost",
         ] {
             assert!(!is_local_wildcard_name(name), "{name}");
         }
@@ -104,7 +106,7 @@ mod tests {
     fn the_constraint_covers_localhost_and_its_subdomains() {
         assert!(covers_dns_name("localhost"));
         assert!(covers_dns_name("LocalHost"));
-        assert!(covers_dns_name("login.localhost"));
+        assert!(covers_dns_name("login.azure-double.localhost"));
     }
 
     #[test]

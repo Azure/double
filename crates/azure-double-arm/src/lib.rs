@@ -6,7 +6,7 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory};
-use azure_double_provider::http::{self, Method, StatusCode, Uri};
+use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{Call, Host, Origins, Provider, Response, Route};
 use serde_json::{Value, json};
@@ -85,37 +85,31 @@ impl Provider for ResourceManager {
     }
 }
 
+/// The cloud metadata: the running listeners' addresses, and the cloud profile's name and
+/// Resource Manager audiences, the first of which the printed `az cloud register` command names
+/// too. The Key Vault DNS suffix follows the Key Vault origin, and only a wildcard origin has one.
 fn metadata(origins: &Origins) -> Option<Value> {
+    let cloud = origins.cloud();
     let resource_manager = origins.get(Host::ResourceManager)?;
-    let vault = origins.get(Host::KeyVault)?.parse::<Uri>().ok()?;
-    let default_port = match vault.scheme_str()? {
-        "https" => 443,
-        "http" => 80,
-        _ => return None,
-    };
-    let port = vault.port_u16().unwrap_or(default_port);
-    Some(json!({
-        "name": "AzureDouble",
+    let mut document = json!({
+        "name": cloud.name,
         "resourceManager": resource_manager,
         "microsoftGraphResourceId": origins.get(Host::Graph)?,
         "authentication": {
             "loginEndpoint": origins.get(Host::Authority)?,
-            "audiences": [resource_manager]
+            "audiences": cloud.resource_manager_audiences
         },
-        "suffixes": {"keyVaultDns": format!("vault.localhost:{port}")}
-    }))
+        "suffixes": {}
+    });
+    origins.get(Host::KeyVault)?;
+    if let Some(suffix) = origins.key_vault_dns_suffix() {
+        document["suffixes"]["keyVaultDns"] = Value::from(suffix);
+    }
+    Some(document)
 }
 
 /// The one api-version the subscription reads accept.
 const SUBSCRIPTION_VERSION: &str = "2022-12-01";
-
-/// The public audiences Resource Manager accepts in a token.
-const AUDIENCES: [&str; 4] = [
-    "https://management.core.windows.net/",
-    "https://management.core.windows.net",
-    "https://management.azure.com/",
-    "https://management.azure.com",
-];
 
 /// `GET /subscriptions` (`Subscriptions_List`, api-version 2022-12-01).
 ///
@@ -296,10 +290,14 @@ fn wrong_tenant(call: &Call<'_>, verified: &bearer::Verified, owner: &str) -> Re
     )
 }
 
-/// The audiences a token may name: the public ones, and the local Resource Manager origin that
-/// the cloud metadata publishes as its audience.
+/// The audiences a token may name: the cloud profile's, which the cloud metadata publishes, and
+/// the local Resource Manager origin.
 fn audiences(origins: &Origins) -> Vec<&str> {
-    bearer::audiences(&AUDIENCES, origins, Host::ResourceManager)
+    bearer::audiences(
+        &origins.cloud().accepted_resource_manager_audiences(),
+        origins,
+        Host::ResourceManager,
+    )
 }
 
 /// A `401` with a `Bearer` challenge at the instance's authority for `tenant`.
@@ -402,21 +400,13 @@ fn routes() -> Vec<Route> {
 mod tests {
     use azure_double_provider::{Host, Origins};
 
-    /// The metadata route publishes the local origin as the audience, so a token for it is read.
-    #[test]
-    fn the_published_local_audience_is_accepted() {
-        let origins = Origins::new(vec![(
-            Host::ResourceManager,
-            "http://localhost:7401/".to_owned(),
-        )]);
-        let accepted = super::audiences(&origins);
-        assert!(accepted.contains(&"http://localhost:7401/"));
-        assert!(accepted.contains(&"http://localhost:7401"));
-        assert!(accepted.contains(&"https://management.azure.com"));
-        assert_eq!(
-            super::audiences(&Origins::new(Vec::new())),
-            super::AUDIENCES
-        );
+    fn origins() -> Origins {
+        Origins::new(vec![
+            (Host::ResourceManager, "http://localhost:7401/".to_owned()),
+            (Host::Authority, "http://localhost:7402/".to_owned()),
+            (Host::Graph, "http://localhost:7403/".to_owned()),
+            (Host::KeyVault, "http://localhost:7404/".to_owned()),
+        ])
     }
 
     /// Each subscription route names the `Subscriptions` operation it answers in the 2022-12-01
@@ -434,6 +424,52 @@ mod tests {
                 ("/subscriptions", Some("Subscriptions_List")),
                 ("/subscriptions/{subscriptionId}", Some("Subscriptions_Get")),
             ]
+        );
+    }
+
+    /// Every audience the metadata publishes is one Resource Manager accepts, with and without
+    /// its final `/`, and so is the local origin.
+    #[test]
+    fn every_published_audience_is_accepted() {
+        let origins = origins();
+        let document = super::metadata(&origins).expect("complete origins");
+        let published = document["authentication"]["audiences"]
+            .as_array()
+            .expect("published audiences");
+        assert_eq!(published[0], "https://management.core.windows.net/");
+        let accepted = super::audiences(&origins);
+        for audience in published {
+            let audience = audience.as_str().expect("an audience");
+            assert!(accepted.contains(&audience), "{audience}");
+            assert!(
+                accepted.contains(&audience.trim_end_matches('/')),
+                "{audience}"
+            );
+        }
+        assert!(accepted.contains(&"http://localhost:7401/"));
+        assert!(accepted.contains(&"http://localhost:7401"));
+    }
+
+    /// Only a wildcard Key Vault origin serves vaults by name, so only it publishes a DNS suffix.
+    #[test]
+    fn the_key_vault_suffix_follows_a_wildcard_origin() {
+        assert_eq!(
+            super::metadata(&origins()).expect("complete origins")["suffixes"],
+            serde_json::json!({})
+        );
+        let mut entries = vec![
+            (Host::ResourceManager, "http://localhost:7401/".to_owned()),
+            (Host::Authority, "http://localhost:7402/".to_owned()),
+            (Host::Graph, "http://localhost:7403/".to_owned()),
+        ];
+        entries.push((
+            Host::KeyVault,
+            "https://*.vault.azure-double.localhost:7404/".to_owned(),
+        ));
+        let document = super::metadata(&Origins::new(entries)).expect("complete origins");
+        assert_eq!(
+            document["suffixes"]["keyVaultDns"],
+            "vault.azure-double.localhost:7404"
         );
     }
 

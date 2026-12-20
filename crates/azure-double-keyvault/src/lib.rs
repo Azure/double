@@ -223,8 +223,8 @@ impl KeyVault {
             .expect("static response builder is valid")
     }
 
-    /// The origin of the vault the request reaches, such as `https://contoso.vault.localhost/`
-    /// under the wildcard origin `https://*.vault.localhost/`.
+    /// The origin of the vault the request reaches, such as `https://contoso.vault.azure-double.localhost/`
+    /// under the wildcard origin `https://*.vault.azure-double.localhost/`.
     fn origin<'a>(call: &'a Call<'_>) -> Cow<'a, str> {
         let origin = call
             .origins
@@ -253,9 +253,13 @@ impl KeyVault {
             .parse()
             .expect("the vault's own configured/bound origin is a valid URI");
         let host = origin.host().unwrap_or("localhost");
-        if host.ends_with(".azure-double.localhost") {
+        let suffix = azure_double_provider::cloud::DEFAULT_SUFFIX;
+        if host
+            .strip_suffix(suffix)
+            .is_some_and(|name| name.ends_with('.'))
+        {
             return format!(
-                "{}://azure-double.localhost{}",
+                "{}://{suffix}{}",
                 origin.scheme_str().unwrap_or("https"),
                 origin
                     .port_u16()

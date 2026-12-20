@@ -85,16 +85,12 @@ fn validate(
     })
 }
 
-/// Microsoft Graph's resource identifiers, and the Graph listener's own origin. The Azure CLI uses
-/// a registered cloud's Graph endpoint as both the address and the token scope, so its tokens for
-/// a local cloud name the listener's origin.
+/// The cloud profile's Microsoft Graph identifiers, and the Graph listener's own origin. The Azure
+/// CLI uses a registered cloud's Graph endpoint as both the address and the token scope, so its
+/// tokens for a local cloud name the listener's origin.
 fn audiences(origins: &Origins) -> Vec<&str> {
     bearer::audiences(
-        &[
-            "https://graph.microsoft.com",
-            "https://graph.microsoft.com/",
-            "00000003-0000-0000-c000-000000000000",
-        ],
+        &origins.cloud().accepted_graph_audiences(),
         origins,
         Host::Graph,
     )

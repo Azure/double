@@ -19,7 +19,7 @@ The `azure-double-tls` crate creates the certificates that Azure Double uses for
 | Name constraints | Critical, permitting DNS `localhost`, IPv4 `127.0.0.0/8`, and IPv6 `::1/128` |
 | Validity | From 1 hour before creation until 3,650 days after it |
 
-A DNS name constraint covers the name and every subdomain, so the root can certify `localhost` and names such as `vault.localhost`. A verifier that enforces name constraints rejects a certificate that the root signs for any other DNS name or IP address, even when the root is in the verifier's trust store. The constraints don't limit email addresses, URIs, or other name forms, which a TLS client doesn't check against the server's name. The extended key usage limits other uses, such as signing email, but only in a verifier that applies a certificate authority's extended key usage to the certificates it signs. OpenSSL applies it when the caller names a purpose. rustls-webpki doesn't, because a rustls trust anchor holds only the subject, the public key, and the name constraints. Path length 0 means no other certificate authority can sit between the root and the certificates it signs.
+A DNS name constraint covers the name and every subdomain, so the root can certify `localhost` and names such as `vault.azure-double.localhost`. A verifier that enforces name constraints rejects a certificate that the root signs for any other DNS name or IP address, even when the root is in the verifier's trust store. The constraints don't limit email addresses, URIs, or other name forms, which a TLS client doesn't check against the server's name. The extended key usage limits other uses, such as signing email, but only in a verifier that applies a certificate authority's extended key usage to the certificates it signs. OpenSSL applies it when the caller names a purpose. rustls-webpki doesn't, because a rustls trust anchor holds only the subject, the public key, and the name constraints. Path length 0 means no other certificate authority can sit between the root and the certificates it signs.
 
 The subject and key identifier derive from the key, so a root loaded from its file issues certificates that chain to the stored certificate. The validity starts an hour early so that a client whose clock runs slightly behind still accepts the certificates.
 
@@ -128,7 +128,7 @@ Before a command changes the trust store, it prints three lines: `Change:` names
 | Field | Value |
 |---|---|
 | Subject | `CN = localhost` |
-| Subject alternative names | DNS `localhost`, DNS `*.vault.localhost`, IP `127.0.0.1`, and IP `::1` |
+| Subject alternative names | DNS `localhost`, DNS `*.vault.azure-double.localhost`, IP `127.0.0.1`, and IP `::1` |
 | Basic constraints | Critical, the certificate can't sign other certificates |
 | Key usage | Critical, digital signature |
 | Extended key usage | TLS server authentication |
@@ -137,15 +137,15 @@ Before a command changes the trust store, it prints three lines: `Change:` names
 
 397 days is under the 825-day limit that [Apple platforms set](https://support.apple.com/en-us/103769) for every TLS server certificate, including certificates from roots that a person adds. The leaf's chain holds only the leaf, because the client must already have the root.
 
-The Azure CLI reaches a vault at its name followed by the cloud's Key Vault suffix, so with the suffix `.vault.localhost` the vault `contoso` is `contoso.vault.localhost` ([start guide](../start-azure-double.md#register-with-the-azure-cli)). The wildcard name covers each such name. A wildcard matches exactly one label ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)), so the leaf doesn't certify `a.contoso.vault.localhost`. The root's `localhost` constraint covers the wildcard, because a DNS name constraint covers every subdomain. rustls-webpki and `openssl verify` both accept the leaf for `contoso.vault.localhost`.
+The Azure CLI reaches a vault at its name followed by the cloud's Key Vault suffix, so with the suffix `.vault.azure-double.localhost` the vault `contoso` is `contoso.vault.azure-double.localhost` ([start guide](../start-azure-double.md#register-with-the-azure-cli)). The wildcard name covers each such name. A wildcard matches exactly one label ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)), so the leaf doesn't certify `a.contoso.vault.azure-double.localhost`. The root's `localhost` constraint covers the wildcard, because a DNS name constraint covers every subdomain. rustls-webpki and `openssl verify` both accept the leaf for `contoso.vault.azure-double.localhost`.
 
 ## Host certificates
 
-For a service listener, an operator can supply a certificate and key for `localhost`, a concrete `.localhost` name, or a local wildcard: one leading `*.` label before a concrete `.localhost` name, such as `*.vault.localhost`. The startup plan refuses nonlocal names without resolving them. `HostCertificate::load_local` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) also checks the name before loading files. The checks run in the following order, and the first failure returns its error.
+For a service listener, an operator can supply a certificate and key for `localhost`, a concrete `.localhost` name, or a local wildcard: one leading `*.` label before a concrete `.localhost` name, such as `*.vault.azure-double.localhost`. The startup plan refuses nonlocal names without resolving them. `HostCertificate::load_local` in [src/host_certificate.rs](../../crates/azure-double-tls/src/host_certificate.rs) also checks the name before loading files. The checks run in the following order, and the first failure returns its error.
 
 | Check | Error |
 |---|---|
-| The name is `localhost`, a concrete `.localhost` DNS name, or a local wildcard such as `*.vault.localhost`, but not `*.localhost`. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NonLocalName` |
+| The name is `localhost`, a concrete `.localhost` DNS name, or a local wildcard such as `*.vault.azure-double.localhost`, but not `*.localhost`. [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066#section-3) doesn't permit IP addresses as TLS server names. | `NonLocalName` |
 | The certificate file can be read and holds valid PEM. | `Unreadable` |
 | The certificate file holds at least one certificate. | `NoCertificate` |
 | The key file can be read and holds valid PEM. | `Unreadable` |
@@ -155,7 +155,7 @@ For a service listener, an operator can supply a certificate and key for `localh
 | The key belongs to the first certificate. | `KeyMismatch` |
 | The certificate's subject alternative names cover the name. A wildcard name needs a certificate that lists the same wildcard. | `NameNotCovered` |
 
-Names are compared in lowercase, without a trailing dot. A wildcard name such as `*.vault.localhost` covers each name exactly one label below the rest of the name, such as `contoso.vault.localhost`, but not `vault.localhost` or `a.b.vault.localhost` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). `host_matches` applies that rule everywhere a name meets a wildcard: in the resolver, in the checks that `azure-double start` runs on its origins, and in the listener that chooses a service by name. Startup accepts a wildcard only as a local wildcard, and as an origin only for Key Vault, whose provider puts the vault's name from the request in place of the `*` in identifiers and links. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
+Names are compared in lowercase, without a trailing dot. A wildcard name such as `*.vault.azure-double.localhost` covers each name exactly one label below the rest of the name, such as `contoso.vault.azure-double.localhost`, but not `vault.azure-double.localhost` or `a.b.vault.azure-double.localhost` ([RFC 9525, section 6.3](https://www.rfc-editor.org/rfc/rfc9525#section-6.3)). `host_matches` applies that rule everywhere a name meets a wildcard: in the resolver, in the checks that `azure-double start` runs on its origins, and in the listener that chooses a service by name. Startup accepts a wildcard only as a local wildcard, and as an origin only for Key Vault, whose provider puts the vault's name from the request in place of the `*` in identifiers and links. The certificate file can hold a chain, leaf first, and the resolver returns the whole chain. Loading a certificate doesn't check who issued it or when it expires. The client decides whether to accept the issuer and the validity period. Both files are read whole, with no size limit.
 
 ## Certificate selection
 
@@ -205,12 +205,12 @@ Each HTTPS listener binds the addresses that the [CLI guide](../start-azure-doub
 
 The [CLI guide](../cli.md#test-the-cli) describes the tests of the certificate commands, including the container-only trust-store tests.
 
-[`tests/https.rs`](../../crates/azure-double-provider-example/tests/https.rs) runs `azure-double start` with local HTTPS origins and connects with rustls clients. It checks the reported bound ports, the origins given to providers, the authority leaf at a loopback IP and at names below `vault.localhost`, and that the portal stays on plain HTTP. It also checks that explicit certificates for `localhost` and `graph.localhost` take precedence for those DNS names. [`tests/start.rs`](../../crates/azure-double/tests/start.rs) checks that nonlocal origins are rejected before creating TLS state, even with a certificate option.
+[`tests/https.rs`](../../crates/azure-double-provider-example/tests/https.rs) runs `azure-double start` with local HTTPS origins and connects with rustls clients. It checks the reported bound ports, the origins given to providers, the authority leaf at a loopback IP and at names below `vault.azure-double.localhost`, and that the portal stays on plain HTTP. It also checks that explicit certificates for `localhost` and `graph.azure-double.localhost` take precedence for those DNS names. [`tests/start.rs`](../../crates/azure-double/tests/start.rs) checks that nonlocal origins are rejected before creating TLS state, even with a certificate option.
 
 Two tests check the name constraints in real verifiers. They sign a certificate for `graph.microsoft.com` with the root's key, bypassing the crate's own checks, and confirm that the verifier rejects it:
 
 - A unit test in `src/root.rs` uses rustls-webpki, the verifier rustls clients use. It expects `NameConstraintViolation`.
-- [`tests/name_constraint_openssl.rs`](../../crates/azure-double-tls/tests/name_constraint_openssl.rs) uses the `openssl verify` command. .NET on Linux [uses OpenSSL](https://learn.microsoft.com/en-us/dotnet/standard/security/cross-platform-cryptography) for its cryptography. The test expects `permitted subtree violation`. It also checks that OpenSSL accepts the authority leaf for `localhost`, `contoso.vault.localhost`, `127.0.0.1`, and `::1`, and rejects it for `a.contoso.vault.localhost` with `hostname mismatch`.
+- [`tests/name_constraint_openssl.rs`](../../crates/azure-double-tls/tests/name_constraint_openssl.rs) uses the `openssl verify` command. .NET on Linux [uses OpenSSL](https://learn.microsoft.com/en-us/dotnet/standard/security/cross-platform-cryptography) for its cryptography. The test expects `permitted subtree violation`. It also checks that OpenSSL accepts the authority leaf for `localhost`, `contoso.vault.azure-double.localhost`, `127.0.0.1`, and `::1`, and rejects it for `a.contoso.vault.azure-double.localhost` with `hostname mismatch`.
 
 A third test signs a certificate for email protection with the root's key and confirms that OpenSSL refuses the root for S/MIME signing. It expects OpenSSL error 26, an unsuitable certificate purpose, at depth 1, the root.
 

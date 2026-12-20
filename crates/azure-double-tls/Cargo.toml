@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+azure-double-cloud = { version = "0.1.0", path = "../azure-double-cloud" }
 pem = { version = "4.0.0", default-features = false, features = ["std"] }
 rcgen = { version = "0.14.12", default-features = false }
 ring = "0.17.14"

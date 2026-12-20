@@ -68,7 +68,7 @@ impl HostCertificate {
     }
 
     /// Loads an explicit certificate for `localhost`, a concrete name below `.localhost`, or one
-    /// leading `*.` label before such a name, such as `*.vault.localhost` for every vault. A
+    /// leading `*.` label before such a name, such as `*.vault.azure-double.localhost` for every vault. A
     /// wildcard name needs a certificate that lists the same wildcard.
     ///
     /// # Errors
@@ -263,7 +263,7 @@ mod tests {
     fn refuses_names_the_root_covers() {
         let directory = ScratchDirectory::new("host-local");
         let authority = OperatorAuthority::new();
-        for name in ["localhost", "login.localhost", "localhost."] {
+        for name in ["localhost", "login.azure-double.localhost", "localhost."] {
             let issued = authority.issue(&[name.trim_end_matches('.')]);
             let refused = load(&directory, name, &issued.certificate, &issued.key);
             assert!(
@@ -387,10 +387,10 @@ mod tests {
     #[test]
     fn refuses_a_wildcard_name_under_a_local_name() {
         let directory = ScratchDirectory::new("host-wildcard-local");
-        let issued = OperatorAuthority::new().issue(&["*.vault.localhost"]);
+        let issued = OperatorAuthority::new().issue(&["*.vault.azure-double.localhost"]);
         let refused = load(
             &directory,
-            "*.vault.localhost",
+            "*.vault.azure-double.localhost",
             &issued.certificate,
             &issued.key,
         );
@@ -405,21 +405,28 @@ mod tests {
     #[test]
     fn loads_a_local_wildcard_certificate_only_when_it_lists_the_wildcard() {
         let directory = ScratchDirectory::new("host-wildcard-load-local");
-        let wildcard = OperatorAuthority::new().issue(&["*.vault.localhost"]);
+        let wildcard = OperatorAuthority::new().issue(&["*.vault.azure-double.localhost"]);
         let certificate = directory.write("certificate.pem", &wildcard.certificate);
         let key = directory.write("key.pem", &wildcard.key);
-        let host = HostCertificate::load_local("*.Vault.localhost", &certificate, &key).unwrap();
-        assert_eq!(host.name(), "*.vault.localhost");
+        let host =
+            HostCertificate::load_local("*.Vault.azure-double.localhost", &certificate, &key)
+                .unwrap();
+        assert_eq!(host.name(), "*.vault.azure-double.localhost");
 
-        let one = OperatorAuthority::new().issue(&["contoso.vault.localhost"]);
+        let one = OperatorAuthority::new().issue(&["contoso.vault.azure-double.localhost"]);
         let certificate = directory.write("one.pem", &one.certificate);
         let key = directory.write("one-key.pem", &one.key);
-        let refused = HostCertificate::load_local("*.vault.localhost", &certificate, &key);
+        let refused =
+            HostCertificate::load_local("*.vault.azure-double.localhost", &certificate, &key);
         assert!(
             matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
             "{refused:?}"
         );
-        for name in ["*.localhost", "*.vault.azure.net", "*.*.vault.localhost"] {
+        for name in [
+            "*.localhost",
+            "*.vault.azure.net",
+            "*.*.vault.azure-double.localhost",
+        ] {
             let refused = HostCertificate::load_local(name, &certificate, &key);
             assert!(
                 matches!(refused, Err(HostCertificateError::NonLocalName { .. })),

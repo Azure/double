@@ -314,6 +314,21 @@ fn start_prints_the_endpoints_and_the_azure_cli_registration() {
     // The banner appears once the listeners accept connections.
     let (status, head, _) = request(port_of(&Value::from(portal)), "GET", "/");
     assert_eq!(status, 200, "{head}");
+
+    // A client that registers by discovery reads the same cloud name and Resource Manager
+    // audience from the cloud metadata as the printed command gives.
+    let (status, head, body) = request(
+        port_of(&Value::from(resource_manager)),
+        "GET",
+        "/metadata/endpoints?api-version=2022-09-01",
+    );
+    assert_eq!(status, 200, "{head}");
+    let metadata: Value = serde_json::from_slice(&body).expect("the metadata is JSON");
+    assert_eq!(metadata["name"], "AzureDouble", "{metadata}");
+    assert_eq!(
+        metadata["authentication"]["audiences"][0], "https://management.core.windows.net/",
+        "{metadata}"
+    );
 }
 
 #[test]
@@ -446,8 +461,8 @@ fn a_non_local_origin_is_refused_before_tls_setup_even_with_a_certificate_option
 fn devops_refuses_wildcard_and_nonlocal_https_origins() {
     for (origin, mapping) in [
         (
-            "https://*.devops.localhost:0",
-            "*.devops.localhost=missing.pem,missing-key.pem",
+            "https://*.devops.azure-double.localhost:0",
+            "*.devops.azure-double.localhost=missing.pem,missing-key.pem",
         ),
         (
             "https://devops.example.invalid:0",
@@ -475,7 +490,7 @@ fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_va
         ("--key-vault-origin", "https://*.localhost:0", "Key Vault"),
         (
             "--graph-origin",
-            "https://*.graph.localhost:0",
+            "https://*.graph.azure-double.localhost:0",
             "Microsoft Graph",
         ),
     ] {
@@ -493,7 +508,7 @@ fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_va
     }
     for origin in [
         "https://*:0",
-        "https://contoso*.vault.localhost:0",
+        "https://contoso*.vault.azure-double.localhost:0",
         "https://*.*.localhost:0",
         "https://contoso.*.localhost:0",
     ] {
@@ -517,13 +532,13 @@ fn a_wildcard_host_certificate_name_is_one_leading_label_under_a_concrete_local_
         "*.vault.azure.net",
         "*.localhost",
         "*",
-        "contoso*.vault.localhost",
-        "*.*.vault.localhost",
+        "contoso*.vault.azure-double.localhost",
+        "*.*.vault.azure-double.localhost",
     ] {
         let mapping = format!("{name}=missing.pem,missing-key.pem");
         let (status, stdout, stderr) = run_start(&[
             "--key-vault-origin",
-            "https://*.vault.localhost:0",
+            "https://*.vault.azure-double.localhost:0",
             "--host-certificate",
             &mapping,
         ]);
@@ -540,16 +555,16 @@ fn a_wildcard_host_certificate_name_is_one_leading_label_under_a_concrete_local_
     }
 }
 
-/// A wildcard Key Vault origin outside the installation leaf's `*.vault.localhost` needs a
+/// A wildcard Key Vault origin outside the installation leaf's `*.vault.azure-double.localhost` needs a
 /// certificate that lists the same wildcard; one for a single vault doesn't serve every vault.
 #[test]
 fn a_wildcard_origin_outside_the_default_leaf_needs_a_wildcard_certificate() {
-    let origin = "https://*.keys.localhost:0";
+    let origin = "https://*.keys.azure-double.localhost:0";
     let (status, stdout, stderr) = run_start(&[
         "--key-vault-origin",
         origin,
         "--host-certificate",
-        "contoso.keys.localhost=missing.pem,missing-key.pem",
+        "contoso.keys.azure-double.localhost=missing.pem,missing-key.pem",
     ]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
@@ -576,7 +591,8 @@ fn a_host_certificate_needs_an_https_listener() {
 
 #[test]
 fn a_local_origin_outside_the_default_leaf_needs_an_explicit_certificate() {
-    let (status, stdout, stderr) = run_start(&["--graph-origin", "https://graph.localhost:0"]);
+    let (status, stdout, stderr) =
+        run_start(&["--graph-origin", "https://graph.azure-double.localhost:0"]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert!(stderr.contains("no certificate for"), "{stderr}");
@@ -689,7 +705,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     let certificate = state.join("missing.pem");
     let key = state.join("missing-key.pem");
     let files = format!(
-        "graph.localhost={},{}",
+        "graph.azure-double.localhost={},{}",
         certificate.display(),
         key.display()
     );
@@ -697,7 +713,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
         &state,
         &[
             "--graph-origin",
-            "https://graph.localhost:0",
+            "https://graph.azure-double.localhost:0",
             "--host-certificate",
             &files,
         ],
@@ -705,7 +721,7 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
     let expected = format!(
-        "Azure Double can't serve HTTPS: host certificate for graph.localhost: cannot read {}: ",
+        "Azure Double can't serve HTTPS: host certificate for graph.azure-double.localhost: cannot read {}: ",
         certificate.display()
     );
     assert!(stderr.starts_with(&expected), "{stderr}");

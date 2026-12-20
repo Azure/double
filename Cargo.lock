@@ -168,6 +168,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-cloud"
+version = "0.1.0"
+
+[[package]]
 name = "azure-double-devops"
 version = "0.1.0"
 dependencies = [
@@ -272,6 +276,7 @@ name = "azure-double-provider"
 version = "0.1.0"
 dependencies = [
  "azure-double-ambient",
+ "azure-double-cloud",
  "azure-double-tls",
  "bytes",
  "http",
@@ -315,6 +320,7 @@ dependencies = [
 name = "azure-double-tls"
 version = "0.1.0"
 dependencies = [
+ "azure-double-cloud",
  "azure-double-windows-security",
  "pem",
  "rcgen",

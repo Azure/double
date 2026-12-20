@@ -103,7 +103,7 @@ pub(crate) enum Transport {
     /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
     /// to one of the listener's addresses. A host can be listed with more than one name; its
     /// origin is `https://<name>:<port>/` for the first. A name may be a wildcard, such as
-    /// `*.keys.localhost`, for every name one label under it. A listener whose hosts are all one
+    /// `*.keys.azure-double.localhost`, for every name one label under it. A listener whose hosts are all one
     /// host answers every request with it. A listener with more chooses by the name each request
     /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `roots`
     /// holds the DER of the installation root that the listener's own certificates chain to, and of
@@ -586,8 +586,8 @@ mod tests {
             "https://graph.microsoft.com/"
         );
         assert_eq!(
-            origin("https", "*.keys.localhost", 443),
-            "https://*.keys.localhost/"
+            origin("https", "*.keys.azure-double.localhost", 443),
+            "https://*.keys.azure-double.localhost/"
         );
         assert_eq!(origin("https", "localhost", 80), "https://localhost:80/");
     }
