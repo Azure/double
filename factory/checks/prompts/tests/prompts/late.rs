@@ -17,6 +17,38 @@ pub(crate) fn build_never_changes_an_expectation() {
         .names("build-the-fake: locked-not-implemented: rg-delete");
 }
 
+/// A requirement the use case states with no source to settle it leaves its scenario open. The
+/// build keeps the lock: it can't implement the open scenario, but it builds the rest, leaves
+/// that one not implemented, and lists the requirement as unresolved, and the step passes. A
+/// requirement listed as unresolved can't name a scenario the build implemented.
+pub(crate) fn unsourced_requirement_is_unresolved_not_built() {
+    let tree = Tree::new("unsourced");
+    let mut unresolved = fixture("build-the-fake");
+    scenario(&mut unresolved, "rg-created-vs-existing")["reason"] = json!(
+        "The use case requires 201 for an existing group, and no source settles it: \
+         resources.json at 2e5d83c, L569-L623, describes 200 and 201 identically."
+    );
+    unresolved["unresolved"] = json!([{
+        "requirement": "rg-create-check-list",
+        "scenarios": ["rg-created-vs-existing"],
+        "reason": "A recorded exchange with Azure that creates a group that already exists."
+    }]);
+    tree.check("build-the-fake", &unresolved)
+        .passes("build-the-fake");
+
+    let mut built = unresolved.clone();
+    let entry = scenario(&mut built, "rg-created-vs-existing");
+    entry["status"] = json!("implemented");
+    entry["tests"] = json!(["tests/acceptance/resource-groups/run.py::test_create_existing"]);
+    tree.check("build-the-fake", &built)
+        .names("build-the-fake: unlocked-implemented: rg-created-vs-existing");
+
+    let mut misnamed = unresolved;
+    misnamed["unresolved"][0]["scenarios"] = json!(["rg-delete"]);
+    tree.check("build-the-fake", &misnamed)
+        .names("build-the-fake: unresolved-implemented: rg-create-check-list: rg-delete");
+}
+
 /// A scenario the build leaves `not-implemented` says why, and cites sources that discovery read
 /// to show it. The open case is listed so the coverage matrix can report it, and its reason is
 /// what it reports.

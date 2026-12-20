@@ -106,6 +106,10 @@ const TESTS: &[harness::Test] = &[
         late::build_never_changes_an_expectation,
     ),
     (
+        "unsourced_requirement_is_unresolved_not_built",
+        late::unsourced_requirement_is_unresolved_not_built,
+    ),
+    (
         "unimplemented_scenario_needs_a_reason",
         late::unimplemented_scenario_needs_a_reason,
     ),

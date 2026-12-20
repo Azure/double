@@ -56,6 +56,18 @@ const TESTS: &[harness::Test] = &[
     ),
     ("array_reply_is_not_json", replies::array_reply_is_not_json),
     (
+        "question_reply_fails_as_a_question",
+        replies::question_reply_fails_as_a_question,
+    ),
+    (
+        "question_after_the_result_keeps_no_output",
+        replies::question_after_the_result_keeps_no_output,
+    ),
+    (
+        "question_reply_fails_the_attempt",
+        replies::question_reply_fails_the_attempt,
+    ),
+    (
         "agent_reply_stays_out_of_the_report",
         dispatch::agent_reply_stays_out_of_the_report,
     ),

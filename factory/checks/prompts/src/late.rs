@@ -37,7 +37,8 @@ fn named_test(test: &str) -> bool {
 /// every implemented scenario names its own tests under every contract: a test another
 /// implemented scenario also cites is evidence for at most one of them. Under the current
 /// contract, every scenario left unimplemented also says why and cites a location discovery read.
-/// A scenario that names a token validator names a client discovery recorded.
+/// A scenario that names a token validator names a client discovery recorded. A requirement the
+/// build lists as `unresolved` names only scenarios the build leaves not implemented.
 pub(crate) fn build(
     build: &Value,
     scenarios: Option<&Value>,
@@ -122,6 +123,23 @@ pub(crate) fn build(
     }
     for id in cases.keys().filter(|id| !seen.contains(*id)) {
         defects.push(defect("scenario-missing", *id));
+    }
+    let implemented: BTreeSet<&str> = items(build, "scenarios")
+        .iter()
+        .filter(|entry| text(entry, "status") == "implemented")
+        .map(|entry| text(entry, "id"))
+        .collect();
+    for unresolved in items(build, "unresolved") {
+        for id in items(unresolved, "scenarios").iter().filter_map(Value::as_str) {
+            if implemented.contains(id) {
+                defects.push(defect(
+                    "unresolved-implemented",
+                    format!("{}: {id}", text(unresolved, "requirement")),
+                ));
+            } else if !cases.contains_key(id) {
+                defects.push(defect("unknown-scenario", id));
+            }
+        }
     }
     for (test, ids) in citing.iter().filter(|(_, ids)| ids.len() > 1) {
         let ids: Vec<&str> = ids.iter().copied().collect();
