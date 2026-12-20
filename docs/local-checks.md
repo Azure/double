@@ -97,7 +97,7 @@ The tests in the following table check the [certificate commands](cli.md#manage-
 | [`certificate_env_curl`](../crates/azure-double/tests/certificate_env_curl.rs) | `engine` | `sh` and `curl` | curl connects with certificate checks on, using the `env` settings or the `export` file, and no trust store changes. |
 | [`certificate_env_dotnet`](../crates/azure-double/tests/certificate_env_dotnet.rs) | `engine` | `sh` and the .NET 10 SDK | A .NET `HttpClient` connects with the `env` settings, still trusts the system's roots, and no trust store changes. It restores no packages, so it runs without a network. |
 | [`certificate_browser_profile`](../crates/azure-double/tests/certificate_browser_profile.rs) | `engine` | `node` 24, for `node:sqlite` | SQLite reads the database `trust --browser-profile` writes as intact and holding only the installation root, a TLS verifier that trusts only that row accepts the authority's certificate, and `trust` and `untrust` leave a database with another certificate unchanged. |
-| [`trust_store`](../crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. |
+| [`trust_store`](../crates/azure-double/tests/trust_store.rs) | `trust-store` | An Azure Linux 4 container, run as root | `trust`, `untrust`, and `rotate` change the system trust store only as they say, `untrust` restores it, and `rotate` leaves one root. `status` names the trust gap and each served name that doesn't resolve to loopback, and changes nothing. |
 
 Run the first three from the repository root:
 
