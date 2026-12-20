@@ -999,6 +999,87 @@ pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
     }
 }
 
+/// A run pinned to the workflow from before outcomes keeps a scope saved without the routing
+/// flags when the build routes back to select-scope: its prompt for the return says to keep
+/// every routing field as saved and limits the outcome rules to the first selection. A reply
+/// that adds the flags as `false` fails as a changed scope; the reply that keeps the saved scope
+/// and answers the question passes, and the run returns to the build and completes.
+pub(crate) fn pinned_evidence_return_keeps_a_scope_saved_without_flags() {
+    let saved = fixture("select-scope");
+    let flags = ["integrate_only", "integrate_then_build", "outcome_needed"];
+    assert!(
+        flags.iter().all(|flag| saved.get(flag).is_none()),
+        "{saved}"
+    );
+    let question = "Which API version lists resource groups?";
+    let mut asking = fixture("build-the-fake");
+    asking["needs_evidence"] = json!({ "select-scope": [{ "question": question }] });
+    let mut answered = saved.clone();
+    answered["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The selected API version, 2022-09-01.",
+        "sources": ["https://learn.microsoft.com/rest/api/resources/resource-groups/list"]
+    }]);
+    let mut flagged = answered.clone();
+    for flag in flags {
+        flagged[flag] = json!(false);
+    }
+    let answers = [
+        ("select-scope", vec![saved, flagged, answered]),
+        ("build-the-fake", vec![asking, fixture("build-the-fake")]),
+    ];
+    let walk = Walk::requesting(
+        "walk-pinned-evidence",
+        SERVICE,
+        &fixture("references"),
+        &answers,
+    );
+    walk.start("old", true);
+    let out = checked(&walk.resume("old"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `old` is complete"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        walk.steps(),
+        [
+            "select-scope",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "build-the-fake",
+            "select-scope",
+            "select-scope",
+            "build-the-fake",
+            "check-and-repair",
+            "write-service-docs",
+            "publish-results"
+        ]
+    );
+    let status = walk.runner("old", "status", &[]);
+    assert!(
+        status.contains("changed-on-route-back: `outcome_needed`"),
+        "{status}"
+    );
+
+    let orders = walk.orders();
+    let prompt = fs::read_to_string(orders[4]["prompt"].as_str().unwrap()).unwrap();
+    for rule in [
+        "Record the outcome when this step first selects the scope.",
+        "Every routing field keeps its presence and its value",
+    ] {
+        assert!(prompt.contains(rule), "`{rule}` isn't in {prompt}");
+    }
+    let given = orders[6]["inputs"]["select-scope"].as_str().unwrap();
+    let given: Value = serde_json::from_slice(&fs::read(given).unwrap()).unwrap();
+    assert_eq!(given["evidence_answers"][0]["question"], question);
+    assert!(
+        flags.iter().all(|flag| given.get(flag).is_none()),
+        "{given}"
+    );
+}
+
 /// The workflow that writes the docs for a run that finished without the docs step.
 const DOCS_WORKFLOW: &str = "factory/workflows/service-docs.yaml";
 

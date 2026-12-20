@@ -1110,6 +1110,10 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_run_gets_the_prompt_its_route_follows,
     ),
     (
+        "pinned_evidence_return_keeps_a_scope_saved_without_flags",
+        walk::pinned_evidence_return_keeps_a_scope_saved_without_flags,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),
