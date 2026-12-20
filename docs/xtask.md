@@ -4,106 +4,7 @@
 
 ## Run a task
 
-Run `cargo xtask <task>` from the repository root. Without a task name, `cargo xtask` prints the list of tasks and exits with status 1:
-
-```console
-$ cargo xtask
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running `target/debug/xtask`
-Usage: cargo xtask <task>
-
-Tasks:
-  ai-scan        Run AI-Scan on every portal page in each theme; needs Node.js,
-                 the portal's npm packages, and Microsoft Edge
-  artifact-check Install the release in a clean Azure Linux 4 container with
-                 Podman and check the CLI and each listener, and check
-                 every file against SHA256SUMS. It runs the Linux build
-                 for the engine's architecture.
-                 --dir <directory>, --version <version>
-  bench          Time the startup and requests of an optimized azure-double
-                 and the state store's operations, and print a summary.
-                 --exe <path> times another build, --samples <count> sets
-                 the samples per measurement (default 100)
-  ci             Run every check that continuous integration runs, in order,
-                 and name each step that fails
-  client-endpoints
-                 Run released Azure clients against a plain-HTTP stand-in in
-                 a Podman pod with no network, and compare each outcome with
-                 tests/acceptance/client-endpoints/cases.json.
-                 --pip-index-url <url>, --nuget-source <source>,
-                 --build-option <option> (repeatable),
-                 --output-directory <directory>
-  contoso-sample Sign both users in to the Contoso Expenses sample in
-                 Microsoft Edge and check Adele's sign-out, then check that
-                 startup stops on a busy port or a missing package, with
-                 Podman, offline.
-                 --browser-image <image> --sample-image <image>
-                 [--output-directory <directory>]
-  coverage [--check | --refresh] [<root>]
-                 Write the operations table of each service page from the
-                 pinned REST specifications, the routes that name their
-                 operations, and the test markers. --check fails on a stale
-                 table or a disagreement; --refresh reads the operations
-                 snapshot again from the specs repository
-  deny           Check dependency licenses, bans, sources, and advisories
-                 against deny.toml and print the advisory database commit.
-                 --manifest-path <Cargo.toml> checks another manifest
-  dev-container-pins [<file>]
-                 Check that the rustup and cargo-deny pins in
-                 .devcontainer/Containerfile and
-                 samples/contoso-dotnet/.devcontainer/Containerfile, or in
-                 <file>, match xtask/ci/prepare.sh, and that the release
-                 workflow names one rust-crate-release revision
-  flags [<root>] Check the feature flags against the workspace version and
-                 the code that reads them, in this workspace or the one at
-                 <root>; docs/design/feature-flags.md has the rules
-  guide-check    Run each command in docs/building.md, or in the given
-                 guide, on a fresh Azure Linux 4 machine with Podman, and check
-                 its output against the guide
-  image [--dir <directory>]
-                 Build the container image around the static Linux executable
-                 for the engine's architecture, from the checked archive in
-                 target/package or <directory>, save it as a gzip-compressed
-                 docker-archive there, and add it to SHA256SUMS
-  input-cache <directory> [crates] [npm] [system]
-                 Download the locked crates, the portal's npm packages, and
-                 the system packages of an isolated run into a cache that
-                 DOUBLE_INPUT_CACHE names, with this account's Cargo and npm
-                 settings and the image's package repositories.
-                 --manifest-path <Cargo.toml> reads another workspace
-  lint [--staged]
-                 Run the lint steps of ci, which build no executable and run
-                 no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
-                 coverage, and deny. --staged runs only the content rules,
-                 on the files staged for the next commit
-  lint-content [--staged]
-                 Check that text files end with a newline, the wording of the
-                 documentation, and that each script is on the allowed list,
-                 in the tracked files, or with --staged in the staged files
-  lint-fixtures  Check that Clippy reports exactly the expected lints for each
-                 fixture in tests/lint-fixtures
-  lint-map [<file>]
-                 Check that the guideline-to-lint map in the contribution-review
-                 Rust reference, or in <file>, lists exactly the lints in
-                 [workspace.lints] and that no link in the review checklist's
-                 Source column also appears in the map's Source column
-  notices        Write THIRD-PARTY-NOTICES.txt and portal/dist/notices.txt
-                 from the portal's notices and the dependency graph.
-                 --check fails when either committed file is stale
-  package        Build the release installer, archive, and SHA256SUMS in
-                 target/package, or in --out-dir <directory>.
-                 --merge <directory> --merge <directory> combines the
-                 checked files of each static build into one release
-                 with one SHA256SUMS, without rebuilding
-  portal-assets  Build the static portal in portal/dist. --check builds it
-                 and fails naming any file it adds, removes, or changes,
-                 leaving portal/dist as it found it either way
-  run            Manage one worktree's hermetic run (cargo xtask run for usage)
-  version        Print the version that a build of this checkout reports and
-                 that names its release files; docs/releases.md has the rule
-$ echo "exit $?"
-exit 1
-```
+Run `cargo xtask <task>` from the repository root. Without a task name, `cargo xtask` prints the list of tasks, which `USAGE` in [xtask/src/main.rs](../xtask/src/main.rs) holds, and exits with status 1.
 
 ## cargo xtask ai-scan
 
@@ -127,7 +28,7 @@ exit 0
 
 When a page has a violation, a page can't be opened, or the scanner reports an error, the task prints `AI-Scan check failed:` and exits with status 1.
 
-The portal's scanner tests serve local fixtures with an image that has no alternative text and a page that returns an HTTP error. They require the `image-alt` violation in every theme and status 1 from the same summary check the command uses. A separate test starts `node ai-scan.mjs` with a missing browser and requires its process to exit with status 1 and record scanner errors.
+The [scanner tests](../portal/tests/ai-scan.test.mjs) check these failures against local fixtures.
 
 ## cargo xtask artifact-check
 
@@ -198,7 +99,7 @@ $ echo "exit $?"
 exit 0
 ```
 
-The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. They build the static files for the host's architecture, with `--target x86_64-unknown-linux-musl` or `--target aarch64-unknown-linux-musl`, and need musl's C compiler, which `bash xtask/ci/prepare.sh musl` installs. One of them, `artifact_check_with_podman`, also builds the host's container image with [cargo xtask image](#cargo-xtask-image), checks that the task refuses to write it twice and leaves no image in Podman, and checks that `artifact-check` passes the image checks and removes the image it loaded. Another, `static_build_with_musl`, runs no container. It checks with `readelf` that the static executable is for the host's CPU, names no interpreter, and needs no library. It runs the installer as the test's account, which must not be root, checks that it installs the archive's executable, and runs it. Run it alone with `cargo test --locked -p xtask --features engine --test artifact static_build_with_musl`. One of them builds a local `x86_64-unknown-linux-gnu` release and checks that the task skips the other distributions for it. One of them also builds the arm64 Linux files around a stand-in arm64 executable, with a stand-in for Cargo that reports it. It merges them with the x86-64 files through `cargo xtask package --merge <directory> --merge <directory>`, with stand-ins for Cargo and Podman that fail anything but `cargo metadata`, checks that the merged files have the bytes of the checked ones, and checks the result with `--version` while a stand-in for Cargo reports the next version as the manifest's. The tests that build the local target or use `--merge` compile only on x86-64. They build only with the `engine` feature of `xtask`. CI runs them in its `runtime (release artifacts)` job on an x86-64 runner, and in its `runtime (release artifacts, arm64)` job on an arm64 runner. Each job prepares an Azure Linux 4 container for its runner's architecture with [xtask/ci/prepare.sh](../xtask/ci/prepare.sh) like the `cargo xtask` jobs, adds its `musl` step, and checks each cached crate archive against its `Cargo.lock` checksum. It pulls the pinned images, then runs the tests offline in that container with no network, as `dev`. The container has the Podman remote client, and reaches the runner's Podman through a socket. `artifact-check` runs its checks in the pinned images with no network:
+The [artifact tests](../xtask/tests/artifact.rs) build a release and run this task with Podman, and fail when Podman isn't on `PATH`. They build the static files for the host's architecture, with `--target x86_64-unknown-linux-musl` or `--target aarch64-unknown-linux-musl`, and need musl's C compiler, which `bash xtask/ci/prepare.sh musl` installs. One of them, `static_build_with_musl`, runs no container. It reads the static executable with `readelf` and runs the installer as the test's account, which must not be root. Run it alone with `cargo test --locked -p xtask --features engine --test artifact static_build_with_musl`. The tests that build a local `x86_64-unknown-linux-gnu` release or use `--merge` compile only on x86-64. They build only with the `engine` feature of `xtask`. CI runs them in its `runtime (release artifacts)` job on an x86-64 runner, and in its `runtime (release artifacts, arm64)` job on an arm64 runner. Each job prepares an Azure Linux 4 container for its runner's architecture with [xtask/ci/prepare.sh](../xtask/ci/prepare.sh) like the `cargo xtask` jobs, adds its `musl` step, and checks each cached crate archive against its `Cargo.lock` checksum. It pulls the pinned images, then runs the tests offline in that container with no network, as `dev`. The container has the Podman remote client, and reaches the runner's Podman through a socket. `artifact-check` runs its checks in the pinned images with no network:
 
 ```shell
 cargo test --locked -p xtask --features engine --test artifact
@@ -229,7 +130,7 @@ This task is a measurement tool. It builds `azure-double` with the release profi
 | `store: restore after one write` | Restoring that snapshot after one write |
 | `store: reset` | Emptying the store of its 1,000 entries |
 
-Each request opens a new connection on loopback and sends `Connection: close`. A timed request includes connecting, sending the request, and reading the whole response until the listener closes the connection, and the time ends at that close. The task accepts a response only when it is complete: its body is as long as its `Content-Length` declares, or ends with the last chunk of a chunked body, any trailer fields, and the empty line after them, with nothing after that line, or the response declares neither and ends when the connection closes. The task also checks the status, so a row never times an incomplete response or an error the request wasn't meant to get. A request that gets no complete response in 10 seconds fails the task. The startup rows start a new process for each sample. Both startup rows start their time as the task starts the process. The ready line row ends when the ready line's terminator arrives, so it excludes parsing the line's JSON. The first response row includes parsing that JSON to find the portal's port, connecting, and sending the request, and ends when the portal closes the connection. Neither row includes checking the response's framing and status after that close. The request rows share one running process, which takes one sample of each request in turn, so the slower first requests after the process starts fall in the first sample of every row, not only in the first row's samples. Before the first sample, the task requests the tenant's signing keys once without timing it, so whatever work the first request for a tenant's keys does, the `request: authority signing keys` row never includes it. The `request: authority signing keys, first for a new tenant` row runs in a process of its own and imports a new tenant before each sample. It times the first request for that tenant's keys, and doesn't show whether the executable creates the tenant's signing key during that request or earlier.
+Each request opens a new connection on loopback and sends `Connection: close`. A timed request includes connecting, sending the request, and reading the whole response until the listener closes the connection, and the time ends at that close. The task accepts a response only when it is complete: its body is as long as its `Content-Length` declares, or ends with the last chunk of a chunked body, any trailer fields, and the empty line after them, with nothing after that line, or the response declares neither and ends when the connection closes. The task also checks the status, so a row never times an incomplete response or an error the request wasn't meant to get. The startup rows start a new process for each sample. Both startup rows start their time as the task starts the process. The ready line row ends when the ready line's terminator arrives, so it excludes parsing the line's JSON. The first response row includes parsing that JSON to find the portal's port, connecting, and sending the request, and ends when the portal closes the connection. Neither row includes checking the response's framing and status after that close. The request rows share one running process, which takes one sample of each request in turn, so the slower first requests after the process starts fall in the first sample of every row, not only in the first row's samples. Before the first sample, the task requests the tenant's signing keys once without timing it, so whatever work the first request for a tenant's keys does, the `request: authority signing keys` row never includes it. The `request: authority signing keys, first for a new tenant` row runs in a process of its own and imports a new tenant before each sample. It times the first request for that tenant's keys, and doesn't show whether the executable creates the tenant's signing key during that request or earlier.
 
 The four rows with a token run in a new process for each sample, after the request rows. Before it times anything, each sample imports a fictional tenant whose client holds Microsoft Graph's `User.Read.All` application permission, points the vault at the process's authority with a grant to read secrets, and gets a client-credentials token for Key Vault and one for Microsoft Graph from that authority, so no timed request signs in or creates a signing key. It then sends the two Key Vault requests and the two Microsoft Graph requests in the order of the table. The first Key Vault request and both Microsoft Graph requests fetch the authority's discovery document and signing keys, the way each provider checks a token. The second Key Vault request fetches nothing, because Key Vault keeps the metadata for 300 seconds and each sample's process is new, so its first Key Vault request always fetches. These rows time the path a signed-in client takes. Each first row also includes whatever else the provider does only for its first request after the process starts.
 
@@ -237,11 +138,11 @@ The store rows come from the `store` benchmark in [crates/azure-double-state/ben
 
 The benchmark checks each result outside the timed intervals: the put stores its value at the version it returns, the read returns the loaded value, the snapshot holds every entry with its value, the write before the restore changes its entry, the restore brings that entry back, and the reset leaves no entry. When a check fails, the benchmark exits with an error before it prints that sample's timings, and the task fails without printing a summary. The task also fails unless each sample prints the five rows once each, in the order of the table, and the benchmark prints exactly the number of samples it was asked for. A `--samples` count too large for the task to count its rows is an argument error, which the task reports before it builds or starts anything.
 
-The timer is the platform's monotonic clock, read through Rust's `std::time::Instant`. Its resolution depends on the platform. On the Apple silicon machine that printed the following output, it advances in steps of about 42 ns, which is why readings such as 42 ns, 83 ns, and 125 ns repeat. A reading of 0 ns means that the operation finished within one step, not that it costs nothing.
+The timer is the platform's monotonic clock, read through Rust's `std::time::Instant`. Its resolution depends on the platform. A reading of 0 ns means that the operation finished within one step of the clock, not that it costs nothing.
 
 To time another build, such as one from another branch, pass its executable with `--exe <path>`. On Linux, the host build links the GNU C library, while a release ships the static `x86_64-unknown-linux-musl` build. To time the executable that ships, pass the unpacked release's `bin/azure-double` with `--exe`. `--exe` changes only the startup and request rows. The store rows always come from the checkout the task runs in, whose store benchmark the task still builds. To compare the store rows of two revisions, run the task in a checkout of each.
 
-The following output comes from a run on macOS 27 on an Apple silicon Mac, at the commit that added this output, with 20 samples after the release executable and the benchmark were already built. A first run also compiles them:
+The following output comes from a run on macOS 27 on an Apple silicon Mac, with 20 samples after the release executable and the benchmark were already built. A first run also compiles them:
 
 ```console
 $ cargo xtask bench --samples 20
@@ -270,7 +171,7 @@ exit 0
 
 Timings depend on the machine and on what else it runs, and one run's spread doesn't show whether two revisions differ. [Compare two revisions](#compare-two-revisions) describes how to compare them. Continuous integration doesn't run this task, because shared runners vary too much for their timings to compare.
 
-The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the task end to end against a debug build and checks its 18 rows. Another reads the request log of the `azure-double` it times and checks that the tenant's signing keys were requested once, with status 200, before the first timed round. Another runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing. The last gives the task a stand-in benchmark whose first sample succeeds and whose second fails, and checks that the task exits with status 1 and prints no summary.
+The task's argument tests run with the other `xtask` tests. The tests that build `azure-double` or the optimized benchmark, or stand in for it, run only with the `bench` feature: `cargo test --locked -p xtask --features bench --test bench`. One runs the benchmark with `--omit load`, `--omit put`, `--omit restore`, and `--omit reset`, which leave out that operation, and checks that each failed check ends the benchmark with status 1 and its error before any timing.
 
 ### Compare two revisions
 
@@ -347,26 +248,7 @@ $ echo "exit $?"
 exit 1
 ```
 
-The tests of the [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) check the run's containers, exit status, and cleanup, so they run only some steps. They set `DOUBLE_TEST_CI_STEPS` to step names separated by commas and run `cargo xtask ci --runtime podman`. The isolated run checks the names before it starts and passes them to the acceptance container as `cargo xtask ci --steps`, which runs only those steps, in suite order. Spaces around a name are ignored. It first prints how many it runs, and when one step passes it ends with `the 1 step passed`. A name that isn't a step or an empty name fails the task before it runs a step, and the error lists the step names. A value that isn't Unicode fails with `DOUBLE_TEST_CI_STEPS takes step names, and its value isn't Unicode`. Plain `cargo xtask ci` ignores the variable and runs the whole suite, so a shell that still has it set can't shorten an ordinary run. This output is shortened inside the `doc` step:
-
-```console
-$ cargo xtask ci --steps fmt,doc
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.56s
-     Running `target/debug/xtask ci --steps fmt,doc`
-Runs 2 of 12 steps.
-==> fmt: cargo fmt --all -- --check
-ok fmt
-==> doc: cargo doc --workspace --no-deps --locked
-...
-ok doc
-all 2 steps passed
-$ DOUBLE_TEST_CI_STEPS=docs cargo xtask ci --runtime podman
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running `target/debug/xtask ci --runtime podman`
-DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not 'docs'
-$ echo "exit $?"
-exit 1
-```
+The tests of the [isolated workspace checks](hermetic-runs.md#isolated-workspace-checks) check the run's containers, exit status, and cleanup, so they run only some steps. They set `DOUBLE_TEST_CI_STEPS` to step names separated by commas and run `cargo xtask ci --runtime podman`. The isolated run checks the names before it starts and passes them to the acceptance container as `cargo xtask ci --steps`, which runs only those steps, in suite order. Spaces around a name are ignored. It first prints how many it runs, and when one step passes it ends with `the 1 step passed`. A name that isn't a step or an empty name fails the task before it runs a step, and the error lists the step names. A value that isn't Unicode fails with `DOUBLE_TEST_CI_STEPS takes step names, and its value isn't Unicode`. Plain `cargo xtask ci` ignores the variable and runs the whole suite, so a shell that still has it set can't shorten an ordinary run.
 
 The suite doesn't run the real-engine lane, because the `hermetic_engine` test target needs Podman and the `engine` feature. The `clippy` step uses `--all-features`, so it still lints that target. The [hermetic runs page](hermetic-runs.md#check-cleanup-scope-with-podman) shows how to run the lane.
 
@@ -382,7 +264,7 @@ The stand-in has 30 seconds to report that it is ready. The task reads the stand
 
 The boundary check tries Azure Resource Manager by name and by the IPv4 address the host's lookup gives. The task passes the port and the address to the check's script as arguments. `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS` sets that address in place of the lookup. Its value must be an IPv4 address or empty. An empty value skips the check by address. Any other value stops the task with an error before it builds an image. The tests set the variable, so they make no DNS query.
 
-The tests in [xtask/tests/client_endpoints.rs](../xtask/tests/client_endpoints.rs) run the task against a stand-in `podman` that each test writes to a temporary directory on `PATH`. They set `DOUBLE_TEST_RESOURCE_MANAGER_ADDRESS`. The stand-in `podman` keeps a file for each pod it has, so the tests can check which pods are left. They check a run without Podman on `PATH`, a passing run, a run that reuses existing images, a boundary check with and without an address, a `FAIL` line, a failed boundary check, a pod name that another pod has, a stand-in log that can't be saved, a pod that can't be removed, and an interrupt to the task's process group after the pod starts. They check that the task asks to remove the pod by its ID after each failure and after the interrupt, that the stand-in then has no pod left, that a failed create leaves the other pod alone, and that the task reports a removal that fails. They don't run Podman, the images, or the clients, so they don't show that Podman removes a real pod.
+The tests in [xtask/tests/client_endpoints.rs](../xtask/tests/client_endpoints.rs) run the task against a stand-in `podman` that each test writes to a temporary directory on `PATH`. They don't run Podman, the images, or the clients, so they don't show that Podman removes a real pod.
 
 ## cargo xtask contoso-sample
 
@@ -392,7 +274,7 @@ This task is the [Contoso Expenses sample's acceptance test](../tests/acceptance
 cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--output-directory <directory>]
 ```
 
-Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. A relative `--output-directory` is resolved to an absolute path before Podman mounts it. The task exits with status 0 when every check passes and Podman confirms that the run's pods and volume are gone. It exits with 1 (`FAIL`) when a check fails and Podman confirms the cleanup. It exits with 2 (`ERROR`) when it can't verify the result, including when `podman run` exits with a status other than the one the browser checks recorded, or when Podman doesn't confirm the cleanup; if a check also failed, the `ERROR` line gives both reasons. `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser or startup checks.
+The test's README also describes `--output-directory` and the task's exit statuses: 0, 1 (`FAIL`), and 2 (`ERROR`). `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser or startup checks.
 
 ## cargo xtask coverage
 
@@ -567,7 +449,7 @@ cargo xtask artifact-check
 
 ## cargo xtask input-cache
 
-This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated workspace checks](hermetic-runs.md#input-cache). It downloads the locked crates with the account's Cargo settings, the portal's locked npm packages with the account's npm settings, and the system packages from the pinned image's repositories, and stores each file by the digest its lockfile records. It names each package the configured source can't supply and asks no other registry.
+This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated workspace checks](hermetic-runs.md#input-cache). It downloads the locked crates with the account's Cargo settings, the portal's locked npm packages with the account's npm settings, and the system packages from the pinned image's repositories, and stores each file by the digest its lockfile records. It names each package the configured source can't supply and asks no other registry. `--manifest-path <path to Cargo.toml>` reads another workspace. Pass `crates`, `npm`, or `system` after the directory to fill only those kinds of input; without one, the task fills all three.
 
 ## cargo xtask lint
 
@@ -577,7 +459,7 @@ The task runs each step with the command that `cargo xtask ci` runs and prints t
 
 `cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](local-checks.md#pre-commit-hook) runs it.
 
-The [CI workflow](../.github/workflows/ci.yml) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`. Neither job waits for the other, so the lint job reports a formatting, Clippy, rustdoc, content, or dependency-policy failure without waiting for the whole suite.
+[Continuous integration](continuous-integration.md) runs this task in its own job, at the same time as the job that runs `cargo xtask ci`.
 
 ## cargo xtask lint-content
 
@@ -649,7 +531,7 @@ To add a lint to the policy:
 1. Turn the lint on in the `[workspace.lints]` table of [Cargo.toml](../Cargo.toml), or ban the type or method in [clippy.toml](../clippy.toml).
 2. Add a fixture file under [tests/lint-fixtures/src](../tests/lint-fixtures/src) with code that triggers the lint, and declare its module in [src/lib.rs](../tests/lint-fixtures/src/lib.rs).
 3. Name the lint on an `// expect-lint:` line in the new file.
-4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0. If you delete the `// expect-lint:` line, the task marks the file `FAILED` and exits with status 1, as in the run above.
+4. Run `cargo xtask lint-fixtures`. The task prints an `ok` line for the new file and exits with status 0.
 
 ## cargo xtask lint-map
 
@@ -663,7 +545,7 @@ This task writes [THIRD-PARTY-NOTICES.txt](../THIRD-PARTY-NOTICES.txt), which a 
 
 Before generating or checking the notices, the task runs `cargo fetch --locked` on the selected manifest. Cargo uses its configured package sources and offline setting. A fresh cache can download the locked dependencies when network access is enabled; an offline run needs those dependencies cached first. The task then reads the graph with `cargo metadata` and `cargo tree`, both with `--locked` and `--offline`. `--check` leaves both notices files unchanged; fetching can populate Cargo's cache.
 
-The [notices tests](../xtask/tests/notices.rs) run the built task against isolated fixture workspaces. Eleven tests cover the shipped crate set, declared `license-file`, byte-stable output, stale or missing files, and overrides. A twelfth creates a local Git dependency and starts both generation and checking with an empty Cargo home. Its fetch reads only that repository on disk, so the test needs no network.
+The [notices tests](../xtask/tests/notices.rs) run the built task against isolated fixture workspaces. One creates a local Git dependency and starts both generation and checking with an empty Cargo home. Its fetch reads only that repository on disk, so the test needs no network.
 
 ```console
 $ cargo xtask notices
@@ -678,7 +560,7 @@ This task builds the release profile of `azure-double`, the package that [xtask/
 
 The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
-The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. The version of an unreleased checkout changes with every commit, and gains `.dirty` when a tracked file differs from the commit. `.dirty` marks the checkout as modified, not which edits it holds, so a package of another edit to an already modified checkout gets the same version and file names and replaces the earlier files in the same directory; use a separate `--out-dir` to keep both. Remove the earlier files, or use a new or empty `--out-dir`, for another version, another target, or `--merge`. The files carry the [build version](releases.md#build-versions) of the checkout, which [cargo xtask version](#cargo-xtask-version) prints, such as `0.1.0-dev+3f2c9a1b4d5e` for a commit that no release tag names. The task builds the executable with `AZURE_DOUBLE_VERSION` set to that version, so `azure-double --version` in the files prints it too. The task prints `SHA256SUMS`, then the output directory:
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. The version of an unreleased checkout changes with every commit, and gains `.dirty` when a tracked file differs from the commit. `.dirty` marks the checkout as modified, not which edits it holds, so a package of another edit to an already modified checkout gets the same version and file names and replaces the earlier files in the same directory; use a separate `--out-dir` to keep both. Remove the earlier files, or use a new or empty `--out-dir`, for another version, another target, or `--merge`. The files carry the [build version](releases.md#build-versions) of the checkout, which [cargo xtask version](#cargo-xtask-version) prints, such as `0.1.0-dev+3f2c9a1b4d5e` for a commit that no release tag names. The task prints `SHA256SUMS`, then the output directory:
 
 ```console
 $ cargo xtask package --out-dir target/package
@@ -709,7 +591,7 @@ exit 1
 
 This task builds the static [portal](portal.md) into `portal/dist`. It runs the portal's `build.mjs` with Node.js, so install the portal's packages first, as the [portal README](../portal/README.md#build-and-open-the-portal) describes. [`cargo xtask ci`](#cargo-xtask-ci) and `cargo test -p xtask` both need Node.js on `PATH` and `portal/node_modules` installed (run `bash xtask/ci/prepare.sh portal` first); when either is missing, the task and its tests fail with a message naming the missing prerequisite instead of skipping. When the build fails for another reason, the task prints `portal asset build failed:` and the build's exit status, and exits with status 1.
 
-Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed, and check `--check` against the real build: it passes on the committed `portal/dist`, fails and leaves a CRLF-converted or corrupted file untouched when one is stale, then passes again once the original content is restored. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout: one stand-in has an empty `node_modules`, proving the missing-Node.js message without Node.js installed; the other has no `node_modules` at all, proving the missing-`node_modules` message. The failed-build test hard-links the built task runner as `node`, which rejects `build.mjs`. No test opens that executable for writing while tests launch commands in parallel.
+Most of the [portal asset tests](../xtask/tests/portal_assets.rs) need Node.js and `portal/node_modules` installed. They run the real build against a throwaway copy of `portal/dist` (set with the `XTASK_PORTAL_DIST` environment variable the task reads), so a killed test run can't corrupt the real `portal/dist`. The two missing-prerequisite tests point the task at a stand-in `portal` directory (`XTASK_PORTAL_DIR`) instead, so neither needs the real checkout.
 
 When `node` isn't on the `PATH`, the task can't start the build:
 
@@ -759,45 +641,7 @@ exit 1
 
 Every operation needs `--runtime podman`. Azure Double uses Podman as its container runtime, and the task rejects any other runtime before the run changes.
 
-`start` prints a new run ID, `create` makes a resource for a role and prints its name, and `cleanup` removes only the resources the run created. This run creates one directory. A role uses lowercase letters, digits, and interior hyphens, so `create` rejects `Client` and exits with status 1. After cleanup, the run's manifest stays:
-
-```console
-$ run=$(cargo xtask run start --runtime podman)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running `target/debug/xtask run start --runtime podman`
-$ echo "exit $?"
-exit 0
-$ echo "$run"
-037c3efbeab2bdc9-fa11b3e3878b9f4a
-$ echo "exit $?"
-exit 0
-$ cargo xtask run create "$run" directory client --runtime podman
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running `target/debug/xtask run create 037c3efbeab2bdc9-fa11b3e3878b9f4a directory client --runtime podman`
-double-037c3efbeab2bdc9-fa11b3e3878b9f4a-client
-$ echo "exit $?"
-exit 0
-$ ls target/hermetic/"$run"
-double-037c3efbeab2bdc9-fa11b3e3878b9f4a-client
-manifest
-$ echo "exit $?"
-exit 0
-$ cargo xtask run create "$run" directory Client --runtime podman
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running `target/debug/xtask run create 037c3efbeab2bdc9-fa11b3e3878b9f4a directory Client --runtime podman`
-use 1 to 32 lowercase letters or digits, with optional interior hyphens
-$ echo "exit $?"
-exit 1
-$ cargo xtask run cleanup "$run" --runtime podman
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running `target/debug/xtask run cleanup 037c3efbeab2bdc9-fa11b3e3878b9f4a --runtime podman`
-$ echo "exit $?"
-exit 0
-$ ls target/hermetic/"$run"
-manifest
-$ echo "exit $?"
-exit 0
-```
+`start` prints a new run ID, `create` makes a resource for a role and prints its name, and `cleanup` removes only the resources the run created. `create` rejects a role that breaks the [role rule](hermetic-runs.md#start-a-run-and-create-resources), such as `Client`, and exits with status 1.
 
 The [hermetic runs page](hermetic-runs.md) describes the Podman resources, published ports, which commands can run at the same time, how cleanup recovers after an interruption, and the tests.
 
