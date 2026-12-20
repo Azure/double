@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+mod support;
+
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 
 fn fixture(name: &str) -> PathBuf {
@@ -58,12 +60,15 @@ fn case<'a>(scenarios: &'a mut [Value], id: &str) -> &'a mut Value {
         .unwrap_or_else(|| panic!("the pack has no case {id}"))
 }
 
+/// The check on `suite`, writing `report`, with Podman's default capabilities as the engine's
+/// defaults, whatever the engine host's containers.conf files set.
 fn check(suite: &Path, report: &Path) -> Output {
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)
         .arg("--report")
         .arg(report)
+        .env("CONTAINERS_CONF_OVERRIDE", support::defaults())
         .output()
         .expect("start the acceptance check");
     writeln!(

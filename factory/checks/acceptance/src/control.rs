@@ -8,11 +8,12 @@
 
 use serde_json::{Value, json};
 
-use crate::session::{self, Product, TOOLS};
+use crate::session::{self, Product, Session, TOOLS};
 use crate::suite::Suite;
 
-/// Runs the suite against the control product, records the outcomes under `report.control`,
-/// and adds a reason for each required scenario without a recorded failure.
+/// Runs the suite against the control product, records the outcomes, the control session's
+/// environment, and its inventory under `report.control`, and adds a reason for each required
+/// scenario without a recorded failure and each inventory finding.
 pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut Vec<String>) {
     let args = command(suite);
     let none = std::collections::BTreeMap::new();
@@ -21,22 +22,42 @@ pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut V
         args: &args,
         env: &none,
     };
-    let finished = match session::run(&product, suite, timeout) {
-        Ok(finished) => finished,
-        Err(error) => {
-            reasons.push(format!("the control session didn't run: {error}"));
-            return;
-        }
-    };
-    let scenarios = conclude(suite, &finished, reasons);
-    report["control"] = json!({"run": finished.id, "scenarios": scenarios});
+    match session::run(&product, suite, timeout) {
+        Ok(finished) => record(suite, &finished, report, reasons),
+        Err(error) => reasons.push(format!("the control session didn't run: {error}")),
+    }
+}
+
+/// Records a finished control session under `report.control` and adds its reasons: each
+/// inventory finding, a failed cleanup, and each required scenario without a recorded failure.
+fn record(suite: &Suite, finished: &Session, report: &mut Value, reasons: &mut Vec<String>) {
+    let scenarios = conclude(suite, finished, reasons);
+    report["control"] = json!({
+        "run": finished.id,
+        "scenarios": scenarios,
+        "environment": finished.report["environment"],
+        "inventory": finished.inventory,
+    });
 }
 
 /// Each required scenario's outcome under the finished control session, with a reason for each
-/// one without a recorded failure. A session that stopped on an engine error keeps none of its
-/// runners' results, and one in which no runner gave results shows nothing about the tests; for
-/// either, one reason stands for the per-scenario reasons, which would only repeat it.
-fn conclude(suite: &Suite, finished: &session::Session, reasons: &mut Vec<String>) -> Vec<Value> {
+/// one without a recorded failure, each inventory finding, and a failed cleanup. A session that
+/// stopped on an engine error keeps none of its runners' results, and one in which no runner gave
+/// results shows nothing about the tests; for either, one reason stands for the per-scenario
+/// reasons, which would only repeat it.
+fn conclude(suite: &Suite, finished: &Session, reasons: &mut Vec<String>) -> Vec<Value> {
+    // The control session starts the same supporting and client containers as the product
+    // session, so the same mount, setting, and capability rule applies to it.
+    reasons.extend(
+        finished
+            .policy
+            .iter()
+            .map(|finding| format!("the control session: {finding}")),
+    );
+    // A control that left its containers behind fails the check, whatever its scenarios show.
+    if let Some(failure) = &finished.cleanup {
+        reasons.push(format!("the control session's cleanup failed: {failure}"));
+    }
     let why = if finished.reasons.is_empty() {
         String::new()
     } else {
@@ -108,13 +129,13 @@ fn command(suite: &Suite) -> Vec<String> {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{command, conclude, judge};
-    use crate::session::Session;
-    use crate::{suite, verdict};
+    use super::{command, conclude, judge, record};
+    use crate::session::{self, Session};
+    use crate::suite::{self, Suite};
+    use crate::verdict;
 
-    #[test]
-    fn control_product_runs_the_tools_program_on_the_ready_port() {
-        let suite = suite::parse(
+    fn sample() -> Suite {
+        suite::parse(
             r#"
 name = "sample"
 version = "1"
@@ -131,10 +152,122 @@ image = "runner"
 results = "/tmp/results.json"
 "#,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// A control session whose runner ran and whose required scenario has a recorded failure, as
+    /// a control should, scored as `verdict::score` scores it, with the given inventory and its
+    /// findings.
+    fn finished(inventory: Value, policy: Vec<String>) -> Session {
+        Session {
+            id: "control-run".to_owned(),
+            counts: json!({"scenarios": [{"id": "first", "outcome": "failed", "detail": "closed"}]}),
+            reasons: vec!["required scenario first failed: closed".to_owned()],
+            error: None,
+            report: json!({"runners": {"runner": 0}, "environment": {"boundary": {"findings": []}}}),
+            inventory,
+            policy,
+            cleanup: None,
+        }
+    }
+
+    #[test]
+    fn control_product_runs_the_tools_program_on_the_ready_port() {
         assert_eq!(
-            command(&suite),
+            command(&sample()),
             ["/usr/local/bin/acceptance-tools", "control", "8080"]
+        );
+    }
+
+    #[test]
+    fn a_failed_control_cleanup_rejects_the_check() {
+        // The control's required scenario fails, as it should, but the harness couldn't remove
+        // the session's containers, so the check is rejected.
+        let mut report = json!({});
+        let mut reasons = Vec::new();
+        let mut left = finished(json!([]), Vec::new());
+        left.cleanup = Some("cargo xtask run cleanup exited with 1".to_owned());
+        record(&sample(), &left, &mut report, &mut reasons);
+        assert_eq!(
+            reasons,
+            ["the control session's cleanup failed: cargo xtask run cleanup exited with 1"]
+        );
+        assert_eq!(report["control"]["run"], json!("control-run"));
+    }
+
+    #[test]
+    fn a_passing_scenario_or_a_finding_under_control_rejects_the_check() {
+        let mut report = json!({});
+        let mut reasons = Vec::new();
+        record(
+            &sample(),
+            &finished(json!([]), Vec::new()),
+            &mut report,
+            &mut reasons,
+        );
+        assert_eq!(
+            reasons,
+            Vec::<String>::new(),
+            "a clean control adds nothing"
+        );
+        assert_eq!(
+            report["control"],
+            json!({
+                "run": "control-run",
+                "scenarios": [{"id": "first", "outcome": "failed", "detail": "closed"}],
+                "environment": {"boundary": {"findings": []}},
+                "inventory": [],
+            })
+        );
+        // A required scenario that passes under control rejects the check.
+        let mut passed = finished(json!([]), Vec::new());
+        passed.counts = json!({"scenarios": [{"id": "first", "outcome": "passed", "detail": ""}]});
+        record(&sample(), &passed, &mut report, &mut reasons);
+        assert_eq!(
+            report["control"]["scenarios"],
+            json!([{"id": "first", "outcome": "passed", "detail": ""}])
+        );
+        assert_eq!(
+            reasons,
+            [
+                "required scenario first passed against a control product that closes every \
+              connection, so its test never reaches the product"
+            ]
+        );
+        // A control container whose record shows an added capability: the inventory's own
+        // entry and findings for that record reject the check and appear in the report.
+        let record_json = json!({
+            "Mounts": [],
+            "Config": {"Env": ["PATH=/usr/bin"]},
+            "HostConfig": {"CapAdd": ["CAP_NET_ADMIN"], "Privileged": false},
+            "EffectiveCaps": ["CAP_CHOWN", "CAP_NET_ADMIN"],
+        });
+        let mut policy = Vec::new();
+        let listed = session::entry("sample-1-runner", &record_json, &mut policy);
+        reasons.clear();
+        record(
+            &sample(),
+            &finished(json!([listed]), policy),
+            &mut report,
+            &mut reasons,
+        );
+        assert_eq!(
+            reasons,
+            [
+                "the control session: sample-1-runner adds capabilities [\"CAP_NET_ADMIN\"]",
+                "the control session: sample-1-runner holds capabilities [\"CAP_NET_ADMIN\"]",
+            ]
+        );
+        assert_eq!(
+            report["control"]["inventory"],
+            json!([{
+                "container": "sample-1-runner",
+                "mounts": [],
+                "environment": ["PATH"],
+                "capabilities": ["CAP_NET_ADMIN"],
+                "effective": ["CAP_CHOWN", "CAP_NET_ADMIN"],
+                "privileged": false,
+            }])
         );
     }
 
@@ -220,6 +353,9 @@ results = "/tmp/results.json"
             reasons: reasons.iter().map(|&r| r.to_owned()).collect(),
             error: error.map(str::to_owned),
             report,
+            inventory: json!([]),
+            policy: Vec::new(),
+            cleanup: None,
         };
 
         // No runner gave results; one reason stands for the scenarios that have none.
