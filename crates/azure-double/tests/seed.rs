@@ -232,8 +232,10 @@ fn start_banner(extra: &[&str]) -> String {
     let mut banner = String::new();
     loop {
         let line = child.line();
-        banner.push_str(&line);
-        if line.trim_end_matches(['\r', '\n']) == "Press Ctrl+C to stop." {
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        banner.extend([line, "\n"]);
+        if line == "Press Ctrl+C to stop." {
             return banner;
         }
     }
