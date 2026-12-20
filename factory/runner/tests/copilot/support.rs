@@ -156,13 +156,19 @@ impl Scratch {
 
     /// Runs `copilot-dispatch` on its own with `order` as the work order, as the runner would.
     pub(crate) fn dispatch(&self, order: &Value, options: &[String]) -> Output {
+        self.dispatcher(order, options).output().unwrap()
+    }
+
+    /// The `copilot-dispatch` process that [`Scratch::dispatch`] runs, not yet started, so a
+    /// test can change its environment first.
+    pub(crate) fn dispatcher(&self, order: &Value, options: &[String]) -> Command {
         let dir = self.root.join("order");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("order.json");
         fs::write(&file, order.to_string()).unwrap();
         let mut dispatch = self.process(env!("CARGO_BIN_EXE_copilot-dispatch"));
         dispatch.args(options).arg(&file);
-        dispatch.output().unwrap()
+        dispatch
     }
 
     /// A work order for the plan step, as the runner writes one.

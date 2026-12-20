@@ -72,7 +72,10 @@ impl Logs {
             return None;
         }
         let why = sessions.iter().find_map(|session| match (session, home) {
-            (None, _) => Some("the warning names no session".to_owned()),
+            (None, _) => Some(
+                "the warning names no session whose name holds only letters, digits, and hyphens"
+                    .to_owned(),
+            ),
             (Some(_), None) => {
                 Some("neither `COPILOT_HOME` nor a home directory locates its record".to_owned())
             }

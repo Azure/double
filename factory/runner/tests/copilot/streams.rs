@@ -85,10 +85,8 @@ fn incomplete(order: &Value, out: &Output, why: &str) {
     assert!(stderr.contains(why), "{stderr}");
 }
 
-/// Copilot 1.0.129 doesn't register a prompt-mode session with its router, so a long session
-/// overflows the router's hold and logs a drop for the reply's own session although the reply
-/// it prints is whole. When Copilot's record of that session shut down and ends with the
-/// printed reply, the step keeps its result.
+/// Copilot logs a drop for the reply's own session, and its record of that session shut down
+/// and ends with the printed reply, so the step keeps its result.
 pub(crate) fn recorded_session_keeps_the_reply() {
     let record = events(&[NOTES, RESULT], true);
     let (_scratch, order, out) = recorded("recorded", DROPPED, Some(&record));
@@ -124,6 +122,49 @@ pub(crate) fn drop_without_a_session_keeps_no_output() {
     let record = events(&[NOTES, RESULT], true);
     let (_scratch, order, out) = recorded("unnamed", &unnamed, Some(&record));
     incomplete(&order, &out, "the warning names no session");
+}
+
+/// A warning whose session name holds anything but letters, digits, and hyphens can't name a
+/// session's folder, so its record isn't read and the step keeps no output.
+pub(crate) fn drop_with_a_path_for_a_session_keeps_no_output() {
+    let escaping = DROPPED.replace(SESSION, "../escape");
+    let record = events(&[NOTES, RESULT], true);
+    let (_scratch, order, out) = recorded("escaping", &escaping, Some(&record));
+    incomplete(
+        &order,
+        &out,
+        "the warning names no session whose name holds only letters, digits, and hyphens",
+    );
+}
+
+/// Without `COPILOT_HOME` or a home directory, nothing locates the session's record, so the
+/// step keeps no output.
+pub(crate) fn drop_without_a_home_keeps_no_output() {
+    let scratch = Scratch::new("homeless");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN, "nano": 1_000_000_000_u64, "log": DROPPED }));
+    let order = scratch.order(Some(&prompt));
+    let out = scratch
+        .dispatcher(&order, &options())
+        .env_remove("COPILOT_HOME")
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .output()
+        .unwrap();
+    incomplete(
+        &order,
+        &out,
+        "neither `COPILOT_HOME` nor a home directory locates its record",
+    );
+}
+
+/// A record that shut down without an assistant message holds no reply to compare, so the step
+/// keeps no output.
+pub(crate) fn record_without_a_message_keeps_no_output() {
+    let record = events(&[], true);
+    let (_scratch, order, out) = recorded("silent", DROPPED, Some(&record));
+    incomplete(&order, &out, "has no assistant message");
 }
 
 /// A reply printed after Copilot dropped events gives the step no output when Copilot kept no

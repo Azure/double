@@ -135,6 +135,18 @@ const TESTS: &[harness::Test] = &[
         "drop_without_a_session_keeps_no_output",
         streams::drop_without_a_session_keeps_no_output,
     ),
+    (
+        "drop_with_a_path_for_a_session_keeps_no_output",
+        streams::drop_with_a_path_for_a_session_keeps_no_output,
+    ),
+    (
+        "drop_without_a_home_keeps_no_output",
+        streams::drop_without_a_home_keeps_no_output,
+    ),
+    (
+        "record_without_a_message_keeps_no_output",
+        streams::record_without_a_message_keeps_no_output,
+    ),
 ];
 
 #[expect(
