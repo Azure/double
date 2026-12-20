@@ -2148,8 +2148,8 @@ fn a_failure_asks_its_target_for_new_work_on_a_later_walk() {
 
 /// A prompt template keeps, from each section, the part the run's own workflow routes: the
 /// first part when one of the step's branches takes the section's pointer, and the `else` part
-/// otherwise, without the marker lines. A section that no `end if` closes stops the dispatch
-/// and names the line that opens it.
+/// otherwise, without the marker lines. A section that no `end if` closes, a section opened
+/// inside another, or a second `else` in one section stops the dispatch and names the lines.
 #[test]
 fn a_prompt_keeps_the_sections_its_workflow_routes() {
     let s = Scratch::new("prompt-sections");
@@ -2177,20 +2177,33 @@ fn a_prompt_keeps_the_sections_its_workflow_routes() {
     }
 
     let prompts = s.work.join("factory/prompts/optional");
-    fs::write(
-        prompts.join("choose.md"),
-        "Scope.\n<!-- if branch /held -->\nHold.\n",
-    )
-    .unwrap();
-    s.start("open", OPTIONAL, "9", &["scope=scope.txt"]);
     let state = s.state.to_str().unwrap();
-    let out = s.runner(&["next", "--state", state, "--run", "open"]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("line 2 opens a section that no `<!-- end if -->` closes"),
-        "{stderr}"
-    );
+    for (run, template, error) in [
+        (
+            "open",
+            "Scope.\n<!-- if branch /held -->\nHold.\n",
+            "line 2 opens a section that no `<!-- end if -->` closes",
+        ),
+        (
+            "nested",
+            "<!-- if branch /held -->\n<!-- if input scope -->\nHold.\n<!-- end if -->\n\
+             <!-- end if -->\n",
+            "line 2 opens a section inside the one line 1 opens",
+        ),
+        (
+            "twice",
+            "<!-- if branch /held -->\nHold.\n<!-- else -->\nRecord.\n<!-- else -->\n\
+             Again.\n<!-- end if -->\n",
+            "line 5 has a second `<!-- else -->` in the section line 1 opens",
+        ),
+    ] {
+        fs::write(prompts.join("choose.md"), template).unwrap();
+        s.start(run, OPTIONAL, "9", &["scope=scope.txt"]);
+        let out = s.runner(&["next", "--state", state, "--run", run]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{run}: {stderr}");
+        assert!(stderr.contains(error), "{run}: {stderr}");
+    }
 }
 
 /// A section that opens with `<!-- if input NAME -->` keeps its first part when the step reads

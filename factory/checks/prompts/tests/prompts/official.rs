@@ -520,8 +520,8 @@ pub(crate) fn client_view_requires_the_selected_operations() {
 }
 
 /// The returned result reports exactly what the client test established, carries the case of
-/// each required scenario that didn't pass as the client test ran it, and a required behavior
-/// the official implementation lacks makes it a gap.
+/// each required scenario that didn't pass as the client test ran it and no other case, and a
+/// required behavior the official implementation lacks makes it a gap.
 pub(crate) fn returned_result_reports_the_client_view() {
     let tree = tree("official-result");
     let step = "return-result";
@@ -581,6 +581,10 @@ pub(crate) fn returned_result_reports_the_client_view() {
     rewritten["cases"][0]["expected_result"] = json!("The read fails with status 401.");
     check(&tree, step, &rewritten, &given)
         .names("return-result: case-mismatch: appconfig-entra-read");
+    let mut passed = fixture("files/return-result-entra");
+    let cases = passed["cases"].as_array_mut().unwrap();
+    cases.push(view["scenarios"][0]["case"].clone());
+    check(&tree, step, &passed, &given).names("return-result: case-mismatch: appconfig-set-get");
 }
 
 /// A limitation cites a run that failed. A required scenario that was skipped never ran, so it
