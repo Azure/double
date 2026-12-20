@@ -40,19 +40,17 @@ Open the portal at http://127.0.0.1:7400/ to see what Azure Double holds and cha
 
 ## Usage
 
-The [Azure CLI](https://learn.microsoft.com/cli/azure/) can sign in to Azure Double as a fictional test app and list the test tenant's subscription. With Azure Double running, paste this in Bash or PowerShell. It adds a fictional tenant to the container, then runs the Azure CLI from Microsoft's container image on Azure Double's network. You need no Azure CLI of your own, and one you installed stays unchanged:
+The image includes the [Azure CLI](https://learn.microsoft.com/cli/azure/). With Azure Double running, paste this in Bash or PowerShell. It creates an editable fictional tenant document, imports it, and lists its subscription through the bundled client:
 
 ```shell
 podman exec double azure-double init --directory /tmp/seed
 podman exec double azure-double tenant import --document /tmp/seed/tenant.json
-podman exec double azure-double certificate export | podman run --rm -i --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1 sh -c 'cat > /tmp/root.pem; az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery; az cloud set --name AzureDouble; az login --service-principal --username 33333333-3333-4333-8333-333333333333 --password not-a-real-secret --tenant 11111111-1111-4111-8111-111111111111 --output none; az account list --output table'
+podman exec double azure-double client run azure-cli --directory /tmp/seed --accept-local-authority -- account list --output table
 ```
 
-The last command prints the subscription `Contoso Test`. Paste it again on the same container and `init` reports that the seed directory exists and the import reports that the tenant exists, then the sign-in runs as before. A new container starts without the tenant.
+The last command prints the subscription `Contoso Test`. Run it again with other `az` arguments after `--`. `--accept-local-authority` accepts that the runner turns off the client's instance discovery, and with it authority validation, inside the container only. [Run a client scenario](docs/cli.md#run-a-client-scenario) explains the runner, native commands, and network isolation. For a client you installed on the host, see [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli).
 
-The Azure CLI's default sign-in checks Azure Double's address with `login.microsoftonline.com`, so the block turns off its instance discovery, which also turns off authority validation. The setting lives only in the throwaway container that runs the Azure CLI, outside your application's code; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Instance discovery](docs/services/entra/README.md#instance-discovery) explains it. To use an Azure CLI you installed, or your own tenant, follow [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli).
-
-To use Azure Double from your own application, open the [guide of the service](docs/features.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that Azure Double prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
+To use Azure Double from your own application, open the [guide of the service](docs/features.md#services) it calls. Some released clients [refuse plain HTTP](docs/client-endpoints.md).
 
 ## Documentation
 
