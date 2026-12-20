@@ -42,7 +42,7 @@ An **entity** is something a reader knows by name, such as a service, a CLI comm
 
 ## Put pages under docs
 
-- Put documentation under `docs/`. Write first for people who use Azure Double: the root `README.md` shows how to install it and get a first result, and links each user page in its Documentation section. [The overview](../../docs/overview.md) is the entry point for those pages. It says what the emulators and the factory are and links every user page and every service.
+- Put documentation under `docs/`. Write first for people who use Azure Double: the root `README.md` shows how to install it and get a first result, and links each user page in its Documentation section. [The overview](../../docs/overview.md) lists every service and sample and states the project's scope.
 - Link each page for people who change Azure Double, such as the architecture, a design page, or a factory page, from [the contributor documentation](../../CONTRIBUTING.md#documentation-for-contributors), not from the README or the overview.
 - Describe architecture on two pages. `docs/architecture.md` covers the emulators: the components that exist, how they relate, and links to their code. [The factory design](../../docs/factory/README.md) is the factory architecture.
 - Keep everything about one emulated service in its folder, `docs/services/<short>/`, where `<short>` is the service's short name in [the service registry](../../docs/services/services.yaml). `README.md` is the root page, each larger aspect has a page beside it, and the service's images are in `images/`. No page about the service lives elsewhere under `docs/`.

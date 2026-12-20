@@ -11,6 +11,7 @@ Azure Double runs local *fakes* of Azure services, small working stand-ins that 
 - Each step is one action. Run its command in a terminal, in the `double` folder that you get in [Before you begin](#before-you-begin), unless the step says otherwise.
 - The block after a command shows what the command prints. A `...` line stands for lines left out, and `[..]` stands for text that differs on every run, such as a time. A command without such a block prints nothing.
 - Where Linux and Windows differ, a step has a Bash command for Linux and a PowerShell command for Windows. Every other command is the same in both.
+- `cargo xtask guide-check` runs every Linux command on this page and compares what it prints with the block after it.
 - The runs shown here use an account named `dev`, so their paths start with `/home/dev` on Linux and `C:\Users\dev` on Windows. Yours start with your own home folder.
 
 ## Before you begin
@@ -431,4 +432,4 @@ Azure Double stores [Azure Key Vault](https://learn.microsoft.com/en-us/azure/ke
 - [Microsoft Entra ID authority](services/entra/README.md): the sign-in flows and tokens that the sign-in authority listener serves, and how to point a client at it.
 - [Microsoft Graph](services/graph/README.md): the Microsoft Graph requests that Azure Double answers, and how a test sends them with an access token.
 - [Portal](portal.md): the web page at `http://127.0.0.1:7400/` while Azure Double runs.
-- [Overview](overview.md): every page of the documentation.
+- [Documentation](../README.md#documentation): every user page, in reading order.

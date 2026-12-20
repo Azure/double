@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in Azure Double. The [documentation overview](docs/overview.md) links the pages for people who use Azure Double, [Documentation for contributors](#documentation-for-contributors) links the pages for people who change it, and the [agent instructions](AGENTS.md) hold the rules for people and coding agents who change the repository.
+Thank you for your interest in Azure Double. The [README](README.md#documentation) links the pages for people who use Azure Double, [Documentation for contributors](#documentation-for-contributors) links the pages for people who change it, and the [agent instructions](AGENTS.md) hold the rules for people and coding agents who change the repository.
 
 ## Before you start
 

@@ -61,20 +61,25 @@ To use Azure Double from your own application, open the [guide of the service](d
 
 ## Documentation
 
+The pages run from why to reference. Read down the list, or jump to the one you need.
+
 | Page | What it covers |
 |---|---|
 | [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, and prior art |
-| [Run Azure Double with Docker](docs/docker.md) | Download, load, and run a release image with Docker in place of Podman |
-| [Build from source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Supported functionality](docs/supported-functionality.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
 | [Services](docs/overview.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
-| [CLI guide](docs/cli.md) | Every `azure-double` command, HTTPS listeners, and exit statuses |
+| [Samples](docs/overview.md#samples) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
+| [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli) | The Usage steps one at a time, and how to use your own tenant |
+| [Run in a container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
+| [Run Azure Double with Docker](docs/docker.md) | Download, load, and run a release image with Docker in place of Podman |
+| [Build from source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Start Azure Double](docs/start-azure-double.md) | The listeners that `azure-double start` runs and the options that change them |
 | [Manage Azure Double](docs/management.md) | Read and change tenants, fault rules, and the service time, and read the request log, from a command, a script, or an agent |
-| [Management reference](docs/management-reference.md) | Every management command with its HTTP request, options, and output |
+| [Mail](docs/mail.md) | The fake email system: why it speaks no mail protocol, how a provider sends a message to per-address inboxes, and what the mailbox covers on the five surfaces |
 | [Portal](docs/portal.md) | The local web page that shows status and changes what the services hold |
-| [Samples](docs/overview.md#samples) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
-| [Overview](docs/overview.md) | What the emulators are, the project's scope, and every user page |
+| [CLI guide](docs/cli.md) | Every `azure-double` command, HTTPS listeners, and exit statuses |
+| [Management reference](docs/management-reference.md) | Every management command with its HTTP request, options, and output |
+| [Project scope](docs/overview.md#project-scope) | What Azure Double plans to emulate, and the compatibility goals |
 
 ## Contributing
 
