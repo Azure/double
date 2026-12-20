@@ -126,6 +126,7 @@ impl Provider for DevOps {
             id,
             method,
             path,
+            operation: None,
             host: Host::DevOps,
         })
         .collect();
@@ -134,6 +135,7 @@ impl Provider for DevOps {
             method: Method::GET,
             host: Host::Portal,
             path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+            operation: None,
         }]);
         routes
     }

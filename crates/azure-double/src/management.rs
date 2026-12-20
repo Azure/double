@@ -1150,6 +1150,7 @@ mod tests {
                 method: Method::GET,
                 path,
                 id: "r",
+                operation: None,
             };
             let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route], &[]));
             let Err(message) = Catalog::new(&[provider]) else {
@@ -1166,6 +1167,7 @@ mod tests {
                 method: Method::GET,
                 path,
                 id: "r",
+                operation: None,
             };
             let provider: Arc<dyn Provider> = Arc::new(Declares(Vec::new(), vec![route], &[]));
             if let Err(message) = Catalog::new(&[provider]) {

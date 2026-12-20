@@ -26,6 +26,7 @@ pub(crate) fn route() -> Route {
         host: Host::Graph,
         method: Method::GET,
         path: "/example/v1.0/protected",
+        operation: None,
     }
 }
 

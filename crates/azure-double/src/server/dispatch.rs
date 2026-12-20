@@ -104,6 +104,7 @@ fn route(id: &'static str, host: Host, path: &'static str) -> Route {
         host,
         method: Method::GET,
         path,
+        operation: None,
     }
 }
 

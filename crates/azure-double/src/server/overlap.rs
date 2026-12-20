@@ -40,6 +40,7 @@ impl Provider for Gathering {
             host: Host::ResourceManager,
             method: Method::GET,
             path: "/gather",
+            operation: None,
         }]
     }
 

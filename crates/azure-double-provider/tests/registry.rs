@@ -35,6 +35,7 @@ fn route(id: &'static str, host: Host, method: http::Method, path: &'static str)
         host,
         method,
         path,
+        operation: None,
     }
 }
 

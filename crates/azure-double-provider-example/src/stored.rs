@@ -46,18 +46,21 @@ pub(crate) fn routes() -> [Route; 3] {
             host: Host::ResourceManager,
             method: Method::PUT,
             path: PATH,
+            operation: None,
         },
         Route {
             id: READ,
             host: Host::ResourceManager,
             method: Method::GET,
             path: PATH,
+            operation: None,
         },
         Route {
             id: WAIT,
             host: Host::ResourceManager,
             method: Method::POST,
             path: "/example/v1.0/stored/{name}/wait",
+            operation: None,
         },
     ]
 }
