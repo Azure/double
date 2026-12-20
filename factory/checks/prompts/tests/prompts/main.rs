@@ -1082,6 +1082,10 @@ const TESTS: &[harness::Test] = &[
         walk::both_outcome_blocks_when_both_sides_leave_an_operation_out,
     ),
     (
+        "both_outcome_keeps_a_partial_emulator",
+        walk::both_outcome_keeps_a_partial_emulator,
+    ),
+    (
         "pinned_run_takes_only_the_outcome_its_route_honors",
         walk::pinned_run_takes_only_the_outcome_its_route_honors,
     ),
@@ -1275,6 +1279,10 @@ const TESTS: &[harness::Test] = &[
     (
         "both_outcome_leaves_limitations_to_the_double",
         official::both_outcome_leaves_limitations_to_the_double,
+    ),
+    (
+        "both_outcome_reports_each_unsupported_package_operation",
+        official::both_outcome_reports_each_unsupported_package_operation,
     ),
 ];
 

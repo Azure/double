@@ -688,3 +688,54 @@ pub(crate) fn both_outcome_leaves_limitations_to_the_double() {
     check(&tree, step, &package, &[("select-scope", &scope)])
         .names("select-package: gap-unreported: ");
 }
+
+/// Under the `both` outcome an operation select-package marks unsupported holds nothing, so the
+/// client test and the returned result still report it: the client test as a cited limitation,
+/// and the result in `unsupported`, where the service build's double takes it over. A client
+/// test that claims a passing scenario covers the operation instead, and a result that leaves it
+/// out of `unsupported`, fail their checks.
+pub(crate) fn both_outcome_reports_each_unsupported_package_operation() {
+    let tree = tree("official-both-unsupported");
+    let item = "ConfigurationStores_Create";
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let mut package = fixture("files/select-package-control-plane");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    check(
+        &tree,
+        "select-package",
+        &package,
+        &[("select-scope", &scope)],
+    )
+    .passes("select-package");
+
+    let step = "test-client-view";
+    let view = fixture("files/test-client-view-control-plane");
+    let mut claimed = view.clone();
+    claimed["limitations"] = json!([]);
+    let covers = claimed["scenarios"][0]["covers"].as_array_mut().unwrap();
+    covers.push(json!(item));
+    let given = [("select-scope", &scope), ("select-package", &package)];
+    check(&tree, step, &view, &given).passes(step);
+    check(&tree, step, &claimed, &given).names(&format!("{step}: package-unsupported: {item}"));
+
+    let step = "return-result";
+    let listed = fixture("files/return-result-control-plane");
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("test-client-view", &view),
+    ];
+    check(&tree, step, &listed, &given).passes(step);
+    let mut omitted = listed.clone();
+    omitted["unsupported"] = json!([]);
+    omitted["gap"] = json!(false);
+    omitted["gaps"] = json!([]);
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("test-client-view", &claimed),
+    ];
+    check(&tree, step, &omitted, &given).names(&format!("{step}: package-unsupported: {item}"));
+}

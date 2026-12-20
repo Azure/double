@@ -2193,6 +2193,51 @@ fn a_prompt_keeps_the_sections_its_workflow_routes() {
     );
 }
 
+/// A section that opens with `<!-- if input NAME -->` keeps its first part when the step reads
+/// input `NAME` in the run's own workflow, required or optional, and its `else` part otherwise,
+/// so a run pinned to a definition whose step doesn't read the input gets neither the input's
+/// placeholder nor its instructions. A section whose condition is neither `branch` nor `input`
+/// stops the dispatch and names its line.
+#[test]
+fn a_prompt_keeps_the_sections_for_the_inputs_its_step_reads() {
+    let s = Scratch::new("prompt-inputs");
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::create_dir_all(&prompts).unwrap();
+    let template = "<!-- if input scope -->\nScope: {input:scope}\n<!-- end if -->\n\
+                    <!-- if input extra -->\nExtra: [{input:extra}]\n<!-- else -->\n\
+                    No extra.\n<!-- end if -->\nDone.\n";
+    fs::write(prompts.join("write.md"), template).unwrap();
+    let pinned = OPTIONAL
+        .replace("    optional_inputs: [extra]\n", "")
+        .replace("--sq-quote, \"{input:extra}\"", "--sq-quote, \"{output}\"");
+    s.start("current", OPTIONAL, "9", &["scope=scope.txt"]);
+    s.start("older", &pinned, "9", &["scope=scope.txt"]);
+    for (run, kept) in [("current", "Extra: []"), ("older", "No extra.")] {
+        s.next(run);
+        s.submit(run, "choose", "{\"expectation\": false}\n", "1");
+        let order = s.next(run);
+        assert_eq!(order["step"], "write", "{run}");
+        let scope = order["inputs"]["scope"].as_str().unwrap();
+        let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+        let expected = format!("Scope: {scope}\n{kept}\nDone.\n");
+        assert!(prompt.starts_with(&expected), "{run}: {prompt}");
+    }
+
+    fs::write(
+        prompts.join("choose.md"),
+        "Scope.\n<!-- if step write -->\nWrite.\n<!-- end if -->\n",
+    )
+    .unwrap();
+    s.start("unknown", OPTIONAL, "9", &["scope=scope.txt"]);
+    let state = s.state.to_str().unwrap();
+    let out = s.runner(&["next", "--state", state, "--run", "unknown"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    let unknown = "line 2 opens a section on `step write`, which is neither `branch POINTER` nor \
+                   `input NAME`";
+    assert!(stderr.contains(unknown), "{stderr}");
+}
+
 #[test]
 fn authorization_increase_keeps_spending() {
     let s = Scratch::new("authorize");

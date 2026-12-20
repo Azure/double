@@ -103,9 +103,11 @@ fn usable(official: bool, runtime: bool) -> &'static [&'static str] {
 
 /// The scope records the outcome `request` names, sets each branch flag to agree with it, and
 /// holds the run with a block that names the usable `Outcome:` lines when the request names no
-/// outcome the service can take, or names one unclearly. Without the request, the run's
-/// workflow is one from before outcomes, which routes by `official_implementation` alone, and
-/// the scope records only what that route takes.
+/// outcome the service can take, or names one unclearly. A scope that names an implementation
+/// in `official` sets `official_implementation`, even when the implementation serves only some
+/// of the selected operations, so `both` can keep it and the double covers the rest. Without
+/// the request, the run's workflow is one from before outcomes, which routes by
+/// `official_implementation` alone, and the scope records only what that route takes.
 pub(crate) fn check(scope: &Value, request: Option<&str>) -> Vec<Defect> {
     let mut defects = Vec::new();
     let recorded = scope["outcome"].as_str();
@@ -130,6 +132,16 @@ pub(crate) fn check(scope: &Value, request: Option<&str>) -> Vec<Defect> {
         return defects;
     };
     let official = &scope["official"];
+    if official.is_object() && scope["official_implementation"] != true {
+        defects.push(defect(
+            "official-dropped",
+            "official names a Microsoft implementation of the service, so \
+             official_implementation must be true, even when it serves only some of the selected \
+             operations: keep each operation it doesn't serve in operations, which the double \
+             covers under `both`",
+        ));
+        return defects;
+    }
     if scope["official_implementation"] == true && text(official, "kind").is_empty() {
         defects.push(defect(
             "official-kind",

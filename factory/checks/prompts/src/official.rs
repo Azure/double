@@ -272,6 +272,18 @@ fn expose(output: &Value, package: &Value) -> Vec<Defect> {
     defects
 }
 
+/// The operations select-package marks unsupported. The official implementation doesn't serve
+/// them, whatever the outcome, so the client test lists each as a limitation and the returned
+/// result lists each in `unsupported`, where the service build's double takes it over under
+/// `both`.
+fn package_unsupported(package: &Value) -> BTreeSet<&str> {
+    items(package, "operations")
+        .iter()
+        .filter(|operation| operation["supported"] == false)
+        .map(|operation| text(operation, "name"))
+        .collect()
+}
+
 /// The scenario IDs and commands whose run failed. A skipped run never reached the official
 /// implementation, so it shows nothing about it.
 fn failed(view: &Value) -> BTreeSet<&str> {
@@ -309,8 +321,9 @@ fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
 /// test-client-view ran every command and every scope operation with a pinned released client,
 /// tells limitations from defects, and holds the run for each required limitation no decision
 /// settles. A released-client operation outside the scope is a limitation outside the required
-/// set: it is reported and never holds the run. Under the `both` outcome a limitation holds
-/// nothing, but it is still cited.
+/// set: it is reported and never holds the run. Each operation select-package marks
+/// unsupported is a cited limitation, so no passing scenario can claim it. Under the `both`
+/// outcome a limitation holds nothing, but it is still cited.
 fn client_view(
     output: &Value,
     scope: &Value,
@@ -378,12 +391,17 @@ fn client_view(
             ));
         }
     }
+    let unsupported = package_unsupported(package);
+    for name in unsupported.iter().filter(|name| !limited.contains(*name)) {
+        defects.push(defect(
+            "package-unsupported",
+            format!(
+                "{name}: select-package marks it unsupported, so list it as a limitation that \
+                 cites the failed scenario or command, or a {LEARN} page"
+            ),
+        ));
+    }
     let leave = decided(decisions, "leave-unsupported");
-    let unsupported: BTreeSet<&str> = items(package, "operations")
-        .iter()
-        .filter(|operation| operation["supported"] == false)
-        .map(|operation| text(operation, "name"))
-        .collect();
     let holding: BTreeSet<&str> = items(output, "limitations")
         .iter()
         .filter(|limitation| limitation["required"] == true && !double_owns(scope))
@@ -449,8 +467,9 @@ fn client_scope(
 /// return-result reports exactly what the client test established, in the service-result
 /// format, with the case of each required scenario that didn't pass, and reports a missing
 /// required behavior as a gap: a required scenario that didn't pass, a required limitation, or a
-/// selected operation listed as unsupported. The service build's call step passes only the
-/// scope, so the check compares the result with the scope and with itself.
+/// selected operation listed as unsupported. Each operation select-package marks unsupported is
+/// in `unsupported`. The service build's call step passes only the scope, so the check compares
+/// the result with the scope and with itself.
 fn returned(
     output: &Value,
     scope: &Value,
@@ -526,6 +545,12 @@ fn returned(
         if !unsupported.contains(item) {
             defects.push(defect("limitation-unreported", item));
         }
+    }
+    for name in package_unsupported(package).difference(&unsupported) {
+        defects.push(defect(
+            "package-unsupported",
+            format!("{name}: select-package marks it unsupported, so list it in unsupported"),
+        ));
     }
     if !view.is_null() {
         let failed = failed(view);

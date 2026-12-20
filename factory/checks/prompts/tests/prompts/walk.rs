@@ -248,6 +248,17 @@ impl Walk {
         command.output().unwrap()
     }
 
+    /// Runs the started run `run` to its end with the stand-in dispatch program.
+    fn resume(&self, run: &str) -> Output {
+        let mut command = self.runner_command();
+        command
+            .args(["run", "--state", &self.state(), "--run", run, "--"])
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
+            .arg(&self.script);
+        command.output().unwrap()
+    }
+
     /// Runs a record command and returns its standard output, failing the test if it fails.
     fn runner(&self, run: &str, command: &str, rest: &[&str]) -> String {
         let out = self
@@ -839,11 +850,12 @@ pub(crate) fn pinned_run_takes_only_the_outcome_its_route_honors() {
     assert_eq!(next()["step"], "official-integration");
 }
 
-/// A run pinned to the workflow from before outcomes gets the select-scope instructions its
-/// route follows. For a request with no `Outcome:` line and an official emulator, its prompt
-/// says to record `official` and not to hold the run, and the scope it describes passes that
-/// run's check and goes to official integration. A run of the current workflow gets the
-/// outcome table and the hold instead.
+/// A run pinned to the workflow from before outcomes gets the instructions its route follows.
+/// For a request with no `Outcome:` line and an official emulator, its select-scope prompt says
+/// to record `official` and not to hold the run, and the scope it describes passes that run's
+/// check and goes to official integration. A run of the current workflow gets the outcome table
+/// and the hold instead. On the route to the double, the pinned run's scenarios and publish
+/// prompts name no official result, which its steps don't read.
 pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
     let walk = Walk::requesting("walk-pinned-prompt", SERVICE, &fixture("references"), &[]);
     walk.start("old", true);
@@ -878,6 +890,38 @@ pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
     walk.runner("old", "submit", &args);
     let order: Value = serde_json::from_str(&walk.runner("old", "next", &[])).unwrap();
     assert_eq!(order["step"], "official-integration");
+
+    // A pinned run that builds the double reads no official result: its scenarios and publish
+    // prompts carry neither the input nor the instructions for it. A run of the current workflow
+    // on the same route keeps the instructions. It goes first: its crate step's check needs a
+    // service worktree with no untracked file, and the acceptance stand-in leaves its records
+    // beside the suite.
+    walk.start("old-double", true);
+    walk.start("new-double", false);
+    for run in ["new-double", "old-double"] {
+        let out = checked(&walk.resume(run));
+        assert_eq!(out.code, Some(0), "{run}: {}", out.stderr);
+    }
+    let orders = walk.orders();
+    for step in ["write-and-validate-scenarios", "publish-results"] {
+        let prompts: Vec<String> = orders
+            .iter()
+            .filter(|order| order["step"] == step)
+            .map(|order| fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap())
+            .collect();
+        let [new, old] = prompts.as_slice() else {
+            panic!("{step} wasn't dispatched once in each run: {orders:?}");
+        };
+        for text in [
+            "{input:",
+            "integrate-before-double",
+            "official implementation",
+        ] {
+            assert!(!old.contains(text), "{step}: `{text}` in {old}");
+        }
+        assert!(!new.contains("{input:"), "{step}: {new}");
+        assert!(new.contains("official implementation"), "{step}: {new}");
+    }
 }
 
 /// The workflow that writes the docs for a run that finished without the docs step.
@@ -1692,5 +1736,60 @@ pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
     assert!(
         status.contains("takeover-missing: ResourceGroups_Delete"),
         "the repair task doesn't name the operation to take over: {status}"
+    );
+}
+
+/// A Microsoft emulator that serves only some of the selected operations stays the scope's
+/// official implementation, so `both` keeps it and the double covers the rest. The select-scope
+/// prompt says so. A scope that drops the emulator for its partial coverage, and so holds the run
+/// for `Outcome: double`, fails its check, and the corrected scope goes on: official integration
+/// reports the selected `ResourceGroups_Delete` operation, which the emulator doesn't serve, as
+/// unsupported, the double's scenarios take it over, and the run completes.
+pub(crate) fn both_outcome_keeps_a_partial_emulator() {
+    let unserved = "ResourceGroups_Delete";
+    let mut dropped = official_scope("emulator");
+    dropped["official_implementation"] = json!(false);
+    dropped["outcome_needed"] = json!(true);
+    dropped["block"] = json!({
+        "cause": format!("The request names `both`, and the emulator doesn't serve {unserved}."),
+        "input": "service",
+        "clears": "Keep one `Outcome:` line in the request: `Outcome: double`."
+    });
+    let official = fixture("integrate-before-double");
+    let reported = official["unsupported"].as_array().unwrap();
+    assert!(reported.iter().any(|entry| entry["item"] == unserved));
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    let answers = [
+        ("select-scope", vec![dropped, both_scope()]),
+        ("integrate-before-double", vec![official]),
+        ("publish-results", vec![published]),
+    ];
+    let walk = Walk::requesting("walk-both-partial", BOTH, &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-partial"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let mut expected = vec!["select-scope", "select-scope", "integrate-before-double"];
+    expected.extend_from_slice(&AGENT_STEPS[1..]);
+    assert_eq!(walk.steps(), expected);
+    let status = walk.runner("rg-partial", "status", &[]);
+    assert!(status.contains("official-dropped"), "{status}");
+
+    let orders = walk.orders();
+    let prompt = fs::read_to_string(orders[0]["prompt"].as_str().unwrap()).unwrap();
+    let kept = "An emulator or local runtime that serves only some of the selected operations \
+                still sets it to `true`";
+    assert!(prompt.contains(kept), "{prompt}");
+    let scenarios = orders
+        .iter()
+        .find(|order| order["step"] == "write-and-validate-scenarios")
+        .unwrap();
+    let given = scenarios["inputs"]["integrate-before-double"]
+        .as_str()
+        .unwrap();
+    let given: Value = serde_json::from_slice(&fs::read(given).unwrap()).unwrap();
+    let handed = given["unsupported"].as_array().unwrap();
+    assert!(
+        handed.iter().any(|entry| entry["item"] == unserved),
+        "{given}"
     );
 }
