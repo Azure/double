@@ -4,7 +4,9 @@
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
 //!   the workflow gives for the step, then applies the rules a schema can't state, which compare
-//!   the output with the inputs it was built from. Exit status 0 prints
+//!   the output with the inputs it was built from. Because those rules compare values, every
+//!   number in the output must read exactly: an integer within 64 bits, or a decimal equal to the
+//!   shortest form of the 64-bit floating-point value it reads as. Exit status 0 prints
 //!   ``step `ID` output passed its checks``. Exit status 1 prints one `ID: CODE: DETAIL` line per
 //!   defect on standard error. Exit status 3 prints the same lines when a build's only defects
 //!   come from an empty scenario list for committed work, as described under contract 10. Exit
@@ -225,6 +227,7 @@ mod forms;
 mod late;
 mod listeners;
 mod markdown;
+mod numbers;
 mod official;
 mod operations;
 mod outcome;
@@ -560,6 +563,9 @@ fn check_step(
         Ok(value) => value,
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
     };
+    let text = fs::read_to_string(retained)
+        .map_err(|error| format!("cannot read {}: {error}", retained.display()))?;
+    defects.extend(numbers::exact(&text));
     let read = read_inputs(inputs, &mut defects)?;
     let input = |name: &str| {
         read.iter()

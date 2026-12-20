@@ -373,6 +373,10 @@ const TESTS: &[harness::Test] = &[
     ("output_not_json_is_named", early::output_not_json_is_named),
     ("input_not_json_is_named", early::input_not_json_is_named),
     (
+        "a_number_the_check_cant_read_exactly_is_refused",
+        early::a_number_the_check_cant_read_exactly_is_refused,
+    ),
+    (
         "missing_field_is_missing_evidence",
         early::missing_field_is_missing_evidence,
     ),

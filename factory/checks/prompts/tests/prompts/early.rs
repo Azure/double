@@ -1,7 +1,7 @@
 //! Scope, discovery, and scenario outputs: what the first three steps must show.
 use crate::{
     owned::{commit, git},
-    support::{Tree, WORKFLOW, authorized, both_scope, fixture, official_scope, scenario},
+    support::{Tree, WORKFLOW, authorized, both_scope, fixture, inputs_of, official_scope, scenario},
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -966,6 +966,72 @@ pub(crate) fn input_not_json_is_named() {
         input.to_str().unwrap(),
     ])
     .names("discover-behavior: input-not-json: select-scope: ");
+}
+
+/// Every number in an output reads exactly, because the rules that compare values would take
+/// two numbers that differ only past 64-bit precision for one. A published `official` whose
+/// count differs from the official result's only there is refused; counts the check reads
+/// exactly, up to the largest 64-bit integer, are compared as written. The default parse is
+/// approximate, so a long decimal can read one unit off in its last place; the value it reads
+/// as, or the number as a string, isn't refused as inexact.
+pub(crate) fn a_number_the_check_cant_read_exactly_is_refused() {
+    let tree = Tree::new("inexact-number");
+    let step = "publish-results";
+    let check = |official_count: &str, published_count: &str| {
+        let mut official = fixture("integrate-before-double");
+        official["passed"] = json!(424_242);
+        let mut published = fixture(step);
+        published["official"] = official.clone();
+        let input = tree
+            .root
+            .join("files")
+            .join("input-integrate-before-double.json");
+        fs::write(
+            &input,
+            official.to_string().replace("424242", official_count),
+        )
+        .unwrap();
+        let output = tree.root.join("files").join(format!("{step}.json"));
+        fs::write(
+            &output,
+            published.to_string().replace("424242", published_count),
+        )
+        .unwrap();
+        let mut paths = vec![("integrate-before-double", input)];
+        for &name in inputs_of(step) {
+            paths.push((name, tree.write(&format!("input-{name}"), &fixture(name))));
+        }
+        let mut args = vec![
+            "--workflow",
+            WORKFLOW,
+            "--step",
+            step,
+            "--output",
+            output.to_str().unwrap(),
+            "--contract",
+            "5",
+        ];
+        for (name, path) in &paths {
+            args.extend(["--input", *name, path.to_str().unwrap()]);
+        }
+        tree.prompts(&args)
+    };
+    check("424242", "424242").passes(step);
+    check("18446744073709551615", "18446744073709551615").passes(step);
+    check("18446744073709551615", "18446744073709551614")
+        .names("publish-results: official-unreported: ");
+    check("123456789012345678901", "123456789012345678902").names(
+        "publish-results: output-inexact-number: `123456789012345678902` reads as \
+         `1.2345678901234567e20`",
+    );
+    check("424242", "378614.58032486675").names(
+        "publish-results: output-inexact-number: `378614.58032486675` reads as \
+         `3.786145803248667e5`",
+    );
+    for written in ["3.786145803248667e5", "\"378614.58032486675\""] {
+        let checked = check("424242", written);
+        assert!(!checked.stderr.contains("inexact"), "{}", checked.stderr);
+    }
 }
 
 /// A required field the output leaves out is missing evidence.
