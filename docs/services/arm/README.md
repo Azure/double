@@ -159,8 +159,6 @@ Azure lists every tenant the account is authorized for: the [specification](http
 
 ## Sign in with the Azure CLI
 
-For the bundled client, use the three commands in [Usage](../../../README.md#usage); no host-installed Azure CLI or manual cloud registration is needed. The steps below configure a host-installed client yourself.
-
 The Azure CLI lists subscriptions when it signs in, so `az login` works against Azure Double once a tenant holds a subscription. These steps use Azure CLI 2.94.1 and HTTPS listeners, such as those of the [container image](../../container-image.md).
 
 1. [Import a tenant](../../management.md#tenants) with an application that has a password credential and service principals for the application and Resource Manager, as in the [build guide's seed](../../building.md), plus a [subscription](../../management.md#subscriptions). `azure-double init` writes such a tenant, as [Create a seed for the Azure CLI](../../cli.md#create-a-seed-for-the-azure-cli) describes.

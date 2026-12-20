@@ -38,12 +38,12 @@ Open http://127.0.0.1:7400/ to access the Azure Double portal. Stop Azure Double
 
 ## Usage
 
-The image includes the [Azure CLI](https://learn.microsoft.com/cli/azure/). With Azure Double running, paste this in Bash or PowerShell. It creates an editable fictional tenant document, imports it, and lists its subscription through the bundled client:
+The [Azure CLI](https://learn.microsoft.com/cli/azure/) can sign in to Azure Double as a fictional test app and list the test tenant's subscription. With Azure Double running, paste this in Bash or PowerShell. It adds a fictional tenant to the container, then runs the Azure CLI from Microsoft's container image on Azure Double's network. You need no Azure CLI of your own, and one you installed stays unchanged:
 
 ```shell
 podman exec double azure-double init --directory /tmp/seed
 podman exec double azure-double tenant import --document /tmp/seed/tenant.json
-podman exec double azure-double client run azure-cli --directory /tmp/seed --accept-local-authority -- account list --output table
+podman exec double azure-double certificate export | podman run --rm -i --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1 sh -c 'cat > /tmp/root.pem; az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery; az cloud set --name AzureDouble; az login --service-principal --username 33333333-3333-4333-8333-333333333333 --password not-a-real-secret --tenant 11111111-1111-4111-8111-111111111111 --output none; az account list --output table'
 ```
 
 The last command prints the subscription `Contoso Test`. [Getting Started](docs/getting-started.md) shows other `az` arguments, an Azure CLI on your machine, and your own application.

@@ -13,14 +13,12 @@ use super::{Check, ENDPOINTS, LABEL, Release, Run, UNROUTED, expect, listening, 
 use crate::package::{self, PACKAGE};
 
 /// The names of the image checks, in the order they run.
-pub(super) const CHECKS: [&str; 7] = [
+pub(super) const CHECKS: [&str; 5] = [
     "image-load",
     "image-start",
     "image-version",
     "image-user",
     "image-read-only",
-    "image-azure-cli",
-    "image-scenario",
 ];
 /// How many times the check asks for readiness, a quarter second apart, before it gives up.
 const READY_ATTEMPTS: u32 = 240;
@@ -70,62 +68,7 @@ pub(super) fn check(
     results.push((CHECKS[2], version(run, &container, &release.version)));
     results.push((CHECKS[3], user(run, &container)));
     results.push((CHECKS[4], read_only(run, &container)));
-    results.push((CHECKS[5], azure_cli(run, &container)));
-    results.push((CHECKS[6], scenario(run, &container)));
     Ok(results)
-}
-
-fn azure_cli(run: &Run, container: &str) -> Check {
-    let output = run.engine(&["exec", container, "az", "version", "--output", "json"])?;
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-    expect(
-        output.status.success() && report["azure-cli"] == crate::image::AZURE_CLI_VERSION,
-        "the image does not run the bundled Azure CLI version with external networking disabled",
-        &output,
-    )
-}
-
-fn scenario(run: &Run, container: &str) -> Check {
-    let directory = "/tmp/artifact-check-scenario";
-    run.engine_ok(&["exec", container, PACKAGE, "init", "--directory", directory])?;
-    run.engine_ok(&[
-        "exec",
-        container,
-        PACKAGE,
-        "tenant",
-        "import",
-        "--document",
-        "/tmp/artifact-check-scenario/tenant.json",
-    ])?;
-    for _ in 0..2 {
-        let output = run.engine(&[
-            "exec",
-            container,
-            PACKAGE,
-            "client",
-            "run",
-            "azure-cli",
-            "--accept-local-authority",
-            "--directory",
-            directory,
-            "--",
-            "account",
-            "list",
-            "--output",
-            "json",
-        ])?;
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-        let accounts = report.as_array().map(Vec::as_slice).unwrap_or_default();
-        expect(
-            output.status.success()
-                && accounts.len() == 1
-                && accounts[0]["name"] == "Contoso Test"
-                && accounts[0]["tenantId"] == "11111111-1111-4111-8111-111111111111",
-            "the bundled Azure CLI did not list the fictional subscription through the scenario runner",
-            &output,
-        )?;
-    }
-    Ok(())
 }
 
 /// Loads the checked bytes of `image` with `podman load`, from standard input, and checks that

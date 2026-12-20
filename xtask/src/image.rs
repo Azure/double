@@ -6,7 +6,6 @@
 
 use std::error::Error;
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -18,39 +17,7 @@ use crate::artifact_check::{self, ENGINE};
 use crate::package::{self, SUMS};
 use crate::{release, workspace_root};
 
-const USAGE: &str = "Usage: cargo xtask image [--dir <directory>] | --prepare";
-pub(crate) const AZURE_CLI_VERSION: &str = "2.94.1";
-const PYTHON_VERSION: &str = "3.14.11-9.azl4";
-const RUNTIME_RECIPE: &str = include_str!("../../container/Runtime.Containerfile");
-/// Where the runtime keeps the license texts that the Azure CLI archive lacks, one folder for each
-/// package.
-const BUNDLED_LICENSE_DIR: &str = "/usr/share/licenses/azure-cli-bundled";
-/// The license texts of the Python packages that the archive ships without one, as `(package,
-/// text)`. The runtime copies them in and its tag covers them.
-const BUNDLED_LICENSES: [(&str, &str); 2] = [
-    (
-        "antlr4-python3-runtime",
-        include_str!("../../container/licenses/antlr4-python3-runtime/LICENSE.txt"),
-    ),
-    (
-        "wcwidth",
-        include_str!("../../container/licenses/wcwidth/LICENSE.txt"),
-    ),
-];
-/// Lists every package of the archive with its license state, then the bundled license files that
-/// the image's own user can read, then the archive's notices, each part after a `---` line. The task reads the result with
-/// [`unlicensed_packages`].
-const LICENSE_REPORT: &str = "for d in $(find /opt/azure-cli -type d -name '*.dist-info'); do \
-    if ls \"$d\" | grep -qiE '^(licen[sc]e|copying|notice)'; then s=licensed; else s=unlicensed; fi; \
-    echo \"$s $(basename \"$d\" .dist-info)\"; done; \
-    echo ---; for f in /usr/share/licenses/azure-cli-bundled/*/*; do [ -s \"$f\" ] && echo \"$f\"; done; \
-    echo ---; cat /opt/azure-cli/ThirdPartyNotices.txt /opt/azure-cli/NOTICE.txt";
-
-#[derive(Debug, PartialEq, Eq)]
-enum Task {
-    Build(Option<PathBuf>),
-    Prepare,
-}
+const USAGE: &str = "Usage: cargo xtask image [--dir <directory>]";
 
 /// Builds the image file for the release in `--dir`, or in `target/package` by default.
 ///
@@ -60,21 +27,13 @@ enum Task {
 /// archive doesn't match `SHA256SUMS` or isn't this version's, the directory already holds the
 /// image file, Podman already has an image with the image's tag, or a file can't be written.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let task = parse(args)?;
+    let dir = parse(args)?;
     let arch = artifact_check::engine_arch(ENGINE)?;
     let target = release::STATIC_TARGETS
         .into_iter()
         .find(|target| target.starts_with(&format!("{arch}-")))
         .ok_or_else(|| format!("No static Linux target is for {arch}."))?;
     let metadata = package::metadata()?;
-    if task == Task::Prepare {
-        let runtime = prepare_runtime(&metadata.target_dir, target)?;
-        writeln!(io::stdout().lock(), "{runtime}")?;
-        return Ok(());
-    }
-    let Task::Build(dir) = task else {
-        return Err(USAGE.into());
-    };
     let dir = dir.unwrap_or_else(|| package::default_out_dir(&metadata));
     let version = &metadata.version;
     let executable = checked_executable(&dir, version, target)?;
@@ -116,253 +75,13 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     Ok(())
 }
 
-fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Task, String> {
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
     let mut args = args.into_iter();
     match (args.next(), args.next(), args.next()) {
-        (None, ..) => Ok(Task::Build(None)),
-        (Some(flag), None, None) if flag == "--prepare" => Ok(Task::Prepare),
-        (Some(flag), Some(dir), None) if flag == "--dir" => {
-            Ok(Task::Build(Some(PathBuf::from(dir))))
-        }
+        (None, ..) => Ok(None),
+        (Some(flag), Some(dir), None) if flag == "--dir" => Ok(Some(PathBuf::from(dir))),
         _ => Err(USAGE.into()),
     }
-}
-
-fn client_archive(target: &str) -> (&'static str, &'static str) {
-    if package::image_arch(target) == "arm64" {
-        (
-            "arm64",
-            "fc644ddb7a5539c710985d4beb22942b9acfab866799107ab41db6935ffb2fb2",
-        )
-    } else {
-        (
-            "x86_64",
-            "f3b8624cf39ad26ce85d5c80a34d791992af42431878145caee1de6fb08fa933",
-        )
-    }
-}
-
-fn runtime_tag(target: &str) -> String {
-    let (_, digest) = client_archive(target);
-    tag_for(
-        package::image_arch(target),
-        crate::azure_linux_image(),
-        digest,
-        RUNTIME_RECIPE,
-        &BUNDLED_LICENSES,
-    )
-}
-
-/// The runtime's tag: it changes with the base image, the archive's SHA-256, the Python package,
-/// the recipe, and each bundled license text, so a prepared runtime always matches its inputs.
-fn tag_for(
-    arch: &str,
-    base: &str,
-    digest: &str,
-    recipe: &str,
-    licenses: &[(&str, &str)],
-) -> String {
-    let mut identity = format!("{base}\n{AZURE_CLI_VERSION}\n{digest}\n{PYTHON_VERSION}\n{recipe}");
-    for (package, text) in licenses {
-        let _ = write!(identity, "\n{package}\n{text}");
-    }
-    format!(
-        "localhost/azure-double-azure-cli:{arch}-{}",
-        package::sha256_hex(identity.as_bytes())
-    )
-}
-
-/// Checks the downloaded archive against its pinned SHA-256.
-fn verify_archive(bytes: &[u8], digest: &str) -> Result<(), String> {
-    if package::sha256_hex(bytes) == digest {
-        Ok(())
-    } else {
-        Err("The Azure CLI archive does not match its pinned SHA-256.".into())
-    }
-}
-
-/// The packages in a [`LICENSE_REPORT`] that carry no license text: no license file of their own,
-/// no bundled folder, and no mention in the archive's notices. A package named `azure-*` is the
-/// CLI's own and falls under the archive's `LICENSE`.
-fn unlicensed_packages(report: &str) -> Result<Vec<String>, String> {
-    let mut parts = report.split("\n---\n");
-    let packages = parts.next().unwrap_or_default();
-    let bundled = parts.next().unwrap_or_default().to_lowercase();
-    let notices = parts
-        .next()
-        .unwrap_or_default()
-        .to_lowercase()
-        .replace('_', "-");
-    if !packages
-        .lines()
-        .any(|line| line.starts_with("licensed ") || line.starts_with("unlicensed "))
-    {
-        return Err("The Azure CLI runtime lists no Python packages.".into());
-    }
-    let mut missing = Vec::new();
-    for line in packages.lines() {
-        let Some(("unlicensed", directory)) = line.split_once(' ') else {
-            continue;
-        };
-        let name = directory
-            .rsplit_once('-')
-            .map_or(directory, |(name, _)| name)
-            .to_lowercase()
-            .replace('_', "-");
-        let named = |text: &str| {
-            text.match_indices(&name).any(|(at, _)| {
-                let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-');
-                !word(text[..at].chars().next_back())
-                    && !word(text[at + name.len()..].chars().next())
-            })
-        };
-        if !name.starts_with("azure-") && !named(&bundled.replace('\n', " ")) && !named(&notices) {
-            missing.push(directory.to_owned());
-        }
-    }
-    missing.sort();
-    Ok(missing)
-}
-
-/// Fails when a package of the runtime's Azure CLI ships without a license text.
-fn check_licenses(tag: &str) -> Result<(), Box<dyn Error>> {
-    let output = Command::new(ENGINE)
-        .args([
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--user",
-            "65532:65532",
-            "--entrypoint",
-            "sh",
-            tag,
-            "-c",
-            LICENSE_REPORT,
-        ])
-        .stdin(Stdio::null())
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not list the licenses of {tag}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    let missing = unlicensed_packages(&String::from_utf8_lossy(&output.stdout))?;
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "These packages of the Azure CLI have no license file, and neither the archive's notices \
-         nor {BUNDLED_LICENSE_DIR} name them: {}. Add their license texts under container/licenses \
-         and to BUNDLED_LICENSES in xtask/src/image.rs.",
-        missing.join(", ")
-    )
-    .into())
-}
-
-fn checked_runtime(target: &str) -> Result<String, Box<dyn Error>> {
-    let tag = runtime_tag(target);
-    if !artifact_check::image_exists(ENGINE, &tag)? {
-        return Err(
-            "The Azure CLI runtime image is missing. Run `cargo xtask image --prepare` with \
-                 network access before building the release image offline."
-                .into(),
-        );
-    }
-    let output = Command::new(ENGINE)
-        .args([
-            "image",
-            "inspect",
-            "--format",
-            "{{.Architecture}} {{.Os}} {{index .Labels \"org.azure.double.runtime\"}}",
-            &tag,
-        ])
-        .stdin(Stdio::null())
-        .output()?;
-    let expected = format!("{} linux {tag}\n", package::image_arch(target));
-    if !output.status.success() || output.stdout != expected.as_bytes() {
-        return Err(format!(
-            "The prepared image {tag} has another architecture or runtime label: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        )
-        .into());
-    }
-    check_licenses(&tag)?;
-    Ok(tag)
-}
-
-/// Downloads the released client and builds its runtime only for this explicit online task.
-fn prepare_runtime(target_dir: &Path, target: &str) -> Result<String, Box<dyn Error>> {
-    let tag = runtime_tag(target);
-    if artifact_check::image_exists(ENGINE, &tag)? {
-        return checked_runtime(target);
-    }
-    let context = target_dir.join("image").join(format!(
-        "runtime-{}-{}",
-        package::image_arch(target),
-        std::process::id()
-    ));
-    fs::create_dir_all(&context)?;
-    let prepared = (|| -> Result<(), Box<dyn Error>> {
-        let archive = context.join("azure-cli.tar.gz");
-        let (arch, digest) = client_archive(target);
-        let url = format!(
-            "https://github.com/Azure/azure-cli/releases/download/azure-cli-{AZURE_CLI_VERSION}/\
-                 azure-cli-{AZURE_CLI_VERSION}-linux-{arch}.tar.gz"
-        );
-        let output = Command::new("curl")
-            .args([
-                "--disable",
-                "--fail",
-                "--location",
-                "--proto",
-                "=https",
-                "--output",
-            ])
-            .arg(&archive)
-            .arg(url)
-            .stdin(Stdio::null())
-            .output()?;
-        if !output.status.success() {
-            return Err(format!(
-                "Could not download Azure CLI: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .into());
-        }
-        verify_archive(&fs::read(&archive)?, digest)?;
-        fs::write(context.join("Containerfile"), RUNTIME_RECIPE)?;
-        for (package, text) in BUNDLED_LICENSES {
-            let folder = context.join("licenses").join(package);
-            fs::create_dir_all(&folder)?;
-            fs::write(folder.join("LICENSE.txt"), text)?;
-        }
-        let base = format!("AZURE_LINUX_IMAGE={}", crate::azure_linux_image());
-        let python = format!("PYTHON_VERSION={PYTHON_VERSION}");
-        let runtime = format!("RUNTIME_IMAGE={tag}");
-        let context_path = context.to_str().ok_or("the runtime's path is not UTF-8")?;
-        engine(&[
-            "build",
-            "--platform",
-            &format!("linux/{}", package::image_arch(target)),
-            "--build-arg",
-            &base,
-            "--build-arg",
-            &python,
-            "--build-arg",
-            &runtime,
-            "--tag",
-            &tag,
-            context_path,
-        ])
-        .map_err(Into::into)
-    })();
-    let _ = fs::remove_dir_all(&context);
-    prepared?;
-    checked_runtime(target)
 }
 
 /// The executable in the archive of `version` for `target` in `dir`, after checking the archive
@@ -401,7 +120,7 @@ fn build_and_save(
     fs::write(context.join("azure-double"), executable)?;
     let containerfile = workspace_root().join("container/Containerfile");
     let platform = format!("linux/{}", package::image_arch(target));
-    let base = format!("AZURE_DOUBLE_RUNTIME={}", checked_runtime(target)?);
+    let base = format!("AZURE_LINUX_IMAGE={}", crate::azure_linux_image());
     let saved = context.join("image.tar");
     let (Some(containerfile), Some(context_path), Some(saved_path)) =
         (containerfile.to_str(), context.to_str(), saved.to_str())
@@ -410,7 +129,6 @@ fn build_and_save(
     };
     engine(&[
         "build",
-        "--pull=never",
         "--network",
         "none",
         "--platform",
@@ -464,101 +182,16 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_the_archive_with_the_pinned_sha256() {
-        let bytes = b"an archive";
-        let digest = package::sha256_hex(bytes);
-        assert_eq!(verify_archive(bytes, &digest), Ok(()));
-        assert_eq!(
-            verify_archive(b"an archivf", &digest),
-            Err("The Azure CLI archive does not match its pinned SHA-256.".to_owned())
-        );
-        assert!(verify_archive(bytes, &"0".repeat(64)).is_err());
-    }
-
-    #[test]
-    fn the_runtime_tag_follows_each_of_its_inputs() {
-        let tag = |base: &str, digest: &str, recipe: &str, text: &str| {
-            tag_for("arm64", base, digest, recipe, &[("wcwidth", text)])
-        };
-        let first = tag("base", "digest", "recipe", "text");
-        assert_eq!(first, tag("base", "digest", "recipe", "text"));
-        assert!(first.starts_with("localhost/azure-double-azure-cli:arm64-"));
-        for changed in [
-            tag("other", "digest", "recipe", "text"),
-            tag("base", "other", "recipe", "text"),
-            tag("base", "digest", "other", "text"),
-            tag("base", "digest", "recipe", "other"),
-            tag_for("arm64", "base", "digest", "recipe", &[]),
-        ] {
-            assert_ne!(first, changed);
-        }
-        assert_ne!(
-            first,
-            tag_for("amd64", "base", "digest", "recipe", &[("wcwidth", "text")])
-        );
-    }
-
-    #[test]
-    fn names_the_packages_that_have_no_license_text_anywhere() {
-        let report = "licensed PyGithub-1.55\n\
-            unlicensed azure_mgmt_billing-6.0.0\n\
-            unlicensed isodate-0.6.1\n\
-            unlicensed antlr4_python3_runtime-4.13.1\n\
-            unlicensed wcwidth-0.1.7\n\
-            unlicensed six-1.16.0\n\
-            ---\n/usr/share/licenses/azure-cli-bundled/wcwidth/LICENSE.txt\n\
-            ---\nThis software includes IsoDate 0.6.1 and a few sixth-party notes.\n";
-        assert_eq!(
-            unlicensed_packages(report),
-            Ok(vec![
-                "antlr4_python3_runtime-4.13.1".to_owned(),
-                "six-1.16.0".to_owned()
-            ])
-        );
-        assert_eq!(
-            unlicensed_packages("---\n\n---\nnotices\n"),
-            Err("The Azure CLI runtime lists no Python packages.".to_owned())
-        );
-        assert_eq!(
-            unlicensed_packages("licensed a-1\n---\n\n---\n"),
-            Ok(Vec::new())
-        );
-    }
-
-    #[test]
-    fn bundles_a_license_text_for_each_folder_under_container_licenses() {
-        let mut folders: Vec<String> = fs::read_dir(workspace_root().join("container/licenses"))
-            .expect("container/licenses exists")
-            .map(|entry| {
-                let entry = entry.expect("an entry");
-                assert!(
-                    entry.path().join("LICENSE.txt").is_file(),
-                    "{:?} holds no LICENSE.txt",
-                    entry.file_name()
-                );
-                entry.file_name().to_string_lossy().into_owned()
-            })
-            .collect();
-        folders.sort();
-        let mut listed: Vec<&str> = BUNDLED_LICENSES.iter().map(|(name, _)| *name).collect();
-        listed.sort_unstable();
-        assert_eq!(folders, listed);
-    }
-
-    #[test]
     fn parses_the_directory() {
-        assert_eq!(parse(args(&[])), Ok(Task::Build(None)));
-        assert_eq!(parse(args(&["--prepare"])), Ok(Task::Prepare));
+        assert_eq!(parse(args(&[])), Ok(None));
         assert_eq!(
             parse(args(&["--dir", "out"])),
-            Ok(Task::Build(Some(PathBuf::from("out"))))
+            Ok(Some(PathBuf::from("out")))
         );
         for wrong in [
             &["--dir"][..],
             &["--out", "x"],
             &["--dir", "a", "--dir", "b"],
-            &["--prepare", "--dir", "out"],
-            &["--prepare", "extra"],
         ] {
             assert_eq!(parse(args(wrong)), Err(USAGE.to_owned()), "{wrong:?}");
         }

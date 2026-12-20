@@ -47,14 +47,12 @@ const CHECKS: [&str; 12] = [
 ];
 /// The checks of the release's container image for the host's architecture, which run after the
 /// distributions' checks when the directory holds the image.
-const IMAGE_CHECKS: [&str; 7] = [
+const IMAGE_CHECKS: [&str; 5] = [
     "image-load",
     "image-start",
     "image-version",
     "image-user",
     "image-read-only",
-    "image-azure-cli",
-    "image-scenario",
 ];
 /// The architecture of the host as image names spell it.
 #[cfg(target_arch = "aarch64")]
@@ -902,7 +900,7 @@ fn layers(image: &str, scratch: &Scratch) -> Vec<String> {
 }
 
 /// Loads the image file that `cargo xtask image` saved, and asserts that it starts with every layer
-/// of the pinned core and prepared runtime images, then adds only the executable. Removes the
+/// of the image that `xtask/ci/azure-linux-image` names and adds one, the executable. Removes the
 /// loaded image afterwards.
 fn assert_built_on_the_pinned_image(scratch: &Scratch, file: &Path, tag: &str) {
     let pinned = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
@@ -917,36 +915,12 @@ fn assert_built_on_the_pinned_image(scratch: &Scratch, file: &Path, tag: &str) {
         "podman load",
     );
     let built = layers(tag, scratch);
-    let runtime = succeeded(
-        &run(
-            "podman",
-            &[
-                "image",
-                "inspect",
-                "--format",
-                "{{index .Labels \"org.azure.double.runtime\"}}",
-                tag,
-            ],
-            &scratch.0,
-        ),
-        "podman image inspect runtime",
-    );
-    let runtime = runtime.trim();
-    let prepared = layers(runtime, scratch);
     let _ = run("podman", &["rmi", "--no-prune", tag], &scratch.0);
     let base = layers(pinned, scratch);
     assert_eq!(
         built.len(),
-        prepared.len() + 1,
-        "the image adds more than one layer to {runtime}: {built:?}"
-    );
-    assert!(
-        prepared.starts_with(&base),
-        "the runtime is not built on {pinned}"
-    );
-    assert!(
-        built.starts_with(&prepared),
-        "the image is not built on {runtime}"
+        base.len() + 1,
+        "the image adds more than one layer to {pinned}: {built:?}"
     );
     assert_eq!(
         built[..base.len()],
