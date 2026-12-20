@@ -377,12 +377,14 @@ fn api_versions(query: &str) -> Vec<&str> {
 fn fields<'a>(query: &'a str, name: &str) -> Vec<&'a str> {
     query
         .split('&')
-        .filter_map(|field| match field.split_once('=') {
-            Some((key, value)) if key == name => Some(value),
-            None if field == name => Some(""),
-            _ => None,
-        })
+        .filter(|field| field_name(field) == name)
+        .map(|field| field.split_once('=').map_or("", |(_, value)| value))
         .collect()
+}
+
+/// The raw name of the query field `field`: the text before its first `=`, or all of it.
+fn field_name(field: &str) -> &str {
+    field.split_once('=').map_or(field, |(name, _)| name)
 }
 
 /// The ID of the tenant that holds the subscription `id`, if a tenant does.

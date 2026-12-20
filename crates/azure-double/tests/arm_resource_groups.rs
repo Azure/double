@@ -630,7 +630,7 @@ fn a_list_selects_groups_by_tag() {
 }
 
 /// A `$filter` the Azure CLI doesn't send, an empty, bare or repeated one, an empty tag value, a
-/// percent-encoded field name, and the paging options each get Azure Double's `501`.
+/// percent-encoded field name, and Azure's `$skiptoken` each get Azure Double's `501`.
 #[test]
 fn a_list_option_without_evidence_is_not_emulated() {
     let server = Server::start();
@@ -663,8 +663,6 @@ fn a_list_option_without_evidence_is_not_emulated() {
             format!("&%24filter={}", encoded("tagname eq 'zzz'")),
             "with a percent-encoded query field name",
         ),
-        ("&$top=1".to_owned(), "with $top"),
-        ("&$top".to_owned(), "with $top"),
         ("&$skiptoken=x".to_owned(), "with $skiptoken"),
     ] {
         assert_not_emulated(&listed(&server, FIRST, &query, &token), case);
@@ -692,6 +690,105 @@ fn a_list_passes_the_gateway_checks() {
     assert_eq!(anonymous.status, 401, "{}", anonymous.body);
     assert_eq!(anonymous.json()["error"]["code"], "AuthenticationFailed");
 }
+
+/// `$top` sets the page size, and following each `nextLink` as it is returns the next groups in
+/// name order with the same filter: a group the filter doesn't select, sorted after the first
+/// match, never appears, a group created before the cursor between pages doesn't appear, and the
+/// last page has no `nextLink`. Each link carries one cursor.
+#[test]
+fn a_list_pages_through_next_links() {
+    let server = Server::start();
+    let token = server.token();
+    for (name, tags) in [
+        ("a1", json!({"team": "x"})),
+        ("a2", json!({})),
+        ("a3", json!({"team": "x"})),
+        ("a4", json!({"team": "x"})),
+    ] {
+        let created = server.send(
+            "PUT",
+            &group(FIRST, name),
+            &json!({"location": "westus", "tags": tags}),
+            Some(&token),
+        );
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+    let origin = server.instance.endpoint("resourceManager");
+    let follow = |answer: &Answer| -> Option<Answer> {
+        let link = answer.json().get("nextLink")?.as_str()?.to_owned();
+        let path = link
+            .strip_prefix(origin.trim_end_matches('/'))
+            .expect("a link on this server");
+        assert_eq!(path.matches("continuation=").count(), 1, "{path}");
+        Some(server.send("GET", path, &Value::Null, Some(&token)))
+    };
+
+    let filter = format!("&$filter={}&$top=1", encoded("tagname eq 'team'"));
+    let mut pages = vec![listed(&server, FIRST, &filter, &token)];
+    let earlier = server.send(
+        "PUT",
+        &group(FIRST, "a0"),
+        &json!({"location": "westus", "tags": {"team": "x"}}),
+        Some(&token),
+    );
+    assert_eq!(earlier.status, 201, "{}", earlier.body);
+    while let Some(next) = follow(pages.last().expect("a page")) {
+        pages.push(next);
+    }
+    let selected: Vec<Vec<String>> = pages.iter().map(names).collect();
+    assert_eq!(selected, [["a1"], ["a3"], ["a4"]]);
+
+    let mut pages = vec![listed(&server, FIRST, "&$top=3", &token)];
+    while let Some(next) = follow(pages.last().expect("a page")) {
+        pages.push(next);
+    }
+    let all: Vec<Vec<String>> = pages.iter().map(names).collect();
+    assert_eq!(all, [vec!["a0", "a1", "a2"], vec!["a3", "a4"]]);
+}
+
+/// A `$top` that isn't one positive integer, and a `continuation` that isn't one cursor Azure
+/// Double issued, get Azure Double's `501`.
+#[test]
+fn a_page_option_without_evidence_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    for (query, case) in [
+        ("&$top=0", "with a $top that isn't a positive integer"),
+        ("&$top=-1", "with a $top that isn't a positive integer"),
+        ("&$top=x", "with a $top that isn't a positive integer"),
+        ("&$top=", "with a $top that isn't a positive integer"),
+        ("&$top", "with a $top that isn't a positive integer"),
+        ("&$top=1&$top=2", "with more than one $top"),
+        ("&%24top=1", "with a percent-encoded query field name"),
+        (
+            "&continuation=6",
+            "with a continuation that Azure Double didn't issue",
+        ),
+        (
+            "&continuation=6G",
+            "with a continuation that Azure Double didn't issue",
+        ),
+        (
+            "&continuation=4A",
+            "with a continuation that Azure Double didn't issue",
+        ),
+        (
+            "&continuation=",
+            "with a continuation that Azure Double didn't issue",
+        ),
+        (
+            "&continuation=c2bd",
+            "with a continuation that Azure Double didn't issue",
+        ),
+        (
+            "&continuation=61&continuation=62",
+            "with more than one continuation",
+        ),
+    ] {
+        assert_not_emulated(&listed(&server, FIRST, query, &token), case);
+    }
+}
+
 /// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` and
 /// `DELETE` of a group stay unrouted, and a `HEAD` isn't a write, so none is an event.
 #[test]

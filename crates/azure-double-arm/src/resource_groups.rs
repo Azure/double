@@ -1,5 +1,6 @@
 //! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
-//! `ResourceGroups_CheckExistence` and `ResourceGroups_List` from `Microsoft.Resources` at api-version 2024-11-01, in
+//! `ResourceGroups_CheckExistence` and `ResourceGroups_List` from `Microsoft.Resources` at
+//! api-version 2024-11-01, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
 //!
 //! Each request first passes [`admit`]: the api-version, the gateway's token check, the
@@ -27,7 +28,9 @@ use azure_double_provider::{
 use azure_double_state::{Precondition, Store};
 use serde_json::{Map, Value, json};
 
-use crate::{api_versions, challenge, fields, gateway, holder, json_response, wrong_tenant};
+use crate::{
+    api_versions, challenge, field_name, fields, gateway, holder, json_response, wrong_tenant,
+};
 
 /// The one api-version the resource-group operations accept: the version Azure CLI 2.94.1 sends
 /// for them (`MGMT_RESOURCE_RESOURCES` in its `profiles/_shared.py`) and the version of every
@@ -241,8 +244,15 @@ impl Groups {
         response
     }
 
-    /// `ResourceGroups_List`: `200` with `value`, the subscription's groups in one page, sorted
-    /// by name. The order is Azure Double's own: the specification defines none.
+    /// `ResourceGroups_List`: `200` with `value`, the subscription's groups sorted by name. The
+    /// order is Azure Double's own: the specification defines none. `$top`, a positive integer,
+    /// sets the page size, as the specification's `$top` parameter describes and the
+    /// [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/fd43b8ff67354faf9173ea31576d249e9a40403a/sdk/resources/azure-mgmt-resource/tests/recordings/test_mgmt_resource.test_resource_groups.yaml#L224-L227)
+    /// shows, and a page with more groups after it has a `nextLink`, which the specification's
+    /// `x-ms-pageable` names. The link keeps the request's query and adds Azure Double's own
+    /// `continuation` cursor, the last group returned, so the version, filter and page size carry
+    /// to the next page, and the next page starts after that group in name order: a group
+    /// created between pages before the cursor doesn't repeat one already returned.
     /// `az group list --tag` sends one of two `$filter` forms, as the
     /// [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L337-L430)
     /// shows, and [`tag_filter`] reads them. The tag name matches in any case and the value
@@ -251,22 +261,43 @@ impl Groups {
     /// describes tags.
     ///
     /// No published response shows Azure's answer to another `$filter`, an empty or repeated one,
-    /// or a percent-encoded field name, so those get Azure Double's `501`. Paging isn't emulated,
-    /// so `$top` and `$skiptoken` get it too.
+    /// a percent-encoded field name, a `$top` that isn't one positive integer, Azure's
+    /// `$skiptoken`, or a `continuation` that isn't one cursor Azure Double issued, so those get
+    /// Azure Double's `501`.
     fn list(&self, call: &Call<'_>, subscription: &str) -> Response {
         let query = call.request.uri().query().unwrap_or_default();
-        let known = ["$filter", "$top", "$skiptoken"];
-        if query.split('&').any(|field| {
-            let name = field.split_once('=').map_or(field, |(name, _)| name);
-            name != decode(name) && known.contains(&decode(name).as_str())
-        }) {
+        let known = ["$filter", "$top", "$skiptoken", CURSOR];
+        if query
+            .split('&')
+            .map(field_name)
+            .any(|name| name != decode(name) && known.contains(&decode(name).as_str()))
+        {
             return not_emulated(call, "with a percent-encoded query field name");
         }
-        for paging in ["$top", "$skiptoken"] {
-            if !fields(query, paging).is_empty() {
-                return not_emulated(call, &format!("with {paging}"));
-            }
+        if !fields(query, "$skiptoken").is_empty() {
+            return not_emulated(call, "with $skiptoken");
         }
+        let top = match fields(query, "$top").as_slice() {
+            [] => usize::MAX,
+            [top] => match top.parse::<usize>() {
+                Ok(top) if top > 0 => top,
+                _ => return not_emulated(call, "with a $top that isn't a positive integer"),
+            },
+            _ => return not_emulated(call, "with more than one $top"),
+        };
+        let after = match fields(query, CURSOR).as_slice() {
+            [] => None,
+            [cursor] => match unhex(cursor) {
+                Some(name) if valid_name(&name) => Some(key(subscription, &name)),
+                _ => {
+                    return not_emulated(
+                        call,
+                        "with a continuation that Azure Double didn't issue",
+                    );
+                }
+            },
+            _ => return not_emulated(call, "with more than one continuation"),
+        };
         let tag = match fields(query, "$filter").as_slice() {
             [] => None,
             [filter] => match tag_filter(&decode(filter)) {
@@ -282,15 +313,27 @@ impl Groups {
             _ => return not_emulated(call, "with more than one $filter"),
         };
         let prefix = key(subscription, "");
-        let page: Vec<Value> = self
-            .store
-            .snapshot()
+        let snapshot = self.store.snapshot();
+        let mut groups = snapshot
             .iter()
             .filter(|(key, _)| key.starts_with(&prefix))
+            .filter(|(key, _)| after.as_deref().is_none_or(|after| *key > after))
             .filter(|(_, stored)| tag.as_ref().is_none_or(|tag| tag.selects(&stored.value)))
-            .map(|(_, stored)| Value::Object(Map::clone(&stored.value)))
-            .collect();
-        json_response(StatusCode::OK, &json!({"value": page}))
+            .peekable();
+        let mut page = Vec::new();
+        let mut last = "";
+        while page.len() < top {
+            let Some((key, stored)) = groups.next() else {
+                break;
+            };
+            last = key.get(prefix.len()..).unwrap_or_default();
+            page.push(Value::Object(Map::clone(&stored.value)));
+        }
+        let mut body = json!({"value": page});
+        if groups.peek().is_some() {
+            body["nextLink"] = next_link(call, query, last).into();
+        }
+        json_response(StatusCode::OK, &body)
     }
 
     /// `ResourceGroups_Get`: `200` with the group, or `404 ResourceGroupNotFound`.
@@ -515,6 +558,54 @@ fn refused(response: Response, owner: Option<&str>) -> Verdict {
         stage: Stage::Authentication,
         accept_all: owner.map(|owner| Principal::accept_all(Some(owner.to_owned()))),
     })
+}
+
+/// The query field of the cursor in a list's `nextLink`: Azure Double's own, because a client
+/// follows the link as it is and Azure's `$skiptoken` value is opaque.
+const CURSOR: &str = "continuation";
+
+/// The link to the page after the group `last`: the request's path and query, without its
+/// cursor, and a cursor for `last`. It drops exactly the cursor fields that [`fields`] reads, so
+/// no earlier cursor survives.
+fn next_link(call: &Call<'_>, query: &str, last: &str) -> String {
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|field| field_name(field) != CURSOR)
+        .collect();
+    let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
+    format!(
+        "{}{}?{}&{CURSOR}={}",
+        origin.trim_end_matches('/'),
+        call.request.uri().path(),
+        kept.join("&"),
+        hex(last)
+    )
+}
+
+/// `text` as lowercase hexadecimal bytes, so a group name travels in a query unescaped.
+fn hex(text: &str) -> String {
+    use std::fmt::Write as _;
+    text.bytes().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+/// The text that [`hex`] encoded, or `None` if `hex` isn't such an encoding: an even number of
+/// lowercase hexadecimal digits that spell UTF-8.
+fn unhex(hex: &str) -> Option<String> {
+    if !hex.len().is_multiple_of(2)
+        || !hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(hex.get(index..index + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// The groups a list's `$filter` selects: those with a tag named `name`, in any case, and, if
