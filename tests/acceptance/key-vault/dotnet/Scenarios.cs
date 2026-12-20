@@ -54,6 +54,30 @@ static partial class Tests
     Check((await VersionSet(client, original.Name)).SetEquals([original.Properties.Version]), "PATCH creates no version.");
   }
 
+  static async Task test_dotnet_unsupported_api_version_error(
+      SecretClient client, Product server, ClientSecretCredential credential, HttpClient http)
+  {
+    var options = new SecretClientOptions(SecretClientOptions.ServiceVersion.V7_1)
+    {
+      Transport = new HttpClientTransport(http)
+    };
+    var older = new SecretClient(new Uri(server.Vault), credential, options);
+    try
+    {
+      await older.SetSecretAsync("unsupported-write", "never-stored");
+      throw new InvalidOperationException("Expected a service error with status 400.");
+    }
+    catch (RequestFailedException error)
+    {
+      var body = JsonNode.Parse(error.GetRawResponse()!.Content.ToString());
+      Check(error.Status == 400 && error.ErrorCode == "BadParameter"
+          && (string?)body?["error"]?["message"]
+              == "Azure Double doesn't serve api-version 7.1. It serves 7.4, 7.5 and 2026-04-01, the newest.",
+          "A version the client accepts and the vault doesn't serve gets the vault's own error.");
+    }
+    await ExpectStatus(() => client.GetSecretAsync("unsupported-write"), 404, "SecretNotFound");
+  }
+
   static async Task test_dotnet_malformed_backup_error(SecretClient client)
   {
     await ExpectStatus(() => client.RestoreSecretBackupAsync("synthetic-not-a-backup"u8.ToArray()),

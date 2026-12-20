@@ -924,6 +924,183 @@ fn maxresults_outside_one_to_twenty_five_is_rejected() {
     }
 }
 
+/// `maxresults` and `continuation` are read percent-decoded like every query parameter, so
+/// `maxresults=%31` asks for one item a page and `continuation=%31` starts after the first item,
+/// and following the `nextLink` from an encoded first request lists every secret once.
+#[test]
+fn percent_encoded_paging_parameters_are_read_decoded() {
+    let server = Server::start();
+    for name in ["paged-a", "paged-b", "paged-c"] {
+        let (status, body) =
+            server.request("PUT", &format!("/secrets/{name}"), &json!({"value": name}));
+        assert_eq!(status, 200, "{name}: {body}");
+    }
+    let ids = |page: &Value| -> Vec<String> {
+        page["value"]
+            .as_array()
+            .expect("a value array")
+            .iter()
+            .map(|item| item["id"].as_str().expect("an id").to_owned())
+            .collect()
+    };
+    let (status, all) = server.request("GET", "/secrets", &json!({}));
+    assert_eq!(status, 200, "{all}");
+    let all = ids(&all);
+    assert_eq!(all.len(), 3, "{all:?}");
+
+    let (status, skipped) = server.request_with_query(
+        "GET",
+        "/secrets",
+        "maxresults=%32&continuation=%31",
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{skipped}");
+    assert_eq!(
+        ids(&skipped),
+        all[1..],
+        "continuation=%31 starts after the first item"
+    );
+
+    let (status, mut page) =
+        server.request_with_query("GET", "/secrets", "maxresults=%31", &json!({}));
+    let mut listed = Vec::new();
+    loop {
+        assert_eq!(status, 200, "{page}");
+        let items = ids(&page);
+        assert_eq!(
+            items.len(),
+            1,
+            "maxresults=%31 gives one item a page: {page}"
+        );
+        listed.extend(items);
+        let Some(next) = page["nextLink"].as_str() else {
+            break;
+        };
+        let path = next
+            .split_once(&server.address)
+            .map(|(_, path)| path.to_owned())
+            .expect("a nextLink on the vault's origin");
+        let (next_status, next_page) = request_at(
+            &server.address,
+            "GET",
+            &path,
+            &json!({}),
+            Some(&server.token),
+        );
+        assert_eq!(next_status, 200, "{path}: {next_page}");
+        page = next_page;
+        assert!(
+            listed.len() < all.len(),
+            "the nextLink chain ends after the last item"
+        );
+    }
+    assert_eq!(listed, all, "the pages list every secret once, in order");
+}
+/// The vault serves only the API versions its docs list. It answers any other version with its
+/// own `400` error, which names the requested version and the versions it serves, and an
+/// unsupported write changes nothing.
+#[test]
+fn unsupported_api_version_is_rejected_and_changes_nothing() {
+    let server = Server::start();
+    for unsupported in ["7.1", "7.6-preview.1", "2016-10-01"] {
+        let (status, error) = request_at(
+            &server.address,
+            "PUT",
+            &format!("/secrets/unsupported-write?api-version={unsupported}"),
+            &json!({"value": "never-stored"}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 400, "api-version={unsupported}: {error}");
+        assert_eq!(error["error"]["code"], "BadParameter");
+        assert_eq!(
+            error["error"]["message"],
+            format!(
+                "Azure Double doesn't serve api-version {unsupported}. It serves 7.4, 7.5 and 2026-04-01, the newest."
+            )
+        );
+    }
+    let (status, missing) = server.request("GET", "/secrets/unsupported-write", &json!({}));
+    assert_eq!(status, 404, "{missing}");
+    for supported in ["7.4", "7.5", "2026-04-01"] {
+        let (status, secret) = request_at(
+            &server.address,
+            "PUT",
+            &format!("/secrets/supported-write?api-version={supported}"),
+            &json!({"value": supported}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 200, "api-version={supported}: {secret}");
+        assert_eq!(secret["value"], supported);
+    }
+}
+
+/// The parameter's name and its version are read percent-decoded, as RFC 3986, section 6.2.2.2,
+/// makes `%2D` and `-` equivalent, so a client that encodes the period of a served version or the
+/// hyphen of `api-version` reaches the operation, and an encoded unsupported version is still refused.
+#[test]
+fn percent_encoded_api_version_is_read_decoded() {
+    let server = Server::start();
+    for (encoded, served) in [
+        ("api-version=7%2E5", "7.5"),
+        ("api-version=2026%2D04%2D01", "2026-04-01"),
+        ("api%2Dversion=7.5", "7.5"),
+        ("api%2dversion=2026%2D04%2D01", "2026-04-01"),
+    ] {
+        let (status, secret) = request_at(
+            &server.address,
+            "PUT",
+            &format!("/secrets/encoded-write?{encoded}"),
+            &json!({"value": served}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 200, "{encoded}: {secret}");
+        assert_eq!(secret["value"], served);
+        let (status, stored) = server.request("GET", "/secrets/encoded-write", &json!({}));
+        assert_eq!(status, 200, "{stored}");
+        assert_eq!(stored["value"], served);
+    }
+    let (status, error) = request_at(
+        &server.address,
+        "PUT",
+        "/secrets/encoded-unsupported?api-version=7%2E1",
+        &json!({"value": "never-stored"}),
+        Some(&server.token),
+    );
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(
+        error["error"]["message"],
+        "Azure Double doesn't serve api-version 7.1. It serves 7.4, 7.5 and 2026-04-01, the newest."
+    );
+}
+
+/// The pinned Secrets specification marks `api-version` required, so the vault answers a request
+/// without one, or with an empty one, with its own `400` error before the operation runs.
+#[test]
+fn omitted_api_version_is_rejected_and_changes_nothing() {
+    let server = Server::start();
+    for path in [
+        "/secrets/omitted-write",
+        "/secrets/omitted-write?api-version=",
+    ] {
+        let (status, error) = request_at(
+            &server.address,
+            "PUT",
+            path,
+            &json!({"value": "never-stored"}),
+            Some(&server.token),
+        );
+        assert_eq!(status, 400, "{path}: {error}");
+        assert_eq!(error["error"]["code"], "BadParameter", "{path}");
+        assert_eq!(
+            error["error"]["message"],
+            "The request has no api-version. Azure Double serves 7.4, 7.5 and 2026-04-01, the newest.",
+            "{path}"
+        );
+    }
+    let (status, missing) = server.request("GET", "/secrets/omitted-write", &json!({}));
+    assert_eq!(status, 404, "{missing}");
+}
+
 /// Item 12: the vault's 401 bearer challenge carries a `resource` and `scope` whose host equals
 /// the request's own host, derived from the request rather than hardcoded, so released clients
 /// with default challenge-resource verification accept it.

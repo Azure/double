@@ -159,6 +159,38 @@ fn a_caller_without_the_grant_gets_the_documented_403() {
     assert!(answer.header("www-authenticate").is_none());
 }
 
+/// The vault checks the token and the caller's permission before the API version: a caller without
+/// the grant gets `403` at an unsupported or omitted `api-version`, and only a caller with the
+/// grant gets the version's `400`, which stores nothing.
+#[test]
+fn the_permission_check_comes_before_the_api_version_check() {
+    for (grants, status, code) in [
+        (json!({}), 403, "Forbidden"),
+        (json!({PRINCIPAL: ["set", "get"]}), 400, "BadParameter"),
+    ] {
+        let (server, token) = start(&grants);
+        let authorization = format!("Bearer {token}");
+        let headers = [
+            ("Content-Type", "application/json"),
+            ("Authorization", authorization.as_str()),
+        ];
+        for query in ["?api-version=7.1", ""] {
+            let answer = send(
+                server.port("keyVault"),
+                "PUT",
+                &format!("/secrets/ordered{query}"),
+                &headers,
+                br#"{"value":"synthetic"}"#,
+            );
+            assert_eq!(answer.status, status, "{grants} {query}: {}", answer.text());
+            assert_eq!(answer.json()["error"]["code"], code, "{grants} {query}");
+        }
+        if status == 400 {
+            let read = vault(&server, "GET", "/secrets/ordered", Some(&token), None);
+            assert_eq!(read.status, 404, "nothing was stored: {}", read.text());
+        }
+    }
+}
 /// A caller that holds the grants sets a secret and gets it back.
 #[test]
 fn a_caller_with_the_grants_sets_and_gets_a_secret() {

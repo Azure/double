@@ -10,7 +10,7 @@
 // Run from the portal folder (`npm run build` does): node extensions/catalog/generate.mjs
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -19,6 +19,10 @@ const REPO = join(here, "../../..");
 const cells = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.replaceAll("\\|", "|").trim());
 const plain = (text) => text.replace(/`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
 const firstUrl = (text) => text.match(/https?:\/\/[^\s)\]|]+/)?.[0].replace(/[.,;]+$/, "") ?? null;
+const allUrls = (text) => [...text.matchAll(/https?:\/\/[^\s)\]|]+/g)].map((match) => match[0].replace(/[.,;]+$/, ""));
+// A source for one API version: a specification under `stable/<version>/` or generated client code under `v<version>/`.
+const versionUrl = (text, version) =>
+  allUrls(text).find((url) => url.includes(`/stable/${version}/`) || url.includes(`/v${version.replace(/[.-]/g, "_")}/`)) ?? null;
 const humanize = (id) => (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(id) ? `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", " ")}` : id);
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "row";
 
@@ -69,6 +73,9 @@ function acceptanceOf(evidence) {
 export function parseDocument(markdown, rules) {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const apiVersion = markdown.match(/API version `([^`]+)`/)?.[1] ?? null;
+  // A page that serves several versions names them in its first "API versions `a`, `b` and `c`".
+  const listed = markdown.match(/API versions ((?:`[^`]+`(?:,\s*and\s+|,\s*|\s+and\s+)?)+)/)?.[1];
+  const servedVersions = listed ? [...listed.matchAll(/`([^`]+)`/g)].map((match) => match[1]) : apiVersion ? [apiVersion] : [];
   const entries = [];
   const problems = [];
   const used = new Set();
@@ -116,7 +123,7 @@ export function parseDocument(markdown, rules) {
         const id = parts[3] ?? templateKey(parts[1], parts[2]);
         if (seen.has(id)) { problems.push(`${id}: more than one operation row has this identity; the later row was left out.`); continue; }
         seen.add(id);
-        entries.push({
+        const row = {
           id,
           name: parts[3] ?? request,
           request,
@@ -126,7 +133,15 @@ export function parseDocument(markdown, rules) {
           ...(built ? {} : { reason: notBuiltReason(evidence) }),
           source: firstUrl(source),
           acceptance: { result: "not-recorded", clients: [] },
-        });
+        };
+        // A served operation is served at every version the page names, so it gets a row for
+        // each, with no client result: the matrix records no run against an operation. A version
+        // row links the source for its own version, or none when the matrix names no such source,
+        // so it never shows another version's source as its own.
+        const at = (version) => ({ ...row, apiVersion: version, source: versionUrl(source, version) });
+        if (!built || servedVersions.length === 0) entries.push(row);
+        else if (servedVersions.length === 1) entries.push(at(servedVersions[0]));
+        else for (const version of servedVersions) entries.push({ ...at(version), id: `${id}@${version}` });
       }
     }
   }
@@ -162,6 +177,31 @@ export function parseDocument(markdown, rules) {
     }
   }
   return { apiVersion, entries, problems };
+}
+
+/**
+ * Labels each coverage-matrix row that names a case of the suite's pack with the API versions the
+ * case declares, because a page can mention an API version for one case only. A case with one
+ * version labels its row; a case with several becomes one row per version, `<id>@<version>`. A
+ * case without a version, such as one that omits it, applies to no recorded version. The matrix
+ * records a pass per scenario and names its clients, not the API version they ran, so a recorded
+ * pass becomes scenario-only on a version row, even for one version: a changed declaration would
+ * otherwise move a pass to a version no run used. A row without a recorded pass keeps its result.
+ */
+export function applyCaseVersions(entries, pack) {
+  const declared = new Map();
+  for (const { case: item } of pack?.scenarios ?? []) {
+    if (typeof item?.id !== "string" || typeof item.api_version !== "string") continue;
+    declared.set(item.id, item.api_version.split(",").map((version) => version.trim()).filter((version) => version && version !== "omitted"));
+  }
+  return entries.flatMap((entry) => {
+    const versions = entry.request ? undefined : declared.get(entry.id);
+    if (!versions) return [entry];
+    if (versions.length === 0) return [{ ...entry, apiVersion: null }];
+    const acceptance = entry.acceptance?.result === "passed" ? { result: "scenario-only", clients: [] } : entry.acceptance;
+    if (versions.length === 1) return [{ ...entry, apiVersion: versions[0], acceptance }];
+    return versions.map((apiVersion) => ({ ...entry, id: `${entry.id}@${apiVersion}`, apiVersion, acceptance }));
+  });
 }
 
 /** Reads the required scenarios, the excluded scenarios, and the released client versions of a suite. */
@@ -400,7 +440,10 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
       }
       const suiteText = service.suite ? await readIfPresent(join(root, service.suite)) : null;
       const suite = suiteText ? parseSuite(suiteText) : { required: [], clients: [] };
-      const entries = matrix.entries.map((entry) => ({ service: service.id, ...entry }));
+      const packName = suiteText?.match(/^pack\s*=\s*"([^"]+)"/m)?.[1];
+      const packText = packName ? await readIfPresent(join(root, dirname(service.suite), packName)) : null;
+      const pack = packText ? JSON.parse(packText) : null;
+      const entries = applyCaseVersions(matrix.entries, pack).map((entry) => ({ service: service.id, ...entry }));
       const named = [...new Set(entries.flatMap((entry) => entry.acceptance.clients))];
       catalog = {
         schema: 1,
@@ -410,7 +453,8 @@ export async function generate({ root = REPO, surfaces = join(here, "surfaces.js
         generatedFrom: [matrix.path, service.suite].filter(Boolean),
         acceptance: {
           requiredScenarios: suite.required.length,
-          passedRecorded: entries.filter((entry) => entry.acceptance.result === "passed").length,
+          // Counted from the matrix rows, because a case that declares several versions becomes several rows.
+          passedRecorded: matrix.entries.filter((entry) => entry.acceptance?.result === "passed").length,
           clients: suite.clients.length > 0 ? suite.clients : named,
         },
         entries,

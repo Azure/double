@@ -1,6 +1,7 @@
 //! Route declarations and request dispatch for the secrets data plane: maps each declared
 //! [`Route`] id to the [`crate::store`], [`crate::paging`] or [`crate::backup`] function that
-//! serves it, after [`crate::authentication`] authorizes the call.
+//! serves it, after [`crate::authentication`] authorizes the call and its `api-version` is one the
+//! provider serves.
 
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route, http::Method};
 
@@ -154,6 +155,9 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     }) {
         return response;
     }
+    if let Some(response) = unsupported_version(vault, call) {
+        return response;
+    }
     let name = call.param("name").unwrap_or_default();
     match call.route {
         "set-secret" => store::set(vault, call, name),
@@ -174,6 +178,35 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
             &serde_json::json!({"error":{"code":"NotFound"}}),
         ),
     }
+}
+
+/// The API versions the provider serves, the ones its documentation lists, oldest first.
+const API_VERSIONS: [&str; 3] = ["7.4", "7.5", "2026-04-01"];
+
+/// Answers a request whose `api-version` the provider doesn't serve, or that has none, before it
+/// reaches an operation, so it reads and changes nothing. The pinned Secrets specification marks
+/// `api-version` required with a minimum length of 1 and gives no error for either case, so the
+/// status, code and message are Azure Double's own. The message names the requested version and
+/// the versions the provider serves, newest last. [`paging::query`] percent-decodes the parameter's
+/// name and value, so `api%2Dversion=7%2E5` asks for the served `7.5`.
+fn unsupported_version(vault: &KeyVault, call: &Call<'_>) -> Option<Response> {
+    let requested = paging::query(call, "api-version").filter(|version| !version.is_empty());
+    if requested
+        .as_deref()
+        .is_some_and(|version| API_VERSIONS.contains(&version))
+    {
+        return None;
+    }
+    let [oldest, middle, newest] = API_VERSIONS;
+    let served = format!("{oldest}, {middle} and {newest}, the newest");
+    let message = requested.map_or_else(
+        || format!("The request has no api-version. Azure Double serves {served}."),
+        |version| format!("Azure Double doesn't serve api-version {version}. It serves {served}."),
+    );
+    Some(vault.response(
+        azure_double_provider::http::StatusCode::BAD_REQUEST,
+        &serde_json::json!({"error":{"code": "BadParameter", "message": message}}),
+    ))
 }
 
 #[cfg(test)]
