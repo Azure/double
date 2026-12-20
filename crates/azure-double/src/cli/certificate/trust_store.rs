@@ -12,6 +12,7 @@ use std::process::{self, ExitCode, Stdio};
 
 use azure_double_tls::InstallationRoot;
 
+use super::super::change::state_change;
 use super::{Command, fail, now};
 
 /// A Linux trust store: the directory where a person adds a certificate authority, and the
@@ -437,15 +438,6 @@ fn scope() -> &'static str {
     } else {
         "this system"
     }
-}
-
-/// States a change, what it affects, and how to undo it, before the command makes it.
-pub(super) fn state_change(change: &str, affects: &str, undo: &str) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
-    writeln!(stdout, "Change: {change}")?;
-    writeln!(stdout, "Affects: {affects}")?;
-    writeln!(stdout, "Undo: {undo}")?;
-    stdout.flush()
 }
 
 #[cfg(test)]

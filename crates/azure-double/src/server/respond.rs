@@ -266,6 +266,7 @@ impl Served {
             let response = status(
                 self.origins.get(Host::Portal).unwrap_or_default(),
                 &self.catalog.roster().report(),
+                cli::Registration::of(&self.origins).map(|cloud| cloud.to_json()),
             );
             return (response, Answerer::Portal);
         }
@@ -280,9 +281,19 @@ impl Served {
     }
 }
 
-fn status(portal: &str, providers: &serde_json::Value) -> Response<Full<Bytes>> {
+/// The status report. `cloud` is the registration of the cloud the running hosts serve, when
+/// Resource Manager, the authority, and Microsoft Graph run, which `azure-double cloud register`
+/// reads.
+fn status(
+    portal: &str,
+    providers: &serde_json::Value,
+    cloud: Option<serde_json::Value>,
+) -> Response<Full<Bytes>> {
+    let cloud = cloud
+        .map(|cloud| format!(",\"cloud\":{cloud}"))
+        .unwrap_or_default();
     let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}}}\n",
+        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}{cloud}}}\n",
         env!("CARGO_PKG_VERSION"),
         serde_json::Value::from(cli::CAPABILITIES),
     );

@@ -24,10 +24,12 @@ pub(crate) enum Variable {
     NodeExtraCaCerts,
     /// The tenant documents to import when no `--seed` names any.
     Seed,
+    /// The Azure CLI's configuration directory, when it isn't the default.
+    AzureConfigDir,
 }
 
 impl Variable {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::NoColor,
         Self::SudoUid,
         Self::XdgStateHome,
@@ -37,6 +39,7 @@ impl Variable {
         Self::SslCertDir,
         Self::NodeExtraCaCerts,
         Self::Seed,
+        Self::AzureConfigDir,
     ];
 
     const fn name(self) -> &'static str {
@@ -50,6 +53,7 @@ impl Variable {
             Self::SslCertDir => "SSL_CERT_DIR",
             Self::NodeExtraCaCerts => "NODE_EXTRA_CA_CERTS",
             Self::Seed => "AZURE_DOUBLE_SEED",
+            Self::AzureConfigDir => "AZURE_CONFIG_DIR",
         }
     }
 }

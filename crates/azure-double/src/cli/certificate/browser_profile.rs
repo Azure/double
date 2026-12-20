@@ -18,7 +18,7 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 
-use super::trust_store::state_change;
+use super::super::change::state_change;
 use super::{RootSource, fail, now};
 use crate::environment::{Environment, Variable};
 

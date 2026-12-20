@@ -30,6 +30,7 @@ mod host_certificate;
 mod host_name;
 mod key;
 mod local_names;
+mod powershell;
 #[cfg(any(unix, windows))]
 mod published;
 mod resolver;
@@ -49,11 +50,10 @@ mod trust_root;
 pub use host_certificate::{HostCertificate, HostCertificateError};
 pub use host_name::{host_matches, preferred_for};
 pub use local_names::{authority_leaf_covers, is_local_dns_name, is_local_wildcard_name};
+pub use powershell::powershell_string;
 #[cfg(any(unix, windows))]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
 pub use root_certificate::{RootCertificate, RootCertificateError, x509_time};
-#[cfg(windows)]
-pub use storage::powershell_string;
 pub use trust_root::{TrustRootError, load_trust_roots};

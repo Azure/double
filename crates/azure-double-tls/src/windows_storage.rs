@@ -19,6 +19,7 @@ use azure_double_windows_security::{
     Ace, AceKind, Security, Sid, create_directory, create_file, open_no_follow, security_of,
 };
 
+use crate::powershell_string;
 use crate::root::RootError;
 
 /// The largest file [`StateDirectory::read`] reads. A root file is under 1 KiB.
@@ -399,22 +400,6 @@ fn fix(users: &Users, kind: Kind, path: &Path) -> String {
         powershell_string(&path.to_string_lossy()),
         grants.join(" ")
     )
-}
-
-/// `value` as a PowerShell string literal: in single quotation marks, with each character
-/// PowerShell treats as a single quotation mark doubled, so PowerShell reads exactly `value`.
-#[must_use]
-pub fn powershell_string(value: &str) -> String {
-    let mut literal = String::with_capacity(value.len() + 2);
-    literal.push('\'');
-    for character in value.chars() {
-        if matches!(character, '\'' | '\u{2018}'..='\u{201B}') {
-            literal.push(character);
-        }
-        literal.push(character);
-    }
-    literal.push('\'');
-    literal
 }
 
 fn not_private(path: &Path, reason: String) -> RootError {

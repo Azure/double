@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::management::{Catalog, host_names, is_listener_input, usage};
 
-mod client;
+pub(super) mod client;
 mod show;
 
 use client::{Portal, Request};
@@ -23,7 +23,7 @@ pub(super) use show::{document_text, printable};
 
 /// The portal address a command calls without `--portal`: the address `azure-double start` uses
 /// by default.
-const DEFAULT_PORTAL: &str = "http://127.0.0.1:7400/";
+pub(super) const DEFAULT_PORTAL: &str = "http://127.0.0.1:7400/";
 
 /// Runs the management command that `args` name, or shows help for the commands under the noun
 /// they name. Returns `None` when they name neither, so the caller tries the providers' command
