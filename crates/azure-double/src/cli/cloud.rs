@@ -76,8 +76,9 @@ Usage: azure-double status [--portal <url>] [--output json]
 
 Checks whether this machine is ready for the addressing of the running Azure Double: that an
 instance answers, that the system trust store holds the installation root, and that each name
-the instance serves, other than localhost and IP addresses, resolves to loopback. Each gap
-names the command that closes it. It changes nothing. Exits with 1 when any check isn't ready.
+the instance serves, other than localhost and IP addresses, resolves to loopback, as does a
+sample name under the vault names. Each gap names the command that closes it, or the resolver
+setting that does. It changes nothing. Exits with 1 when any check isn't ready.
 
 Options:
   --portal <url>
@@ -85,7 +86,7 @@ Options:
            Default: http://127.0.0.1:7400/
   --output json
            Print one JSON document instead of text. It lists each check, its state, and the
-           command that closes a gap.
+           command or resolver setting that closes a gap.
   --help   Show this help.
 ";
 
@@ -452,6 +453,18 @@ pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
              them with 'azure-double start'."
         )
     })
+}
+
+/// The cloud profile of the instance whose `/api/status` is `status`: the public profile under
+/// the default, and under named addressing Azure Double's own cloud, which
+/// [`CloudProfile::azure_double`] names after its suffix. `None` when the instance reports
+/// named addressing without a valid cloud name.
+fn cloud_profile(status: &Value) -> Option<CloudProfile> {
+    if status["addressing"] == "named" {
+        CloudProfile::azure_double(status["cloud"]["name"].as_str()?).ok()
+    } else {
+        Some(CloudProfile::public())
+    }
 }
 
 /// Why the instance at a portal address gave no status report.

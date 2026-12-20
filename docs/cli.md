@@ -151,7 +151,7 @@ To sign in, each client also needs to trust the [installation root](manage-insta
 
 ## Check readiness
 
-`azure-double status` reports whether this machine is ready for the addressing of the running Azure Double, and names the one command that closes each gap. It changes nothing.
+`azure-double status` reports whether this machine is ready for the addressing of the running Azure Double, and names the one command, or the resolver setting, that closes each gap. It changes nothing.
 
 ```shell
 azure-double status
@@ -160,15 +160,16 @@ azure-double status --output json
 
 It makes these checks, in this order:
 
-| Check | Ready when | Command that closes the gap |
+| Check | Ready when | What closes the gap |
 |---|---|---|
 | `instance` | An Azure Double portal answers [`GET /api/status`](portal.md#pages-navigation-and-status) at `--portal`, by default `http://127.0.0.1:7400/` | `azure-double start` |
 | `root trust` | The system trust store holds the [installation root](manage-installation-root.md#trust-the-root-on-the-system) | `azure-double certificate trust` |
-| Each name the instance serves, other than `localhost` and IP addresses | The name resolves on this machine, and only to loopback addresses. A wildcard Key Vault origin, such as `https://*.vault.azure-double.localhost:7404/`, is checked by looking up a sample name under the vault suffix, `azure-double-status.vault.azure-double.localhost`. | Under Azure Double's own cloud (`--addressing named`), `azure-double start --addressing localhost`. Under the default, the name comes from an origin option, such as `--key-vault-origin`, so `azure-double start` without it. |
+| Each name the instance serves, other than `localhost` and IP addresses | The name resolves on this machine, and only to loopback addresses. | Under Azure Double's own cloud (`--addressing named`), `azure-double start --addressing localhost`. Under the default, the name comes from an origin option, such as `--key-vault-origin`, so `azure-double start` without it. |
+| The [vault names](services/key-vault/vaults.md), when Key Vault runs | A sample name under them resolves on this machine, and only to loopback addresses: `azure-double-status.vault.azure-double.localhost` under the default, and `azure-double-status.vault.<suffix>` under Azure Double's own cloud. A vault's `vaultUri` is a name there under both setups, so the default checks it too, even though every listener is at `localhost`. | Under Azure Double's own cloud, `azure-double start --addressing localhost`. Under the default, the resolver setting `hosts: files myhostname` in `/etc/nsswitch.conf`, which [vaults](services/key-vault/vaults.md) describes. |
 
-The names come from the `endpoints` field of the running instance's status, so under the default only a name an origin option serves is checked. Blob Storage and App Configuration keep localhost addresses under Azure Double's own cloud, so no name of theirs is checked. Azure Double never changes the hosts file or the resolver configuration; a name that doesn't resolve is closed by serving `localhost` instead. The root trust check reads the bundle Azure Linux 4 builds from its system trust store, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, which `certificate trust` rebuilds. On a system without `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, such as Windows or macOS, the check reports `unknown`; [trust the root in one shell](manage-installation-root.md#trust-the-root-in-one-shell) there instead. The check is verified on Azure Linux 4 only.
+The names come from the `endpoints` field of the running instance's status, so under the default only a name an origin option serves is checked, besides the vault names. Blob Storage and App Configuration keep localhost addresses under Azure Double's own cloud, so no name of theirs is checked. Azure Double never changes the hosts file or the resolver configuration; a name that doesn't resolve is closed by serving `localhost` instead, or, for the vault names under the default, by the resolver setting. The root trust check reads the bundle Azure Linux 4 builds from its system trust store, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, which `certificate trust` rebuilds. On a system without `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, such as Windows or macOS, the check reports `unknown`; [trust the root in one shell](manage-installation-root.md#trust-the-root-in-one-shell) there instead. The check is verified on Azure Linux 4 only.
 
-The text output gives one line for each check, with its state, `ready`, `gap`, or `unknown`, and a `Run:` line with the command for each gap, then `No gaps: this machine is ready.` or the number of gaps and, apart from them, of checks that couldn't be made, such as `1 gap, 1 check unknown.`. With `--output json`, it prints one JSON document with `portal`, `addressing` (`localhost`, `named`, or `null` when no instance answers), `ready`, and a `checks` array. Each check has `name`, `state`, `detail`, a `command` for a gap, and, for a wildcard, the `lookup` name. The command exits with `0` when every check is ready, and `1` when any check isn't.
+The text output gives one line for each check, with its state, `ready`, `gap`, or `unknown`, and, for each gap, a `Run:` line with the command, or `Set:` and `See:` lines with the resolver setting and the vaults page, then `No gaps: this machine is ready.` or the number of gaps and, apart from them, of checks that couldn't be made, such as `1 gap, 1 check unknown.`. With `--output json`, it prints one JSON document with `portal`, `addressing` (`localhost`, `named`, or `null` when no instance answers), `ready`, and a `checks` array. Each check has `name`, `state`, `detail`, a `command` for a gap, or `setting`, `file` and `docs` for a gap the resolver setting closes, and, for a wildcard, the `lookup` name. The command exits with `0` when every check is ready, and `1` when any check isn't.
 
 ## Banner
 

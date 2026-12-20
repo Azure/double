@@ -1,30 +1,49 @@
 //! `azure-double status`: whether this machine is ready for the addressing of the running
 //! instance. It checks that an instance answers, that the system trust store holds the
 //! installation root, and that each name the instance serves, other than `localhost` and IP
-//! addresses, resolves to loopback. Each gap names the one command that closes it. It changes
-//! nothing: Azure Double never edits the hosts file or the resolver configuration, so a name
-//! that doesn't resolve is closed by serving `localhost` instead.
+//! addresses, resolves to loopback, and so does a sample name under the vault names. Each gap
+//! names the one command that closes it, or for a vault name under the default, the resolver
+//! setting. It changes nothing: Azure Double never edits the hosts file or the resolver
+//! configuration.
 
 use std::io::{self, Write};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::process::ExitCode;
 
+use azure_double_keyvault::vault_host;
 use azure_double_provider::Host;
+use azure_double_provider::cloud::CloudProfile;
 use serde_json::{Value, json};
 
 use super::super::certificate::{NO_STATE_DIRECTORY, RootTrust, state_directory, system_trust};
 use super::super::management::DEFAULT_PORTAL;
 use super::super::management::client::Portal;
-use super::{NoStatus, Request, instance_status};
+use super::{NoStatus, Request, cloud_profile, instance_status};
 use crate::environment::Environment;
 
-/// The label `status` puts in place of a wildcard origin's `*` to look up a name under it, such
+/// The label `status` puts in place of a wildcard's `*` to look up a sample name under it, such
 /// as `azure-double-status.vault.azure-double.localhost` for `*.vault.azure-double.localhost`.
 const WILDCARD_LABEL: &str = "azure-double-status";
 
 const START: &str = "azure-double start";
 const TRUST: &str = "azure-double certificate trust";
 const LOCALHOST: &str = "azure-double start --addressing localhost";
+
+/// The `/etc/nsswitch.conf` line under which glibc resolves every name under `localhost` to
+/// loopback, as RFC 6761 reserves them.
+const RESOLVER_SETTING: &str = "hosts: files myhostname";
+const RESOLVER_FILE: &str = "/etc/nsswitch.conf";
+const VAULTS_DOCS: &str =
+    "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
+
+/// What closes a gap.
+#[derive(Clone, Copy)]
+enum Remedy {
+    /// This Azure Double command.
+    Run(&'static str),
+    /// [`RESOLVER_SETTING`], which only the machine's owner can set.
+    Resolver,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -44,12 +63,12 @@ impl State {
     }
 }
 
-/// One readiness check: what it checked, what it found, and the command that closes a gap.
+/// One readiness check: what it checked, what it found, and what closes a gap.
 struct Check {
     name: String,
     state: State,
     detail: String,
-    command: Option<&'static str>,
+    remedy: Option<Remedy>,
     /// The name looked up, when it differs from `name`, as for a wildcard.
     lookup: Option<String>,
 }
@@ -60,17 +79,17 @@ impl Check {
             name: name.to_owned(),
             state: State::Ready,
             detail,
-            command: None,
+            remedy: None,
             lookup: None,
         }
     }
 
-    fn gap(name: &str, detail: String, command: &'static str) -> Self {
+    fn gap(name: &str, detail: String, remedy: Remedy) -> Self {
         Self {
             name: name.to_owned(),
             state: State::Gap,
             detail,
-            command: Some(command),
+            remedy: Some(remedy),
             lookup: None,
         }
     }
@@ -81,8 +100,14 @@ impl Check {
             "state": self.state.name(),
             "detail": self.detail,
         });
-        if let Some(command) = self.command {
-            check["command"] = json!(command);
+        match self.remedy {
+            Some(Remedy::Run(command)) => check["command"] = json!(command),
+            Some(Remedy::Resolver) => {
+                check["setting"] = json!(RESOLVER_SETTING);
+                check["file"] = json!(RESOLVER_FILE);
+                check["docs"] = json!(VAULTS_DOCS);
+            }
+            None => {}
         }
         if let Some(lookup) = &self.lookup {
             check["lookup"] = json!(lookup);
@@ -93,18 +118,30 @@ impl Check {
 
 pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<ExitCode> {
     let url = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
-    let (instance, addressing, endpoints) = instance(url);
+    let (instance, addressing, endpoints, cloud) = instance(url);
     let mut checks = vec![instance, root_trust(environment)];
-    let fix = if addressing == Some("named") {
-        LOCALHOST
-    } else {
-        START
-    };
-    checks.extend(served_names(&endpoints).into_iter().map(|(name, lookup)| {
-        let mut check = resolution(&name, &lookup, fix);
-        check.lookup = (lookup != name).then_some(lookup);
-        check
-    }));
+    let named = addressing == Some("named");
+    let fix = Remedy::Run(if named { LOCALHOST } else { START });
+    let vaults = cloud
+        .as_ref()
+        .map(|cloud| (vault_host(cloud, "*"), vault_host(cloud, WILDCARD_LABEL)));
+    checks.extend(
+        served_names(&endpoints, vaults.as_ref())
+            .into_iter()
+            .map(|(name, lookup)| {
+                // Under the default, vault names stay under `vault.azure-double.localhost`
+                // whatever the listeners' addresses, so only the resolver closes the gap.
+                let vault = vaults.as_ref().is_some_and(|(vaults, _)| *vaults == name);
+                let remedy = if vault && !named {
+                    Remedy::Resolver
+                } else {
+                    fix
+                };
+                let mut check = resolution(&name, &lookup, remedy);
+                check.lookup = (lookup != name).then_some(lookup);
+                check
+            }),
+    );
     let ready = checks.iter().all(|check| check.state == State::Ready);
     report(url, addressing, ready, &checks, request.json)?;
     Ok(if ready {
@@ -114,9 +151,9 @@ pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<Ex
     })
 }
 
-/// The instance check for the portal at `url`, with the addressing and endpoints the instance
-/// reports when it answers.
-fn instance(url: &str) -> (Check, Option<&'static str>, Value) {
+/// The instance check for the portal at `url`, with the addressing, endpoints and cloud profile
+/// the instance reports when it answers.
+fn instance(url: &str) -> (Check, Option<&'static str>, Value, Option<CloudProfile>) {
     match Portal::parse(url).map(|portal| instance_status(&portal)) {
         Some(Ok(status)) => {
             let named = status["addressing"] == "named";
@@ -132,7 +169,12 @@ fn instance(url: &str) -> (Check, Option<&'static str>, Value) {
                 ),
             );
             let addressing = if named { "named" } else { "localhost" };
-            (check, Some(addressing), status["endpoints"].clone())
+            (
+                check,
+                Some(addressing),
+                status["endpoints"].clone(),
+                cloud_profile(&status),
+            )
         }
         failure => {
             let why = match failure {
@@ -154,9 +196,9 @@ fn instance(url: &str) -> (Check, Option<&'static str>, Value) {
                     "{why} Start one, or pass --portal with the portal address \
                      'azure-double start' prints."
                 ),
-                START,
+                Remedy::Run(START),
             );
-            (check, None, Value::Null)
+            (check, None, Value::Null, None)
         }
     }
 }
@@ -188,8 +230,16 @@ fn report(
                 check.name,
                 check.detail
             )?;
-            if let Some(command) = check.command {
-                writeln!(stdout, "         Run: {command}")?;
+            match check.remedy {
+                Some(Remedy::Run(command)) => writeln!(stdout, "         Run: {command}")?,
+                Some(Remedy::Resolver) => {
+                    writeln!(
+                        stdout,
+                        "         Set: {RESOLVER_SETTING} in {RESOLVER_FILE}"
+                    )?;
+                    writeln!(stdout, "         See: {VAULTS_DOCS}")?;
+                }
+                None => {}
             }
         }
         writeln!(stdout, "{}", summary(checks))?;
@@ -235,13 +285,13 @@ fn root_trust(environment: &Environment) -> Check {
                 "The system trust store doesn't hold the installation root {fingerprint}, so \
                  clients that use it refuse Azure Double's HTTPS certificates."
             ),
-            TRUST,
+            Remedy::Run(TRUST),
         ),
         RootTrust::Untrusted(None) => Check::gap(
             name,
             "This installation has no root, so no trust store holds it. Trust creates it."
                 .to_owned(),
-            TRUST,
+            Remedy::Run(TRUST),
         ),
         RootTrust::Unknown(why) => unknown(name, why),
     }
@@ -252,17 +302,23 @@ fn unknown(name: &str, detail: String) -> Check {
         name: name.to_owned(),
         state: State::Unknown,
         detail,
-        command: None,
+        remedy: None,
         lookup: None,
     }
 }
 
 /// Each name in `endpoints`, the running hosts' origins from `/api/status`, that a client must
-/// resolve, with the name to look up for it, in the order `start` lists the hosts. A wildcard
-/// is looked up with [`WILDCARD_LABEL`] in place of its `*`. `localhost` and IP addresses need
-/// no lookup.
-fn served_names(endpoints: &Value) -> Vec<(String, String)> {
+/// resolve, with the name to look up for it, in the order `start` lists the hosts. `localhost`
+/// and IP addresses need no lookup. When Key Vault runs, `vaults`, the vault names and the sample
+/// name looked up for them, follows its origin's name. Another wildcard is looked up with
+/// [`WILDCARD_LABEL`] in place of its `*`.
+fn served_names(endpoints: &Value, vaults: Option<&(String, String)>) -> Vec<(String, String)> {
     let mut names: Vec<(String, String)> = Vec::new();
+    let mut add = |name: &str, lookup: String| {
+        if !names.iter().any(|(served, _)| served == name) {
+            names.push((name.to_owned(), lookup));
+        }
+    };
     for host in Host::ALL {
         let Some(origin) = endpoints[host.name()].as_str() else {
             continue;
@@ -270,17 +326,18 @@ fn served_names(endpoints: &Value) -> Vec<(String, String)> {
         let Some(name) = origin_host(origin) else {
             continue;
         };
-        if name.eq_ignore_ascii_case("localhost")
-            || name.parse::<IpAddr>().is_ok()
-            || names.iter().any(|(served, _)| *served == name)
-        {
-            continue;
+        if !(name.eq_ignore_ascii_case("localhost") || name.parse::<IpAddr>().is_ok()) {
+            let lookup = name.strip_prefix("*.").map_or_else(
+                || name.to_owned(),
+                |rest| format!("{WILDCARD_LABEL}.{rest}"),
+            );
+            if vaults.is_none_or(|(vaults, _)| vaults.as_str() != name) {
+                add(name, lookup);
+            }
         }
-        let lookup = name.strip_prefix("*.").map_or_else(
-            || name.to_owned(),
-            |rest| format!("{WILDCARD_LABEL}.{rest}"),
-        );
-        names.push((name.to_owned(), lookup));
+        if let (Host::KeyVault, Some((vaults, sample))) = (host, vaults) {
+            add(vaults, sample.clone());
+        }
     }
     names
 }
@@ -301,7 +358,7 @@ fn origin_host(origin: &str) -> Option<&str> {
 }
 
 /// Whether `lookup`, the name looked up for `name`, resolves only to loopback addresses here.
-fn resolution(name: &str, lookup: &str, fix: &'static str) -> Check {
+fn resolution(name: &str, lookup: &str, fix: Remedy) -> Check {
     let addresses: Vec<IpAddr> = (lookup, 0)
         .to_socket_addrs()
         .map(|found| found.map(|address| address.ip()).collect())
@@ -350,26 +407,49 @@ mod tests {
             "keyVault": "https://*.vault.team.localhost:7404/",
             "devOps": "https://management.team.localhost:7405/",
         });
+        let team = CloudProfile::azure_double("team.localhost").expect("a valid suffix");
+        let vaults = (vault_host(&team, "*"), vault_host(&team, WILDCARD_LABEL));
+        let named = [
+            (
+                "management.team.localhost".to_owned(),
+                "management.team.localhost".to_owned(),
+            ),
+            (
+                "*.vault.team.localhost".to_owned(),
+                "azure-double-status.vault.team.localhost".to_owned(),
+            ),
+        ];
+        assert_eq!(served_names(&endpoints, Some(&vaults)), named);
         assert_eq!(
-            served_names(&endpoints),
-            [
-                (
-                    "management.team.localhost".to_owned(),
-                    "management.team.localhost".to_owned()
-                ),
-                (
-                    "*.vault.team.localhost".to_owned(),
-                    "azure-double-status.vault.team.localhost".to_owned()
-                ),
-            ]
+            served_names(&endpoints, None),
+            named,
+            "the wildcard Key Vault origin gives the same name as the vault names"
         );
-        assert_eq!(served_names(&Value::Null), Vec::new());
+        assert_eq!(served_names(&Value::Null, Some(&vaults)), Vec::new());
+
+        let public = CloudProfile::public();
+        let vaults = (
+            vault_host(&public, "*"),
+            vault_host(&public, WILDCARD_LABEL),
+        );
+        let default = json!({
+            "resourceManager": "https://localhost:7401/",
+            "keyVault": "https://localhost:7404/",
+        });
+        assert_eq!(
+            served_names(&default, Some(&vaults)),
+            [(
+                "*.vault.azure-double.localhost".to_owned(),
+                "azure-double-status.vault.azure-double.localhost".to_owned(),
+            )],
+            "under the default, vault names are under vault.azure-double.localhost"
+        );
     }
 
     #[test]
     fn a_check_that_could_not_be_made_is_counted_apart_from_gaps() {
         let ready = Check::ready("instance", String::new());
-        let gap = || Check::gap("root trust", String::new(), TRUST);
+        let gap = || Check::gap("root trust", String::new(), Remedy::Run(TRUST));
         let not_made = || unknown("root trust", String::new());
         assert_eq!(
             summary(&[Check::ready("instance", String::new())]),
