@@ -355,19 +355,24 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
     // Azure PowerShell signs in with the registered environment, which populates its context from
     // the registered Resource Manager's subscription list, lists the tenant, and reads the same
     // subscription, trusting the installation root through the settings `certificate env`
-    // prints. The tenant list doesn't warn.
+    // prints. No warning says Azure Double doesn't emulate a call, and the tenant list doesn't
+    // warn.
+    // A service principal sign-in always warns that its secret is kept in keystore.cache.
     let read = homes.pwsh(
         &format!(
             "$credential = [pscredential]::new('{CLIENT}', (ConvertTo-SecureString '{SECRET}' \
              -AsPlainText -Force)); Connect-AzAccount -Environment AzureDouble -ServicePrincipal \
-             -Credential $credential -Tenant '{TENANT}' -WarningAction SilentlyContinue \
-             | Out-Null; \
+             -Credential $credential -Tenant '{TENANT}' -WarningVariable signedIn | Out-Null; \
              $tenant = Get-AzTenant -WarningVariable warned; \
              $response = Invoke-AzRestMethod -Method GET -Path \
              '/subscriptions/{SUBSCRIPTION}?api-version=2022-12-01'; \
-             $warned | ForEach-Object {{ \"warning: $_\" }}; \
+             @($signedIn) + @($warned) | ForEach-Object {{ \"warning: $_\" }}; \
+             $keystore = @($signedIn | Where-Object {{ \"$_\" -like '*keystore.cache*' }}).Count; \
+             $unemulated = @(@($signedIn) + @($warned) | Where-Object {{ \"$_\" -like \
+             '*doesn''t emulate*' }}).Count; \
              \"$((Get-AzContext).Environment.Name) $((Get-AzContext).Subscription.Id) \
-             $($tenant.Id) $($tenant.Name) $($warned.Count) $($response.StatusCode) \
+             $($tenant.Id) $($tenant.Name) $($signedIn.Count) $keystore $unemulated \
+             $($warned.Count) $($response.StatusCode) \
              $(($response.Content | ConvertFrom-Json).subscriptionId)\""
         ),
         &[("SSL_CERT_DIR", directories)],
@@ -383,6 +388,9 @@ fn read_through_the_registered_cloud(homes: &Homes, root: &str, directories: &st
             SUBSCRIPTION,
             TENANT,
             "Contoso",
+            "1",
+            "1",
+            "0",
             "0",
             "200",
             SUBSCRIPTION
