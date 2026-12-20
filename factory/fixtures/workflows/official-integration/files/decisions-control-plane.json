@@ -1,0 +1,9 @@
+{
+  "decisions": [
+    {
+      "item": "ConfigurationStores_Create",
+      "decision": "leave-unsupported",
+      "reason": "The tests start from an existing store; the service catalog lists store creation as unsupported."
+    }
+  ]
+}

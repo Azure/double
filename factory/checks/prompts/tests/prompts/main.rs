@@ -29,6 +29,7 @@ mod forms;
 #[path = "../../../../runner/tests/shared/harness.rs"]
 mod harness;
 mod late;
+mod official;
 mod owned;
 mod pack;
 mod proof;
@@ -508,6 +509,27 @@ const TESTS: &[harness::Test] = &[
     (
         "resolution_gap_blocks_the_update",
         version_walk::resolution_gap_blocks_the_update,
+    ),
+    (
+        "official_integration_workflow_is_valid",
+        official::official_integration_workflow_is_valid,
+    ),
+    (
+        "call_step_takes_the_returned_result",
+        official::call_step_takes_the_returned_result,
+    ),
+    ("package_fixtures_pass", official::package_fixtures_pass),
+    (
+        "package_outputs_follow_their_schemas",
+        official::package_outputs_follow_their_schemas,
+    ),
+    (
+        "package_selection_holds_undecided_items",
+        official::package_selection_holds_undecided_items,
+    ),
+    (
+        "controls_come_from_the_package",
+        official::controls_come_from_the_package,
     ),
 ];
 

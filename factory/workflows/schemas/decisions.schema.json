@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Decisions that clear an official-integration block",
+  "description": "The package-decisions and test-decisions inputs of the official-integration workflow. A run starts with an empty list for each. When a step blocks, the person running the factory decides each item its block lists, and the orchestrator supplies the decisions in the input the block names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decisions"],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "decision", "reason"],
+        "properties": {
+          "item": {
+            "description": "The blocked item exactly as the block lists it: the installation terms' name, a scope operation's name, a scenario ID, or a command.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "decision": {
+            "description": "accept-terms: the person running the factory accepts the installation terms the item names. leave-unsupported: the item stays unsupported, and the result reports it as an `unsupported` entry with its sources.",
+            "enum": ["accept-terms", "leave-unsupported"]
+          },
+          "reason": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "block": {
+      "description": "Why the step holds the run and what clears it. The step's `gap` branch holds the run with this block in its checked output.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "items", "clears"],
+      "properties": {
+        "cause": { "$ref": "common.schema.json#/$defs/text" },
+        "items": {
+          "description": "Each item that has no decision yet, exactly as a decision's `item` names it.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "common.schema.json#/$defs/text" }
+        },
+        "input": {
+          "description": "The workflow input whose new version, with a decision for each item, resumes the run. Absent when no decision settles an item, such as a package that can't run offline; `clears` then names what has to change outside the run.",
+          "enum": ["package-decisions", "test-decisions"]
+        },
+        "clears": {
+          "description": "What clears the block: the decisions to supply, and any choice that has to be made outside this run.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "service": "App Configuration",
+  "package": {
+    "name": "Azure App Configuration emulator",
+    "version": "1.2.0",
+    "location": "mcr.microsoft.com/azure-app-configuration/app-configuration-emulator:1.2.0",
+    "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "source": {
+      "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview",
+      "retrieved_on": "2026-12-19"
+    }
+  },
+  "terms": {
+    "name": "MIT License",
+    "location": "https://github.com/Azure/AppConfiguration-Emulator",
+    "requires_acceptance": false
+  },
+  "dependencies": [],
+  "offline": {
+    "runs": true,
+    "sources": [
+      "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+    ]
+  },
+  "operations": [
+    {
+      "name": "PutKeyValue",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    },
+    {
+      "name": "GetKeyValue",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    },
+    {
+      "name": "GetKeyValues",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    },
+    {
+      "name": "DeleteKeyValue",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    },
+    {
+      "name": "ConfigurationStores_Create",
+      "supported": false,
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "control": "docker run -d -p 8483:8483 -e Tenant:AnonymousAuthEnabled=true -e Authentication:Anonymous:AnonymousUserRole=Owner mcr.microsoft.com/azure-app-configuration/app-configuration-emulator:1.2.0",
+      "purpose": "Starts the emulator with anonymous access on port 8483.",
+      "source": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+    },
+    {
+      "control": "GET http://localhost:8483/health",
+      "purpose": "Reports whether the emulator is ready.",
+      "source": "https://github.com/Azure/AppConfiguration-Emulator"
+    },
+    {
+      "control": "Web UI at http://localhost:8483",
+      "purpose": "Browses and edits key-values in a browser.",
+      "source": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+    },
+    {
+      "control": "Bind mount at /app/.aace",
+      "purpose": "Keeps the emulator's key-values across restarts.",
+      "source": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+    }
+  ],
+  "telemetry": {
+    "switch": null,
+    "sources": [
+      "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview",
+      "https://github.com/Azure/AppConfiguration-Emulator"
+    ]
+  },
+  "gap": false
+}

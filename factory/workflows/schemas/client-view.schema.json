@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What released clients see of one official implementation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "digest", "offline", "commands", "scenarios", "limitations", "gap"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "digest": {
+      "description": "The digest of the image or package the run started, which select-package pinned.",
+      "$ref": "package.schema.json#/$defs/digest"
+    },
+    "offline": {
+      "description": "The run had no external network.",
+      "const": true
+    },
+    "commands": {
+      "description": "Each command of the group expose-controls returned, run against the started implementation.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "outcome", "evidence"],
+        "properties": {
+          "command": { "$ref": "controls.schema.json#/$defs/name" },
+          "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
+          "evidence": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "scenarios": {
+      "description": "Each scenario run with an unchanged released client against the started implementation.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["case", "required", "covers", "outcome", "artifact"],
+        "properties": {
+          "case": { "$ref": "../../schemas/pack.schema.json#/$defs/case" },
+          "required": {
+            "description": "Always true: the scope operations, with the credential forms released clients send for them, are the official implementation's required set, and each scenario covers scope operations.",
+            "type": "boolean"
+          },
+          "covers": {
+            "description": "The scope operations the scenario sends, by the names scope selection gives them.",
+            "$ref": "common.schema.json#/$defs/cited"
+          },
+          "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
+          "artifact": {
+            "description": "The retained output of the released client's run.",
+            "$ref": "common.schema.json#/$defs/artifact"
+          }
+        }
+      }
+    },
+    "limitations": {
+      "description": "Each scenario, command, or released-client operation the official implementation itself doesn't serve, with the failed scenario or command, or the Microsoft page, that shows it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "required", "reason", "sources"],
+        "properties": {
+          "item": {
+            "description": "A scenario ID, a command, a scope operation's name, or the name of a released-client operation outside the scope.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "required": {
+            "description": "True when the use case needs the item: a scenario or a scope operation. False for a released-client operation outside the scope, which the result reports as unsupported and which never holds the run.",
+            "type": "boolean"
+          },
+          "reason": { "$ref": "common.schema.json#/$defs/text" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
+    "gap": {
+      "description": "True when a required limitation has no decision yet. The run holds with `block`.",
+      "type": "boolean"
+    },
+    "block": { "$ref": "decisions.schema.json#/$defs/block" }
+  },
+  "if": { "required": ["gap"], "properties": { "gap": { "const": true } } },
+  "then": { "required": ["block"] },
+  "else": { "not": { "required": ["block"] } }
+}

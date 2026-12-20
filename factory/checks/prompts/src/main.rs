@@ -1,5 +1,5 @@
-//! `prompts` checks the evidence a service-build or version-update step returns against that
-//! step's contract.
+//! `prompts` checks the evidence a service-build, version-update, or official-integration step
+//! returns against that step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]...` checks one step's output. It validates the output against the schema
@@ -52,6 +52,7 @@ mod external;
 mod forms;
 mod late;
 mod markdown;
+mod official;
 mod proof;
 mod record;
 mod registry;
@@ -322,6 +323,9 @@ fn check_step(
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         step if version::STEPS.contains(&step) => {
             defects.extend(version::check(step, &output, workflow, contract, &input)?);
+        }
+        step if official::STEPS.contains(&step) => {
+            defects.extend(official::check(step, &output, workflow, contract, &input)?);
         }
         "write-service-docs" => {
             let registry = Registry::load(workflow)?;

@@ -28,7 +28,7 @@ steps:
     kind: workflow
     workflow: official-integration
     inputs: [select-scope, target-base, versions]
-    output_schema: schemas/service-result.schema.json
+    output_schema: schemas/official-result.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, official-integration, --output, "{output}", --contract, "5"]
     checks: [scenarios, package, acceptance]
     transitions: { success: complete, failure: blocked }

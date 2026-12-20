@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Result of one official integration",
+  "description": "A service-build result, with the fields every published result has, and the integration's package, command group, tests, documentation, and coverage for the tested version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request", "package", "command_group", "commands", "omitted", "tests", "documentation", "matrix", "unsupported"],
+  "properties": {
+    "service": { "$ref": "service-result.schema.json#/properties/service" },
+    "commit": { "$ref": "service-result.schema.json#/properties/commit" },
+    "base": { "$ref": "service-result.schema.json#/properties/base" },
+    "versions": { "$ref": "service-result.schema.json#/properties/versions" },
+    "required": { "$ref": "service-result.schema.json#/properties/required" },
+    "passed": { "$ref": "service-result.schema.json#/properties/passed" },
+    "outcomes": { "$ref": "service-result.schema.json#/properties/outcomes" },
+    "azure_validated_open": { "$ref": "service-result.schema.json#/properties/azure_validated_open" },
+    "excluded": { "$ref": "service-result.schema.json#/properties/excluded" },
+    "gaps": { "$ref": "service-result.schema.json#/properties/gaps" },
+    "gap": {
+      "description": "True when a required scenario didn't pass or a required item stays unsupported. A missing required behavior fails acceptance and never authorizes replacing the official implementation.",
+      "type": "boolean"
+    },
+    "pull_request": { "$ref": "service-result.schema.json#/properties/pull_request" },
+    "package": { "$ref": "package.schema.json#/properties/package" },
+    "command_group": { "$ref": "controls.schema.json#/properties/command_group" },
+    "commands": {
+      "description": "Each command the integration ships, with the control it calls.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "control"],
+        "properties": {
+          "command": { "$ref": "controls.schema.json#/$defs/name" },
+          "control": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "omitted": { "$ref": "controls.schema.json#/properties/omitted" },
+    "tests": {
+      "description": "Each repository-relative file that holds the integration's tests.",
+      "$ref": "common.schema.json#/$defs/cited"
+    },
+    "documentation": {
+      "description": "Each repository-relative page that documents the integration.",
+      "$ref": "common.schema.json#/$defs/cited"
+    },
+    "matrix": { "$ref": "../../schemas/matrix.schema.json" },
+    "unsupported": { "$ref": "scenarios.schema.json#/properties/unsupported" }
+  }
+}
