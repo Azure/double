@@ -150,6 +150,24 @@ Contoso Test  AzureDouble  f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01  975b7a10-c962-4
 
 For a tenant without subscriptions, add `--allow-no-subscriptions` to `az login`. The separate `AZURE_CONFIG_DIR` keeps your own Azure CLI profile unchanged. Remove that folder to forget the sign-in.
 
+## Specification operations
+
+The table lists each operation of the REST specification that the [service registry](../services.yaml) pins for this service. [cargo xtask coverage](../../xtask.md#cargo-xtask-coverage) writes it from the routes that name each operation and the HTTP tests that cover it. An operation is `Implemented` here when a route names it and an HTTP test marked `// covers:` sends it, without evidence from released clients.
+
+<!-- operations:start -->
+Azure Double implements 2 of 7 operations of Microsoft.Resources subscriptions 2022-12-01, from [azure-rest-api-specs at fa06e2a](https://github.com/Azure/azure-rest-api-specs/tree/fa06e2af4f58983b56fcafb486e902eb36601b8d).
+
+| Operation | Method and path | Status | Covering test |
+| --- | --- | --- | --- |
+| [checkResourceName](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L55) | `POST /providers/Microsoft.Resources/checkResourceName` | Not implemented | None |
+| [Operations_List](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L98) | `GET /providers/Microsoft.Resources/operations` | Not implemented | None |
+| [Subscriptions_List](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L129) | `GET /subscriptions` | Implemented | [`a_token_lists_the_subscriptions_of_its_tenant`](../../../crates/azure-double/tests/arm_subscriptions.rs) |
+| [Subscriptions_Get](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L165) | `GET /subscriptions/{subscriptionId}` | Implemented | [`a_token_reads_each_subscription_of_its_tenant`](../../../crates/azure-double/tests/arm_subscriptions.rs) |
+| [Subscriptions_ListLocations](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L201) | `GET /subscriptions/{subscriptionId}/locations` | Not implemented | None |
+| [Subscriptions_CheckZonePeers](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L251) | `POST /subscriptions/{subscriptionId}/providers/Microsoft.Resources/checkZonePeers/` | Not implemented | None |
+| [Tenants_List](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json#L296) | `GET /tenants` | Not implemented | None |
+<!-- operations:end -->
+
 ## Coverage
 
 The table lists each behavior of the subscription read and list, its status, the source that defines it and the released client that exercised it. ⚠️ marks a behavior that no Microsoft page or recording defines in full. The [subscription tests](../../../crates/azure-double/tests/arm_subscriptions.rs) check each implemented row over HTTP, except the row for any other token that fails the check, which the [audience tests](../../../crates/azure-double/tests/arm_subscription_audience.rs) check. No test covers the role assignment row, which isn't implemented, or the Azure CLI rows, which were run by hand.

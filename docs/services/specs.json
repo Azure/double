@@ -6,6 +6,7 @@
       "files": [
         "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json"
       ],
+      "newest_stable": "2022-12-01",
       "operations": [
         {
           "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
@@ -65,6 +66,7 @@
       "files": [
         "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
       ],
+      "newest_stable": "2026-04-01",
       "operations": [
         {
           "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",

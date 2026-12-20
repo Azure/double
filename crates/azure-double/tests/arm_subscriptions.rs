@@ -253,6 +253,7 @@ fn the_time_forms_are_the_invariant_ones() {
 
 /// `Subscriptions_List` returns every subscription of the token's tenant, and none of another
 /// tenant's, in one page with no `nextLink`.
+// covers: arm Subscriptions_List
 #[test]
 fn a_token_lists_the_subscriptions_of_its_tenant() {
     let server = Server::start();
@@ -478,6 +479,7 @@ fn a_list_with_a_bad_token_is_challenged_at_common() {
 
 /// `Subscriptions_Get` returns each of the token's tenant's subscriptions with the fields the
 /// tenant store holds, under the property names the 2022-12-01 model gives them.
+// covers: arm Subscriptions_Get
 #[test]
 fn a_token_reads_each_subscription_of_its_tenant() {
     let server = Server::start();
