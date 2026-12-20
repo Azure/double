@@ -264,6 +264,23 @@ fn origin_problem(
     for (service, origin) in SERVICES.iter().zip(origins) {
         let Some(origin) = origin else { continue };
         let wildcard = origin.host.starts_with("*.");
+        if service.host == Host::KeyVault
+            && origin
+                .host
+                .strip_prefix("*.")
+                .is_some_and(|rest| rest.eq_ignore_ascii_case(suffix))
+        {
+            let port = if origin.port == 443 {
+                String::new()
+            } else {
+                format!(":{}", origin.port)
+            };
+            return Some(format!(
+                "The {} origin {} would cover every name under {suffix}, the name suffix, \
+                 including the other services' names. Use https://*.vault.{suffix}{port} instead.",
+                service.listener, origin.given
+            ));
+        }
         let served = origin.host == "127.0.0.1" || is_served_name(&origin.host, suffix);
         if !served || (wildcard && service.host != Host::KeyVault) {
             let instead = if wildcard && service.host != Host::KeyVault {

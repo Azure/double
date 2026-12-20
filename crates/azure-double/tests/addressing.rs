@@ -446,6 +446,25 @@ fn a_name_under_localhost_outside_the_name_suffix_is_refused() {
              https://graph.azure-double.localhost:0 instead.",
         ),
         (
+            vec!["--key-vault-origin", "https://*.azure-double.localhost:0"],
+            "The Key Vault origin https://*.azure-double.localhost:0 would cover every name \
+             under azure-double.localhost, the name suffix, including the other services' \
+             names. Use https://*.vault.azure-double.localhost:0 instead.",
+        ),
+        (
+            vec![
+                "--addressing",
+                "named",
+                "--name-suffix",
+                "other.localhost",
+                "--key-vault-origin",
+                "https://*.other.localhost:0",
+            ],
+            "The Key Vault origin https://*.other.localhost:0 would cover every name under \
+             other.localhost, the name suffix, including the other services' names. Use \
+             https://*.vault.other.localhost:0 instead.",
+        ),
+        (
             vec!["--key-vault-origin", "https://*.vault.localhost:0"],
             "The Key Vault origin https://*.vault.localhost:0 must use localhost, 127.0.0.1, or a \
              name under azure-double.localhost, the name suffix. Use \
