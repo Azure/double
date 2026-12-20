@@ -73,7 +73,7 @@ fn openssl_finds_the_root_in_the_published_directory() {
     let directory = state_directory("capath");
     let root = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let published = root.publish_certificate(&directory).unwrap();
-    let leaf = root.issue_authority_leaf(now()).unwrap();
+    let leaf = root.issue_leaf(std::iter::empty(), now()).unwrap();
     fs::write(directory.join("authority.der"), leaf.cert[0].as_ref()).unwrap();
     let converted = openssl(
         &directory,

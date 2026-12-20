@@ -1,4 +1,4 @@
-//! A small HTTPS server for client tests. It serves the authority leaf issued by the
+//! A small HTTPS server for client tests. It serves a leaf issued by the
 //! installation root in a state directory and answers every request with `200 OK` and the body
 //! `ok`.
 
@@ -23,7 +23,7 @@ pub fn serve(state: &Path) -> u16 {
     let root = InstallationRoot::load(state)
         .expect("a readable installation root")
         .expect("certificate env created the installation root");
-    let leaf = root.issue_authority_leaf(now).expect("an authority leaf");
+    let leaf = root.issue_leaf(std::iter::empty(), now).expect("a leaf");
     let resolver = HostResolver::new(leaf, Vec::new()).expect("a resolver");
     let config = Arc::new(server_config(Arc::new(resolver)).expect("a server configuration"));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");

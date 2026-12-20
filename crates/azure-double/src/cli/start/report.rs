@@ -68,10 +68,10 @@ An origin is https://<host> or https://<host>:<port>, with port 443 by default. 
 restricted to localhost, 127.0.0.1, and names under the name suffix, such as
 graph.azure-double.localhost. The Key Vault origin may also be a wildcard such as
 *.vault.azure-double.localhost, under which the vault the Key Vault configuration names with
-vaultName answers, such as contoso.vault.azure-double.localhost. Each start issues a
-certificate from the installation root for localhost, 127.0.0.1, ::1, and every name it serves,
-and keeps it in Azure Double's own state; 'azure-double certificate names' lists the names. Start
-changes no trust store and no name resolution.
+vaultName answers, such as contoso.vault.azure-double.localhost. Each start issues each HTTPS
+listener a certificate from the installation root for localhost, 127.0.0.1, ::1, and the names
+that listener serves; 'azure-double certificate names' lists every name. Start changes no trust
+store and no name resolution.
 Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
 Use --host-certificate for other names under the name suffix or a wildcard under it. By default
 localhost HTTPS origins also bind ::1 when available. HTTPS origins with the same port

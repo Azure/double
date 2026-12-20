@@ -1,5 +1,5 @@
 //! The installation root: a certificate authority unique to one installation, limited by X.509
-//! name constraints to local names, and the authority leaf it issues.
+//! name constraints to local names, and the leaves it issues.
 
 use std::error::Error;
 use std::fmt;
@@ -19,7 +19,7 @@ use rustls::sign::CertifiedKey;
 
 use crate::der;
 use crate::key::{EcdsaKey, random_bytes};
-use crate::local_names::{AUTHORITY_NAMES, leaf_names, name_constraints};
+use crate::local_names::{leaf_names, name_constraints};
 #[cfg(any(unix, windows))]
 use crate::storage::StateDirectory;
 
@@ -233,20 +233,6 @@ impl InstallationRoot {
     #[must_use]
     pub fn fingerprint(&self) -> String {
         hex(digest(&SHA256, &self.certificate).as_ref(), ":")
-    }
-
-    /// Issues the authority leaf: a server certificate for `localhost`,
-    /// `*.vault.azure-double.localhost`, 127.0.0.1, and `::1` with a new key, valid from one hour
-    /// before `now` for 397 days.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RootError::Certificate`] when key generation or signing fails, and
-    /// [`RootError::Key`] when rustls rejects the new key.
-    pub fn issue_authority_leaf(&self, now: SystemTime) -> Result<CertifiedKey, RootError> {
-        let (certificate, key) = self.issue_unchecked(&AUTHORITY_NAMES, now)?;
-        let signing_key = key.rustls_signing_key().map_err(RootError::Key)?;
-        Ok(CertifiedKey::new(vec![certificate], signing_key))
     }
 
     /// Issues the leaf a run's listeners present: a server certificate for `localhost`, 127.0.0.1,
@@ -562,6 +548,7 @@ mod tests {
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
+    use azure_double_cloud::KEY_VAULT_WILDCARD;
     use rcgen::{BasicConstraints, Certificate, CertificateParams, IsCa, Issuer, SerialNumber};
     use rustls::{CertificateError, Error as TlsError};
 
@@ -821,9 +808,9 @@ mod tests {
     }
 
     #[test]
-    fn authority_leaf_verifies_for_localhost_and_the_loopback_addresses() {
+    fn a_leaf_verifies_for_localhost_and_the_loopback_addresses() {
         let root = InstallationRoot::generate(now()).unwrap();
-        let leaf = root.issue_authority_leaf(now()).unwrap();
+        let leaf = root.issue_leaf([KEY_VAULT_WILDCARD], now()).unwrap();
         leaf.keys_match().unwrap();
         assert_eq!(leaf.cert.len(), 1, "the chain holds only the leaf");
         for name in ["localhost", "127.0.0.1", "::1"] {
@@ -832,12 +819,12 @@ mod tests {
         }
     }
 
-    /// A Key Vault client reaches a vault at `<vault>.vault.azure-double.localhost`, so the leaf
-    /// covers one label under `vault.azure-double.localhost`, and no other name.
+    /// A Key Vault client reaches a vault at `<vault>.vault.azure-double.localhost`, so the Key
+    /// Vault listener's leaf covers one label under `vault.azure-double.localhost`, and no other name.
     #[test]
-    fn authority_leaf_verifies_for_each_vault_name_under_vault_localhost() {
+    fn the_key_vault_leaf_verifies_for_each_vault_name_under_vault_azure_double_localhost() {
         let root = InstallationRoot::generate(now()).unwrap();
-        let leaf = root.issue_authority_leaf(now()).unwrap();
+        let leaf = root.issue_leaf([KEY_VAULT_WILDCARD], now()).unwrap();
         let roots = [root.certificate_der()];
         for name in [
             "contoso.vault.azure-double.localhost",
@@ -866,9 +853,9 @@ mod tests {
     }
 
     #[test]
-    fn authority_leaf_is_valid_for_397_days() {
+    fn a_leaf_is_valid_for_397_days() {
         let root = InstallationRoot::generate(now()).unwrap();
-        let leaf = root.issue_authority_leaf(now()).unwrap();
+        let leaf = root.issue_leaf([KEY_VAULT_WILDCARD], now()).unwrap();
         let roots = [root.certificate_der()];
         verify_server_certificate(&roots, &leaf.cert[0], "localhost", now() + 396 * DAY).unwrap();
         let expired =
@@ -885,10 +872,10 @@ mod tests {
     }
 
     #[test]
-    fn each_authority_leaf_has_a_new_key() {
+    fn each_leaf_has_a_new_key() {
         let root = InstallationRoot::generate(now()).unwrap();
-        let first = root.issue_authority_leaf(now()).unwrap();
-        let second = root.issue_authority_leaf(now()).unwrap();
+        let first = root.issue_leaf([KEY_VAULT_WILDCARD], now()).unwrap();
+        let second = root.issue_leaf([KEY_VAULT_WILDCARD], now()).unwrap();
         assert_ne!(first.cert[0], second.cert[0]);
     }
 

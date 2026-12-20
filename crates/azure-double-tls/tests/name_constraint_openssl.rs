@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use azure_double_cloud::KEY_VAULT_WILDCARD;
 use azure_double_tls::{InstallationRoot, ROOT_FILE_NAME};
 
 /// Creates a root in an empty directory. OpenSSL checks certificates against the host clock, so
@@ -149,14 +150,14 @@ fn openssl_refuses_the_root_for_a_leaf_that_signs_email() {
 /// OpenSSL accepts the leaf for a vault's host name, as it does for `localhost` and the loopback
 /// addresses.
 #[test]
-fn openssl_accepts_the_authority_leaf_for_localhost_vaults_and_loopback() {
+fn openssl_accepts_the_key_vault_leaf_for_localhost_vaults_and_loopback() {
     let (directory, root) = root_in("authority");
     #[expect(
         clippy::disallowed_methods,
         reason = "OpenSSL checks validity against the host clock"
     )]
     let now = SystemTime::now();
-    let leaf = root.issue_authority_leaf(now).unwrap();
+    let leaf = root.issue_leaf([KEY_VAULT_WILDCARD], now).unwrap();
     fs::write(directory.join("authority.der"), leaf.cert[0].as_ref()).unwrap();
     let converted = openssl(
         &directory,
@@ -218,7 +219,7 @@ fn fields(directory: &Path, arguments: &[&str]) -> String {
 }
 
 #[test]
-fn openssl_reads_the_root_and_authority_leaf_fields() {
+fn openssl_reads_the_root_and_leaf_fields() {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("openssl-fields");
     if directory.exists() {
         fs::remove_dir_all(&directory).expect("the old test directory is removable");
@@ -252,7 +253,7 @@ fn openssl_reads_the_root_and_authority_leaf_fields() {
     let issuer = format!("Issuer: {subject}");
     assert!(printed.contains(&issuer), "{printed}");
 
-    let leaf = root.issue_authority_leaf(now).unwrap();
+    let leaf = root.issue_leaf([KEY_VAULT_WILDCARD], now).unwrap();
     fs::write(directory.join("authority.der"), leaf.cert[0].as_ref()).unwrap();
     let printed = fields(&directory, &["-inform", "DER", "-in", "authority.der"]);
     for expected in [
@@ -260,8 +261,8 @@ fn openssl_reads_the_root_and_authority_leaf_fields() {
         "Not Before: Jan 15 07:00:00 2027 GMT\nNot After : Feb 16 08:00:00 2028 GMT",
         "Subject: CN=localhost",
         "NIST CURVE: P-256",
-        "X509v3 Subject Alternative Name:\nDNS:localhost, DNS:*.vault.azure-double.localhost, IP Address:127.0.0.1, \
-         IP Address:0:0:0:0:0:0:0:1",
+        "X509v3 Subject Alternative Name:\nDNS:localhost, IP Address:127.0.0.1, IP Address:0:0:0:0:0:0:0:1, \
+         DNS:*.vault.azure-double.localhost",
         "X509v3 Key Usage: critical\nDigital Signature",
         "X509v3 Extended Key Usage:\nTLS Web Server Authentication",
         "X509v3 Basic Constraints: critical\nCA:FALSE",

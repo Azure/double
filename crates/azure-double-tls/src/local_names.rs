@@ -2,19 +2,11 @@
 
 use std::net::Ipv6Addr;
 
-use azure_double_cloud::KEY_VAULT_WILDCARD;
 use rcgen::{CidrSubnet, GeneralSubtree, NameConstraints};
 use rustls::pki_types::ServerName;
 
 /// The DNS name of the authority host.
 const LOCAL_DNS_NAME: &str = "localhost";
-
-/// The names the authority leaf certifies: the authority host, each vault's host, and the loopback
-/// addresses. A vault's host is its name followed by `.vault.azure-double.localhost`, the Key Vault
-/// DNS suffix of Azure Double's own cloud, as it is its name followed by `.vault.azure.net` in the
-/// public cloud.
-pub(crate) const AUTHORITY_NAMES: [&str; 4] =
-    [LOCAL_DNS_NAME, KEY_VAULT_WILDCARD, "127.0.0.1", "::1"];
 
 /// The root's name constraints: DNS `localhost` and its subdomains, IPv4 127.0.0.0/8, and IPv6
 /// `::1`.
@@ -104,21 +96,6 @@ pub fn leaf_names<'a>(served: impl IntoIterator<Item = &'a str>) -> Vec<String> 
         }
     }
     names
-}
-
-/// Whether the default listener leaf covers this host, not just its root's constraints.
-#[must_use]
-pub fn authority_leaf_covers(host: &str) -> bool {
-    AUTHORITY_NAMES.iter().any(|name| {
-        name.strip_prefix("*.").map_or_else(
-            || host.eq_ignore_ascii_case(name),
-            |suffix| {
-                host.split_once('.').is_some_and(|(label, rest)| {
-                    !label.is_empty() && rest.eq_ignore_ascii_case(suffix)
-                })
-            },
-        )
-    })
 }
 
 #[cfg(test)]

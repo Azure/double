@@ -18,13 +18,13 @@ use crate::host_name::host_matches;
 /// [`HostResolver::for_names`]. For such a name, an exact match on a named host's name, ignoring
 /// case, picks that host's certificate. Otherwise a wildcard host such as `*.vault.azure.net`
 /// picks its certificate for a name one label under it. An operator's certificate for `localhost`
-/// therefore wins over the authority leaf for `localhost`. Every other handshake, including one
+/// therefore wins over the root's leaf for `localhost`. Every other handshake, including one
 /// for an IP address, one without a server name, and one for a name the resolver doesn't serve,
-/// gets the authority leaf. A client that asked for another name then rejects the authority leaf
+/// gets the root's leaf. A client that asked for another name then rejects the root's leaf
 /// through its own name check.
 #[derive(Debug)]
 pub struct HostResolver {
-    authority: Arc<CertifiedKey>,
+    leaf: Arc<CertifiedKey>,
     hosts: Arc<[HostCertificate]>,
     /// The names, each possibly a wildcard, that the resolver presents a named host's certificate
     /// for.
@@ -32,26 +32,26 @@ pub struct HostResolver {
 }
 
 impl HostResolver {
-    /// Creates a resolver from the authority leaf and the named hosts' certificates.
+    /// Creates a resolver from the root's leaf and the named hosts' certificates.
     ///
     /// # Errors
     ///
     /// Returns [`HostCertificateError::Duplicate`] when two certificates name the same host.
     pub fn new(
-        authority: CertifiedKey,
+        leaf: CertifiedKey,
         hosts: Vec<HostCertificate>,
     ) -> Result<Self, HostCertificateError> {
         Self::check_distinct(&hosts)?;
         let served = hosts.iter().map(|host| host.name().to_owned()).collect();
         Ok(Self {
-            authority: Arc::new(authority),
+            leaf: Arc::new(leaf),
             hosts: hosts.into(),
             served,
         })
     }
 
     /// Checks that no two of `hosts` name the same host, the check [`HostResolver::new`] makes. A
-    /// caller can make it before it has the authority leaf, so that a refused start changes
+    /// caller can make it before it has the root's leaf, so that a refused start changes
     /// nothing on disk.
     ///
     /// # Errors
@@ -83,23 +83,23 @@ impl HostResolver {
         I::Item: Into<String>,
     {
         Self {
-            authority: Arc::clone(&self.authority),
+            leaf: Arc::clone(&self.leaf),
             hosts: Arc::clone(&self.hosts),
             served: names.into_iter().map(Into::into).collect(),
         }
     }
 
-    /// [`HostResolver::for_names`] with `authority` as the leaf for every handshake that no named
+    /// [`HostResolver::for_names`] with `leaf` as the leaf for every handshake that no named
     /// host's certificate answers. A listener that uses one with a leaf that names only its own
     /// hosts presents no certificate for another listener's host.
     #[must_use]
-    pub fn for_listener<I>(&self, names: I, authority: CertifiedKey) -> Self
+    pub fn for_listener<I>(&self, names: I, leaf: CertifiedKey) -> Self
     where
         I: IntoIterator,
         I::Item: Into<String>,
     {
         Self {
-            authority: Arc::new(authority),
+            leaf: Arc::new(leaf),
             ..self.for_names(names)
         }
     }
@@ -110,7 +110,7 @@ impl HostResolver {
     }
 
     /// The certificate for a server name the resolver serves: the named host's certificate for an
-    /// exact match, else the first wildcard host's certificate that matches. The authority leaf
+    /// exact match, else the first wildcard host's certificate that matches. The root's leaf
     /// for any other server name.
     fn select(&self, server_name: Option<&str>) -> &Arc<CertifiedKey> {
         server_name
@@ -129,7 +129,7 @@ impl HostResolver {
                             .find(|host| host_matches(host.name(), server_name))
                     })
             })
-            .map_or(&self.authority, HostCertificate::certified_key)
+            .map_or(&self.leaf, HostCertificate::certified_key)
     }
 }
 
@@ -197,8 +197,8 @@ mod tests {
             &directory.write("graph-key.pem", &issued.key),
         )
         .unwrap();
-        let authority = root.issue_authority_leaf(now()).unwrap();
-        let resolver = Arc::new(HostResolver::new(authority, vec![host]).unwrap());
+        let leaf = root.issue_leaf(std::iter::empty(), now()).unwrap();
+        let resolver = Arc::new(HostResolver::new(leaf, vec![host]).unwrap());
         Fixture {
             root,
             operator,
@@ -216,21 +216,21 @@ mod tests {
             handshake(server, client, name)
         }
 
-        fn authority_leaf(&self) -> &rustls::pki_types::CertificateDer<'static> {
-            &self.resolver.authority.cert[0]
+        fn root_leaf(&self) -> &rustls::pki_types::CertificateDer<'static> {
+            &self.resolver.leaf.cert[0]
         }
     }
 
     #[test]
-    fn localhost_gets_the_authority_leaf() {
+    fn localhost_gets_the_root_leaf() {
         let fixture = fixture("resolver-localhost");
         let presented = fixture.connect("localhost").unwrap();
-        assert_eq!(&presented, fixture.authority_leaf());
+        assert_eq!(&presented, fixture.root_leaf());
     }
 
     /// With an operator's certificate for `localhost`, a client that trusts only the operator's
-    /// certificate authority completes a handshake for `localhost`. A handshake for an IP address
-    /// sends no server name, so it still gets the authority leaf.
+    /// certificate leaf completes a handshake for `localhost`. A handshake for an IP address
+    /// sends no server name, so it still gets the root's leaf.
     #[test]
     fn an_operator_certificate_for_localhost_is_presented_for_localhost() {
         let directory = ScratchDirectory::new("resolver-operator-localhost");
@@ -244,8 +244,8 @@ mod tests {
             &directory.write("localhost-key.pem", &issued.key),
         )
         .unwrap();
-        let authority = root.issue_authority_leaf(now()).unwrap();
-        let resolver = Arc::new(HostResolver::new(authority, vec![host]).unwrap());
+        let leaf = root.issue_leaf(std::iter::empty(), now()).unwrap();
+        let resolver = Arc::new(HostResolver::new(leaf, vec![host]).unwrap());
         let server = Arc::new(server_config(Arc::clone(&resolver)).unwrap());
 
         let trusts_operator = client_config(&[operator.certificate()]);
@@ -254,15 +254,15 @@ mod tests {
 
         let trusts_root = client_config(&[root.certificate_der()]);
         let presented = handshake(server, trusts_root, "127.0.0.1").unwrap();
-        assert_eq!(presented, resolver.authority.cert[0]);
+        assert_eq!(presented, resolver.leaf.cert[0]);
     }
 
     #[test]
-    fn a_handshake_without_a_server_name_gets_the_authority_leaf() {
+    fn a_handshake_without_a_server_name_gets_the_root_leaf() {
         // A client connecting to an IP address sends no server name.
         let fixture = fixture("resolver-no-sni");
         let presented = fixture.connect("127.0.0.1").unwrap();
-        assert_eq!(&presented, fixture.authority_leaf());
+        assert_eq!(&presented, fixture.root_leaf());
     }
 
     #[test]
@@ -283,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_name_gets_the_authority_leaf_and_the_client_rejects_it() {
+    fn an_unknown_name_gets_the_root_leaf_and_the_client_rejects_it() {
         let fixture = fixture("resolver-unknown");
         let refused = fixture.connect("management.azure.com");
         assert!(
@@ -315,7 +315,7 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        HostResolver::new(root.issue_authority_leaf(now()).unwrap(), hosts).unwrap()
+        HostResolver::new(root.issue_leaf(std::iter::empty(), now()).unwrap(), hosts).unwrap()
     }
 
     #[test]
@@ -328,7 +328,7 @@ mod tests {
         }
         for name in ["vault.azure.net", "a.b.vault.azure.net"] {
             assert!(
-                Arc::ptr_eq(resolver.select(Some(name)), &resolver.authority),
+                Arc::ptr_eq(resolver.select(Some(name)), &resolver.leaf),
                 "{name}"
             );
         }
@@ -350,7 +350,7 @@ mod tests {
     }
 
     /// A listener presents only its own hosts' certificates, so a client that reaches it by
-    /// another listener's host name rejects the authority leaf instead of reaching the wrong
+    /// another listener's host name rejects the root's leaf instead of reaching the wrong
     /// service.
     #[test]
     fn a_resolver_for_some_names_presents_only_their_certificates() {
@@ -370,16 +370,16 @@ mod tests {
 
         let resolver = every.for_names([VAULTS]);
         picks(&resolver, "contoso.vault.azure.net", vaults);
-        picks(&resolver, GRAPH, &every.authority);
+        picks(&resolver, GRAPH, &every.leaf);
 
         let resolver = every.for_names(["contoso.vault.azure.net"]);
         picks(&resolver, "Contoso.Vault.Azure.Net", vaults);
-        picks(&resolver, "fabrikam.vault.azure.net", &every.authority);
+        picks(&resolver, "fabrikam.vault.azure.net", &every.leaf);
 
         let resolver = every.for_names(["localhost", GRAPH]);
         picks(&resolver, GRAPH, graph);
-        picks(&resolver, "localhost", &every.authority);
-        picks(&resolver, "contoso.vault.azure.net", &every.authority);
+        picks(&resolver, "localhost", &every.leaf);
+        picks(&resolver, "contoso.vault.azure.net", &every.leaf);
 
         // A resolver from `new` serves every certificate's names.
         picks(&every, GRAPH, graph);
@@ -411,7 +411,8 @@ mod tests {
                     .unwrap()
                 })
                 .collect();
-            let refused = HostResolver::new(root.issue_authority_leaf(now()).unwrap(), hosts);
+            let refused =
+                HostResolver::new(root.issue_leaf(std::iter::empty(), now()).unwrap(), hosts);
             assert!(
                 matches!(refused, Err(HostCertificateError::Duplicate { .. })),
                 "{second}: {refused:?}"

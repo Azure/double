@@ -145,7 +145,7 @@ fn the_profile_database_holds_the_root_as_its_only_trusted_certificate() {
         reason = "the root and leaf are valid from the host clock"
     )]
     let now = SystemTime::now();
-    let leaf = root.issue_authority_leaf(now).expect("an authority leaf");
+    let leaf = root.issue_leaf(std::iter::empty(), now).expect("a leaf");
     assert!(verifies_for_localhost(stored, &leaf.cert[0]));
     let other = InstallationRoot::load_or_create(&home.join("other"), now).expect("another root");
     assert!(!verifies_for_localhost(

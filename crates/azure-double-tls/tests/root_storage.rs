@@ -65,7 +65,7 @@ fn a_loaded_root_issues_leaves_that_chain_to_the_stored_certificate() {
     let directory = state_directory("loaded-issues");
     let created = InstallationRoot::load_or_create(&directory, now()).unwrap();
     let loaded = InstallationRoot::load_or_create(&directory, now()).unwrap();
-    let leaf = loaded.issue_authority_leaf(now()).unwrap();
+    let leaf = loaded.issue_leaf(std::iter::empty(), now()).unwrap();
     assert!(verifies_for_localhost(
         created.certificate_der(),
         &leaf.cert[0]
@@ -77,7 +77,7 @@ fn each_state_directory_gets_its_own_root() {
     let first = InstallationRoot::load_or_create(&state_directory("own-a"), now()).unwrap();
     let second = InstallationRoot::load_or_create(&state_directory("own-b"), now()).unwrap();
     assert_ne!(first.fingerprint(), second.fingerprint());
-    let leaf = second.issue_authority_leaf(now()).unwrap();
+    let leaf = second.issue_leaf(std::iter::empty(), now()).unwrap();
     assert!(!verifies_for_localhost(
         first.certificate_der(),
         &leaf.cert[0]
