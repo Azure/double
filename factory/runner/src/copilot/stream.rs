@@ -95,8 +95,8 @@ impl Logs {
 }
 
 /// Whether Copilot's record of session `id` under `home`, `session-state/ID/events.jsonl`,
-/// shows `reply` whole: every line is a JSON event, the session shut down, and `reply` ends
-/// with the session's last assistant message. The error says what the record lacks.
+/// shows `reply` whole: every line is a JSON event, the session shut down, the session's last
+/// assistant message has text, and `reply` ends with it. The error says what the record lacks.
 fn whole(reply: &str, home: &Path, id: &str) -> Result<(), String> {
     let path = home.join("session-state").join(id).join("events.jsonl");
     let shown = path.display();
@@ -105,21 +105,21 @@ fn whole(reply: &str, home: &Path, id: &str) -> Result<(), String> {
     })?;
     let mut shutdown = false;
     let mut last = None;
+    // Every line is an event, so a blank line inside the record fails to parse. `lines` doesn't
+    // yield the empty piece after the final newline.
     for (at, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
         let event: Value = serde_json::from_str(line)
             .map_err(|error| format!("line {} of `{shown}` isn't JSON: {error}", at + 1))?;
         match event["type"].as_str() {
             Some("session.shutdown") => shutdown = true,
+            // The last assistant message is the one to match, even when it has no text.
             Some("assistant.message") => {
-                if let Some(content) = event["data"]["content"]
-                    .as_str()
-                    .filter(|content| !content.trim().is_empty())
-                {
-                    last = Some(content.trim_end().to_owned());
-                }
+                last = Some(
+                    event["data"]["content"]
+                        .as_str()
+                        .filter(|content| !content.trim().is_empty())
+                        .map(|content| content.trim_end().to_owned()),
+                );
             }
             _ => {}
         }
@@ -127,7 +127,9 @@ fn whole(reply: &str, home: &Path, id: &str) -> Result<(), String> {
     if !shutdown {
         return Err(format!("`{shown}` has no `session.shutdown` event"));
     }
-    let last = last.ok_or_else(|| format!("`{shown}` has no assistant message"))?;
+    let last = last
+        .ok_or_else(|| format!("`{shown}` has no assistant message"))?
+        .ok_or_else(|| format!("`{shown}` ends with an assistant message that has no text"))?;
     if reply.trim_end().ends_with(&last) {
         Ok(())
     } else {

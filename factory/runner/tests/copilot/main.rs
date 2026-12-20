@@ -132,6 +132,14 @@ const TESTS: &[harness::Test] = &[
         streams::unfinished_or_unreadable_record_keeps_no_output,
     ),
     (
+        "record_with_a_blank_line_keeps_no_output",
+        streams::record_with_a_blank_line_keeps_no_output,
+    ),
+    (
+        "record_ending_in_a_message_without_text_keeps_no_output",
+        streams::record_ending_in_a_message_without_text_keeps_no_output,
+    ),
+    (
         "drop_without_a_session_keeps_no_output",
         streams::drop_without_a_session_keeps_no_output,
     ),

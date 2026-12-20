@@ -115,6 +115,38 @@ pub(crate) fn unfinished_or_unreadable_record_keeps_no_output() {
     incomplete(&order, &out, "line 1 of");
 }
 
+/// A blank line inside a record isn't a JSON event, so the record can't show the reply whole and
+/// the step keeps no output.
+pub(crate) fn record_with_a_blank_line_keeps_no_output() {
+    let whole = events(&[NOTES, RESULT], true);
+    let (start, rest) = whole.split_once('\n').unwrap();
+    let record = format!("{start}\n\n{rest}");
+    let (_scratch, order, out) = recorded("blank", DROPPED, Some(&record));
+    incomplete(&order, &out, "line 2 of");
+}
+
+/// When the session's last assistant message has no text, the printed reply can't be checked
+/// against it, even though the reply matches an earlier message, so the step keeps no output.
+pub(crate) fn record_ending_in_a_message_without_text_keeps_no_output() {
+    let whole = events(&[NOTES, RESULT], true);
+    let (head, shutdown) = whole.trim_end().rsplit_once('\n').unwrap();
+    for (case, data) in [
+        ("empty", json!({ "model": "model", "content": "" })),
+        ("blank", json!({ "model": "model", "content": " \n" })),
+        ("missing", json!({ "model": "model" })),
+        ("number", json!({ "model": "model", "content": 1 })),
+    ] {
+        let later = json!({ "type": "assistant.message", "data": data });
+        let record = format!("{head}\n{later}\n{shutdown}\n");
+        let (_scratch, order, out) = recorded(&format!("textless-{case}"), DROPPED, Some(&record));
+        incomplete(
+            &order,
+            &out,
+            "ends with an assistant message that has no text",
+        );
+    }
+}
+
 /// A drop whose warning names no session can't be checked against a record, so the step keeps
 /// no output.
 pub(crate) fn drop_without_a_session_keeps_no_output() {
