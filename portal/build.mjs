@@ -10,15 +10,18 @@ const root = new URL("./", import.meta.url);
 // `portal/dist`; everyone else (including `npm run build`) gets the default.
 const distOverride = process.argv[2];
 const dist = distOverride ? pathToFileURL(`${resolve(distOverride)}/`) : new URL("dist/", root);
-const services = `<section aria-labelledby="services">
-        <h2 id="services">Services</h2>
-        <div id="services-content"><p>Loading the services…</p></div>
+const areas = `<section aria-labelledby="management-areas">
+        <h2 id="management-areas">Management areas</h2>
+        <div id="areas-content"><p>Loading the management areas…</p></div>
       </section>`;
 const status = '<div id="page-status" role="status" aria-live="polite" data-state="loading">Loading…</div>';
 // Each page: its file, its title and navigation label, its content, and the page script, if any,
 // built from pages/<name>.js.
 const pages = [
-  ["index.html", "Overview", `<p>Use the navigation to explore this local portal.</p>\n      ${services}`],
+  ["index.html", "Overview", `<p>Use the navigation to explore this local portal.</p>\n      ${areas}`],
+  ["services.html", "Services",
+    `<p>What this instance of Azure Double runs and why. Azure Double always starts the platform core, then the services you ask for with <code>--service</code>, and the services they need. This page lists each running service and why it started, the optional integrations between running services, and the services that aren't running, each with the option that starts it.</p>
+      ${status}`, "services"],
   ["management.html", "Management",
     `<p>Every change the installed services can make, each with the command that makes the same change.</p>
       <p id="operations-summary" role="status" aria-live="polite" data-state="loading">Loading the management operations…</p>

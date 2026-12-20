@@ -123,7 +123,7 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     assert.equal(await current.getAttribute("aria-current"), "page");
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
-    assert.deepEqual(labels, ["Overview", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About"]);
+    assert.deepEqual(labels, ["Overview", "Services", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About"]);
     const order = ["Skip to content", "Azure Double", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {
@@ -253,12 +253,12 @@ eachTheme("theme_follows_the_os", async (t, theme) => {
   }
 });
 
-eachTheme("services_lists_what_the_instance_declares", async (t, theme) => {
+eachTheme("management_areas_list_what_the_instance_declares", async (t, theme) => {
   const { page, base, waitForStatus } = await openPortal(t, theme);
   await page.goto(base + "index.html");
   await waitForStatus();
-  const services = () => page.getByRole("region", { name: "Services" });
-  assert.equal(await services().getByRole("heading", { level: 2, name: "Services" }).count(), 1);
+  const areas = () => page.getByRole("region", { name: "Management areas" });
+  assert.equal(await areas().getByRole("heading", { level: 2, name: "Management areas" }).count(), 1);
   // Grouped as the Management page groups its forms: by the first word of each operation's noun,
   // in the order the listing declares them.
   const { operations } = await (await fetch(new URL("api/management", base))).json();
@@ -270,42 +270,42 @@ eachTheme("services_lists_what_the_instance_declares", async (t, theme) => {
   const expected = [...groups].map(([area, n]) =>
     `${area[0].toUpperCase()}${area.slice(1)} · ${n} management operation${n === 1 ? "" : "s"}`);
   assert.ok(expected.includes("Tenant · 8 management operations"), expected.join("; "));
-  assert.deepEqual(await services().getByRole("listitem").allInnerTexts(), expected);
-  assert.equal(await services().getByText("No services installed").count(), 0);
+  assert.deepEqual(await areas().getByRole("listitem").allInnerTexts(), expected);
+  assert.equal(await areas().getByText("No management areas").count(), 0);
 
   // Overview shows the list again when the navigation brings it back from About.
   await Promise.all([page.waitForURL(base + "about.html"), page.getByRole("link", { name: "About", exact: true }).click()]);
   await waitForStatus();
-  assert.equal(await services().count(), 0);
+  assert.equal(await areas().count(), 0);
   await Promise.all([page.waitForURL(base + "index.html"), page.getByRole("link", { name: "Overview", exact: true }).click()]);
   await waitForStatus();
-  await services().getByRole("listitem").first().waitFor();
-  assert.deepEqual(await services().getByRole("listitem").allInnerTexts(), expected);
+  await areas().getByRole("listitem").first().waitFor();
+  assert.deepEqual(await areas().getByRole("listitem").allInnerTexts(), expected);
 
   // The link opens the Management page, which loads as its own document.
   await Promise.all([page.waitForURL(base + "management.html"),
-    services().getByRole("link", { name: "Open Management", exact: true }).click()]);
+    areas().getByRole("link", { name: "Open Management", exact: true }).click()]);
   await waitForStatus();
   assert.ok(await page.getByRole("heading", { name: "Management", level: 1 }).isVisible());
 });
 
-test("services_say_none_installed_only_when_nothing_is_declared", async (t) => {
+test("management_areas_say_none_only_when_nothing_is_declared", async (t) => {
   const { page, base, waitForStatus } = await openPortal(t, "light");
-  const services = page.getByRole("region", { name: "Services" });
+  const areas = page.getByRole("region", { name: "Management areas" });
   await page.route("**/api/management", (route) => route.fulfill({ json: { operations: [] } }));
   await page.goto(base + "index.html");
   await waitForStatus();
-  assert.ok(await services.getByText("No services installed", { exact: true }).isVisible());
-  assert.match(await services.ariaSnapshot(), /appear here/i);
-  assert.equal(await services.getByRole("listitem").count(), 0);
+  assert.ok(await areas.getByText("No management areas", { exact: true }).isVisible());
+  assert.match(await areas.ariaSnapshot(), /appear here/i);
+  assert.equal(await areas.getByRole("listitem").count(), 0);
 
-  // A listing that can't be read says so, and doesn't claim that nothing is installed.
+  // A listing that can't be read says so, and doesn't claim that nothing is declared.
   await page.unroute("**/api/management");
   await page.route("**/api/management", (route) => route.abort("aborted"));
   await page.goto(base + "index.html");
   await waitForStatus();
-  await services.getByText("The installed services are unavailable.", { exact: true }).waitFor();
-  assert.equal(await services.getByText("No services installed").count(), 0);
+  await areas.getByText("The management areas are unavailable.", { exact: true }).waitFor();
+  assert.equal(await areas.getByText("No management areas").count(), 0);
 });
 
 test("local_files_navigate_offline", async (t) => {
@@ -314,8 +314,8 @@ test("local_files_navigate_offline", async (t) => {
   const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
   const page = await context.newPage();
   await page.goto(new URL("index.html", dist).href);
-  await page.getByRole("region", { name: "Services" })
-    .getByText("Start the portal server to see the installed services.", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "Management areas" })
+    .getByText("Start the portal server to see the management areas.", { exact: true }).waitFor();
   await page.getByRole("link", { name: "About", exact: true }).click();
   // The click returns once the navigation starts; wait for About to load before reading it.
   await page.waitForURL((url) => url.href === new URL("about.html", dist).href);
