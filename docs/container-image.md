@@ -1,4 +1,4 @@
-# Run Azure Double in a container
+# Run Azure Double in a Container
 
 Azure Double runs in a container image built on Azure Linux 4 core, with its Linux executable and the released [Azure CLI](https://learn.microsoft.com/cli/azure/). [Usage](../README.md#usage) shows how to run the bundled client without installing it on the host.
 

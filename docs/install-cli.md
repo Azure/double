@@ -1,6 +1,6 @@
 # Install or build the Azure Double CLI
 
-Use the Linux installer to run `azure-double` by name on an x86-64 or arm64 machine, or build a debug executable from the repository root. For a first run with the installed command, follow [Build from source](building.md).
+Use the Linux installer to run `azure-double` by name on an x86-64 or arm64 machine, or build a debug executable from the repository root. For a first run with the installed command, follow [Build Azure Double from Source](building.md).
 
 ## Install the CLI
 

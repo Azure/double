@@ -1,6 +1,6 @@
 # Support
 
-Azure Double is an experimental project. To run a build in a container, follow [Installation](README.md#installation). To build and install it from the source code, follow [Build from source](docs/building.md).
+Azure Double is an experimental project. To run a build in a container, follow [Installation](README.md#installation). To build and install it from the source code, follow [Build Azure Double from Source](docs/building.md).
 
 ## Questions, bugs, and ideas
 

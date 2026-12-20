@@ -1,6 +1,6 @@
 # Run Azure Double with Docker
 
-Azure Double's own instructions use [Podman](https://podman.io/). Docker runs the same release image. This page gives the Docker form of each step in [Installation](../README.md#installation) and [Run in a container](container-image.md). For [Usage](../README.md#usage), use `docker` in place of `podman`.
+Azure Double's own instructions use [Podman](https://podman.io/). Docker runs the same release image. This page gives the Docker form of each step in [Installation](../README.md#installation) and [Run Azure Double in a Container](container-image.md). For [Usage](../README.md#usage), use `docker` in place of `podman`.
 
 Install [Docker](https://docs.docker.com/get-started/get-docker/) and the [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`. On a Mac or Windows, start [Docker Desktop](https://docs.docker.com/desktop/), which runs Linux containers by default.
 
@@ -34,4 +34,4 @@ docker exec double azure-double client run azure-cli --directory /tmp/seed --acc
 
 The result is the fictional subscription `Contoso Test`. [Run a client scenario](cli.md#run-a-client-scenario) explains the separate client profile, certificate verification, and local-authority acknowledgment.
 
-For the other commands in [Run in a container](container-image.md), use `docker` in place of `podman`, and add `--tmpfs /tmp` to each `docker run` that uses `--read-only`.
+For the other commands in [Run Azure Double in a Container](container-image.md), use `docker` in place of `podman`, and add `--tmpfs /tmp` to each `docker run` that uses `--read-only`.

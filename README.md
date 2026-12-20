@@ -10,11 +10,11 @@
 
 </div>
 
-> **Experimental, for development and testing only.** Azure Double is an experimental project, and its commands, output, and behavior may change in any version. Don't use it in production or as a substitute for Azure services, and never enter production credentials.
+> **Experimental, for development and testing only.** All commands, output, and behavior may change in any version. Don't use in production or as a substitute for Azure services, and never enter production credentials.
 
 **Local test doubles for Azure applications.**
 
-Azure Double is a project for testing Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints. For more details on its motivation, see [Why Azure Double?](docs/motivation.md).
+Azure Double lets you test Azure applications locally, with control over identity, resource state, and failure scenarios. Its goal is a small, hermetic environment that published Azure clients can use through local endpoints. For more details on its motivation, see [Why Azure Double?](docs/motivation.md).
 
 The name comes from *test doubles*: substitutes for a dependency during testing. Azure Double focuses on **fakes**, which implement useful service behavior so an application can exercise its real interactions.
 
@@ -22,9 +22,9 @@ The name comes from *test doubles*: substitutes for a dependency during testing.
 
 Azure Double runs in a container. Install [Podman](https://podman.io/docs/installation) ([or Docker](docs/docker.md)) and the [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`. On a Mac or Windows, run `podman machine init` once, then `podman machine start`.
 
-Pushes to `main` that pass CI publish builds on the [releases page](https://github.com/Azure/double/releases). To build Azure Double from its source code or run its command-line tool on your machine instead, follow [Build from source](docs/building.md).
+Pushes to `main` that pass CI publish builds on the [releases page](https://github.com/Azure/double/releases). To build Azure Double from its source code or run its command-line tool on your machine instead, follow [Build Azure Double from Source](docs/building.md).
 
-To download the newest build, start it, and print the address of each fake, paste this in Bash or PowerShell. Paste it again later to replace it with a newer build. That removes the running Azure Double and everything it holds.
+To download the latest build and start it, paste this in Bash or PowerShell.
 
 ```shell
 podman rm -f --ignore double
@@ -34,9 +34,7 @@ podman run -d --name double --read-only --pull=never -p 127.0.0.1:7400-7404:7400
 podman logs double
 ```
 
-If `podman run` reports that it doesn't know the image, a newer build came out while the block ran: paste it again.
-
-Open the portal at http://127.0.0.1:7400/ to see what Azure Double holds and change it. Stop Azure Double with `podman rm -f double`. To check the image against the release's `SHA256SUMS` before you load it, follow [Run a release image](docs/container-image.md#run-a-release-image).
+Open http://127.0.0.1:7400/ to access the Azure Double portal. Stop Azure Double with `podman rm -f double`.
 
 ## Usage
 
@@ -48,9 +46,7 @@ podman exec double azure-double tenant import --document /tmp/seed/tenant.json
 podman exec double azure-double client run azure-cli --directory /tmp/seed --accept-local-authority -- account list --output table
 ```
 
-The last command prints the subscription `Contoso Test`. Run it again with other `az` arguments after `--`. `--accept-local-authority` accepts that the runner turns off the client's instance discovery, and with it authority validation, inside the container only. [Run a client scenario](docs/cli.md#run-a-client-scenario) explains the runner, native commands, and network isolation. For a client you installed on the host, see [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli).
-
-To use Azure Double from your own application, open the [guide of the service](docs/features.md#services) it calls. Some released clients [refuse plain HTTP](docs/client-endpoints.md).
+The last command prints the subscription `Contoso Test`. [Getting Started](docs/getting-started.md) shows other `az` arguments, an Azure CLI on your machine, and your own application.
 
 ## Documentation
 
@@ -59,13 +55,13 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 | Page | What it covers |
 |---|---|
 | [Why Azure Double?](docs/motivation.md) | Why test locally, how to judge a fake, what Azure Double covers, and prior art |
+| [Getting Started](docs/getting-started.md) | Run other Azure CLI commands, sign in with an Azure CLI on your machine in Bash or PowerShell, and point your own application at a service |
 | [Features](docs/features.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
 | [Services](docs/features.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
 | [Samples](docs/samples/contoso-dotnet.md) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
-| [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli) | Sign in with an Azure CLI you installed, or with your own tenant |
-| [Run in a container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
+| [Run Azure Double in a Container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
 | [Run Azure Double with Docker](docs/docker.md) | Download, load, and run a release image with Docker in place of Podman |
-| [Build from source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
+| [Build Azure Double from Source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Start Azure Double](docs/start-azure-double.md) | The listeners that `azure-double start` runs and the options that change them |
 | [Manage Azure Double](docs/management.md) | Read and change tenants, fault rules, and the service time, and read the request log, from a command, a script, or an agent |
 | [Mail](docs/mail.md) | The fake email system: why it speaks no mail protocol, how a provider sends a message to per-address inboxes, and what the mailbox covers on the five surfaces |
