@@ -106,6 +106,14 @@ const SERVICES: [Service; 6] = [
 
 const HELP_COMMAND: &str = "azure-double start --help";
 
+/// The port `host`'s listener uses without its port or origin option.
+pub(super) fn default_port(host: Host) -> u16 {
+    SERVICES
+        .iter()
+        .find(|service| service.host == host)
+        .map_or(0, |service| service.port)
+}
+
 /// An option `start` takes, each followed by a value.
 #[derive(Clone, Copy)]
 enum StartOption {

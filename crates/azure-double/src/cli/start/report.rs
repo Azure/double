@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, Origins};
 use serde_json::{Map, Value, json};
 
+use super::super::cloud::Registration;
 use super::seed::{self, Seeding};
 use super::{SERVICES, Service, managed_identity};
 
@@ -378,28 +379,23 @@ pub(super) fn banner(
         );
         settings.push('\n');
     }
-    let resource_manager = endpoint(origins, Host::ResourceManager);
     // The Azure CLI writes the public cloud's sign-in authority without a trailing slash and
     // its other endpoints with one, so the commands do the same.
-    let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
-    let graph = endpoint(origins, Host::Graph);
-    let tenants = seed::banner_section(seeding, authority);
-    let cloud = origins.cloud();
-    let name = &cloud.name;
-    let audience = cloud.resource_manager_audience();
-    let key_vault = origins
-        .key_vault_dns_suffix()
-        .map(|suffix| format!(" --suffix-keyvault-dns .{suffix}"))
-        .unwrap_or_default();
+    let registration = Registration::for_listeners(
+        origins.cloud(),
+        endpoint(origins, Host::ResourceManager),
+        endpoint(origins, Host::Authority),
+        endpoint(origins, Host::Graph),
+        origins.key_vault_dns_suffix(),
+    );
+    let register = registration.azure_cli_arguments().join(" ");
+    let tenants = seed::banner_section(seeding, &registration.authority);
+    let name = &registration.name;
     format!(
         "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
          {endpoints}\n{tenants}To use the Azure CLI with Azure Double, register it as a cloud and \
-         select it:\n\n  az cloud register --name {name} --endpoint-resource-manager \
-         {resource_manager} \
-         --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
-         {audience} --endpoint-microsoft-graph-resource-id {graph}{key_vault} \
-         --skip-endpoint-discovery\n  \
-         az cloud set --name {name}\n\n{settings}Press Ctrl+C to stop.\n"
+         select it:\n\n  az {register}\n  az cloud set --name {name}\n\n{settings}Press Ctrl+C \
+         to stop.\n"
     )
 }
 

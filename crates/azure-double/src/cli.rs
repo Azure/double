@@ -11,6 +11,8 @@ use crate::environment::{Environment, Variable};
 use crate::management::Catalog;
 
 mod certificate;
+mod change;
+mod cloud;
 mod directory;
 mod management;
 mod portal;
@@ -18,10 +20,14 @@ mod start;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
-const BUILT_IN_GROUPS: [(&str, &str); 4] = [
+const BUILT_IN_GROUPS: [(&str, &str); 5] = [
     (
         "certificate",
         "Manage the installation root for HTTPS certificates.",
+    ),
+    (
+        "cloud",
+        "Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.",
     ),
     ("directory", "Check a tenant document."),
     (
@@ -109,6 +115,7 @@ fn dispatch(
         Some(flag) if flag == "--help" => true,
         Some(flag) if flag == "--version" => false,
         Some(group) if group == "certificate" => return certificate::run(args, environment),
+        Some(group) if group == "cloud" => return cloud::run(args, environment),
         Some(group) if group == "directory" => return directory::run(args),
         Some(group) if group == "portal" => {
             return portal::run(args, &providers, catalog, services);
