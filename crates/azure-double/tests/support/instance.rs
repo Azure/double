@@ -201,7 +201,20 @@ pub fn send_to(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Answer {
-    let mut stream = TcpStream::connect((address, port)).expect("the listener accepts");
+    let stream = TcpStream::connect((address, port)).expect("the listener accepts");
+    send_on(stream, host, method, path, headers, body)
+}
+
+/// Sends one HTTP/1.1 request on `stream`, a connection already open, with `host` in the `Host`
+/// header.
+pub fn send_on(
+    mut stream: TcpStream,
+    host: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Answer {
     stream
         .set_read_timeout(Some(HANG_LIMIT))
         .expect("the timeout is valid");
