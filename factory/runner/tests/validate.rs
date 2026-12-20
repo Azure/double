@@ -594,9 +594,9 @@ fn validate_rejects_misspelled_field() {
 
 type Edit = fn(&mut Value);
 
-/// Edited copies that are still valid, because they spell the same values differently or sit at
-/// a bound.
-const VALID: [(&str, Edit); 4] = [
+/// Edited copies that are still valid, because they spell the same values differently, sit at
+/// a bound, or use an optional field.
+const VALID: [(&str, Edit); 6] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -606,6 +606,18 @@ const VALID: [(&str, Edit); 4] = [
     }),
     ("largest spending limit", |w| {
         step(w, "select-scope")["limits"]["spending"] = i64::MAX.into();
+    }),
+    ("optional read of a later step", |w| {
+        let discover = step(w, "discover-behavior");
+        discover["optional_inputs"] = json!(["publish-results"]);
+        push(&mut discover["validation"], "{input:publish-results}");
+    }),
+    ("branch that holds with its output's block", |w| {
+        let hold = json!({ "when": "/official_implementation", "to": "blocked", "hold": "/block" });
+        push(
+            &mut step(w, "select-scope")["transitions"]["branches"],
+            hold,
+        );
     }),
 ];
 
@@ -1108,6 +1120,63 @@ const CASES: &[(&str, &str, Edit)] = &[
             );
         },
     ),
+    (
+        "optional input the step also reads",
+        "step `discover-behavior`: optional input `select-scope` is also one of the step's inputs",
+        |w| {
+            step(w, "discover-behavior")["optional_inputs"] = json!(["select-scope"]);
+        },
+    ),
+    (
+        "optional workflow input",
+        "step `discover-behavior`: optional input `versions` is not another step",
+        |w| {
+            step(w, "discover-behavior")["optional_inputs"] = json!(["versions"]);
+        },
+    ),
+    (
+        "step that lists itself as an optional input",
+        "step `discover-behavior`: optional input `discover-behavior` is not another step",
+        |w| {
+            step(w, "discover-behavior")["optional_inputs"] = json!(["discover-behavior"]);
+        },
+    ),
+    (
+        "hold on a branch that doesn't block",
+        "step `select-scope`: branch hold `/block` needs a branch to `blocked`",
+        |w| {
+            step(w, "select-scope")["transitions"]["branches"][0]["hold"] = "/block".into();
+        },
+    ),
+    (
+        "hold that names no output property",
+        "step `select-scope`: branch hold `/reason` is not a property in the output schema",
+        |w| {
+            let hold = json!({
+                "when": "/official_implementation", "to": "blocked", "hold": "/reason"
+            });
+            push(
+                &mut step(w, "select-scope")["transitions"]["branches"],
+                hold,
+            );
+        },
+    ),
+    (
+        "hold that names a boolean",
+        "step `select-scope`: branch hold `/official_implementation` names a property that can't \
+         hold a block: an object with `cause` and `clears`",
+        |w| {
+            let hold = json!({
+                "when": "/official_implementation",
+                "to": "blocked",
+                "hold": "/official_implementation",
+            });
+            push(
+                &mut step(w, "select-scope")["transitions"]["branches"],
+                hold,
+            );
+        },
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1136,6 +1205,11 @@ const CHECKER_ONLY: &[&str] = &[
     "no path to complete",
     "unreachable step",
     "read before its step passes",
+    "optional input the step also reads",
+    "optional workflow input",
+    "step that lists itself as an optional input",
+    "hold that names no output property",
+    "hold that names a boolean",
 ];
 
 #[test]

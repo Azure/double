@@ -54,7 +54,7 @@ impl Run {
         let charge = recovered.charge(pending.reserved);
         let verified = match &step.after_interruption {
             Some(Interruption::Verify { command }) => {
-                let argv = self.expand(command, &pending.inputs, None);
+                let argv = self.expand(step, command, &pending.inputs, None);
                 Some(self.verify(&argv, limit(step)?))
             }
             _ => None,

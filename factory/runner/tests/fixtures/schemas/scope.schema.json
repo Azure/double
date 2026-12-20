@@ -7,6 +7,7 @@
   "properties": {
     "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
     "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
-    "official_implementation": { "type": "boolean" }
+    "official_implementation": { "type": "boolean" },
+    "block": { "type": "object" }
   }
 }

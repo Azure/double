@@ -12,9 +12,10 @@ use std::{fs, path::Path};
 impl Run {
     /// Supplies or changes a workflow input. A change restarts the walk from the start step, so
     /// results whose inputs still match are reused and only dependent steps run again, and it
-    /// ends any route back, so the walk keeps the workflow's ordinary step order. The
-    /// record keeps `command` with the input's version before and after, even when the file
-    /// matched the latest version and nothing changed.
+    /// ends any route back, so the walk keeps the workflow's ordinary step order. An optional
+    /// input then reads only results the new walk runs or reuses. The record keeps `command` with
+    /// the input's version before and after, even when the file matched the latest version and
+    /// nothing changed.
     pub(crate) fn supply(
         &mut self,
         name: &str,
@@ -49,6 +50,7 @@ impl Run {
             self.record.current = self.workflow.start.clone();
             self.record.status = Status::Running;
             self.record.blocked = None;
+            self.record.walked.clear();
         }
         let to = self.record.inputs.get(name).copied().unwrap_or_default();
         let name = name.to_owned();

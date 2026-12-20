@@ -26,6 +26,10 @@ pub(crate) struct Record {
     pub(crate) blocked: Option<Block>,
     pub(crate) results: Vec<StepResult>,
     pub(crate) transitions: Vec<Transition>,
+    /// The latest passing result each step ran or reused on the current walk from the start
+    /// step, by its position in `results`. A changed input starts a new walk.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) walked: BTreeMap<String, usize>,
     pub(crate) repairs: Vec<Repair>,
     /// The commands that started the run and each that resumed it, in order.
     #[serde(default)]
@@ -284,6 +288,22 @@ pub(crate) struct Block {
     /// For `check-binary-changed`, the pinned file and the file found now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) check: Option<Box<Changed>>,
+    /// For a branch that holds the run, the block from the step's checked output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) hold: Option<Hold>,
+}
+
+/// The block a step's checked output records when a branch holds the run: why the run stops,
+/// the input whose new version resumes it, if any, and what clears the cause. Every other field
+/// of the block, such as the items that need a decision, is kept as the output wrote it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Hold {
+    pub(crate) cause: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) input: Option<String>,
+    pub(crate) clears: String,
+    #[serde(flatten)]
+    pub(crate) rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

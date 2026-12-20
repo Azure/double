@@ -1044,6 +1044,242 @@ fn blocked_step_resumes_same_run() {
     assert_eq!(s.next("blocked"), "run `blocked` is complete");
 }
 
+/// `write` reads the output of `extra` when the run went through it, and runs without it when
+/// `choose` sent the run straight to `write`.
+const OPTIONAL: &str = r#"
+name: optional
+inputs: [scope]
+required_checks: [scenarios]
+start: choose
+steps:
+  - id: choose
+    kind: agent
+    agent: Linden
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: write
+      failure: choose
+      branches:
+        - when: /expectation
+          to: extra
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: extra
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: write, failure: extra }
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: write
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    optional_inputs: [extra]
+    output_schema: result.schema.json
+    validation: [git, rev-parse, --sq-quote, "{input:extra}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: write }
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// An optional input is the step's output file on a path that passed that step, and is absent
+/// from the work order and empty in the prompt and validation arguments on a path that didn't.
+#[test]
+fn an_optional_input_is_empty_until_its_step_passes() {
+    let s = Scratch::new("optional-input");
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(prompts.join("write.md"), "Extra: [{input:extra}]\n").unwrap();
+    let mut seen = Vec::new();
+    for (run, through) in [("without", false), ("with", true)] {
+        s.start(run, OPTIONAL, "9", &["scope=scope.txt"]);
+        s.next(run);
+        let chosen = format!("{{\"expectation\": {through}}}\n");
+        s.submit(run, "choose", &chosen, "1");
+        if through {
+            assert_eq!(s.next(run)["step"], "extra");
+            s.submit(run, "extra", "{}\n", "1");
+        }
+        let order = s.next(run);
+        assert_eq!(order["step"], "write", "{run}");
+        let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+        s.submit(run, "write", "{}\n", "1");
+        assert_eq!(s.next(run), format!("run `{run}` is complete"));
+        let checked = s.results(run, "write")[0]["validation"][3].clone();
+        seen.push((order["inputs"].get("extra").cloned(), prompt, checked));
+    }
+
+    let (input, prompt, argument) = &seen[0];
+    assert_eq!(input, &None);
+    assert!(prompt.starts_with("Extra: []\n"), "{prompt}");
+    assert_eq!(argument, "");
+    let (input, prompt, argument) = &seen[1];
+    let file = input.as_ref().and_then(Value::as_str).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "{}\n");
+    assert!(
+        prompt.starts_with(&format!("Extra: [{file}]\n")),
+        "{prompt}"
+    );
+    assert_eq!(argument, file);
+}
+
+/// After `supply` of a changed input sends the run past `extra`, `write` doesn't read the result
+/// `extra` passed on the earlier walk: its work order omits the file, and the prompt and
+/// validation argument are empty.
+#[test]
+fn an_optional_input_reads_only_the_current_walk() {
+    let s = Scratch::new("optional-walk");
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(prompts.join("write.md"), "Extra: [{input:extra}]\n").unwrap();
+    s.start("r", OPTIONAL, "9", &["scope=scope.txt"]);
+    s.next("r");
+    s.submit("r", "choose", "{\"expectation\": true}\n", "1");
+    assert_eq!(s.next("r")["step"], "extra");
+    s.submit("r", "extra", "{}\n", "1");
+    assert!(s.next("r")["inputs"].get("extra").is_some());
+    s.submit("r", "write", "{}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["step"], "choose");
+    s.submit("r", "choose", "{\"expectation\": false}\n", "1");
+    let order = s.next("r");
+    assert_eq!(order["step"], "write");
+    assert_eq!(order["inputs"].get("extra"), None);
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with("Extra: []\n"), "{prompt}");
+    s.submit("r", "write", "{}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+    assert_eq!(s.results("r", "write")[1]["validation"][3], "");
+}
+
+/// `choose` holds the run with the block in its checked output. `record` reads `notes`, which
+/// `choose` doesn't read.
+const HELD: &str = r#"
+name: held
+inputs: [scope, notes]
+required_checks: [scenarios]
+start: choose
+steps:
+  - id: choose
+    kind: agent
+    agent: Linden
+    inputs: [scope]
+    output_schema: held.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [scenarios]
+    transitions:
+      success: record
+      failure: choose
+      branches:
+        - when: /held
+          to: blocked
+          hold: /block
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: record
+    kind: command
+    command: [git, hash-object, "{input:notes}"]
+    inputs: [notes]
+    output_schema: held.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+const HELD_SCHEMA: &str =
+    r#"{"type":"object","properties":{"held":{"type":"boolean"},"block":{"type":"object"}}}"#;
+
+/// A branch to `blocked` that names its output's block shows the whole block: its cause, the items
+/// that need a decision, the input whose new version resumes the run, and what clears it, also when
+/// `supply` walks the run again and reuses the holding result. A block that names no input
+/// resumes on a corrected input.
+#[test]
+fn a_held_branch_shows_the_checked_block() {
+    let s = Scratch::new("held");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    s.start("r", HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    let block = json!({
+        "cause": "The request names no outcome.",
+        "items": [{ "id": "outcome", "needs": "an outcome" }],
+        "input": "scope",
+        "clears": "One `Outcome:` line in the scope.",
+    });
+    s.next("r");
+    s.submit(
+        "r",
+        "choose",
+        &json!({ "held": true, "block": block }).to_string(),
+        "1",
+    );
+    let expected = json!({
+        "step": "choose",
+        "cause": "failure-transition",
+        "resume_when": "a new `scope` input",
+        "role": null,
+        "decision": null,
+        "hold": block,
+    });
+    assert_eq!(s.next("r")["blocked"], expected);
+
+    fs::write(s.work.join("notes.txt"), "second\n").unwrap();
+    s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+    assert_eq!(s.next("r")["blocked"], expected);
+    assert_eq!(s.results("r", "choose").len(), 1);
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["step"], "choose");
+    let unnamed = json!({
+        "cause": "The package can't run offline.",
+        "clears": "A package that runs offline.",
+    });
+    let output = json!({ "held": true, "block": unnamed }).to_string();
+    s.submit("r", "choose", &output, "1");
+    let blocked = &s.next("r")["blocked"];
+    assert_eq!(
+        (&blocked["resume_when"], &blocked["hold"]),
+        (&json!("a corrected input"), &unnamed)
+    );
+}
+
+/// A branch that holds the run with a block its checked output lacks, or with a block that has no
+/// `clears`, blocks the run on a corrected output and says what is wrong with the block.
+#[test]
+fn a_held_branch_without_its_block_asks_for_a_corrected_output() {
+    let s = Scratch::new("held-missing");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    s.start("r", HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.next("r");
+    s.submit("r", "choose", "{\"held\": true}\n", "1");
+    let blocked = s.next("r")["blocked"].clone();
+    let missing = "a corrected output: the checked output has no block at `/block`";
+    assert_eq!(
+        (&blocked["resume_when"], &blocked["hold"]),
+        (&json!(missing), &Value::Null)
+    );
+
+    fs::write(s.work.join("scope.txt"), "gadgets\n").unwrap();
+    s.ok("r", "supply", &["--input", "scope=scope.txt"]);
+    assert_eq!(s.next("r")["step"], "choose");
+    let output = json!({ "held": true, "block": { "cause": "No outcome." } }).to_string();
+    s.submit("r", "choose", &output, "1");
+    let malformed =
+        "a corrected output: the block at `/block` is malformed: missing field `clears`";
+    assert_eq!(s.next("r")["blocked"]["resume_when"], malformed);
+}
+
 #[test]
 fn authorization_increase_keeps_spending() {
     let s = Scratch::new("authorize");

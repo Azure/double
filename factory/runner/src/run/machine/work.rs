@@ -66,12 +66,13 @@ impl Run {
     }
 
     /// Expands the step's prompt template, `factory/prompts/<workflow>/<step>.md` under the
-    /// working directory, by replacing each `{input:NAME}` with the input's retained file,
-    /// adds the step's repair tasks, and retains the result. A line that cites an input other
-    /// than the step's own earlier output, which the step neither has nor reads during a route
-    /// back, is left out, so a run pinned to an older workflow gets a newer template without
-    /// the instructions that need what its workflow doesn't pass. The step's contract is the
-    /// one its validation passes after `--contract`:
+    /// working directory, by replacing each `{input:NAME}` with the input's retained file and
+    /// each optional input whose step hasn't passed with nothing, even when that step takes part
+    /// in a route back, adds the step's repair tasks, and retains the result. A line that cites
+    /// an input other than the step's own earlier output or one of its optional inputs, which
+    /// the step neither has nor reads during a route back, is left out, so a run pinned to an
+    /// older workflow gets a newer template without the instructions that need what its workflow
+    /// doesn't pass. The step's contract is the one its validation passes after `--contract`:
     /// a line that cites `{contract:N}` stays only for contract `N` or later, and one that cites
     /// `{contract:<N}` only for a contract before `N`, so a run pinned to an older contract gets
     /// that contract's instructions; each `{contract}` becomes the step's contract, and a line
@@ -97,10 +98,12 @@ impl Run {
                 return Err(format!("cannot read the prompt `{template}`: {error}"));
             }
         };
-        // A step reads the output of a step that routes back to it, and its own earlier output,
-        // only during a route back, or, with `reads_own_output`, once it has an earlier output.
-        // Its own placeholder reads `none` otherwise, also in a newer prompt that a run pinned to
-        // a workflow without `reads_own_output` dispatches.
+        // A declared optional input whose step hasn't passed is empty. Otherwise a step reads
+        // the output of a step that routes back to it, and its own earlier output, only during a
+        // route back, or, with `reads_own_output`, once it has an earlier output. Its own
+        // placeholder reads `none` otherwise, also in a newer prompt that a run pinned to a
+        // workflow without `reads_own_output` dispatches.
+        let optional = &self.step(id)?.optional_inputs;
         let routed: Vec<&str> = self
             .workflow
             .routed_from(id)
@@ -110,8 +113,13 @@ impl Run {
         let step = self.step(id)?;
         let contract = step.contract();
         let draft = self.draft(id);
+        let known = |name: &str| {
+            inputs.contains_key(name)
+                || routed.contains(&name)
+                || optional.iter().any(|input| input == name)
+        };
         let kept = |line: &str| {
-            cited(line).all(|name| inputs.contains_key(name) || routed.contains(&name))
+            cited(line).all(&known)
                 && conditions(line).all(|(_, condition)| condition.admits(contract))
         };
         let cites_check = |line: &str| line.contains("{check}") || line.contains("{draft}");
@@ -121,7 +129,7 @@ impl Run {
                     .split_inclusive('\n')
                     .any(|line| kept(line) && cites_check(line)) =>
             {
-                Some(self.draft_check(argv, inputs, &draft)?)
+                Some(self.draft_check(step, argv, inputs, &draft)?)
             }
             _ => None,
         };
@@ -148,6 +156,9 @@ impl Run {
             let file = self.store.path(cited).display().to_string();
             text.replace(&format!("{{input:{name}}}"), &file)
         });
+        for name in optional.iter().filter(|name| !inputs.contains_key(*name)) {
+            expanded = expanded.replace(&format!("{{input:{name}}}"), "");
+        }
         for name in routed {
             expanded = expanded.replace(&format!("{{input:{name}}}"), "none");
         }
@@ -173,6 +184,7 @@ impl Run {
     /// the only verdict.
     fn draft_check(
         &self,
+        step: &Step,
         argv: &[String],
         inputs: &BTreeMap<String, String>,
         draft: &Path,
@@ -186,7 +198,7 @@ impl Run {
             })?;
         }
         let draft = draft.display().to_string();
-        let mut words = self.expand(argv, inputs, None);
+        let mut words = self.expand(step, argv, inputs, None);
         if let Some(program) = words.first_mut()
             && let Some(file) = locate(program, &self.record.workdir)
         {

@@ -128,7 +128,12 @@ fn contract(workflow: &Workflow, step: &Step, dir: &Path) -> Vec<String> {
             findings.push(format!("`{check}` is not a required check of the workflow"));
         }
     }
-    findings.extend(transitions(workflow, step, schema.as_ref()));
+    let base = step
+        .output_schema
+        .as_ref()
+        .and_then(|location| dir.join(location).parent().map(Path::to_path_buf));
+    let schema = schema.as_ref().zip(base.as_deref());
+    findings.extend(transitions(workflow, step, schema));
     findings.extend(limits(step));
     if step.ask_again_after_commit && step.kind != Some(Kind::Agent) {
         findings.push("only an agent step may set `ask_again_after_commit`".into());
@@ -173,27 +178,46 @@ fn performer(step: &Step) -> Vec<String> {
 }
 
 fn inputs(workflow: &Workflow, step: &Step) -> Vec<String> {
-    let Some(inputs) = &step.inputs else {
-        return vec!["no inputs list".into()];
-    };
-    inputs
+    let mut findings: Vec<String> = step
+        .optional_inputs
         .iter()
-        .filter(|input| {
-            *input == &step.id
-                || !(workflow.inputs.contains(input)
-                    || workflow.steps.iter().any(|other| &other.id == *input))
+        .filter_map(|name| {
+            if *name == step.id || !workflow.steps.iter().any(|other| other.id == *name) {
+                Some(format!("optional input `{name}` is not another step"))
+            } else if step.inputs.iter().flatten().any(|input| input == name) {
+                Some(format!(
+                    "optional input `{name}` is also one of the step's inputs"
+                ))
+            } else {
+                None
+            }
         })
-        .map(|input| format!("input `{input}` is neither a workflow input nor another step"))
-        .collect()
+        .collect();
+    let Some(inputs) = &step.inputs else {
+        findings.push("no inputs list".into());
+        return findings;
+    };
+    findings.extend(
+        inputs
+            .iter()
+            .filter(|input| {
+                *input == &step.id
+                    || !(workflow.inputs.contains(input)
+                        || workflow.steps.iter().any(|other| &other.id == *input))
+            })
+            .map(|input| format!("input `{input}` is neither a workflow input nor another step")),
+    );
+    findings
 }
 
-/// Reports each `{input:NAME}` argument that names no input of the step and no step that routes
-/// back to it. The runner leaves such an argument as it is written, so the program would receive
-/// the placeholder itself.
+/// Reports each `{input:NAME}` argument that names neither an input nor an optional input of the
+/// step, nor a step that routes back to it. The runner replaces such an argument with an empty
+/// one, so the program would receive nothing where the author meant a file.
 fn placeholders(workflow: &Workflow, step: &Step) -> Vec<String> {
     let Some(inputs) = &step.inputs else {
         return Vec::new();
     };
+    let inputs: Vec<&String> = inputs.iter().chain(&step.optional_inputs).collect();
     let verify = match &step.after_interruption {
         Some(Interruption::Verify { command }) => Some(command),
         _ => None,
@@ -250,18 +274,56 @@ fn target(workflow: &Workflow, to: &str) -> bool {
     [COMPLETE, BLOCKED].contains(&to) || workflow.steps.iter().any(|step| step.id == to)
 }
 
+/// Follows a JSON pointer through the schema's `properties` to the property it names.
+fn property<'a>(schema: &'a Value, pointer: &str) -> Option<&'a Value> {
+    crate::pointer::tokens(pointer)
+        .filter(|_| pointer.starts_with('/'))?
+        .iter()
+        .try_fold(schema, |node, name| node.get("properties")?.get(name))
+}
+
+/// Follows the node's `$ref` chain, within the schema or to a schema file relative to `base`,
+/// up to eight references deep. `None` when a reference doesn't resolve.
+fn resolved(schema: &Value, base: &Path, node: &Value) -> Option<Value> {
+    let (mut root, mut base, mut node) = (schema.clone(), base.to_path_buf(), node.clone());
+    for _ in 0..8 {
+        let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
+            return Some(node);
+        };
+        let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+        if !file.is_empty() {
+            let path = base.join(file);
+            root = serde_json::from_str(&fs::read_to_string(&path).ok()?).ok()?;
+            base = path.parent()?.to_path_buf();
+        }
+        node = root.pointer(fragment)?.clone();
+    }
+    None
+}
+
+/// Whether a schema node admits a block: an object, and when its properties are closed, one
+/// that declares `cause` and `clears`.
+fn holds_block(node: &Value) -> bool {
+    let object = match node.get("type") {
+        None => node != &Value::Bool(false),
+        Some(Value::String(kind)) => kind == "object",
+        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "object"),
+        Some(_) => false,
+    };
+    let declares = |name: &str| node.get("properties").and_then(|p| p.get(name)).is_some();
+    let closed = node.get("additionalProperties") == Some(&Value::Bool(false));
+    object && (!closed || (declares("cause") && declares("clears")))
+}
+
 /// Follows a JSON pointer through the schema's `properties` and reports whether its `type` is
 /// `kind`.
 fn typed_property(schema: &Value, pointer: &str, kind: &str) -> bool {
-    let Some(path) = crate::pointer::tokens(pointer).filter(|_| pointer.starts_with('/')) else {
-        return false;
-    };
-    path.iter()
-        .try_fold(schema, |node, name| node.get("properties")?.get(name))
-        .is_some_and(|node| node.get("type") == Some(&Value::from(kind)))
+    property(schema, pointer).is_some_and(|node| node.get("type") == Some(&Value::from(kind)))
 }
 
-fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<String> {
+/// Checks the step's transitions. `schema` is the output schema with the directory its
+/// references are relative to.
+fn transitions(workflow: &Workflow, step: &Step, schema: Option<(&Value, &Path)>) -> Vec<String> {
     let rules = &step.transitions;
     let mut findings = Vec::new();
     if rules.success.is_none() {
@@ -312,17 +374,42 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<
                     branch.to
                 ));
             }
-            if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "array")) {
+            if schema.is_some_and(|(schema, _)| !typed_property(schema, &branch.when, "array")) {
                 findings.push(format!(
                     "route back condition `{}` is not an array in the output schema",
                     branch.when
                 ));
             }
-        } else if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "boolean")) {
+        } else if schema.is_some_and(|(schema, _)| !typed_property(schema, &branch.when, "boolean"))
+        {
             findings.push(format!(
                 "branch condition `{}` is not a boolean in the output schema",
                 branch.when
             ));
+        }
+        let Some(hold) = &branch.hold else {
+            continue;
+        };
+        if branch.to != BLOCKED {
+            findings.push(format!(
+                "branch hold `{hold}` needs a branch to `{BLOCKED}`"
+            ));
+        }
+        let Some((schema, base)) = schema else {
+            continue;
+        };
+        match property(schema, hold).map(|node| resolved(schema, base, node)) {
+            None => findings.push(format!(
+                "branch hold `{hold}` is not a property in the output schema"
+            )),
+            Some(None) => findings.push(format!(
+                "branch hold `{hold}` names a schema reference that doesn't resolve"
+            )),
+            Some(Some(node)) if !holds_block(&node) => findings.push(format!(
+                "branch hold `{hold}` names a property that can't hold a block: an object with \
+                 `cause` and `clears`"
+            )),
+            Some(Some(_)) => {}
         }
     }
     findings

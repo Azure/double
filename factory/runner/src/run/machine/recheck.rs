@@ -19,14 +19,15 @@ use std::{collections::BTreeSet, fs};
 type Planned = (usize, Vec<String>, String, Check);
 
 impl Run {
-    /// Runs the check of each step's latest result that passed, or only step `only`'s, in record
-    /// order, and stops at the first that fails. A failure records a repair task, makes that
-    /// result failing, takes the step's failure transition, and makes every later passing result
-    /// that read the rejected output, directly or through another such result, failing too, so
-    /// those steps run again. Earlier steps and the budget don't change. The record keeps
-    /// `command` with what it checked either way. Returns what changed and, when a check failed,
-    /// where its failure transition sent the run. Nothing is recorded when a step can't be
-    /// checked, or when a check program's file changed after it was read.
+    /// Runs the check of each step's result that the current walk ran or reused, or, for a step
+    /// the walk hasn't reached, its latest result, when that result passed, or only step
+    /// `only`'s, in record order, and stops at the first that fails. A failure records a repair
+    /// task, makes that result failing, takes the step's failure transition, and makes every
+    /// later passing result that read the rejected output, directly or through another such
+    /// result, failing too, so those steps run again. Earlier steps and the budget don't change.
+    /// The record keeps `command` with what it checked either way. Returns what changed and,
+    /// when a check failed, where its failure transition sent the run. Nothing is recorded when
+    /// a step can't be checked, or when a check program's file changed after it was read.
     pub(crate) fn revalidate(
         &mut self,
         only: Option<&str>,
@@ -42,25 +43,28 @@ impl Run {
         if let Some(id) = only {
             self.step(id)?;
         }
-        let latest: Vec<usize> = self
+        let chosen: Vec<usize> = self
             .workflow
             .steps
             .iter()
             .filter(|step| only.is_none_or(|id| id == step.id))
             .filter_map(|step| {
-                self.record
-                    .results
-                    .iter()
-                    .rposition(|result| result.step == step.id)
+                let walked = self.record.walked.get(&step.id).copied();
+                walked.or_else(|| {
+                    self.record
+                        .results
+                        .iter()
+                        .rposition(|result| result.step == step.id)
+                })
             })
             .filter(|&index| self.record.results[index].passed)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        if let (Some(id), true) = (only, latest.is_empty()) {
+        if let (Some(id), true) = (only, chosen.is_empty()) {
             return Err(format!("step `{id}` has no passing result to check again"));
         }
-        let planned = self.planned(&latest)?;
+        let planned = self.planned(&chosen)?;
         let mut steps = Vec::new();
         for (index, argv, output, check) in planned {
             let result = &self.record.results[index];
@@ -118,18 +122,19 @@ impl Run {
         Ok((change, None))
     }
 
-    /// For each of the results at `latest`, the check's arguments, the output it reads, and the
+    /// For each of the results at `chosen`, the check's arguments, the output it reads, and the
     /// program found for it now with the file's SHA-256. Fails on the first step whose program
     /// can't be found or read, before any check runs.
-    fn planned(&self, latest: &[usize]) -> Result<Vec<Planned>, String> {
+    fn planned(&self, chosen: &[usize]) -> Result<Vec<Planned>, String> {
         let mut planned = Vec::new();
-        for &index in latest {
+        for &index in chosen {
             let result = &self.record.results[index];
             let step = self.step(&result.step)?;
             let output = result.output.clone().ok_or_else(|| {
                 format!("step `{}` passed without a retained output", result.step)
             })?;
             let argv = self.expand(
+                step,
                 step.validation.as_deref().unwrap_or_default(),
                 &result.inputs,
                 Some(&output),

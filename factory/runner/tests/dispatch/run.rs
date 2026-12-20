@@ -1,5 +1,5 @@
 //! `runner run` behavior through the CLI, with the stand-in as the dispatch program.
-use crate::support::{BUILD, PLAN, Scratch, start_args, text};
+use crate::support::{BUILD, FLOW, PLAN, Scratch, start_args, text};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -179,6 +179,43 @@ pub(crate) fn run_completes_a_workflow() {
     );
     assert_eq!(status["repairs"].as_array().unwrap().len(), 1);
     assert_eq!(results(&status, "record")[0]["passed"], true);
+}
+
+/// `runner run` ends a run that a branch holds with the whole block from the step's checked
+/// output: its cause, the items that need a decision, the input whose new version resumes the run,
+/// and what clears it.
+pub(crate) fn run_shows_a_held_block() {
+    let scratch = Scratch::new("held");
+    let schema =
+        r#"{"type":"object","properties":{"held":{"type":"boolean"},"block":{"type":"object"}}}"#;
+    fs::write(scratch.work.join("result.schema.json"), schema).unwrap();
+    let block = json!({
+        "cause": "The request names no outcome.",
+        "items": [{ "id": "outcome", "needs": "an outcome" }],
+        "input": "scope",
+        "clears": "One `Outcome:` line in the scope.",
+    });
+    let plan = format!("{}\n", json!({ "held": true, "block": block }));
+    fs::write(scratch.work.join("plan.json"), &plan).unwrap();
+    let flow = FLOW.replacen(
+        "    transitions: { success: build, failure: plan }\n",
+        "    transitions:\n      success: build\n      failure: plan\n      branches:\n        \
+         - when: /held\n          to: blocked\n          hold: /block\n",
+        1,
+    );
+    fs::write(scratch.work.join("flow.yaml"), flow).unwrap();
+    scratch.answers(&json!({ "plan": [{ "output": plan, "spent": 2 }] }));
+
+    let out = scratch.start("held", "20");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let line: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    let blocked = &line["blocked"];
+    assert_eq!(
+        (&blocked["step"], &blocked["resume_when"], &blocked["hold"]),
+        (&json!("plan"), &json!("a new `scope` input"), &block)
+    );
+    assert_eq!(scratch.dispatched_steps(), ["plan"]);
 }
 
 /// Kills the runner while the dispatch program is still working on `build`.

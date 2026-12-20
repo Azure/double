@@ -26,12 +26,16 @@ impl Run {
             .collect()
     }
 
-    /// Whether `repair` is about step `id`'s work on `inputs`. The failed attempt read the same
-    /// file for every input it shares with `id`, so a step's own tasks count only on the same
-    /// inputs, as its attempts do. When the files it read descend from `id`'s output, directly
-    /// or through other steps' outputs, that output came from `id` on `inputs`, so a changed
-    /// input that reached `id` makes a later step's task stale.
+    /// Whether `repair` is about step `id`'s work on `inputs`. A step's own tasks count only on
+    /// the same inputs, as its attempts do: the failed attempt read every one of them, an
+    /// optional or route-back input included, and nothing else. Another step's failed attempt
+    /// read the same file for every input it shares with `id`. When the files it read descend
+    /// from `id`'s output, directly or through other steps' outputs, that output came from `id`
+    /// on `inputs`, so a changed input that reached `id` makes a later step's task stale.
     fn current(&self, repair: &Repair, id: &str, inputs: &BTreeMap<String, String>) -> bool {
+        if repair.step == id {
+            return &repair.inputs == inputs;
+        }
         let shared = repair
             .inputs
             .iter()

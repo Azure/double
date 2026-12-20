@@ -46,34 +46,36 @@ impl Run {
         }
     }
 
-    /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations. An
-    /// `{input:STEP}` that names a step routing back, or a step's own earlier output, with no
-    /// route back active or no earlier output, is `none`.
+    /// Replaces `{output}` and `{input:NAME}` arguments of `step` with retained file locations.
+    /// An `{input:NAME}` that `inputs` lacks and that `step` declares optional, an optional input
+    /// whose step hasn't passed, becomes an empty argument, even when that step takes part in a
+    /// route back. Any other `{input:STEP}` that names a step routing back, or a step's own
+    /// earlier output, with no route back active or no earlier output, is `none`.
     pub(super) fn expand(
         &self,
+        step: &Step,
         argv: &[String],
         inputs: &BTreeMap<String, String>,
         output: Option<&str>,
     ) -> Vec<String> {
+        let file = |cited: &str| self.store.path(cited).display().to_string();
         argv.iter()
-            .map(|arg| {
-                let cited = match cited_input(arg) {
-                    Some(name)
-                        if !inputs.contains_key(name)
-                            && (self.workflow.routes_back(name)
-                                || self.workflow.routed_to(name)
-                                || self.workflow.reads_own_output(name)) =>
-                    {
-                        return "none".to_owned();
-                    }
-                    Some(name) => inputs.get(name).map(String::as_str),
-                    None if arg == "{output}" => output,
-                    None => None,
-                };
-                cited.map_or_else(
-                    || arg.clone(),
-                    |cited| self.store.path(cited).display().to_string(),
-                )
+            .map(|arg| match cited_input(arg) {
+                Some(name)
+                    if !inputs.contains_key(name)
+                        && !step.optional_inputs.iter().any(|optional| optional == name)
+                        && (self.workflow.routes_back(name)
+                            || self.workflow.routed_to(name)
+                            || self.workflow.reads_own_output(name)) =>
+                {
+                    "none".to_owned()
+                }
+                Some(name) => inputs
+                    .get(name)
+                    .map(String::as_str)
+                    .map_or_else(String::new, file),
+                None if arg == "{output}" => output.map_or_else(|| arg.clone(), file),
+                None => arg.clone(),
             })
             .collect()
     }
