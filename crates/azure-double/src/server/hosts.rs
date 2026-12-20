@@ -6,10 +6,8 @@
 //! answer 421 (Misdirected Request) when the connection can't serve that name (RFC 9110,
 //! sections 7.4 and 15.5.20).
 
-use std::net::IpAddr;
-
 use azure_double_provider::Host;
-use azure_double_provider::authority::wildcard_target_matches;
+use azure_double_provider::authority::listener_host;
 use azure_double_tls::host_matches;
 
 /// The host that answers a request, or `None` when the listener can't serve the name the request
@@ -24,30 +22,7 @@ pub(super) fn choose(
     server_name: Option<&str>,
     target: Option<&str>,
 ) -> Option<Host> {
-    if let Some((host, _)) = hosts.first()
-        && hosts
-            .iter()
-            .all(|(other, name)| other == host && !name.starts_with("*."))
-    {
-        return Some(*host);
-    }
-    let target = target?;
-    match server_name {
-        // The certificate was chosen for the server name, so it may not cover another name.
-        Some(server_name) if !server_name.eq_ignore_ascii_case(target) => return None,
-        // Only a client that connects to an IP address sends no server name (RFC 6066, section 3).
-        None if target.parse::<IpAddr>().is_err() => return None,
-        _ => {}
-    }
-    hosts
-        .iter()
-        .find(|(_, name)| !name.starts_with("*.") && name.eq_ignore_ascii_case(target))
-        .or_else(|| {
-            hosts
-                .iter()
-                .find(|(_, name)| wildcard_target_matches(name, target))
-        })
-        .map(|(host, _)| *host)
+    listener_host(hosts, server_name, target)
 }
 
 /// The host a request that [`choose`] refuses is recorded under: the host whose name the client

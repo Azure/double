@@ -1,6 +1,6 @@
 # Azure Resource Manager
 
-Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), and to [sign in with the Azure CLI](#sign-in-with-the-azure-cli). Registration changes the CLI configuration. It does not sign you in or create any resources.
+Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), and to [sign in with the Azure CLI](#sign-in-with-the-azure-cli). Registration changes the CLI configuration. It does not sign you in or create any resources. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](#key-vault-vaults).
 
 ## Register a local cloud
 
@@ -196,6 +196,10 @@ The table lists each behavior of the subscription read and list, its status, the
 | List without an `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [Azure REST API guidelines](https://github.com/microsoft/api-guidelines/blob/1c58ca7f1eb51768cb4e21facd6ce0154ee4db64/azure/Guidelines.md#L776) | None |
 | ⚠️ List with an unsupported or repeated `api-version`: `400 InvalidApiVersionParameter` | Implemented and tested. The supported-version list and the repeated-value rule are Azure Double's own, as for the read | None | None |
 | ⚠️ The `common` tenant in the challenge for a list without a token, with an expired token, or with a token that fails the check | Implemented and tested. Azure Double's own rule | None | None |
+
+## Key Vault vaults
+
+The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Each request needs a bearer token from the local authority for the Resource Manager, from the tenant that owns the subscription. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Every other Resource Manager path still answers `501`.
 
 ## Scope and evidence
 

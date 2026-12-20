@@ -410,6 +410,23 @@ impl Origins {
             .map(|(_, origin)| origin.as_str())
     }
 
+    /// Each host, with each name it's reached at, that the listener serving `host` serves: every
+    /// origin and alias with the scheme and port of `host`'s origin, since each listener has its
+    /// own port. Empty if `host` isn't running.
+    #[must_use]
+    pub fn listener_names(&self, host: Host) -> Vec<(Host, String)> {
+        let Some(own) = self.get(host).map(origin_parts) else {
+            return Vec::new();
+        };
+        self.entries
+            .iter()
+            .chain(&self.aliases)
+            .filter_map(|(served, origin)| {
+                let (scheme, name, port) = origin_parts(origin);
+                (scheme == own.0 && port == own.2).then(|| (*served, name.to_owned()))
+            })
+            .collect()
+    }
     /// Returns the recorded address at which a client reaches this host's listener, or
     /// `None` if none was recorded.
     #[must_use]
@@ -421,6 +438,20 @@ impl Origins {
     }
 }
 
+/// The scheme, host name and port of an origin such as
+/// `https://*.vault.azure-double.localhost:7404/`. The port is the scheme's default, 80 for `http`
+/// or 443 for `https`, when the origin leaves it out.
+fn origin_parts(origin: &str) -> (&str, &str, u16) {
+    let (scheme, rest) = origin.split_once("://").unwrap_or(("http", origin));
+    let authority = rest.split('/').next().unwrap_or_default();
+    let default = if scheme == "https" { 443 } else { 80 };
+    match authority.rsplit_once(':') {
+        Some((name, port)) if !port.contains(']') => {
+            (scheme, name, port.parse().unwrap_or(default))
+        }
+        _ => (scheme, authority, default),
+    }
+}
 /// A request matched to one of a provider's routes.
 ///
 /// A new field can be added without breaking a provider: the struct is `#[non_exhaustive]`, so a

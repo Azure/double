@@ -203,6 +203,17 @@ describe("reading a service document", () => {
       "2026-04-01": null,
     });
   });
+  test("a served operation whose specifications are at versions the page doesn't list gets one row at the newest", () => {
+    const doc = [
+      "Serves API versions `7.4`, `7.5` and `2026-04-01`.","","<!-- operations-matrix:start -->","| Operation | Plane | Source | Status | Evidence |","|---|---|---|---|---|",
+      "| `GET /vaults/{vault-name}` (`Vaults_Get`) | Control | [Published specification](https://example.test/specs/resource-manager/stable/2026-05-15/vaults.json), [Published specification](https://example.test/specs/resource-manager/stable/2023-07-01/vaults.json) | Implemented | Tested. |",
+      "<!-- operations-matrix:end -->",
+    ].join("\n");
+    const entries = parseDocument(doc, RULES).entries;
+    assert.deepEqual(entries.map((entry) => [entry.id, entry.apiVersion, entry.source]), [
+      ["Vaults_Get", "2026-05-15", "https://example.test/specs/resource-manager/stable/2026-05-15/vaults.json"],
+    ]);
+  });
 });
 
 describe("reading a suite", () => {
@@ -351,10 +362,15 @@ describe("this repository's services", () => {
   // Each generated matrix row, as [name, status], read from the page between the markers.
   const matrixRows = (markdown) => markdown.replace(/\r\n/g, "\n").split("<!-- coverage-matrix:start -->\n")[1].split("<!-- coverage-matrix:end -->")[0]
     .split("\n").slice(2).filter(Boolean).map((line) => line.split(/(?<!\\)\|/).slice(1, 3).map((cell) => cell.trim()));
+  // A matrix row that names an operation of the operations matrix is read into that operation's
+  // rows, so it has no coverage record of its own.
+  const operationKey = (id) => id.split("@")[0].toLowerCase().replaceAll("_", "-");
   const readPage = async (path) => {
     const markdown = await readFile(join(repoRoot, path), "utf8");
     const parsed = parseDocument(markdown, {});
-    return { rows: matrixRows(markdown), parsed, coverage: parsed.entries.filter((entry) => !("request" in entry)) };
+    const operations = new Set(parsed.entries.filter((entry) => "request" in entry && /^[A-Za-z]+_[A-Za-z]+/.test(entry.id)).map((entry) => operationKey(entry.id)));
+    const rows = matrixRows(markdown).filter(([behavior]) => !operations.has(operationKey(behavior.replace(/`/g, ""))));
+    return { rows, parsed, coverage: parsed.entries.filter((entry) => !("request" in entry)) };
   };
   const assertEveryRow = ({ rows, parsed, coverage }) => {
     assert.deepEqual(parsed.problems, []);
@@ -388,7 +404,7 @@ describe("this repository's services", () => {
   test("every row of the Key Vault matrix becomes a record with its status", async () => {
     const page = await readPage("docs/services/key-vault/README.md");
     assertEveryRow(page);
-    assert.equal(page.coverage.length, 53);
+    assert.equal(page.coverage.length, 45);
     assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 27);
     const provided = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Microsoft Entra ID."));
     assert.deepEqual(provided.map((entry) => entry.name), ["POST /{tenant}/oauth2/v2.0/token", "GET /{tenant}/v2.0/.well-known/openid-configuration", "GET /{tenant}/.well-known/openid-configuration"]);
@@ -396,6 +412,22 @@ describe("this repository's services", () => {
     assert.deepEqual(resourceManager.map((entry) => entry.name), ["GET /metadata/endpoints", "Subscriptions_List"]);
     assert.ok(page.coverage.every((entry) => !/answers 501.*(metadata\/endpoints|every request)/.test(entry.reason ?? "")));
     assert.equal(page.coverage.find((entry) => entry.id === "vaults-list")?.state, "discovered");
+  });
+
+  test("the emitted Key Vault catalog lists each served vault operation once, on the control plane at 2026-05-15, and Resource Manager operations on the control plane", async (t) => {
+    const out = await mkdtemp(join(tmpdir(), "catalog-vaults-"));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    await generate({ root: repoRoot, out });
+    const entries = JSON.parse(await readFile(join(out, "all.json"), "utf8")).records["key-vault"].entries;
+    for (const operation of ["Vaults_CreateOrUpdate", "Vaults_Get", "Vaults_Delete"]) {
+      const rows = entries.filter((entry) => operationKey(entry.id) === operationKey(operation));
+      assert.deepEqual(rows.map((entry) => [entry.id, entry.surface, entry.apiVersion, entry.state]), [[operation, "control-plane", "2026-05-15", "emulated"]], operation);
+    }
+    const discovered = entries.filter((entry) => operationKey(entry.id) === "vaults-getdeleted");
+    assert.deepEqual(discovered.map((entry) => [entry.surface, entry.state]), [["control-plane", "discovered"]]);
+    for (const id of ["vaults-list", "resourcegroups-get", "subscriptions-list", "get-metadata-endpoints"]) {
+      assert.equal(entries.find((entry) => entry.id === id)?.surface, "control-plane", id);
+    }
   });
 
   test("the Microsoft Graph record is generated from its document and suite, and every record is accepted", async (t) => {

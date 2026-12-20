@@ -42,7 +42,7 @@ pub(crate) fn backup(vault: &KeyVault, name: &str) -> Response {
     )
 }
 
-pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>) -> Response {
+pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
     let input = match vault.input(call) {
         Ok(input) => input,
         Err(response) => return response,
@@ -92,7 +92,7 @@ pub(crate) fn restore(vault: &KeyVault, call: &Call<'_>) -> Response {
             &json!({"error":{"code":"InvalidRequest","message":"RestoreSecret: the backup has no secret versions."}}),
         );
     };
-    let item = vault.item(call, &secret, latest, false, true);
+    let item = vault.item(call, configuration, &secret, latest, false, true);
     if vault
         .secrets
         .put(&name, SecretState::Live(secret), Precondition::Absent)

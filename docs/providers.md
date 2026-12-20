@@ -9,12 +9,12 @@ Each provider's pages for test authors are its [service guide](overview.md#servi
 | Service | Code | In the `azure-double` executable | What it does |
 |---|---|---|---|
 | [Azure DevOps](services/azure-devops/README.md) | [azure-double-devops](../crates/azure-double-devops) | Yes; listener off by default | Runs local project, Git, and PR-extension workflows |
-| [Azure Key Vault](services/key-vault/README.md) | [azure-double-keyvault](../crates/azure-double-keyvault) | Yes | Emulates the Azure Key Vault secrets data plane |
+| [Azure Key Vault](services/key-vault/README.md) | [azure-double-keyvault](../crates/azure-double-keyvault) | Yes | Emulates the Azure Key Vault secrets data plane, and serves each created vault at its own local endpoint |
 | Azure Storage | [azure-double-storage](../crates/azure-double-storage) | Yes; listener off by default | Declares the Blob host with no routes, so the listener answers `501` |
 | [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
 | [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |
 | Managed identity listener | None | Listener only | Refuses requests without the App Service secret or the IMDS `Metadata` header; otherwise answers `501`, because no provider serves its token routes |
-| [Azure Resource Manager](services/arm/README.md) | [azure-double-arm](../crates/azure-double-arm/src/lib.rs) | Yes | Returns cloud metadata for Azure CLI registration |
+| [Azure Resource Manager](services/arm/README.md) | [azure-double-arm](../crates/azure-double-arm/src/lib.rs) | Yes | Returns cloud metadata for Azure CLI registration. The Key Vault provider serves the Key Vault vault operations on this listener ([Vaults - Create Or Update, Vaults - Get and Vaults - Delete](services/key-vault/vaults.md)) |
 
 ## Add a provider
 

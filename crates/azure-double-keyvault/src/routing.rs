@@ -8,11 +8,12 @@ use azure_double_provider::authority::{misdirected, misdirected_serving, target_
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{Ask, Call, Decision, Host, Plane, Response, Route};
 
-use crate::{KeyVault, authentication, backup, paging, store, vault_origin};
+use crate::{KeyVault, authentication, backup, paging, store, vault_origin, vaults};
 
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = secret_routes();
     routes.extend(deleted_secret_routes());
+    routes.extend(vaults::routes());
     routes.sort_by_key(|route| route.path.matches('{').count());
     routes
 }
@@ -143,18 +144,31 @@ fn deleted_secret_routes() -> Vec<Route> {
 }
 
 pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
-    // One snapshot serves both the vault-name check and authorization, so a configuration change
-    // during the request can't pair one configuration's name with another's grants.
-    let configuration = vault.configuration.get("vault");
-    let configuration = configuration
-        .as_ref()
-        .map_or(&serde_json::Value::Null, |entry| &*entry.value);
-    if let Some(response) = other_vault(call, configuration) {
+    if call.route.starts_with("vault-") {
+        return vaults::handle(vault, call);
+    }
+    // A request to a created vault's own name goes to that vault.
+    if vault.home.is_none()
+        && let Some(child) = vaults::created(vault, call)
+    {
+        return serve(&child, call);
+    }
+    serve(vault, call)
+}
+
+fn serve(vault: &KeyVault, call: &Call<'_>) -> Response {
+    // One snapshot serves the vault-name check, authorization and the response, so a configuration
+    // change during the request can't pair one configuration's name with another's grants.
+    let configuration = vault.settings().unwrap_or_default();
+    // A created vault answers only at its own name, which `vaults::created` already matched.
+    if vault.home.is_none()
+        && let Some(response) = other_vault(call, &configuration)
+    {
         return response;
     }
     #[cfg(test)]
     tests::between_the_name_check_and_authorization();
-    let (action, verdict) = authentication::judge(vault, call, configuration, vault.now());
+    let (action, verdict) = authentication::judge(vault, call, &configuration, vault.now());
     if let Decision::Deny { response, .. } = call.gate.decide(Ask {
         plane: Plane::Data,
         host: Host::KeyVault,
@@ -170,19 +184,21 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     }
     let name = call.param("name").unwrap_or_default();
     match call.route {
-        "set-secret" => store::set(vault, call, name),
-        "get-secret" => store::get(vault, call, name, None),
-        "get-secret-version" => store::get(vault, call, name, call.param("version")),
-        "update-secret" => store::update(vault, call, name),
-        "list-secrets" => paging::list(vault, call, false, None),
-        "list-secret-versions" => paging::list(vault, call, true, Some(name)),
-        "delete-secret" => store::delete(vault, call, name),
+        "set-secret" => store::set(vault, call, &configuration, name),
+        "get-secret" => store::get(vault, call, &configuration, name, None),
+        "get-secret-version" => {
+            store::get(vault, call, &configuration, name, call.param("version"))
+        }
+        "update-secret" => store::update(vault, call, &configuration, name),
+        "list-secrets" => paging::list(vault, call, &configuration, false, None),
+        "list-secret-versions" => paging::list(vault, call, &configuration, true, Some(name)),
+        "delete-secret" => store::delete(vault, call, &configuration, name),
         "backup-secret" => backup::backup(vault, name),
-        "restore-secret" => backup::restore(vault, call),
-        "list-deleted" => store::deleted(vault, call, None),
-        "get-deleted" => store::deleted(vault, call, Some(name)),
-        "recover-secret" => store::recover(vault, call, name),
-        "purge-secret" => store::purge(vault, name),
+        "restore-secret" => backup::restore(vault, call, &configuration),
+        "list-deleted" => store::deleted(vault, call, &configuration, None),
+        "get-deleted" => store::deleted(vault, call, &configuration, Some(name)),
+        "recover-secret" => store::recover(vault, call, &configuration, name),
+        "purge-secret" => store::purge(vault, &configuration, name),
         _ => vault.response(
             StatusCode::NOT_FOUND,
             &serde_json::json!({"error":{"code":"NotFound"}}),

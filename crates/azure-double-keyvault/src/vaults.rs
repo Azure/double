@@ -1,0 +1,1110 @@
+//! Vaults created through the Resource Manager, each served at a local name of its own.
+//!
+//! The Key Vault provider creates, reads and deletes vaults as `Microsoft.KeyVault`'s
+//! `Vaults_CreateOrUpdate`, `Vaults_Get` and `Vaults_Delete` do at api-version 2026-05-15
+//! (<https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults>), on the Resource
+//! Manager listener. Each vault is a [`KeyVault`] of its own, with its own secrets, reached at the
+//! `vaultUri` its resource reports: a single label under a local name, such as
+//! `https://sample-vault.vault.azure-double.localhost:8443/`. Deleting a vault drops it, its
+//! secrets and its name together, so a vault created later with the same name starts empty.
+//!
+//! A vault's resource and the settings that its secrets are served with live in one registry
+//! entry, so one conditional write publishes both, and a request never sees the settings of one
+//! write with the resource of another.
+
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Weak};
+
+use azure_double_ambient::Randomness;
+use azure_double_directory::Collection;
+use azure_double_provider::authority::{listener_host, target_name};
+use azure_double_provider::{
+    Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
+    Verdict, cloud,
+    http::{self, Method, StatusCode, header::CONTENT_TYPE},
+};
+use azure_double_state::{Precondition, Store, Versioned};
+use serde_json::{Map, Value, json};
+
+use crate::{KeyVault, authentication, vault_origin};
+
+/// The resource type of a vault.
+const TYPE: &str = "Microsoft.KeyVault/vaults";
+
+/// The one `Microsoft.KeyVault` api-version the vault routes serve, the version the released
+/// `Azure.ResourceManager.KeyVault` 1.5.0 client sends.
+const API_VERSION: &str = "2026-05-15";
+
+/// The secret permissions an access policy can name, apart from `all`, in the published
+/// `SecretPermissions` enum.
+const SECRET_PERMISSIONS: [&str; 8] = [
+    "get", "list", "set", "delete", "backup", "restore", "recover", "purge",
+];
+
+/// The soft-delete retention every vault here keeps deleted secrets for, in days.
+const RETENTION_DAYS: u64 = 90;
+
+/// The published `VaultProperties` describes `accessPolicies` as "an array of 0 to 1024 identities".
+const MAX_ACCESS_POLICIES: usize = 1024;
+
+/// One vault created through the Resource Manager.
+#[derive(Debug)]
+pub(crate) struct Vault {
+    /// The vault's resource, as `Vaults_Get` returns it.
+    resource: Value,
+    /// The settings the vault's secrets are served with: its tenant, grants and purge protection.
+    settings: Value,
+    /// The vault that serves the vault's secrets at its `vaultUri`.
+    child: Arc<KeyVault>,
+}
+
+/// Where a vault created through the Resource Manager finds its endpoint and its settings.
+#[derive(Debug)]
+pub(crate) struct Home {
+    /// The vault's `vaultUri`.
+    endpoint: String,
+    /// The vault's key in the registry: its name in lowercase.
+    key: String,
+    /// The registry of created vaults.
+    registry: Weak<Store<Vault>>,
+}
+
+impl Home {
+    pub(crate) fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// The settings the registry publishes for `vault`, or `None` once the vault is deleted.
+    pub(crate) fn settings(&self, vault: &KeyVault) -> Option<Value> {
+        let registry = self.registry.upgrade()?;
+        let entry = registry.get(&self.key)?;
+        std::ptr::eq(Arc::as_ptr(&entry.value.child), vault).then(|| entry.value.settings.clone())
+    }
+}
+
+/// The answer to one vault request: a status and, unless it has none, a JSON body.
+#[derive(Debug, Clone, PartialEq)]
+struct Answer {
+    status: StatusCode,
+    body: Option<Value>,
+}
+
+impl Answer {
+    fn json(status: StatusCode, body: Value) -> Self {
+        Self {
+            status,
+            body: Some(body),
+        }
+    }
+
+    fn error(status: StatusCode, code: &str, message: &str) -> Self {
+        Self::json(status, json!({"error": {"code": code, "message": message}}))
+    }
+
+    fn response(&self) -> Response {
+        let builder = http::Response::builder().status(self.status);
+        match &self.body {
+            Some(body) => builder
+                .header(CONTENT_TYPE, "application/json; charset=utf-8")
+                .body(Bytes::from(body.to_string())),
+            None => builder.body(Bytes::new()),
+        }
+        .expect("static response headers are valid")
+    }
+}
+
+/// The Resource Manager routes of a vault, each naming its operation in the Key Vault
+/// resource-manager specification that `docs/services/services.yaml` pins at 2026-05-15.
+pub(crate) fn routes() -> Vec<Route> {
+    vec![
+        Route {
+            id: "vault-create-or-update",
+            host: Host::ResourceManager,
+            method: Method::PUT,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+            operation: Some("Vaults_CreateOrUpdate"),
+        },
+        Route {
+            id: "vault-get",
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+            operation: Some("Vaults_Get"),
+        },
+        Route {
+            id: "vault-delete",
+            host: Host::ResourceManager,
+            method: Method::DELETE,
+            path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
+            operation: Some("Vaults_Delete"),
+        },
+    ]
+}
+
+/// Answers a vault request on the Resource Manager. The caller needs a token for the Resource
+/// Manager from a tenant that owns the subscription, at the one supported api-version.
+pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
+    let action = match call.route {
+        "vault-create-or-update" => "Microsoft.KeyVault/vaults/write",
+        "vault-delete" => "Microsoft.KeyVault/vaults/delete",
+        _ => "Microsoft.KeyVault/vaults/read",
+    };
+    let verdict = match authentication::resource_manager_caller(vault, call, vault.now()) {
+        Some(caller) => Verdict::Accepted(Principal::verified(
+            caller.object_id,
+            Some(caller.tenant_id),
+        )),
+        None => Verdict::Refused(Refusal {
+            response: Answer::error(
+                StatusCode::UNAUTHORIZED,
+                "InvalidAuthenticationToken",
+                "The access token is missing or invalid. Supply a token for the Resource Manager from the local sign-in authority.",
+            )
+            .response(),
+            stage: Stage::Authentication,
+            accept_all: None,
+        }),
+    };
+    let principal = match call.gate.decide(Ask {
+        plane: Plane::Control,
+        host: Host::ResourceManager,
+        request: call.request,
+        action,
+        scope: call.request.uri().path(),
+        verdict,
+    }) {
+        Decision::Allow { principal, .. } => principal,
+        Decision::Deny { response, .. } => return response,
+    };
+    if !api_version_is(call, API_VERSION) {
+        return Answer::error(
+            StatusCode::BAD_REQUEST,
+            "UnsupportedApiVersion",
+            &format!("Azure Double requires api-version={API_VERSION} exactly once for {TYPE}."),
+        )
+        .response();
+    }
+    let subscription = call.param("subscriptionId").unwrap_or_default();
+    let group = call.param("resourceGroupName").unwrap_or_default();
+    let name = call.param("vaultName").unwrap_or_default();
+    let tenant = principal
+        .tenant_id
+        .as_deref()
+        .and_then(|tenant| vault.directory.tenant(tenant))
+        .filter(|tenant| {
+            tenant
+                .resource(Collection::Subscriptions, subscription)
+                .is_some()
+        });
+    let Some(tenant) = tenant else {
+        return Answer::error(
+            StatusCode::NOT_FOUND,
+            "SubscriptionNotFound",
+            &format!("The subscription '{subscription}' could not be found."),
+        )
+        .response();
+    };
+    let id =
+        format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{TYPE}/{name}");
+    let answer = match *call.request.method() {
+        Method::PUT => put(
+            vault,
+            call.origins,
+            &id,
+            tenant.id(),
+            name,
+            call.request.body(),
+        ),
+        Method::DELETE => delete(&vault.vaults, &id, name),
+        _ => get(&vault.vaults, &id, name),
+    };
+    answer.response()
+}
+
+fn api_version_is(call: &Call<'_>, version: &str) -> bool {
+    let query = call.request.uri().query().unwrap_or_default();
+    let mut versions = query
+        .split('&')
+        .filter(|field| field.split('=').next() == Some("api-version"));
+    versions.next() == Some(&format!("api-version={version}")) && versions.next().is_none()
+}
+
+/// A request for a vault, checked and ready to write.
+struct Request<'a> {
+    id: &'a str,
+    name: &'a str,
+    key: String,
+    tenant: &'a str,
+    input: Value,
+    vault_uri: String,
+}
+
+/// Creates or updates vault `name` at resource ID `id` in `tenant`, the tenant that owns the
+/// subscription in `id`, from the request body `body`. A new vault answers 201 and an updated one
+/// 200, each with the vault's resource. A vault name names one vault across every subscription, so
+/// a name another resource ID holds answers 409 `VaultAlreadyExists`, as does a name whose endpoint
+/// would be the Key Vault listener's own host or the configured vault's host, which never moves.
+/// A vault whose endpoint the Key Vault listener can't route, because
+/// the listener shares its port under concrete names or its wildcard origin isn't
+/// `*.vault.azure-double.localhost`, answers 400 and isn't written.
+fn put(
+    parent: &KeyVault,
+    origins: &Origins,
+    id: &str,
+    tenant: &str,
+    name: &str,
+    body: &[u8],
+) -> Answer {
+    let request = match checked(parent, origins, id, tenant, name, body) {
+        Ok(request) => request,
+        Err(answer) => return answer,
+    };
+    loop {
+        if let Some(answer) = attempt(parent, &request, parent.vaults.get(&request.key).as_ref()) {
+            return answer;
+        }
+    }
+}
+
+fn checked<'a>(
+    parent: &KeyVault,
+    origins: &Origins,
+    id: &'a str,
+    tenant: &'a str,
+    name: &'a str,
+    body: &[u8],
+) -> Result<Request<'a>, Answer> {
+    if !valid_name(name) {
+        return Err(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "BadRequest",
+            "The vault name must be 3 to 24 letters, digits and hyphens, start with a letter, end with a letter or digit, and have no consecutive hyphens.",
+        ));
+    }
+    let Ok(input) = serde_json::from_slice::<Value>(body) else {
+        return Err(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "BadRequest",
+            "The request body must be a JSON vault.",
+        ));
+    };
+    let key = name.to_ascii_lowercase();
+    let domain = Domain::of(origins);
+    let host = format!("{key}.{}", vault_parent());
+    if domain.is_own(&key) {
+        return Err(taken(&format!(
+            "The vault name '{name}' is already in use: {host} is the Key Vault listener's own host."
+        )));
+    }
+    if configured_host(parent, origins).as_deref() == Some(host.as_str()) {
+        return Err(taken(&format!(
+            "The vault name '{name}' is already in use: the configured vault serves {host}."
+        )));
+    }
+    let vault_uri = domain.vault_uri(&key);
+    if listener_host(
+        &origins.listener_names(Host::KeyVault),
+        Some(&host),
+        Some(&host),
+    ) != Some(Host::KeyVault)
+    {
+        return Err(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "BadRequest",
+            &format!(
+                "The Key Vault listener can't serve the vault's endpoint, {vault_uri}, so the vault isn't created. Give the Key Vault listener a port of its own, or the wildcard origin *.{}.",
+                vault_parent()
+            ),
+        ));
+    }
+    Ok(Request {
+        id,
+        name,
+        key,
+        tenant,
+        input,
+        vault_uri,
+    })
+}
+
+/// The host the configured vault serves under the Key Vault listener's origin and its configured
+/// `vaultName`, as its name check reads them, or `None` when it serves no host yet.
+fn configured_host(parent: &KeyVault, origins: &Origins) -> Option<String> {
+    let origin = origins.get(Host::KeyVault)?;
+    let settings = parent.settings().unwrap_or_default();
+    let name = settings.get("vaultName").and_then(Value::as_str);
+    vault_origin::served_host(origin, name)
+}
+
+/// Whether a vault created through the Resource Manager holds `host`, a lowercase host name, as
+/// its endpoint, so the configured vault can't take that host.
+pub(crate) fn holds_host(parent: &KeyVault, host: &str) -> bool {
+    host.to_ascii_lowercase()
+        .strip_suffix(&format!(".{}", vault_parent()))
+        .is_some_and(|label| parent.vaults.get(label).is_some())
+}
+
+/// The 409 for a vault name that is already in use, with the code Azure Key Vault uses for it
+/// (<https://learn.microsoft.com/en-us/azure/key-vault/general/common-error-codes>).
+fn taken(message: &str) -> Answer {
+    Answer::error(StatusCode::CONFLICT, "VaultAlreadyExists", message)
+}
+
+/// Writes `request` over `current`, the registry entry it read. It returns `None` when another
+/// write changed the entry first, and the caller reads the entry again and retries.
+fn attempt(
+    parent: &KeyVault,
+    request: &Request<'_>,
+    current: Option<&Versioned<Vault>>,
+) -> Option<Answer> {
+    if let Some(entry) = current
+        && !same_id(&entry.value.resource, request.id)
+    {
+        return Some(taken(&format!(
+            "The vault name '{}' is already in use.",
+            request.name
+        )));
+    }
+    let existing = current.map(|entry| &entry.value.resource["properties"]);
+    let (resource, settings) = match document(
+        &request.input,
+        request.id,
+        request.name,
+        request.tenant,
+        &request.vault_uri,
+        existing,
+    ) {
+        Ok(built) => built,
+        Err(message) => {
+            return Some(Answer::error(
+                StatusCode::BAD_REQUEST,
+                "BadRequest",
+                &message,
+            ));
+        }
+    };
+    // An update keeps the vault that serves the secrets, so its secrets stay. A new vault is
+    // reachable only once the write below publishes it.
+    let (child, precondition, status) = match current {
+        Some(entry) => (
+            Arc::clone(&entry.value.child),
+            Precondition::Matches(entry.version),
+            StatusCode::OK,
+        ),
+        None => (
+            Arc::new(child(parent, request)),
+            Precondition::Absent,
+            StatusCode::CREATED,
+        ),
+    };
+    let vault = Vault {
+        resource: resource.clone(),
+        settings,
+        child,
+    };
+    parent
+        .vaults
+        .put(&request.key, vault, precondition)
+        .ok()
+        .map(|_version| Answer::json(status, resource))
+}
+
+/// Returns vault `name` at resource ID `id`, or 404 when no vault has both.
+fn get(registry: &Store<Vault>, id: &str, name: &str) -> Answer {
+    match find(registry, id, name) {
+        Some(entry) => Answer::json(StatusCode::OK, entry.value.resource.clone()),
+        None => Answer::error(
+            StatusCode::NOT_FOUND,
+            "ResourceNotFound",
+            &format!("The Resource '{TYPE}/{name}' was not found."),
+        ),
+    }
+}
+
+/// Deletes vault `name` at resource ID `id`, with its secrets: 200 when it existed, 204 when it
+/// didn't.
+fn delete(registry: &Store<Vault>, id: &str, name: &str) -> Answer {
+    loop {
+        let Some(entry) = find(registry, id, name) else {
+            return Answer {
+                status: StatusCode::NO_CONTENT,
+                body: None,
+            };
+        };
+        if matches!(
+            registry.delete(
+                &name.to_ascii_lowercase(),
+                Precondition::Matches(entry.version)
+            ),
+            Ok(true)
+        ) {
+            return Answer {
+                status: StatusCode::OK,
+                body: None,
+            };
+        }
+    }
+}
+
+fn find(registry: &Store<Vault>, id: &str, name: &str) -> Option<Versioned<Vault>> {
+    registry
+        .get(&name.to_ascii_lowercase())
+        .filter(|entry| same_id(&entry.value.resource, id))
+}
+
+fn same_id(resource: &Value, id: &str) -> bool {
+    resource["id"]
+        .as_str()
+        .is_some_and(|existing| existing.eq_ignore_ascii_case(id))
+}
+
+/// A new, empty vault served at the request's `vaultUri`, which reads its settings from the
+/// registry entry that publishes it.
+fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
+    KeyVault {
+        secrets: Store::new(),
+        directory: Arc::clone(&parent.directory),
+        configuration: Store::new(),
+        authority_cache: Store::new(),
+        clock: parent.clock.clone(),
+        seed: Randomness::new().seed(),
+        identifiers: AtomicU64::new(0),
+        request_ids: AtomicU64::new(0),
+        vaults: Arc::new(Store::new()),
+        home: Some(Home {
+            endpoint: request.vault_uri.clone(),
+            key: request.key.clone(),
+            registry: Arc::downgrade(&parent.vaults),
+        }),
+    }
+}
+
+/// Checks a vault name against the published naming rules for `Microsoft.KeyVault/vaults`
+/// (<https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault>):
+/// 3 to 24 letters, digits and hyphens, starting with a letter, ending with a letter or digit, with
+/// no consecutive hyphens. A valid name is also one DNS label, so it can name a local host.
+fn valid_name(name: &str) -> bool {
+    (3..=24).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic())
+        && name
+            .bytes()
+            .last()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && !name.contains("--")
+}
+
+/// Refuses a property whose value asks for behavior this vault doesn't have: deployment and disk
+/// encryption access, network restrictions, recovery of a deleted vault, a managed HSM pool, or a
+/// soft-delete setting other than the one every vault here keeps. The vault then stays as it was.
+/// A property no rule here names is refused too, so a vault never reports a setting it ignores.
+fn check_property(name: &str, value: &Value) -> Result<(), String> {
+    let honored = match name {
+        // The vault reports its own value of the read-only vaultUri, provisioningState,
+        // privateEndpointConnections and hsmPoolResourceId.
+        "tenantId"
+        | "sku"
+        | "accessPolicies"
+        | "enableRbacAuthorization"
+        | "enablePurgeProtection"
+        | "vaultUri"
+        | "provisioningState"
+        | "privateEndpointConnections"
+        | "hsmPoolResourceId" => true,
+        "enabledForDeployment" | "enabledForDiskEncryption" | "enabledForTemplateDeployment" => {
+            matches!(value, Value::Bool(false) | Value::Null)
+        }
+        "enableSoftDelete" => matches!(value, Value::Bool(true) | Value::Null),
+        "softDeleteRetentionInDays" => value.is_null() || value.as_u64() == Some(RETENTION_DAYS),
+        "createMode" => value.is_null() || value.as_str() == Some("default"),
+        "publicNetworkAccess" => {
+            value.is_null()
+                || value
+                    .as_str()
+                    .is_some_and(|access| access.eq_ignore_ascii_case("enabled"))
+        }
+        "networkAcls" => {
+            value.is_null()
+                || value.as_object().is_some_and(|acls| {
+                    acls.iter().all(|(field, setting)| match field.as_str() {
+                        "defaultAction" => setting
+                            .as_str()
+                            .is_some_and(|action| action.eq_ignore_ascii_case("allow")),
+                        "ipRules" | "virtualNetworkRules" => {
+                            setting.is_null() || setting.as_array().is_some_and(Vec::is_empty)
+                        }
+                        // Which services bypass a rule doesn't matter while no rule applies.
+                        "bypass" => true,
+                        _ => false,
+                    })
+                })
+        }
+        _ => {
+            return Err(format!(
+                "properties.{name} isn't supported. Azure Double accepts tenantId, sku, accessPolicies, enableRbacAuthorization, enablePurgeProtection and the settings its documentation lists."
+            ));
+        }
+    };
+    if honored {
+        Ok(())
+    } else {
+        Err(format!(
+            "properties.{name} asks for behavior Azure Double doesn't provide, so the vault is unchanged. Its documentation lists the values each setting accepts."
+        ))
+    }
+}
+
+/// The body's vault properties, once each passes [`check_property`], without the read-only ones
+/// the vault doesn't report and without null values.
+fn honored_properties(input: &Value) -> Result<Map<String, Value>, String> {
+    let mut properties = input["properties"]
+        .as_object()
+        .cloned()
+        .ok_or("The vault needs properties.")?;
+    for (property, value) in &properties {
+        check_property(property, value)?;
+    }
+    properties.retain(|property, value| {
+        !value.is_null()
+            && !matches!(
+                property.as_str(),
+                "privateEndpointConnections" | "hsmPoolResourceId"
+            )
+    });
+    Ok(properties)
+}
+
+/// Builds a vault's resource and the settings its secrets are served with from a
+/// `VaultCreateOrUpdateParameters` body. `existing` is the current vault's properties for an
+/// update. When the body omits `enableRbacAuthorization`, a new vault uses `true`, as vaults
+/// created at api-version 2026-02-01 and later default to Azure RBAC
+/// (<https://learn.microsoft.com/en-us/azure/key-vault/general/access-control-default>), and an
+/// update keeps the existing value. Purge protection, once on, stays on: the published
+/// `enablePurgeProtection` "does not accept false" after it's enabled, so `false` is refused and an
+/// omitted value keeps it on.
+fn document(
+    input: &Value,
+    id: &str,
+    name: &str,
+    tenant: &str,
+    vault_uri: &str,
+    existing: Option<&Value>,
+) -> Result<(Value, Value), String> {
+    let rbac = existing
+        .and_then(|properties| properties["enableRbacAuthorization"].as_bool())
+        .unwrap_or(true);
+    let protected = existing
+        .is_some_and(|properties| properties["enablePurgeProtection"].as_bool() == Some(true));
+    let location = input["location"]
+        .as_str()
+        .filter(|location| !location.is_empty())
+        .ok_or("The vault needs a location.")?;
+    let tags = match input.get("tags") {
+        None => json!({}),
+        Some(tags)
+            if tags
+                .as_object()
+                .is_some_and(|tags| tags.values().all(Value::is_string)) =>
+        {
+            tags.clone()
+        }
+        Some(_) => return Err("The vault's tags must be an object of strings.".to_owned()),
+    };
+    let mut properties = honored_properties(input)?;
+    if !properties
+        .get("tenantId")
+        .and_then(Value::as_str)
+        .ok_or("The vault needs properties.tenantId.")?
+        .eq_ignore_ascii_case(tenant)
+    {
+        return Err(
+            "properties.tenantId must be the tenant that owns the vault's subscription.".to_owned(),
+        );
+    }
+    // The directory's spelling of the tenant ID, which every token for the tenant carries.
+    let vault_tenant = tenant.to_owned();
+    properties.insert("tenantId".to_owned(), json!(vault_tenant));
+    let sku = &properties.get("sku").cloned().unwrap_or(Value::Null);
+    if sku["family"].as_str().is_none_or(|family| family != "A")
+        || !sku["name"].as_str().is_some_and(|sku| {
+            sku.eq_ignore_ascii_case("standard") || sku.eq_ignore_ascii_case("premium")
+        })
+    {
+        return Err(
+            "The vault needs properties.sku with family A and name standard or premium.".to_owned(),
+        );
+    }
+    // The published VaultProperties requires accessPolicies except in recovery, which this vault
+    // doesn't serve, so an omitted or null value is refused rather than read as no policies.
+    let policies = properties
+        .get("accessPolicies")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or("properties.accessPolicies must be an array, [] for none.")?;
+    if policies.len() > MAX_ACCESS_POLICIES {
+        return Err(format!(
+            "properties.accessPolicies holds {} policies; a vault takes at most {MAX_ACCESS_POLICIES}.",
+            policies.len()
+        ));
+    }
+    let rbac = match properties.get("enableRbacAuthorization") {
+        None => rbac,
+        Some(Value::Bool(rbac)) => *rbac,
+        Some(_) => return Err("properties.enableRbacAuthorization must be a boolean.".to_owned()),
+    };
+    let purge_protection = match properties.get("enablePurgeProtection") {
+        None => protected,
+        Some(Value::Bool(false)) if protected => {
+            return Err(
+                "Purge protection is on for this vault and can't be turned off, so \
+                 properties.enablePurgeProtection can't be false."
+                    .to_owned(),
+            );
+        }
+        Some(Value::Bool(enabled)) => *enabled,
+        Some(_) => return Err("properties.enablePurgeProtection must be a boolean.".to_owned()),
+    };
+    if purge_protection {
+        properties.insert("enablePurgeProtection".to_owned(), json!(true));
+    }
+    let grants = secret_grants(&policies, &vault_tenant, rbac)?;
+    properties.insert("accessPolicies".to_owned(), Value::Array(policies));
+    properties.insert("enableRbacAuthorization".to_owned(), json!(rbac));
+    properties.insert("enableSoftDelete".to_owned(), json!(true));
+    properties.insert(
+        "softDeleteRetentionInDays".to_owned(),
+        json!(RETENTION_DAYS),
+    );
+    properties.insert("vaultUri".to_owned(), json!(vault_uri));
+    properties.insert("provisioningState".to_owned(), json!("Succeeded"));
+    let resource = json!({
+        "id": id,
+        "name": name,
+        "type": TYPE,
+        "location": location,
+        "tags": tags,
+        "properties": properties,
+    });
+    let settings = json!({
+        "tenant": vault_tenant,
+        "grants": grants,
+        "purgeProtection": purge_protection,
+    });
+    Ok((resource, settings))
+}
+
+/// The secret permissions each object ID holds from a vault's access policies, keyed by the ID in
+/// lowercase, because object IDs are GUIDs and any letter case names the same object. The published
+/// `AccessPolicyEntry` requires every policy to use the vault's tenant and each object ID to appear
+/// in one policy only, so a policy that breaks either rule is refused, even while Azure RBAC
+/// ignores the policies.
+fn secret_grants(
+    policies: &[Value],
+    vault_tenant: &str,
+    rbac: bool,
+) -> Result<Map<String, Value>, String> {
+    let mut grants = Map::new();
+    let mut objects = Vec::new();
+    for policy in policies {
+        let (Some(policy_tenant), Some(object), Some(permissions)) = (
+            policy["tenantId"].as_str(),
+            policy["objectId"].as_str(),
+            policy["permissions"].as_object(),
+        ) else {
+            return Err("Each access policy needs tenantId, objectId and permissions.".to_owned());
+        };
+        if !policy_tenant.eq_ignore_ascii_case(vault_tenant) {
+            return Err(format!(
+                "The access policy for {object} has tenantId {policy_tenant}, but every access \
+                 policy must use the vault's tenant {vault_tenant}, so the vault is unchanged."
+            ));
+        }
+        let key = object.to_ascii_lowercase();
+        if objects.contains(&key) {
+            return Err(format!(
+                "The object ID {object} appears in more than one access policy, but each object \
+                 ID must be unique in the vault's access policies, so the vault is unchanged."
+            ));
+        }
+        objects.push(key.clone());
+        // A policy with an applicationId grants a compound identity: the user only through that
+        // application. Secret requests here check the object ID alone, so they can't honor it.
+        if !policy["applicationId"].is_null() {
+            return Err(
+                "An access policy with an applicationId isn't supported, so the vault is unchanged."
+                    .to_owned(),
+            );
+        }
+        let mut secrets = Vec::new();
+        for (family, listed) in permissions {
+            match (family.as_str(), listed) {
+                ("secrets", Value::Array(listed)) => {
+                    for permission in listed {
+                        secrets.push(secret_permission(permission)?);
+                    }
+                }
+                ("secrets", _) => return Err("permissions.secrets must be an array.".to_owned()),
+                // The vault serves no keys, certificates or storage accounts, so it can only keep
+                // a policy that grants none of them.
+                (_, Value::Null) => {}
+                (_, Value::Array(listed)) if listed.is_empty() => {}
+                (family, _) => {
+                    return Err(format!(
+                        "This vault serves only secrets, so permissions.{family} must be empty, \
+                         and the vault is unchanged."
+                    ));
+                }
+            }
+        }
+        if rbac {
+            continue;
+        }
+        let mut granted: Vec<&str> = Vec::new();
+        for permission in secrets {
+            let named: Vec<&str> = if permission == "all" {
+                SECRET_PERMISSIONS.to_vec()
+            } else {
+                vec![permission]
+            };
+            for permission in named {
+                if !granted.contains(&permission) {
+                    granted.push(permission);
+                }
+            }
+        }
+        grants.insert(key, json!(granted));
+    }
+    Ok(grants)
+}
+
+/// The published name of one secret permission in an access policy, `all` or one of
+/// [`SECRET_PERMISSIONS`] in any letter case. Any other entry is refused rather than kept, so the
+/// stored policy never names a permission the vault doesn't apply.
+fn secret_permission(permission: &Value) -> Result<&'static str, String> {
+    let permission = permission
+        .as_str()
+        .ok_or("Each secret permission must be a string.")?;
+    if permission.eq_ignore_ascii_case("all") {
+        return Ok("all");
+    }
+    SECRET_PERMISSIONS
+        .into_iter()
+        .find(|known| known.eq_ignore_ascii_case(permission))
+        .ok_or_else(|| {
+            format!(
+                "The secret permission {permission} isn't one of all, {}, so the vault is unchanged.",
+                SECRET_PERMISSIONS.join(", ")
+            )
+        })
+}
+
+/// The created vault that serves a request on the Key Vault listener: the vault created with the
+/// name under `vault.azure-double.localhost` that the request targets. Any other request, including
+/// one for a name that no created vault holds, goes to the configured vault, which answers only the
+/// names it serves and 421 (Misdirected Request) for the rest (RFC 9110, section 15.5.20).
+pub(crate) fn created(parent: &KeyVault, call: &Call<'_>) -> Option<Arc<KeyVault>> {
+    let name = Domain::of(call.origins).vault_name(call)?;
+    let entry = parent.vaults.get(&name)?;
+    Some(Arc::clone(&entry.value.child))
+}
+
+/// The local name every created vault's name is a label under: `vault.azure-double.localhost`, on
+/// the Key Vault listener's scheme and port. Every such name resolves to the loopback address without a
+/// hosts-file entry (RFC 6761, section 6.3), so a vault's endpoint never names a real Azure host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Domain {
+    scheme: String,
+    port: Option<u16>,
+    /// The host of the listener's own origin, which keeps reaching the configured vault even when
+    /// it is a name under `vault.azure-double.localhost`, such as
+    /// `contoso.vault.azure-double.localhost`. A wildcard origin keeps its `*.` prefix.
+    own: String,
+}
+
+/// The parent of every created vault's name, `vault.azure-double.localhost`: the cloud profile's
+/// Key Vault wildcard name without its `*.` label.
+fn vault_parent() -> &'static str {
+    cloud::KEY_VAULT_WILDCARD.trim_start_matches("*.")
+}
+
+impl Domain {
+    pub(crate) fn of(origins: &Origins) -> Self {
+        let origin = origins.get(Host::KeyVault).unwrap_or("http://127.0.0.1/");
+        let (scheme, rest) = origin.split_once("://").unwrap_or(("https", origin));
+        let authority = rest.split('/').next().unwrap_or_default();
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((host, port)) if port.parse::<u16>().is_ok() => (host, port.parse().ok()),
+            _ => (authority, None),
+        };
+        let default = if scheme == "http" { 80 } else { 443 };
+        Self {
+            scheme: scheme.to_owned(),
+            port: port.filter(|port| *port != default),
+            own: host.to_ascii_lowercase(),
+        }
+    }
+
+    fn port(&self) -> String {
+        self.port
+            .map_or_else(String::new, |port| format!(":{port}"))
+    }
+
+    /// The `vaultUri` of the vault named `name`, such as
+    /// `https://sample-vault.vault.azure-double.localhost:8443/`.
+    fn vault_uri(&self, name: &str) -> String {
+        format!(
+            "{}://{name}.{}{}/",
+            self.scheme,
+            vault_parent(),
+            self.port()
+        )
+    }
+
+    /// Whether vault `name`'s endpoint would be the listener's own host, which keeps reaching the
+    /// configured vault, so the vault could never be reached there.
+    fn is_own(&self, name: &str) -> bool {
+        self.own == format!("{name}.{}", vault_parent())
+    }
+
+    /// The vault name a request targets, when its host is one label under
+    /// `vault.azure-double.localhost` and isn't the listener's own host.
+    fn vault_name(&self, call: &Call<'_>) -> Option<String> {
+        let host = target_name(call.request)?;
+        let label = host.strip_suffix(&format!(".{}", vault_parent()))?;
+        (!label.is_empty() && !label.contains('.') && host != self.own).then(|| label.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use azure_double_ambient::ServiceClock;
+    use azure_double_directory::Directory;
+    use azure_double_provider::http::{self, StatusCode, header::HOST};
+    use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider as _};
+    use serde_json::{Value, json};
+
+    use super::{Request, attempt, checked, delete, put, valid_name};
+    use crate::KeyVault;
+
+    const TENANT: &str = "00000000-0000-0000-0000-0000000000aa";
+    const ID: &str =
+        "/subscriptions/s/resourceGroups/g/providers/Microsoft.KeyVault/vaults/sample-vault";
+
+    fn origins(entries: &[(Host, &str)]) -> Origins {
+        Origins::new(
+            entries
+                .iter()
+                .map(|(host, origin)| (*host, (*origin).to_owned()))
+                .collect(),
+        )
+    }
+
+    /// A Key Vault listener on an HTTPS port of its own.
+    fn own_port() -> Origins {
+        origins(&[(Host::KeyVault, "https://keys.localhost:7404/")])
+    }
+
+    fn body(object: &str) -> Vec<u8> {
+        json!({
+            "location": "eastus",
+            "properties": {
+                "tenantId": TENANT,
+                "sku": {"family": "A", "name": "standard"},
+                "enableRbacAuthorization": false,
+                "accessPolicies": [{
+                    "tenantId": TENANT,
+                    "objectId": object,
+                    "permissions": {"secrets": ["get"]},
+                }],
+            },
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn request<'a>(parent: &KeyVault, origins: &Origins, body: &[u8]) -> Request<'a> {
+        let Ok(request) = checked(parent, origins, ID, TENANT, "sample-vault", body) else {
+            panic!("a valid vault request");
+        };
+        request
+    }
+
+    fn granted(vault: &KeyVault) -> (Value, Value) {
+        let entry = vault.vaults.get("sample-vault").expect("the vault");
+        let resource = entry.value.resource["properties"]["accessPolicies"][0]["objectId"].clone();
+        let settings = entry
+            .value
+            .child
+            .settings()
+            .expect("the vault's own settings");
+        (resource, settings["grants"].clone())
+    }
+
+    #[test]
+    fn a_stale_update_never_publishes_its_settings_over_a_newer_write() {
+        let origins = own_port();
+        let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+        let created = put(&vault, &origins, ID, TENANT, "sample-vault", &body("first"));
+        assert_eq!(created.status, 201, "{created:?}");
+        let child = Arc::clone(
+            &vault
+                .vaults
+                .get("sample-vault")
+                .expect("created")
+                .value
+                .child,
+        );
+
+        // Update A reads the vault, then update B writes before A does.
+        let a = request(&vault, &origins, &body("a"));
+        let read_by_a = vault.vaults.get("sample-vault");
+        let b = put(&vault, &origins, ID, TENANT, "sample-vault", &body("b"));
+        assert_eq!(b.status, 200, "{b:?}");
+
+        // A's write fails, and leaves B's resource and settings published together.
+        assert!(attempt(&vault, &a, read_by_a.as_ref()).is_none());
+        assert_eq!(granted(&vault), (json!("b"), json!({"b": ["get"]})));
+
+        // A retries over B, and its resource and settings land together.
+        let read_again = vault.vaults.get("sample-vault");
+        let retried = attempt(&vault, &a, read_again.as_ref()).expect("the retry lands");
+        assert_eq!(retried.status, 200, "{retried:?}");
+        assert_eq!(granted(&vault), (json!("a"), json!({"a": ["get"]})));
+
+        // Every update kept the vault that holds the secrets.
+        let served = &vault
+            .vaults
+            .get("sample-vault")
+            .expect("the vault")
+            .value
+            .child;
+        assert!(Arc::ptr_eq(served, &child));
+    }
+
+    /// A vault is created only when the Key Vault listener routes the host of the `vaultUri` the
+    /// create answers with to the Key Vault host. Otherwise the create answers 400 and leaves no
+    /// vault.
+    #[test]
+    fn a_vault_whose_endpoint_the_listener_cant_route_is_refused_and_not_written() {
+        let shared = [
+            (Host::KeyVault, "https://keys.localhost:7404/"),
+            (Host::Graph, "https://graph.localhost:7404/"),
+        ];
+        let other_wildcard = [(Host::KeyVault, "https://*.keys.localhost:7404/")];
+        for (layout, routed) in [
+            (&own_port(), true),
+            (
+                &origins(&[(Host::KeyVault, "http://127.0.0.1:7404/")]),
+                true,
+            ),
+            (
+                &origins(&[
+                    (
+                        Host::KeyVault,
+                        "https://*.vault.azure-double.localhost:7404/",
+                    ),
+                    (Host::Graph, "https://graph.localhost:7404/"),
+                ]),
+                true,
+            ),
+            (&origins(&shared), false),
+            (&origins(&other_wildcard), false),
+            (&Origins::default(), false),
+        ] {
+            let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+            let answer = put(&vault, layout, ID, TENANT, "sample-vault", &body("first"));
+            if routed {
+                assert_eq!(answer.status, StatusCode::CREATED, "{layout:?}: {answer:?}");
+                assert!(vault.vaults.get("sample-vault").is_some(), "{layout:?}");
+            } else {
+                assert_eq!(
+                    answer.status,
+                    StatusCode::BAD_REQUEST,
+                    "{layout:?}: {answer:?}"
+                );
+                assert!(
+                    answer
+                        .body
+                        .as_ref()
+                        .is_some_and(|body| body["error"]["message"]
+                            .as_str()
+                            .is_some_and(|message| message
+                                .contains("sample-vault.vault.azure-double.localhost"))),
+                    "{answer:?}"
+                );
+                assert!(vault.vaults.get("sample-vault").is_none(), "{layout:?}");
+            }
+        }
+    }
+
+    /// Answers a secret request with no token that targets `host`, as the Key Vault listener at
+    /// `origins` hands it to `vault`.
+    fn answer_at(vault: &KeyVault, origins: &Origins, host: &str) -> StatusCode {
+        let request = http::Request::builder()
+            .uri("/secrets/s1?api-version=7.5")
+            .header(HOST, host)
+            .body(Bytes::new())
+            .expect("a valid request");
+        let params = [("name", "s1".to_owned())];
+        let gate = Gate::standard();
+        vault
+            .handle(&Call::new("get-secret", &params, &request, origins, &gate))
+            .status()
+    }
+
+    /// After a vault is deleted, a request to its name answers 421 under a concrete origin, since
+    /// no vault on the listener serves it, and under a wildcard origin that matches the name, since
+    /// the configured vault serves only its own `vaultName` there.
+    #[test]
+    fn a_deleted_vaults_name_is_misdirected_under_either_origin() {
+        let host = "sample-vault.vault.azure-double.localhost:7404";
+        for (layout, after) in [
+            (own_port(), StatusCode::MISDIRECTED_REQUEST),
+            (
+                origins(&[(
+                    Host::KeyVault,
+                    "https://*.vault.azure-double.localhost:7404/",
+                )]),
+                StatusCode::MISDIRECTED_REQUEST,
+            ),
+        ] {
+            let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
+            let created = put(&vault, &layout, ID, TENANT, "sample-vault", &body("first"));
+            assert_eq!(created.status, StatusCode::CREATED, "{created:?}");
+            assert_eq!(answer_at(&vault, &layout, host), StatusCode::UNAUTHORIZED);
+            let deleted = delete(&vault.vaults, ID, "sample-vault");
+            assert_eq!(deleted.status, StatusCode::OK, "{deleted:?}");
+            assert_eq!(answer_at(&vault, &layout, host), after, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn vault_names_follow_the_published_rules() {
+        for name in [
+            "abc",
+            "sample-vault",
+            "a1-b2-c3",
+            "abcdefghijklmnopqrstuvwx",
+        ] {
+            assert!(valid_name(name), "{name}");
+        }
+        for name in [
+            "ab",
+            "abcdefghijklmnopqrstuvwxy",
+            "1vault",
+            "vault-",
+            "va--ult",
+            "vault.name",
+            "vault_name",
+        ] {
+            assert!(!valid_name(name), "{name}");
+        }
+    }
+}

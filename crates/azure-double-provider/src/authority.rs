@@ -1,11 +1,13 @@
 //! The authority a request targets, shared by routing and providers that render links, and the
 //! 421 answer to a request for a name that isn't served.
 
+use std::net::IpAddr;
+
 use http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use http::uri::Authority;
 use http::{Request, StatusCode};
 
-use crate::{Bytes, Response};
+use crate::{Bytes, Host, Response};
 
 /// The 421 (Misdirected Request) answer, whose plain-text body names the requested `host`.
 ///
@@ -70,6 +72,46 @@ pub fn target_name<B>(request: &Request<B>) -> Option<String> {
 #[must_use]
 pub fn normalize_name(name: &str) -> String {
     name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
+}
+
+/// The host a listener that serves `hosts` answers a request with.
+///
+/// It returns `None` when the listener can't serve the name the request targets and answers 421
+/// (Misdirected Request) (RFC 9110, sections 7.4 and 15.5.20). `hosts` lists each host the
+/// listener serves with a name clients reach it at, which may be a wildcard such as
+/// `*.vault.azure.net`. A host can be listed with more than one name. A listener that serves one
+/// host under concrete names answers every request with it. Otherwise `server_name`, the name the
+/// client sent in the TLS handshake, and `target`, the request's [`target_name`], choose the host.
+#[must_use]
+pub fn listener_host(
+    hosts: &[(Host, String)],
+    server_name: Option<&str>,
+    target: Option<&str>,
+) -> Option<Host> {
+    if let Some((host, _)) = hosts.first()
+        && hosts
+            .iter()
+            .all(|(other, name)| other == host && !name.starts_with("*."))
+    {
+        return Some(*host);
+    }
+    let target = target?;
+    match server_name {
+        // The certificate was chosen for the server name, so it may not cover another name.
+        Some(server_name) if !server_name.eq_ignore_ascii_case(target) => return None,
+        // Only a client that connects to an IP address sends no server name (RFC 6066, section 3).
+        None if target.parse::<IpAddr>().is_err() => return None,
+        _ => {}
+    }
+    hosts
+        .iter()
+        .find(|(_, name)| !name.starts_with("*.") && name.eq_ignore_ascii_case(target))
+        .or_else(|| {
+            hosts
+                .iter()
+                .find(|(_, name)| wildcard_target_matches(name, target))
+        })
+        .map(|(host, _)| *host)
 }
 
 /// Whether a wildcard listener pattern matches a concrete target.

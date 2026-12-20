@@ -34,6 +34,10 @@ pub(super) const ALLOWED: &[(&str, &str)] = &[
         "It drives the released Azure CLI inside its own image, which has no Rust.",
     ),
     (
+        "tests/acceptance/key-vault-endpoint/run.sh",
+        "It prepares the offline .NET client container, which has no Rust, and starts Azure Double there before the released clients run.",
+    ),
+    (
         "xtask/ci/build-args.sh",
         "It reads the base image and Rust toolchain that a Containerfile build needs, so it runs where Rust isn't installed yet: before the dev container exists, and in workflow steps that build images or pass the values to the release job.",
     ),

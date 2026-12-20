@@ -51,7 +51,7 @@ pub(crate) fn page(vault: &KeyVault, call: &Call<'_>, items: Vec<Value>) -> Resp
             .map_or_else(String::new, |size| format!("&maxresults={size}"));
         body["nextLink"] = Value::String(format!(
             "{}{}?api-version={}{page_size}&continuation={}",
-            KeyVault::origin(call),
+            vault.origin(call),
             call.request.uri().path().trim_start_matches('/'),
             query(call, "api-version").unwrap_or_default(),
             offset + max
@@ -65,6 +65,7 @@ pub(crate) fn page(vault: &KeyVault, call: &Call<'_>, items: Vec<Value>) -> Resp
 pub(crate) fn list(
     vault: &KeyVault,
     call: &Call<'_>,
+    configuration: &Value,
     versions: bool,
     name: Option<&str>,
 ) -> Response {
@@ -83,13 +84,15 @@ pub(crate) fn list(
                 secret
                     .versions
                     .iter()
-                    .map(|version| vault.item(call, secret, version, false, true))
+                    .map(|version| vault.item(call, configuration, secret, version, false, true))
                     .collect::<Vec<_>>()
             } else {
                 secret
                     .versions
                     .last()
-                    .map(|version| vec![vault.item(call, secret, version, false, false)])
+                    .map(|version| {
+                        vec![vault.item(call, configuration, secret, version, false, false)]
+                    })
                     .unwrap_or_default()
             }
         })

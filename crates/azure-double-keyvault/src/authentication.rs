@@ -12,13 +12,17 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, authority};
 
+/// The application ID of Azure Resource Manager, an audience its tokens may carry beside the cloud
+/// profile's Resource Manager audiences.
+const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+
 pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
     let origin = configuration["authority"]
         .as_str()
         .or_else(|| call.origins.get(Host::Authority))
         .unwrap_or("http://localhost/");
     let tenant = configuration["tenant"].as_str().unwrap_or("common");
-    let resource = KeyVault::audience(call);
+    let resource = vault.audience(call);
     let mut response = vault.response(
         StatusCode::UNAUTHORIZED,
         &json!({"error":{"code":"Unauthorized","message":"The bearer token was not accepted."}}),
@@ -60,16 +64,17 @@ pub(crate) fn judge<'a>(
     let Some(permission) = permission else {
         return (action, unauthenticated());
     };
+    // Object IDs are GUIDs, so a grant matches the caller's object ID in any letter case.
     let allowed = configuration["grants"].as_object().is_some_and(|grants| {
         caller.principals.iter().any(|id| {
-            grants
-                .get(id)
-                .and_then(Value::as_array)
-                .is_some_and(|permissions| {
-                    permissions
-                        .iter()
-                        .any(|value| value.as_str() == Some(permission))
-                })
+            grants.iter().any(|(granted, permissions)| {
+                granted.eq_ignore_ascii_case(id)
+                    && permissions.as_array().is_some_and(|permissions| {
+                        permissions
+                            .iter()
+                            .any(|value| value.as_str() == Some(permission))
+                    })
+            })
         })
     });
     if allowed {
@@ -115,17 +120,64 @@ fn permission_for(route: &str) -> Option<&'static str> {
 }
 
 /// The caller that a valid bearer token names.
-struct Caller {
+pub(crate) struct Caller {
     /// The object ID of the user or service principal.
-    object_id: String,
+    pub(crate) object_id: String,
     /// The tenant the token was issued for.
-    tenant_id: String,
+    pub(crate) tenant_id: String,
     /// The caller's object ID and the object ID of each group it belongs to, which is what the
     /// vault's grants name.
     principals: BTreeSet<String>,
 }
 
+/// What a bearer token must show for a check to accept it.
+struct Expected<'a> {
+    /// The tenant the token must be issued for, or `None` for any tenant the directory holds.
+    tenant: Option<&'a str>,
+    /// The audiences the token may name.
+    audiences: &'a [&'a str],
+    /// The origin of the authority that issued the token.
+    authority: &'a str,
+}
+
 fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) -> Option<Caller> {
+    let audience = vault.audience(call);
+    // A vault the operator configured names its authority; a vault created through the Resource
+    // Manager trusts the sign-in authority Azure Double runs.
+    let expected = Expected {
+        tenant: Some(configuration["tenant"].as_str()?),
+        audiences: &[&audience, call.origins.cloud().key_vault_app_id],
+        authority: configuration["authority"]
+            .as_str()
+            .or_else(|| call.origins.get(Host::Authority))?,
+    };
+    verify(vault, call, &expected, now)
+}
+
+/// The caller of a Resource Manager request, when its bearer token is one the sign-in authority
+/// Azure Double runs issued for the Resource Manager, to a user or service principal of a tenant
+/// the directory holds.
+pub(crate) fn resource_manager_caller(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    now: i64,
+) -> Option<Caller> {
+    let origin = call.origins.get(Host::ResourceManager)?;
+    let mut audiences = call.origins.cloud().accepted_resource_manager_audiences();
+    audiences.extend([
+        origin,
+        origin.trim_end_matches('/'),
+        RESOURCE_MANAGER_APPLICATION,
+    ]);
+    let expected = Expected {
+        tenant: None,
+        audiences: &audiences,
+        authority: call.origins.get(Host::Authority)?,
+    };
+    verify(vault, call, &expected, now)
+}
+
+fn verify(vault: &KeyVault, call: &Call<'_>, expected: &Expected<'_>, now: i64) -> Option<Caller> {
     let token = call.request.headers().get("authorization")?.to_str().ok()?;
     let (scheme, token) = token.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("Bearer") {
@@ -140,28 +192,22 @@ fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) 
     }
     let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(header).ok()?).ok()?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
-    let audience = KeyVault::audience(call);
+    let tenant_id = claims["tid"].as_str()?;
     if header["alg"] != "RS256"
-        || claims["tid"].as_str()? != configuration["tenant"].as_str()?
-        || !matches!(claims["aud"].as_str(), Some(aud) if aud == audience || aud == call.origins.cloud().key_vault_app_id)
+        || expected.tenant.is_some_and(|tenant| tenant != tenant_id)
+        || !claims["aud"]
+            .as_str()
+            .is_some_and(|aud| expected.audiences.contains(&aud))
         || claims["exp"].as_i64()? <= now
         || claims["nbf"].as_i64()? > now
     {
         return None;
     }
-    let tenant_id = claims["tid"].as_str()?;
-    let origin = configuration["authority"]
-        .as_str()
-        .or_else(|| call.origins.get(Host::Authority))?;
-    let metadata = authority::fetch(
-        &vault.authority_cache,
-        call.origins,
-        &format!(
-            "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
-            origin.trim_end_matches('/')
-        ),
-        now,
-    )
+    let fetch = |url: &str| authority::fetch(&vault.authority_cache, call.origins, url, now);
+    let metadata = fetch(&format!(
+        "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
+        expected.authority.trim_end_matches('/')
+    ))
     .ok()?;
     let issuer = match claims["ver"].as_str()? {
         "2.0" => metadata["issuer"].as_str()?.to_owned(),
@@ -171,13 +217,7 @@ fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) 
     if claims["iss"] != issuer {
         return None;
     }
-    let keys = authority::fetch(
-        &vault.authority_cache,
-        call.origins,
-        metadata["jwks_uri"].as_str()?,
-        now,
-    )
-    .ok()?;
+    let keys = fetch(metadata["jwks_uri"].as_str()?).ok()?;
     let key = keys["keys"].as_array()?.iter().find(|key| {
         key["kid"] == header["kid"]
             && key["kty"] == "RSA"

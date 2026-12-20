@@ -56,13 +56,16 @@ services:
     paths:
       - docs/services/key-vault/**
       - tests/acceptance/key-vault/**
-    # The provider also serves 7.4 and 7.5; the pin names the newest version it serves.
+    # The provider also serves 7.4 and 7.5; the pin names the newest secrets version it serves.
+    # The resource-manager file pins the vault operations the Resource Manager listener answers
+    # at 2026-05-15, as crates/azure-double-keyvault/src/vaults.rs explains.
     spec:
-      name: Key Vault secrets
+      name: Key Vault secrets and vaults
       commit: fa06e2af4f58983b56fcafb486e902eb36601b8d
       api_version: "2026-04-01"
       files:
         - specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json
+        - specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json
       # A route may leave out the final version of these operations, or leave it empty, and then
       # reads the latest version. Azure.Security.KeyVault.Secrets 4.12.0 leaves out the segment
       # when no version is set, and the pinned azure-keyvault-secrets 4.12.0 Python client sends
