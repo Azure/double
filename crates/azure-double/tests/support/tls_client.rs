@@ -1,0 +1,113 @@
+//! A client that reaches Azure Double's HTTPS listeners trusting only the installation root, as a
+//! client set up from `azure-double certificate export` does, and the state directory that holds
+//! that root.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+
+use super::unseeded;
+
+/// Bounds every read, so a hung server fails the test instead of stalling the run.
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+
+/// A state directory of the test's own, for `XDG_STATE_HOME`, removed when dropped.
+pub struct StateHome(PathBuf);
+
+impl StateHome {
+    /// An empty directory named for `name` and this process under the test target directory.
+    pub fn new(name: &str) -> Self {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", process::id()));
+        if path.exists() {
+            fs::remove_dir_all(&path).expect("the old test directory is removable");
+        }
+        fs::create_dir_all(&path).expect("the test directory is created");
+        Self(path)
+    }
+
+    /// The `XDG_STATE_HOME` variable that points a process at this directory.
+    pub fn variable(&self) -> (&'static str, &OsStr) {
+        ("XDG_STATE_HOME", self.0.as_os_str())
+    }
+}
+
+impl Drop for StateHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The installation root in `state`, as `azure-double certificate export` prints it.
+pub fn export_root(bin: &str, state: &StateHome) -> CertificateDer<'static> {
+    let (name, value) = state.variable();
+    let output = unseeded::command(bin)
+        .args(["certificate", "export"])
+        .env(name, value)
+        .output()
+        .expect("azure-double runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    CertificateDer::from_pem_slice(&output.stdout).expect("the export is one PEM certificate")
+}
+
+/// A TLS client configuration that trusts only `root`.
+pub fn client(root: &CertificateDer<'static>) -> Arc<ClientConfig> {
+    let mut store = RootCertStore::empty();
+    store.add(root.clone()).expect("a usable root");
+    #[expect(
+        deprecated,
+        reason = "rustls 0.23.48 deprecates the ring provider, which Azure Double's listeners use"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .expect("the default protocol versions")
+        .with_root_certificates(store)
+        .with_no_client_auth();
+    Arc::new(config)
+}
+
+/// Sends `GET path` over TLS to `localhost` on `port`, and returns the status code and the body.
+pub fn get(client: &Arc<ClientConfig>, port: u16, path: &str) -> (u16, Vec<u8>) {
+    let name = ServerName::try_from("localhost").expect("a server name");
+    let connection = ClientConnection::new(Arc::clone(client), name).expect("a client connection");
+    let socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    socket
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let mut stream = StreamOwned::new(connection, socket);
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap_or_else(|error| panic!("{path}: the TLS request is sent: {error}"));
+    let mut response = Vec::new();
+    match stream.read_to_end(&mut response) {
+        // A server may close the connection without a TLS close_notify once it has answered.
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof && !response.is_empty() => {}
+        Err(error) => panic!("{path}: the TLS response is read: {error}"),
+        Ok(_) => {}
+    }
+    let end = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("{path}: a header block"));
+    let status = String::from_utf8_lossy(&response[..end])
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("{path}: a status code"));
+    (status, response[end + 4..].to_vec())
+}
