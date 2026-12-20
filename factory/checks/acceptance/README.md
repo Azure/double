@@ -233,6 +233,46 @@ The inventory adds a reason for any mount, for a variable that gives a client th
 - Podman gives an image that declares `VOLUME` an anonymous volume. The inventory reports it as a mount, so the check doesn't accept the run, and the volume remains after cleanup.
 - The check uses Podman. When the Podman client can't connect to the engine, as can happen when many commands start at once on a remote machine, the check tries the command again, up to five times.
 
+## Base images
+
+Every `FROM` line in an acceptance-test Containerfile, under [tests/acceptance](../../../tests/acceptance) and in this check's [Containerfile](Containerfile), names its image as `registry/name:tag@sha256:<digest>`. The tag labels the version, and the digest selects the exact build:
+
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
+```
+
+The digest fixes the image's bytes, so every build of a commit starts from the same base. The registry shows where the image comes from, and the tag shows its version. A registry can move a tag to a newer build; the pin keeps the build its digest names. The tag `10.0.405` in this example now serves a newer build than `aff8e563...`, and builds still use `aff8e563...`. A `FROM` line may also name an earlier stage or `scratch`. A new or changed Containerfile uses the same form, and its suite's acceptance run shows that the pinned images build and pass.
+
+Microsoft Artifact Registry needs no sign-in, and a manifest request prints the digest in its `Docker-Content-Digest` header. To check an existing pin, request it by digest. The registry answers `200 OK` with the same digest while it still holds that build:
+
+```console
+curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' https://mcr.microsoft.com/v2/dotnet/sdk/manifests/sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
+```
+
+To move to a newer build, request the tag instead, and put the digest it returns in the `FROM` line, changing the tag too when the version changes:
+
+```console
+curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' https://mcr.microsoft.com/v2/dotnet/sdk/manifests/10.0.405
+```
+
+Most of these digests name a multi-platform list, not one image. `podman save` writes one platform image and recompresses its layers, so the loaded image has neither the list's digest nor the registry's image digest, and `podman build --pull=never` fails with `image not known`. To build without a registry, move Podman's own image storage instead. On a connected machine, pull each base image by its full reference into a separate storage directory and archive it. From a multi-platform list, a pull stores only one platform's image, so name the platform the offline machine builds for, such as `linux/amd64` or `linux/arm64`:
+
+```console
+podman --root ./images --runroot ./images-run pull --platform linux/amd64 mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
+podman unshare tar --xattrs --xattrs-include='*' -cf images.tar images
+```
+
+On the offline machine, unpack the archive and name the directory as an additional image store when you build, with `--pull=never`, so a missing image fails the build instead of reaching a registry:
+
+```console
+podman unshare tar --xattrs --xattrs-include='*' -xf images.tar
+podman --storage-opt additionalimagestore=$PWD/images build --pull=never -f <Containerfile> <context>
+```
+
+The store keeps the manifests the registry served, so the `FROM` references resolve unchanged. Both machines use the same storage driver, `overlay` by default. The overlay driver marks a directory that a later layer replaces with an extended attribute, so `tar` copies extended attributes in both steps; without them, the lower layers' files reappear in that directory. Without rootless Podman, run the same `tar --xattrs --xattrs-include='*'` commands directly instead of through `podman unshare`.
+
+A build step that restores packages, such as `dotnet restore` or `pip install`, still reads its package source. The suite's guide says where its packages come from.
+
 ## Run the tests
 
 The scoring tests and the specification pack tests start no containers, and they run with `cargo test --workspace`. The scoring tests check how the check counts a runner's unknown outcome and a scenario that a runner reports twice.

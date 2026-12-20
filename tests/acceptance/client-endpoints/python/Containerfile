@@ -6,7 +6,7 @@
 # requirements.txt pins every package, including dependencies, to one
 # released version, and pip installs exactly that set.
 
-FROM mcr.microsoft.com/azurelinux/base/python:3.12
+FROM mcr.microsoft.com/azurelinux/base/python:3.12@sha256:1c2474330800aa8e2d29a823d4efbf55100360284a5823dd5fd74a14c10d6c37
 ARG PIP_INDEX_URL=
 WORKDIR /probes
 COPY requirements.txt ./
