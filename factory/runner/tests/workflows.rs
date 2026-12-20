@@ -42,14 +42,48 @@ fn edge(from: &str, to: &str, passed: bool, reused: bool) -> (String, String, bo
     (from.to_owned(), to.to_owned(), passed, reused)
 }
 
+/// Documenting a finished run writes the page, then replays its demonstrations on the image
+/// that run accepted before the run completes, as the production workflow does.
 #[test]
-fn a_workflow_of_one_step_is_reported_in_the_singular() {
+fn service_docs_replays_the_page_before_completing() {
     let out = validate("service-docs");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 1 step\n"
+        "workflow `service-build` is valid: 2 steps\n"
+    );
+
+    let inputs = [
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "check-and-repair",
+        "run-acceptance",
+    ];
+    let walk = Walk::new("service-docs", "service-docs", &[], &inputs);
+    let order = walk.dispatches(&[(
+        "write-service-docs",
+        json!({ "step": "write-service-docs" }),
+    )]);
+    assert_eq!(
+        order,
+        [("write-service-docs".to_owned(), "Iris".to_owned())]
+    );
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let visited: Vec<(String, String)> = walk
+        .transitions()
+        .into_iter()
+        .map(|(from, to, ..)| (from, to))
+        .collect();
+    let pair = |from: &str, to: &str| (from.to_owned(), to.to_owned());
+    assert_eq!(
+        visited,
+        [
+            pair("write-service-docs", "replay-demonstrations"),
+            pair("replay-demonstrations", "complete"),
+        ]
     );
 }
 
@@ -60,10 +94,11 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 9 steps\n"
+        "workflow `service-build` is valid: 10 steps\n"
     );
 
-    // The passing walk follows the eight numbered steps and completes with every check.
+    // The passing walk follows the numbered steps, replays the page's demonstrations after the
+    // docs step, and completes with every check.
     // Without a reference authorization the scenarios lock and the run continues to the build.
     let walk = Walk::new("service-build", "service-pass", &[], SERVICE_INPUTS);
     let order = walk.dispatches(&agent_outputs());
@@ -90,6 +125,7 @@ fn service_build_validates() {
             "check-and-repair",
             "run-acceptance",
             "write-service-docs",
+            "replay-demonstrations",
             "publish-results",
         ]
     );

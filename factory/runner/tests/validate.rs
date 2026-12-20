@@ -152,6 +152,37 @@ fn validate_accepts_valid_workflow() {
 }
 
 #[test]
+fn a_workflow_of_one_step_is_reported_in_the_singular() {
+    let one_step = "\
+name: one-step
+inputs: [service]
+required_checks: [scope]
+start: discover-behavior
+steps:
+  - id: discover-behavior
+    kind: agent
+    agent: Marin
+    inputs: [service]
+    output_schema: schemas/result.schema.json
+    validation: [factory-schemas, validate]
+    checks: [scope]
+    transitions: { success: complete, failure: discover-behavior }
+    limits: { attempts: 3, minutes: 60, spending: 20 }
+    after_interruption: { mode: rerun }
+";
+    let output = Scratch::new("one-step").validate_text(one_step);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "workflow `one-step` is valid: 1 step\n"
+    );
+}
+
+#[test]
 fn validate_rejects_undefined_options_and_other_invalid_usage() {
     let cases: &[&[&str]] = &[
         &["--workflow"],
