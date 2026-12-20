@@ -102,6 +102,21 @@ fn each_addressing_serves_its_names_over_https_with_its_profile() {
             )),
             "a vault under {suffix} challenges for vault.{suffix}: {head}"
         );
+        let (status, head, body) = exchange_at(
+            &trusts_root,
+            &format!("fabrikam.vault.{suffix}"),
+            7404,
+            "/secrets/greeting?api-version=7.5",
+        );
+        assert_eq!(status, 421, "{head}");
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            format!(
+                "Misdirected request: this listener doesn't serve fabrikam.vault.{suffix}. \
+                 It serves contoso.vault.{suffix}.\n"
+            ),
+            "only the configured vault answers under {suffix}"
+        );
     }
 }
 
