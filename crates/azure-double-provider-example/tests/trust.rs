@@ -525,10 +525,10 @@ fn a_providers_own_client_refuses_an_operators_certificate_not_yet_valid() {
     );
 }
 
-/// Starts a server whose `--host-certificate` lists both `localhost` and `operator.azure-double.localhost`, and
-/// is filed under `operator.azure-double.localhost` and is outside its validity period, as `issue` makes it.
-/// Checks that the provider's own client refuses a server that presents that exact certificate
-/// for `localhost`, and sends it no request.
+/// Starts a server whose `--host-certificate` lists both `localhost` and
+/// `operator.azure-double.localhost`, and is filed under `operator.azure-double.localhost` and is
+/// outside its validity period, as `issue` makes it. Checks that the provider's own client refuses
+/// a server that presents that exact certificate for `localhost`, and sends it no request.
 fn refuses_outside_the_validity_period(
     test: &str,
     issue: fn(&OperatorAuthority, &Scratch, &[&str]) -> (std::path::PathBuf, std::path::PathBuf),

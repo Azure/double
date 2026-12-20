@@ -101,16 +101,17 @@ pub(crate) enum Transport {
     /// Plain HTTP for one host, whose origin is `http://<address>:<port>/` for the listener's
     /// first address, as [`advertised_http_name`] writes it.
     Http(Host),
-    /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
-    /// to one of the listener's addresses. A host can be listed with more than one name; its
-    /// origin is `https://<name>:<port>/` for the first. A name may be a wildcard, such as
-    /// `*.keys.azure-double.localhost`, for every name one label under it. A listener whose hosts are all one
-    /// host answers every request with it. A listener with more chooses by the name each request
-    /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `roots`
-    /// holds the DER of the installation root that the listener's own certificates chain to, and of
-    /// each root an operator named with `--trust-root`, which every provider trusts when it calls a
-    /// host with [`Origins::fetch`] or its own client. `certificates` holds each
-    /// operator's certificate, DER encoded, with its name, which a provider trusts for that name.
+    /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve to
+    /// one of the listener's addresses. A host can be listed with more than one name; its origin is
+    /// `https://<name>:<port>/` for the first. A name may be a wildcard, such as
+    /// `*.keys.azure-double.localhost`, for every name one label under it. A listener whose hosts
+    /// are all one host answers every request with it. A listener with more chooses by the name
+    /// each request targets. `tls` presents an operator's certificate only for the names in
+    /// `hosts`. `roots` holds the DER of the installation root that the listener's own certificates
+    /// chain to, and of each root an operator named with `--trust-root`, which every provider
+    /// trusts when it calls a host with [`Origins::fetch`] or its own client. `certificates` holds
+    /// each operator's certificate, DER encoded, with its name, which a provider trusts for that
+    /// name.
     Https {
         hosts: Vec<(Host, String)>,
         tls: TlsAcceptor,

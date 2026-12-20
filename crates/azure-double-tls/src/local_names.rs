@@ -9,10 +9,10 @@ use rustls::pki_types::ServerName;
 /// The DNS name of the authority host.
 const LOCAL_DNS_NAME: &str = "localhost";
 
-/// The names the authority leaf certifies: the authority host, each vault's host, and the
-/// loopback addresses. A vault's host is its name followed by `.vault.azure-double.localhost`, the
-/// Key Vault DNS suffix of Azure Double's own cloud, as it is its name followed by `.vault.azure.net`
-/// in the public cloud.
+/// The names the authority leaf certifies: the authority host, each vault's host, and the loopback
+/// addresses. A vault's host is its name followed by `.vault.azure-double.localhost`, the Key Vault
+/// DNS suffix of Azure Double's own cloud, as it is its name followed by `.vault.azure.net` in the
+/// public cloud.
 pub(crate) const AUTHORITY_NAMES: [&str; 4] =
     [LOCAL_DNS_NAME, KEY_VAULT_WILDCARD, "127.0.0.1", "::1"];
 

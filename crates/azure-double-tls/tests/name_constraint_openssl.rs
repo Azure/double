@@ -145,8 +145,8 @@ fn openssl_refuses_the_root_for_a_leaf_that_signs_email() {
     assert!(output.contains("error 26 at 1 depth lookup"), "{output}");
 }
 
-/// The root's `localhost` constraint covers the leaf's `*.vault.azure-double.localhost` name, so OpenSSL
-/// accepts the leaf for a vault's host name, as it does for `localhost` and the loopback
+/// The root's `localhost` constraint covers the leaf's `*.vault.azure-double.localhost` name, so
+/// OpenSSL accepts the leaf for a vault's host name, as it does for `localhost` and the loopback
 /// addresses.
 #[test]
 fn openssl_accepts_the_authority_leaf_for_localhost_vaults_and_loopback() {
