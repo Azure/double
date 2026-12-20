@@ -311,6 +311,7 @@ pub(super) fn run(
     let session = Session {
         request: &request,
         registration,
+        portal: portal.to_owned(),
         record: state.join(RECORD),
         state,
         configuration: environment
@@ -494,6 +495,9 @@ struct Session<'a> {
     /// What `register` registers, or `None` for `unregister`, which reads what to remove from
     /// the record.
     registration: Option<Registration>,
+    /// The portal `register` read the cloud from, which the record keeps for the undo of
+    /// `unregister`.
+    portal: String,
     state: PathBuf,
     record: PathBuf,
     /// `AZURE_CONFIG_DIR`, when it's set.
@@ -521,9 +525,15 @@ impl Session<'_> {
         state_change(change, affects, undo).map_err(|error| error.to_string())
     }
 
-    /// The command that registers again what `unregister` removes.
-    fn register_undo(client: Client) -> String {
-        format!("azure-double cloud register --client {}", client.name())
+    /// The command that registers again what `unregister` removes, from the instance whose
+    /// portal `register` read.
+    fn register_undo(client: Client, portal: &str) -> String {
+        let command = format!("azure-double cloud register --client {}", client.name());
+        if portal.trim_end_matches('/') == DEFAULT_PORTAL.trim_end_matches('/') {
+            command
+        } else {
+            format!("{command} --portal {portal}")
+        }
     }
 
     /// The command that removes what `register` adds.
@@ -612,6 +622,7 @@ impl Session<'_> {
             AzureCliEntry {
                 cloud: cloud.to_owned(),
                 previous: previous.clone(),
+                portal: self.portal.clone(),
             },
         );
         self.write_record(&record).map_err(|error| {
@@ -701,7 +712,7 @@ impl Session<'_> {
             "Azure CLI commands that use the configuration in {} no longer reach Azure Double.",
             self.azure_cli_configuration()
         );
-        let undo = Self::register_undo(client);
+        let undo = Self::register_undo(client, &entry.portal);
         self.announce(&change, &affects, &undo)?;
         if let Some(previous) = &restore {
             azure_cli(&["cloud", "set", "--name", previous])?;
@@ -779,6 +790,7 @@ impl Session<'_> {
         record.azure_powershell = Some(AzurePowerShellEntry {
             environment: cloud.to_owned(),
             previous_context: previous.clone(),
+            portal: self.portal.clone(),
         });
         self.write_record(&record).map_err(|error| {
             format!("{error}, so azure-double cloud register changed nothing in Azure PowerShell.")
@@ -876,7 +888,7 @@ impl Session<'_> {
             ),
             None => format!("Remove the environment {cloud} from Azure PowerShell."),
         };
-        let undo = Self::register_undo(client);
+        let undo = Self::register_undo(client, &entry.portal);
         self.announce(
             &change,
             &format!("Azure PowerShell sessions can no longer sign in with -Environment {cloud}."),
@@ -950,19 +962,23 @@ impl Session<'_> {
     }
 }
 
-/// The cloud `register` added to one Azure CLI configuration, and the cloud selected before.
+/// The cloud `register` added to one Azure CLI configuration, the cloud selected before, and
+/// the portal of the instance the cloud came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AzureCliEntry {
     cloud: String,
     previous: String,
+    portal: String,
 }
 
 /// The environment `register` added to Azure PowerShell, and the name of the default context
-/// before, when there was one on another environment.
+/// before, when there was one on another environment, and the portal of the instance the
+/// environment came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AzurePowerShellEntry {
     environment: String,
     previous_context: Option<String>,
+    portal: String,
 }
 
 /// What `register` added to each client, and what each had selected, which `unregister` removes
@@ -987,6 +1003,7 @@ impl Record {
                 let entry = AzureCliEntry {
                     cloud: text(entry, "cloud")?,
                     previous: text(entry, "previous")?,
+                    portal: text(entry, "portal")?,
                 };
                 azure_cli.insert(directory.clone(), entry);
             }
@@ -998,6 +1015,7 @@ impl Record {
                     None | Some(Value::Null) => None,
                     Some(context) => Some(context.as_str()?.to_owned()),
                 },
+                portal: text(entry, "portal")?,
             }),
             None => None,
         };
@@ -1016,7 +1034,11 @@ impl Record {
                 .map(|(directory, entry)| {
                     (
                         directory.clone(),
-                        json!({ "cloud": entry.cloud, "previous": entry.previous }),
+                        json!({
+                            "cloud": entry.cloud,
+                            "previous": entry.previous,
+                            "portal": entry.portal,
+                        }),
                     )
                 })
                 .collect();
@@ -1028,6 +1050,7 @@ impl Record {
                 json!({
                     "environment": entry.environment,
                     "previousContext": entry.previous_context,
+                    "portal": entry.portal,
                 }),
             );
         }
@@ -1365,17 +1388,20 @@ mod tests {
             AzureCliEntry {
                 cloud: "AzureDouble".to_owned(),
                 previous: "AzureChinaCloud".to_owned(),
+                portal: "http://127.0.0.1:17400/".to_owned(),
             },
         );
         record.azure_powershell = Some(AzurePowerShellEntry {
             environment: "AzureDouble".to_owned(),
             previous_context: None,
+            portal: "http://127.0.0.1:7400/".to_owned(),
         });
         let written = serde_json::to_vec(&record.to_json()).expect("JSON");
         assert_eq!(Record::from_json(&written), Some(record));
         for unreadable in [
             &b"not json"[..],
             br#"{"azureCli":{"":"AzureCloud"}}"#,
+            br#"{"azureCli":{"":{"cloud":"AzureDouble","previous":"AzureCloud"}}}"#,
             br#"{"azurePowerShell":{"previousContext":"previous"}}"#,
         ] {
             assert_eq!(Record::from_json(unreadable), None);

@@ -506,3 +506,33 @@ fn a_malformed_record_stops_unregister_before_it_changes_anything() {
     );
     assert_eq!(homes.azure_cli_clouds(), clouds_registered);
 }
+
+#[test]
+fn the_undo_unregister_prints_registers_the_cloud_again() {
+    let homes = Homes::new(&directory("cloud-register-undo-as-printed"));
+    let instance = homes.start();
+    let mut args = register(instance.endpoint("portal"));
+    args.extend(["--client", "azure-cli"]);
+    homes.azure_double(&args);
+    let unregistered = homes.azure_double(&["cloud", "unregister", "--client", "azure-cli"]);
+    assert!(
+        !homes.azure_cli_clouds().contains("AzureDouble"),
+        "{unregistered}"
+    );
+
+    // The undo works as printed, on the instance that served the cloud.
+    let undo = unregistered
+        .lines()
+        .find_map(|line| line.strip_prefix("Undo: azure-double "))
+        .unwrap_or_else(|| panic!("unregister prints its undo: {unregistered}"));
+    let undo: Vec<&str> = undo.split_whitespace().collect();
+    let registered = homes.run(BIN, &undo, &[]);
+    assert_eq!(
+        registered.status.code(),
+        Some(0),
+        "{}",
+        text(&registered.stderr)
+    );
+    let clouds = homes.azure_cli_clouds();
+    assert!(clouds.contains("AzureDouble\tTrue"), "{clouds}");
+}
