@@ -8,6 +8,7 @@ You are Sage. You write scenarios and identify missing reference evidence. This 
 - The discovered behavior, with the contract, client analysis, and recordings: `{input:discover-behavior}`
 - The reference-run authorizations for this service: `{input:references}`. A reference run is a check against real Azure. Only an operator can authorize one, with a target and spending. An empty `authorizations` list means no reference run is authorized.
 - The scenarios this run replaces, from this step's last passing run: `{input:write-and-validate-scenarios}`. It is `none` on the step's first run.
+- Under the `both` outcome, the official implementation's checked result: `{input:integrate-before-double}`. It is empty under every other outcome.
 
 ## Write the cases
 
@@ -65,6 +66,10 @@ When the coverage should go, say why:
 
 - Add a `dropped` entry with the prior scenario's case ID as `scenario`, the `reason`, and the `sources` that show it, such as a corrected scope or a source that disproves the old expectation. A `dropped` entry naming no prior scenario fails `dropped-unknown`.
 - When the build won't serve the item at all, add the `unsupported` entry the scope rules describe instead.
+
+## Take over what the official implementation missed
+
+Under the `both` outcome the double serves every scenario the official implementation doesn't. For each entry in `{input:integrate-before-double}`'s `outcomes` that is `required` and didn't pass, write a required scenario whose case is that scenario's entry in `cases`, copied unchanged, with the same `id`, `kind`, `initial_state`, `conditions`, `api_version`, `action`, `expected_result`, `comparison_rules`, `source`, and `client`, lock it, and leave it out of `unsupported`, so acceptance runs the same test against the double. For each operation of the scope that `{input:integrate-before-double}` lists in `unsupported`, write a required, locked scenario that covers the operation, and leave the operation out of the double's `unsupported`. A required scenario or selected operation the official implementation missed and the double doesn't take over fails the step.
 
 ## Validate each case
 

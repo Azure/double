@@ -66,7 +66,8 @@ impl Run {
     }
 
     /// Expands the step's prompt template, `factory/prompts/<workflow>/<step>.md` under the
-    /// working directory, by replacing each `{input:NAME}` with the input's retained file and
+    /// working directory: keeps the part of each section that the run's workflow routes, as
+    /// `sections` describes, replaces each `{input:NAME}` with the input's retained file and
     /// each optional input whose step hasn't passed with nothing, even when that step takes part
     /// in a route back, adds the step's repair tasks, and retains the result. A line that cites
     /// an input other than the step's own earlier output or one of its optional inputs, which
@@ -98,19 +99,21 @@ impl Run {
                 return Err(format!("cannot read the prompt `{template}`: {error}"));
             }
         };
+        let step = self.step(id)?;
+        let text = sections(&text, step)
+            .map_err(|error| format!("the prompt `{}` {error}", template.display()))?;
         // A declared optional input whose step hasn't passed is empty. Otherwise a step reads
         // the output of a step that routes back to it, and its own earlier output, only during a
         // route back, or, with `reads_own_output`, once it has an earlier output. Its own
         // placeholder reads `none` otherwise, also in a newer prompt that a run pinned to a
         // workflow without `reads_own_output` dispatches.
-        let optional = &self.step(id)?.optional_inputs;
+        let optional = &step.optional_inputs;
         let routed: Vec<&str> = self
             .workflow
             .routed_from(id)
             .map(|source| source.id.as_str())
             .chain([id])
             .collect();
-        let step = self.step(id)?;
         let contract = step.contract();
         let draft = self.draft(id);
         let known = |name: &str| {
@@ -387,4 +390,56 @@ fn conditions(line: &str) -> impl Iterator<Item = (&str, Condition)> {
         };
         Some((tag, condition))
     })
+}
+
+/// The line that divides a prompt section, and the line that closes it.
+const ELSE: &str = "<!-- else -->";
+const END: &str = "<!-- end if -->";
+
+/// Keeps the parts of a prompt template that apply to the run's own workflow, so a run pinned
+/// to an older definition gets the instructions its routing follows. A section opens with a
+/// line `<!-- if branch POINTER -->`, may divide at a line `<!-- else -->`, and closes at a
+/// line `<!-- end if -->`. Its first part applies when one of `step`'s branches in the run's
+/// workflow has `when: POINTER`, and its `else` part otherwise. The marker lines are dropped.
+/// Sections don't nest; a stray, repeated, or unclosed marker is an error that names its line.
+fn sections(template: &str, step: &Step) -> Result<String, String> {
+    let branches_on = |pointer: &str| {
+        let branches = &step.transitions.branches;
+        branches.iter().any(|branch| branch.when == pointer)
+    };
+    let mut kept = String::with_capacity(template.len());
+    // The open section: the line that opened it, whether its first part applies, and whether
+    // the `else` part has begun.
+    let mut open: Option<(usize, bool, bool)> = None;
+    for (index, line) in template.split_inclusive('\n').enumerate() {
+        let number = index + 1;
+        let marker = line.trim();
+        let opened = marker
+            .strip_prefix("<!-- if branch ")
+            .and_then(|rest| rest.strip_suffix(" -->"));
+        match (opened, marker, open) {
+            (Some(_), _, Some((at, ..))) => {
+                return Err(format!(
+                    "line {number} opens a section inside the one line {at} opens"
+                ));
+            }
+            (Some(pointer), ..) => open = Some((number, branches_on(pointer.trim()), false)),
+            (None, ELSE, Some((at, routed, false))) => open = Some((at, routed, true)),
+            (None, ELSE, Some((at, _, true))) => {
+                return Err(format!(
+                    "line {number} has a second `{ELSE}` in the section line {at} opens"
+                ));
+            }
+            (None, END, Some(_)) => open = None,
+            (None, ELSE | END, None) => {
+                return Err(format!("line {number} has `{marker}` outside a section"));
+            }
+            _ if open.is_none_or(|(_, routed, other)| routed != other) => kept.push_str(line),
+            _ => {}
+        }
+    }
+    match open {
+        Some((at, ..)) => Err(format!("line {at} opens a section that no `{END}` closes")),
+        None => Ok(kept),
+    }
 }

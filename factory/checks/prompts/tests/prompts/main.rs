@@ -151,6 +151,18 @@ const TESTS: &[harness::Test] = &[
         early::official_runtime_routes_to_integration,
     ),
     (
+        "emulator_takes_the_requested_outcome",
+        early::emulator_takes_the_requested_outcome,
+    ),
+    (
+        "missing_outcome_holds_the_run",
+        early::missing_outcome_holds_the_run,
+    ),
+    (
+        "both_outcome_takes_over_and_reports_the_official_side",
+        early::both_outcome_takes_over_and_reports_the_official_side,
+    ),
+    (
         "missing_ambient_condition_is_named",
         early::missing_ambient_condition_is_named,
     ),
@@ -1058,6 +1070,26 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_run_gets_its_contract_instructions,
     ),
     (
+        "both_outcome_builds_the_double_after_the_emulator",
+        walk::both_outcome_builds_the_double_after_the_emulator,
+    ),
+    (
+        "both_outcome_blocks_without_the_takeover",
+        walk::both_outcome_blocks_without_the_takeover,
+    ),
+    (
+        "both_outcome_blocks_when_both_sides_leave_an_operation_out",
+        walk::both_outcome_blocks_when_both_sides_leave_an_operation_out,
+    ),
+    (
+        "pinned_run_takes_only_the_outcome_its_route_honors",
+        walk::pinned_run_takes_only_the_outcome_its_route_honors,
+    ),
+    (
+        "pinned_run_gets_the_prompt_its_route_follows",
+        walk::pinned_run_gets_the_prompt_its_route_follows,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),
@@ -1239,6 +1271,10 @@ const TESTS: &[harness::Test] = &[
     (
         "call_step_flags_an_unserved_scope_operation",
         official::call_step_flags_an_unserved_scope_operation,
+    ),
+    (
+        "both_outcome_leaves_limitations_to_the_double",
+        official::both_outcome_leaves_limitations_to_the_double,
     ),
 ];
 

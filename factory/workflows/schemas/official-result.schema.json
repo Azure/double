@@ -4,7 +4,7 @@
   "description": "A service-build result, with the fields every published result has, and the integration's package, command group, tests, documentation, and coverage for the tested version.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "azure_validated_open", "excluded", "gaps", "gap", "pull_request", "package", "command_group", "commands", "omitted", "tests", "documentation", "matrix", "unsupported"],
+  "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "cases", "azure_validated_open", "excluded", "gaps", "gap", "pull_request", "package", "command_group", "commands", "omitted", "tests", "documentation", "matrix", "unsupported"],
   "properties": {
     "service": { "$ref": "service-result.schema.json#/properties/service" },
     "commit": { "$ref": "service-result.schema.json#/properties/commit" },
@@ -13,6 +13,11 @@
     "required": { "$ref": "service-result.schema.json#/properties/required" },
     "passed": { "$ref": "service-result.schema.json#/properties/passed" },
     "outcomes": { "$ref": "service-result.schema.json#/properties/outcomes" },
+    "cases": {
+      "description": "The case of each required scenario that didn't pass, once, exactly as the client test ran it, so a double that takes the scenario over runs the same case: the same starting state, conditions, API version, action, and expected result.",
+      "type": "array",
+      "items": { "$ref": "../../schemas/pack.schema.json#/$defs/case" }
+    },
     "azure_validated_open": { "$ref": "service-result.schema.json#/properties/azure_validated_open" },
     "excluded": { "$ref": "service-result.schema.json#/properties/excluded" },
     "gaps": { "$ref": "service-result.schema.json#/properties/gaps" },

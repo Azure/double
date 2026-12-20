@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-/// The steps this module checks: the workflow's own, and the service-build step that calls the
+/// The steps this module checks: the workflow's own, and the service-build steps that call the
 /// workflow, whose output is the returned result.
 pub(crate) const STEPS: &[&str] = &[
     "select-package",
@@ -19,6 +19,7 @@ pub(crate) const STEPS: &[&str] = &[
     "test-client-view",
     "return-result",
     "official-integration",
+    "integrate-before-double",
 ];
 
 /// A Microsoft page that states a limitation of an official implementation.
@@ -51,7 +52,7 @@ pub(crate) fn check<'v>(
             defects.extend(client_view(output, scope, package, controls, decisions));
             defects
         }
-        "return-result" | "official-integration" => returned(
+        "return-result" | "official-integration" | "integrate-before-double" => returned(
             output,
             scope,
             package,
@@ -160,8 +161,16 @@ fn same_digest(output: &Value, package: &Value, defects: &mut Vec<Defect>) {
     }
 }
 
+/// Under the `both` outcome the service build builds a double that serves every required
+/// scenario, so a documented limitation of the official implementation holds nothing: it is a
+/// coverage gap of the official side, which the result still reports.
+fn double_owns(scope: &Value) -> bool {
+    scope["outcome"] == "both"
+}
+
 /// select-package pins the scope's official implementation, accounts for every scope
-/// operation, and holds the run for each item no decision settles.
+/// operation, and holds the run for each item no decision settles. Under the `both` outcome an
+/// unsupported operation holds nothing.
 fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
     if !scope.is_null() {
@@ -204,7 +213,7 @@ fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
     }
     for operation in items(output, "operations") {
         let name = text(operation, "name");
-        if operation["supported"] == false && !leave.contains(name) {
+        if operation["supported"] == false && !double_owns(scope) && !leave.contains(name) {
             holding.insert(name);
         }
     }
@@ -300,7 +309,8 @@ fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
 /// test-client-view ran every command and every scope operation with a pinned released client,
 /// tells limitations from defects, and holds the run for each required limitation no decision
 /// settles. A released-client operation outside the scope is a limitation outside the required
-/// set: it is reported and never holds the run.
+/// set: it is reported and never holds the run. Under the `both` outcome a limitation holds
+/// nothing, but it is still cited.
 fn client_view(
     output: &Value,
     scope: &Value,
@@ -376,7 +386,7 @@ fn client_view(
         .collect();
     let holding: BTreeSet<&str> = items(output, "limitations")
         .iter()
-        .filter(|limitation| limitation["required"] == true)
+        .filter(|limitation| limitation["required"] == true && !double_owns(scope))
         .map(|limitation| text(limitation, "item"))
         .filter(|item| !leave.contains(item) && !unsupported.contains(item))
         .collect();
@@ -437,10 +447,10 @@ fn client_scope(
 }
 
 /// return-result reports exactly what the client test established, in the service-result
-/// format, and reports a missing required behavior as a gap: a required scenario that didn't
-/// pass, a required limitation, or a selected operation listed as unsupported. The service
-/// build's call step passes only the scope, so the check compares the result with the scope and
-/// with itself.
+/// format, with the case of each required scenario that didn't pass, and reports a missing
+/// required behavior as a gap: a required scenario that didn't pass, a required limitation, or a
+/// selected operation listed as unsupported. The service build's call step passes only the
+/// scope, so the check compares the result with the scope and with itself.
 fn returned(
     output: &Value,
     scope: &Value,
@@ -509,6 +519,7 @@ fn returned(
     }
     returned_levels(output, outcomes, &mut defects);
     returned_matrix(output, outcomes, view, &mut defects);
+    returned_cases(output, outcomes, view, &mut defects);
     let limitations = items(view, "limitations");
     let unsupported = names(output, "unsupported", "item");
     for item in limitations.iter().map(|l| text(l, "item")) {
@@ -624,6 +635,41 @@ fn returned_levels(output: &Value, outcomes: &[Value], defects: &mut Vec<Defect>
         defects.push(defect(
             "azure-validation-unreported",
             format!("azure_validated_open must be {}", joined(open)),
+        ));
+    }
+}
+
+/// `cases` holds, once each, the case of every required scenario that didn't pass, as the client
+/// test ran it, so a double that takes the scenario over tests the same behavior.
+fn returned_cases(output: &Value, outcomes: &[Value], view: &Value, defects: &mut Vec<Defect>) {
+    let missed: BTreeSet<&str> = outcomes
+        .iter()
+        .filter(|o| o["required"] == true && text(o, "outcome") != "passed")
+        .map(|o| text(o, "id"))
+        .collect();
+    let runs: BTreeMap<&str, &Value> = items(view, "scenarios")
+        .iter()
+        .map(|s| (text(&s["case"], "id"), s))
+        .collect();
+    let mut carried = BTreeSet::new();
+    for case in items(output, "cases") {
+        let id = text(case, "id");
+        if !missed.contains(id) || !carried.insert(id) {
+            defects.push(defect(
+                "case-mismatch",
+                format!("{id}: one case for each required scenario that didn't pass"),
+            ));
+        } else if runs.get(id).is_some_and(|run| run["case"] != *case) {
+            defects.push(defect(
+                "case-mismatch",
+                format!("{id}: the case must be the one the client test ran"),
+            ));
+        }
+    }
+    for id in missed.difference(&carried) {
+        defects.push(defect(
+            "case-mismatch",
+            format!("{id}: didn't pass, so cases must hold its case"),
         ));
     }
 }

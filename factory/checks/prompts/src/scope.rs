@@ -283,10 +283,17 @@ fn specification(discovery: &Value) -> Option<Defect> {
 /// service provides gives a registered service other than this one as its provider, and no two
 /// operations this service answers share a name, because scenarios name what they cover by name
 /// alone. A provider that is this service fails here, because discovery can record the operation
-/// neither as this service's nor as another's, and only this step can drop the label.
+/// neither as this service's nor as another's, and only this step can drop the label. An
+/// experience records `official` only when the official implementation alone serves it: not under
+/// the `double` or `both` outcome, whose double serves every experience, and not while the outcome
+/// holds the run.
 pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
     let service = text(scope, "service");
     let official = scope["official_implementation"].as_bool().unwrap_or(false);
+    let doubled = scope["outcome"]
+        .as_str()
+        .filter(|outcome| ["double", "both"].contains(outcome));
+    let held = scope["outcome_needed"] == true;
     let chosen: Vec<&str> = items(scope, "experiences")
         .iter()
         .filter(|entry| text(entry, "choice") == "official")
@@ -306,7 +313,17 @@ pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
                 ),
             )
         }));
-    } else if chosen.is_empty() {
+    } else if let Some(outcome) = doubled {
+        defects.extend(chosen.iter().map(|experience| {
+            defect(
+                "official-doubled",
+                format!(
+                    "`{experience}` records the choice `official`, but the `{outcome}` outcome \
+                     builds a double that serves it, so record how far the double goes"
+                ),
+            )
+        }));
+    } else if chosen.is_empty() && !held {
         defects.push(defect(
             "official-unrecorded",
             "official_implementation is true but no experience records the choice `official`",

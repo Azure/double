@@ -62,7 +62,7 @@
           "experience": { "$ref": "common.schema.json#/$defs/text" },
           "surface": { "$ref": "common.schema.json#/$defs/text" },
           "choice": {
-            "description": "emulate: the double serves the Azure-specific surface. local-runtime: the existing local runtime serves it, and the double emulates only what surrounds it. official: a Microsoft emulator or local runtime serves it, so the build routes to official integration. review-surface: a side effect that can't happen in a hermetic environment is recorded for review instead. not-emulated: left out, with the reason in tradeoffs.",
+            "description": "emulate: the double serves the Azure-specific surface. local-runtime: the existing local runtime serves it, and the double emulates only what surrounds it. official: the Microsoft emulator or local runtime alone serves it, under the official outcome; the double outcome and the both outcome build a double that serves every experience. review-surface: a side effect that can't happen in a hermetic environment is recorded for review instead. not-emulated: left out, with the reason in tradeoffs.",
             "enum": ["emulate", "local-runtime", "official", "review-surface", "not-emulated"]
           },
           "tradeoffs": { "$ref": "common.schema.json#/$defs/text" },
@@ -140,12 +140,58 @@
       "properties": {
         "name": { "$ref": "common.schema.json#/$defs/text" },
         "version": { "$ref": "common.schema.json#/$defs/text" },
-        "source": { "$ref": "common.schema.json#/$defs/source" }
+        "source": { "$ref": "common.schema.json#/$defs/source" },
+        "kind": {
+          "description": "emulator: a Microsoft emulator of the service, for which the person running the factory picks the outcome. local-runtime: a general-purpose local runtime that runs the application's own code, which the factory integrates and doesn't double.",
+          "enum": ["emulator", "local-runtime"]
+        }
+      }
+    },
+    "outcome": {
+      "description": "The outcome the build takes for a service with an official implementation: the one the request's `Outcome:` line names for an emulator, and official for a local runtime. Absent when the service has no official implementation, or while outcome_needed holds the run.",
+      "enum": ["official", "double", "both"]
+    },
+    "integrate_only": {
+      "description": "True when the outcome is official: the build calls official integration and returns its result.",
+      "type": "boolean"
+    },
+    "integrate_then_build": {
+      "description": "True when the outcome is both: the build calls official integration, then discovers behavior and builds the double in the same worktree.",
+      "type": "boolean"
+    },
+    "outcome_needed": {
+      "description": "True when the request names no outcome this service can take: none for an official emulator, double or both for a local runtime, or official or both for a service without an official implementation. The run holds with `block` until a new `service` input names one.",
+      "type": "boolean"
+    },
+    "block": {
+      "description": "Why scope selection holds the run and what clears it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "input", "clears"],
+      "properties": {
+        "cause": { "$ref": "common.schema.json#/$defs/text" },
+        "input": {
+          "description": "The workflow input whose new version resumes the run.",
+          "const": "service"
+        },
+        "clears": {
+          "description": "The `Outcome:` line the request needs, with the outcomes this service can take.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
       }
     },
     "gaps": { "$ref": "common.schema.json#/$defs/texts" },
     "evidence_answers": { "$ref": "common.schema.json#/$defs/evidence_answers" }
   },
-  "if": { "properties": { "official_implementation": { "const": true } } },
-  "then": { "required": ["official"] }
+  "allOf": [
+    {
+      "if": { "properties": { "official_implementation": { "const": true } } },
+      "then": { "required": ["official"] }
+    },
+    {
+      "if": { "required": ["outcome_needed"], "properties": { "outcome_needed": { "const": true } } },
+      "then": { "required": ["block"], "not": { "required": ["outcome"] } },
+      "else": { "not": { "required": ["block"] } }
+    }
+  ]
 }

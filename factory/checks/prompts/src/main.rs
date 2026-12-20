@@ -151,16 +151,22 @@
 //!   started under contract 20 or earlier has no registration step and keeps the protocol
 //!   crates' commit as its base.
 //!
-//!   An input named `use-case` is the run's use case as markdown text; every other input is
-//!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
-//!   that routes back when no route back is active. When build-the-fake or, from contract 9,
-//!   write-and-validate-scenarios routed back to select-scope or discover-behavior, that step's
-//!   check reads the asking step as `--input build-the-fake FILE` or
-//!   `--input write-and-validate-scenarios FILE`, and its `evidence_answers` answer each question
-//!   that step asked it, or record a gap, with the sources read, from contract 7 each an `https://` URL or
-//!   a file in the repository. The check also reads the step's earlier result as
-//!   `--input STEP FILE`, and fails a reply that changes any of its fields other than
-//!   `evidence_answers` and `gaps`.
+//!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
+//!   the build request as text, and an input named `target-base` is text; every other input is
+//!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step that
+//!   routes back when no route back is active, and so is an input with an empty path, as the runner
+//!   passes for an optional input whose step the run didn't take. When build-the-fake or, from
+//!   contract 9, write-and-validate-scenarios routed back to select-scope or discover-behavior,
+//!   that step's check reads the asking step as `--input build-the-fake FILE` or `--input
+//!   write-and-validate-scenarios FILE`, and its `evidence_answers` answer each question that step
+//!   asked it, or record a gap, with the sources read, from contract 7 each an `https://` URL or a
+//!   file in the repository. The check also reads the step's earlier result as `--input STEP FILE`,
+//!   and fails a reply that changes any of its fields other than `evidence_answers` and `gaps`.
+//!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
+//!   for a service with an official implementation, or holds the run until the request names one
+//!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
+//!   With the `integrate-before-double` input, the scenarios take over each required scenario the
+//!   official implementation didn't pass, and publish-results reports that result as `official`.
 //! - `prompts --run-acceptance --evaluation FILE [--contract N]` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
@@ -221,6 +227,7 @@ mod listeners;
 mod markdown;
 mod official;
 mod operations;
+mod outcome;
 mod pins;
 mod proof;
 mod provided;
@@ -511,18 +518,18 @@ pub(crate) fn read_json(path: &Path) -> Result<Result<Value, String>, String> {
     Ok(serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
 }
 
-/// Reads each named input; an input that isn't JSON becomes a defect. The use case and the
-/// target base are text.
+/// Reads each named input; an input that isn't JSON becomes a defect. The use case, the target
+/// base, and the service request are text. An input with an empty path is absent.
 fn read_inputs(
     inputs: &[(String, PathBuf)],
     defects: &mut Vec<Defect>,
 ) -> Result<Vec<(String, Value)>, String> {
     let mut read = Vec::new();
     for (name, path) in inputs {
-        if path.as_os_str() == "none" {
+        if path.as_os_str().is_empty() || path.as_os_str() == "none" {
             continue;
         }
-        if name == "use-case" || name == "target-base" {
+        if name == "use-case" || name == "target-base" || name == "service" {
             let text = fs::read_to_string(path)
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
             read.push((name.clone(), Value::String(text)));
@@ -571,6 +578,8 @@ fn check_step(
     match step {
         "select-scope" => {
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
+            let request = input("service").and_then(Value::as_str);
+            defects.extend(outcome::check(&output, request));
             let use_case = input("use-case").and_then(Value::as_str);
             defects.extend(usecase::account(&output, use_case, contract >= 3));
             for asker in askers(contract) {
@@ -639,15 +648,29 @@ fn check_step(
             ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
-        "publish-results" => {
-            let scenarios = input("write-and-validate-scenarios");
-            defects.extend(late::publish(&output, scenarios, input("run-acceptance")));
-            let discovery = input("discover-behavior");
-            defects.extend(transports::published(contract, &output, discovery));
-        }
+        "publish-results" => defects.extend(publish_results(&output, &input, contract)),
         _ => {}
     }
     Ok(defects)
+}
+
+/// The `publish-results` rules: the result reports what acceptance and the scenarios show, from
+/// contract 15 the transports discovery recorded, and, under `both`, the official result
+/// unchanged.
+fn publish_results<'v>(
+    output: &Value,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+    contract: u8,
+) -> Vec<Defect> {
+    let mut defects = late::publish(
+        output,
+        input("write-and-validate-scenarios"),
+        input("run-acceptance"),
+    );
+    let discovery = input("discover-behavior");
+    defects.extend(transports::published(contract, output, discovery));
+    defects.extend(outcome::published(output, input("integrate-before-double")));
+    defects
 }
 
 /// The `replay-demonstrations` rules from contract 6: the replay ran the accepted image under the
@@ -673,9 +696,10 @@ fn replay<'v>(
     }
 }
 
-/// The `write-and-validate-scenarios` rules, which read the scope and discovery they build on.
-/// From contract 7 the selected-sender rule needs the scope, so an absent scope is a defect
-/// rather than a skipped rule.
+/// The `write-and-validate-scenarios` rules, which read the scope and discovery they build on
+/// and, under `both`, the official result whose scenarios the double takes over. From contract 7
+/// the selected-sender rule needs the scope, so an absent scope is a defect rather than a skipped
+/// rule.
 fn write_scenarios<'v>(
     output: &Value,
     workflow: &Path,
@@ -724,6 +748,11 @@ fn write_scenarios<'v>(
             ));
         }
     }
+    defects.extend(outcome::takeover(
+        output,
+        input("select-scope"),
+        input("integrate-before-double"),
+    ));
     Ok(defects)
 }
 

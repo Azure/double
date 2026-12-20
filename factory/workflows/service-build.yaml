@@ -13,20 +13,43 @@ required_checks: [scenarios, package, acceptance]
 start: select-scope
 budget: 200
 steps:
-  # 1. Select scope. A Microsoft emulator or local runtime goes to official integration.
+  # 1. Select scope. For a Microsoft emulator the request's outcome routes the build: official
+  # goes to official integration, both integrates the emulator and then builds the double, and
+  # double builds the double. A local runtime goes to official integration. A request that names
+  # no outcome the service can take, or names one unclearly, holds the run with the block
+  # `runner next` shows until a new `service` input names one.
   - id: select-scope
     kind: agent
     agent: Linden
     inputs: [service, use-case, versions]
     output_schema: schemas/scope.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "21", --input, use-case, "{input:use-case}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, select-scope, "{input:select-scope}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "21", --input, use-case, "{input:use-case}", --input, service, "{input:service}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, select-scope, "{input:select-scope}"]
     transitions:
       success: discover-behavior
       failure: select-scope
       branches:
-        - when: /official_implementation
+        - when: /outcome_needed
+          to: blocked
+          hold: /block
+        - when: /integrate_only
           to: official-integration
+        - when: /integrate_then_build
+          to: integrate-before-double
     limits: { attempts: 3, minutes: 45, spending: 10 }
+    after_interruption: { mode: rerun }
+
+  # The both outcome integrates the official emulator first, then builds the double in the same
+  # worktree. Each side returns its own coverage: the scenarios take over each required scenario
+  # the official emulator didn't pass, with its case, and each selected operation it doesn't
+  # serve, and publish-results reports the official result beside the double's.
+  - id: integrate-before-double
+    kind: workflow
+    workflow: official-integration
+    inputs: [select-scope, target-base, versions]
+    output_schema: schemas/official-result.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, integrate-before-double, --output, "{output}", --contract, "19", --input, select-scope, "{input:select-scope}"]
+    transitions: { success: discover-behavior, failure: blocked }
+    limits: { attempts: 1, minutes: 480, spending: 60 }
     after_interruption: { mode: rerun }
 
   - id: official-integration
@@ -59,10 +82,11 @@ steps:
     kind: agent
     agent: Sage
     inputs: [discover-behavior, references, select-scope]
+    optional_inputs: [integrate-before-double]
     output_schema: schemas/scenarios.schema.json
     # A rerun reads the set it replaces, so its check can refuse coverage dropped without a reason.
     reads_own_output: true
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-and-validate-scenarios, --output, "{output}", --contract, "21", --input, references, "{input:references}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-and-validate-scenarios, --output, "{output}", --contract, "21", --input, references, "{input:references}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, integrate-before-double, "{input:integrate-before-double}"]
     checks: [scenarios]
     transitions:
       success: build-protocol-crates
@@ -101,6 +125,8 @@ steps:
   # commit. The command refuses a name, crate, or test module another service already has. The
   # check accepts only the registration files and one appended entry with the standard paths,
   # each file exactly as the command generates it from the protocol crates' commit.
+  # Every route that builds the double, `double` and `both`, registers here; `official` ends
+  # at official integration and registers nothing.
   - id: register-service
     kind: command
     command: [prompts, --register-service, --input, select-scope, "{input:select-scope}", --input, build-protocol-crates, "{input:build-protocol-crates}", --contract, "21"]
@@ -203,12 +229,14 @@ steps:
 
   # 11. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps,
   # including each requirement the use case states that the build leaves unresolved.
+  # Under both, the official result rides along unchanged as `official`.
   - id: publish-results
     kind: agent
     agent: Sage
     inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, check-and-repair, run-acceptance, write-service-docs, target-base]
+    optional_inputs: [integrate-before-double]
     output_schema: schemas/service-result.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "21", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, publish-results, --output, "{output}", --contract, "21", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, run-acceptance, "{input:run-acceptance}", --input, integrate-before-double, "{input:integrate-before-double}"]
     transitions: { success: complete, failure: publish-results }
     limits: { attempts: 2, minutes: 30, spending: 5 }
     after_interruption: { mode: rerun }

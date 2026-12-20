@@ -2146,6 +2146,53 @@ fn a_failure_asks_its_target_for_new_work_on_a_later_walk() {
     assert_eq!(s.next("r")["step"], "advise");
 }
 
+/// A prompt template keeps, from each section, the part the run's own workflow routes: the
+/// first part when one of the step's branches takes the section's pointer, and the `else` part
+/// otherwise, without the marker lines. A section that no `end if` closes stops the dispatch
+/// and names the line that opens it.
+#[test]
+fn a_prompt_keeps_the_sections_its_workflow_routes() {
+    let s = Scratch::new("prompt-sections");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    let template = "Scope: {input:scope}\n<!-- if branch /held -->\nHold with a block.\n\
+                    <!-- else -->\nRecord no block.\n<!-- end if -->\nDone.\n";
+    for workflow in ["held", "optional"] {
+        let prompts = s.work.join("factory/prompts").join(workflow);
+        fs::create_dir_all(&prompts).unwrap();
+        fs::write(prompts.join("choose.md"), template).unwrap();
+    }
+    s.start("held", HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.start("optional", OPTIONAL, "9", &["scope=scope.txt"]);
+    for (run, kept) in [
+        ("held", "Hold with a block."),
+        ("optional", "Record no block."),
+    ] {
+        let order = s.next(run);
+        assert_eq!(order["step"], "choose", "{run}");
+        let scope = order["inputs"]["scope"].as_str().unwrap();
+        let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+        let expected = format!("Scope: {scope}\n{kept}\nDone.\n");
+        assert!(prompt.starts_with(&expected), "{run}: {prompt}");
+    }
+
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::write(
+        prompts.join("choose.md"),
+        "Scope.\n<!-- if branch /held -->\nHold.\n",
+    )
+    .unwrap();
+    s.start("open", OPTIONAL, "9", &["scope=scope.txt"]);
+    let state = s.state.to_str().unwrap();
+    let out = s.runner(&["next", "--state", state, "--run", "open"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("line 2 opens a section that no `<!-- end if -->` closes"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn authorization_increase_keeps_spending() {
     let s = Scratch::new("authorize");

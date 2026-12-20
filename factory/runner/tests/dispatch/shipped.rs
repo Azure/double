@@ -297,11 +297,31 @@ fn asks_for_the_commit(dispatch: &Value, commit: &str) {
 /// The scenarios step's production validation and prompt in a one-step flow.
 fn scenarios_workflow(work: &Path) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
-    let validation = production
+    let mut validation = production
         .lines()
         .find(|line| line.contains("--step, write-and-validate-scenarios,"))
         .unwrap()
-        .trim();
+        .trim()
+        .to_owned();
+    let step = production
+        .split("  - id: write-and-validate-scenarios\n")
+        .nth(1)
+        .unwrap();
+    let step = step.split("\n  - id: ").next().unwrap();
+    let optional = step
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("optional_inputs:"))
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['[', ']']);
+    // The flow has no step that an optional input names, so its check gets none of them, as a
+    // production run that didn't take that step gets each one empty, which the check reads as
+    // absent.
+    for name in optional.split(", ").filter(|name| !name.is_empty()) {
+        let pair = format!(", --input, {name}, \"{{input:{name}}}\"");
+        assert!(validation.contains(&pair), "{validation}");
+        validation = validation.replace(&pair, "");
+    }
     let inputs = production_inputs(work, "write-and-validate-scenarios");
     format!(
         "name: flow

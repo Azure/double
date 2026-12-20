@@ -2,7 +2,7 @@
 use crate::engine::{
     ENGINE, LOG, PINS, STAND_IN_IMAGE, STATE, TOOLCHAIN, commands, committed_pins,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     cell::{OnceCell, RefCell},
     env,
@@ -22,6 +22,7 @@ const FILES: &[&str] = &[
     "factory/workflows/service-build.yaml",
     "factory/workflows/service-docs.yaml",
     "factory/schemas/pack.schema.json",
+    "factory/schemas/matrix.schema.json",
     "docs/design/ambient-conditions.md",
     "docs/design/principles.md",
     "docs/services/services.yaml",
@@ -41,12 +42,13 @@ pub(crate) const CONTRACT: &str = "21";
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
 
-/// A step's passing fixture output, or a fixture input. The use case is markdown, so it is the
-/// file's text as a JSON string.
+/// A step's passing fixture output, or a fixture input. The use case and the service request
+/// are markdown, so each is the file's text as a JSON string.
 pub(crate) fn fixture(step: &str) -> Value {
     let dir = repo().join("factory/fixtures/prompts/service-build");
-    if step == "use-case" {
-        return Value::String(fs::read_to_string(dir.join("inputs/use-case.md")).unwrap());
+    if step == "use-case" || step == "service" {
+        let path = dir.join(format!("inputs/{step}.md"));
+        return Value::String(fs::read_to_string(path).unwrap());
     }
     let file = match step {
         "references" => "inputs/references.json".to_owned(),
@@ -55,10 +57,31 @@ pub(crate) fn fixture(step: &str) -> Value {
     serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap()
 }
 
+/// The service-build fixture's scope with an official implementation of `kind`.
+pub(crate) fn official_scope(kind: &str) -> Value {
+    let mut scope = fixture("select-scope");
+    scope["official_implementation"] = json!(true);
+    scope["official"] = json!({
+        "name": "Example official implementation",
+        "version": "1.0.0",
+        "kind": kind,
+        "source": { "location": "https://learn.microsoft.com/example", "retrieved_on": "2026-12-12" }
+    });
+    scope
+}
+
+/// The fixture scope for a service with an official emulator, under the `both` outcome.
+pub(crate) fn both_scope() -> Value {
+    let mut scope = official_scope("emulator");
+    scope["outcome"] = json!("both");
+    scope["integrate_then_build"] = json!(true);
+    scope
+}
+
 /// The inputs each step's validation passes, in the production workflow's order.
 pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
     match step {
-        "select-scope" => &["use-case"],
+        "select-scope" => &["use-case", "service"],
         "discover-behavior" => &["select-scope"],
         "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
         "build-protocol-crates" => &["discover-behavior", "select-scope"],
@@ -425,6 +448,8 @@ impl Tree {
     }
 
     /// Checks `output` as a run that started under `contract` does; `None` passes no version.
+    /// Each of `inputs` replaces the step's fixture input of that name, and one the step's
+    /// validation doesn't always pass, such as an optional input, is passed after them.
     pub(crate) fn check_under(
         &self,
         contract: Option<&str>,
@@ -577,7 +602,7 @@ pub(crate) fn checked(out: &Output) -> Checked {
 /// The references input with one authorized reference run, not yet run, covering `case`.
 pub(crate) fn authorized(case: &str) -> Value {
     let mut references = fixture("references");
-    references["authorizations"] = serde_json::json!([{
+    references["authorizations"] = json!([{
         "id": "rg-reference-1",
         "authorized_by": "A maintainer, in the build's planning record.",
         "target": "A test subscription",

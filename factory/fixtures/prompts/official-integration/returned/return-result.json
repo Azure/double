@@ -39,6 +39,7 @@
       "azure_validated": false
     }
   ],
+  "cases": [],
   "azure_validated_open": [
     "appconfig-set-get",
     "appconfig-list",

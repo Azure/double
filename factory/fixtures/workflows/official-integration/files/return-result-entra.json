@@ -46,6 +46,27 @@
       "azure_validated": false
     }
   ],
+  "cases": [
+    {
+      "id": "appconfig-entra-read",
+      "kind": "positive",
+      "initial_state": "The store holds app:color.",
+      "action": "AzureAppConfigurationClient, built with a Microsoft Entra token credential, reads app:color.",
+      "expected_result": "The read returns key app:color with value blue.",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+        "license": "MIT",
+        "version": "2023-11-01"
+      },
+      "comparison_rules": "Compare the key and value.",
+      "api_version": "2023-11-01",
+      "conditions": "One emulator started with anonymous access and no external network.",
+      "client": {
+        "name": "azure-appconfiguration",
+        "version": "1.7.1"
+      }
+    }
+  ],
   "azure_validated_open": [
     "appconfig-set-get",
     "appconfig-list",

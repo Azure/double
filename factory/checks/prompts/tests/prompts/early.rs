@@ -1,9 +1,9 @@
 //! Scope, discovery, and scenario outputs: what the first three steps must show.
 use crate::{
     owned::{commit, git},
-    support::{Tree, WORKFLOW, authorized, fixture, scenario},
+    support::{Tree, WORKFLOW, authorized, both_scope, fixture, official_scope, scenario},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 
 const STEPS: &[&str] = &[
@@ -139,15 +139,210 @@ pub(crate) fn official_runtime_routes_to_integration() {
     tree.check("select-scope", &scope)
         .names("select-scope: official-unrouted: ");
 
-    let mut routed = fixture("select-scope");
-    routed["official_implementation"] = json!(true);
-    routed["official"] = json!({
-        "name": "Example local runtime",
-        "version": "1.0.0",
-        "source": { "location": "https://learn.microsoft.com/example", "retrieved_on": "2026-12-12" }
-    });
+    let mut routed = official_scope("local-runtime");
+    routed["outcome"] = json!("official");
+    routed["integrate_only"] = json!(true);
     tree.check("select-scope", &routed)
         .names("select-scope: official-unrecorded: ");
+}
+
+/// A build request naming `outcome` on its own line.
+fn request(outcome: &str) -> Value {
+    json!(format!(
+        "Azure Resource Manager resource groups\n\nOutcome: {outcome}\n"
+    ))
+}
+
+/// For an official emulator, the scope records the outcome the request names and sets the flag
+/// that routes the build: `official` to official integration alone, `both` to official
+/// integration and then the double, and `double` to the double. A double serves every
+/// experience, so under `both` and `double` no experience is left to the emulator alone.
+pub(crate) fn emulator_takes_the_requested_outcome() {
+    let tree = Tree::new("outcome-routes");
+    let check = |scope: &Value, outcome: &str| {
+        tree.check_with("select-scope", scope, &[("service", &request(outcome))])
+    };
+    let mut official = official_scope("emulator");
+    official["experiences"][0]["choice"] = json!("official");
+    official["outcome"] = json!("official");
+    official["integrate_only"] = json!(true);
+    check(&official, "official").passes("select-scope");
+    check(&official, "`both`").names("select-scope: outcome-mismatch: outcome must be `both`");
+
+    let mut both = official_scope("emulator");
+    both["outcome"] = json!("both");
+    both["integrate_then_build"] = json!(true);
+    both["integrate_only"] = json!(false);
+    check(&both, "both").passes("select-scope");
+    both["integrate_then_build"] = json!(false);
+    check(&both, "both").names("select-scope: outcome-flag: integrate_then_build must be true");
+    both["integrate_then_build"] = json!(true);
+    both["experiences"][0]["choice"] = json!("official");
+    check(&both, "both").names("select-scope: official-doubled: ");
+
+    let mut double = official_scope("emulator");
+    double["outcome"] = json!("double");
+    check(&double, "double").passes("select-scope");
+    let mut served = double.clone();
+    served["experiences"][0]["choice"] = json!("official");
+    check(&served, "double").names("select-scope: official-doubled: ");
+    double["official"].as_object_mut().unwrap().remove("kind");
+    check(&double, "double").names("select-scope: official-kind: ");
+}
+
+/// A request that names no outcome the service can take holds the run at scope selection with a
+/// block that names the `service` input and the `Outcome:` lines that clear it, and only then:
+/// an official emulator without an outcome, a local runtime asked for a double, a service
+/// without an official implementation asked for an integration, or a request whose `Outcome:`
+/// lines name a value that isn't an outcome or two different outcomes.
+pub(crate) fn missing_outcome_holds_the_run() {
+    let tree = Tree::new("outcome-held");
+    let check = |scope: &Value, service: &Value| {
+        tree.check_with("select-scope", scope, &[("service", service)])
+    };
+    let plain = fixture("service");
+    let emulator = official_scope("emulator");
+    check(&emulator, &plain).names("select-scope: outcome-unheld: the request names no outcome");
+    check(&emulator, &json!("Resource groups\nOutcome: emulator\n")).names(
+        "select-scope: outcome-unheld: the request's `Outcome:` lines name `emulator`, which \
+         isn't an outcome",
+    );
+    check(
+        &emulator,
+        &json!("Resource groups\nOutcome: official\nOutcome: double\n"),
+    )
+    .names(
+        "select-scope: outcome-unheld: the request's `Outcome:` lines name both `official` and \
+         `double`",
+    );
+
+    let mut held = emulator.clone();
+    held["outcome_needed"] = json!(true);
+    check(&held, &plain).names("select-scope: evidence-missing: /: ");
+    held["block"] = json!({
+        "cause": "The request names no outcome for a service with an official emulator.",
+        "input": "service",
+        "clears": "Add `Outcome: official`, `Outcome: double`, or `Outcome: both` to the request."
+    });
+    check(&held, &plain).passes("select-scope");
+    check(&held, &request("double")).names("select-scope: outcome-unfounded: ");
+    held["block"]["clears"] = json!("Add an `Outcome:` line to the request.");
+    check(&held, &plain).names(
+        "select-scope: outcome-unnamed: the request names no outcome for a service with an \
+         official emulator, so block.clears must name the line a new request needs: \
+         `Outcome: official`, `Outcome: double`, or `Outcome: both`",
+    );
+    held["block"]["clears"] =
+        json!("Add `Outcome: official`, `Outcome: double-only`, or `Outcome: both`.");
+    check(&held, &plain).names("select-scope: outcome-unnamed: ");
+    held["block"]["clears"] =
+        json!("Add `Outcome: official`, `Outcome: double`, or `Outcome: both`.");
+    check(&held, &plain).passes("select-scope");
+    held["outcome"] = json!("double");
+    check(&held, &plain).names("select-scope: schema-invalid: /: ");
+
+    let mut runtime = official_scope("local-runtime");
+    runtime["experiences"][0]["choice"] = json!("official");
+    check(&runtime, &plain).names("select-scope: outcome-mismatch: outcome must be `official`");
+    check(&runtime, &request("both")).names("select-scope: outcome-unheld: ");
+
+    let unofficial = fixture("select-scope");
+    check(&unofficial, &request("double")).passes("select-scope");
+    check(&unofficial, &request("both")).names("select-scope: outcome-unheld: ");
+    let conflicting = json!("Resource groups\nOutcome: official\nOutcome: both\n");
+    check(&unofficial, &conflicting).names(
+        "select-scope: outcome-unheld: the request's `Outcome:` lines name both `official` and \
+         `both`, so outcome_needed must be true, with a block that names the `service` input \
+         and clears with `Outcome: double`",
+    );
+    let mut unclear = unofficial.clone();
+    unclear["outcome_needed"] = json!(true);
+    unclear["block"] = json!({
+        "cause": "The request's `Outcome:` lines name both `official` and `both`.",
+        "input": "service",
+        "clears": "Keep one `Outcome:` line in the request: `Outcome: double`."
+    });
+    check(&unclear, &conflicting).passes("select-scope");
+}
+
+/// Under the `both` outcome the double takes over each required scenario the official
+/// implementation didn't pass, as a required, locked scenario that isn't listed as unsupported,
+/// whose case is the official result's case unchanged, so a scenario that reuses the ID with
+/// another starting state, conditions, API version, action, expected result, comparison rules,
+/// kind, or client takes nothing over. The published result carries the official result
+/// unchanged beside the double's. A run that integrated nothing publishes no official result.
+pub(crate) fn both_outcome_takes_over_and_reports_the_official_side() {
+    let tree = Tree::new("outcome-takeover");
+    let scope = both_scope();
+    let official = fixture("integrate-before-double");
+    let step = "write-and-validate-scenarios";
+    let scenarios = fixture(step);
+    let check = |scenarios: &Value, official: &Value| {
+        tree.check_with(
+            step,
+            scenarios,
+            &[
+                ("select-scope", &scope),
+                ("integrate-before-double", official),
+            ],
+        )
+    };
+    check(&scenarios, &official).passes(step);
+    tree.check_with(step, &scenarios, &[("select-scope", &scope)])
+        .names("write-and-validate-scenarios: official-result-missing: ");
+    let mut optional = scenarios.clone();
+    scenario(&mut optional, "rg-delete")["required"] = json!(false);
+    check(&optional, &official)
+        .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    let mut unlocked = scenarios.clone();
+    scenario(&mut unlocked, "rg-delete")["locked"] = json!(false);
+    check(&unlocked, &official)
+        .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    let mut listed = scenarios.clone();
+    listed["unsupported"].as_array_mut().unwrap().push(json!({
+        "item": "rg-delete",
+        "reason": "The double doesn't delete resource groups.",
+        "sources": ["https://learn.microsoft.com/example"]
+    }));
+    check(&listed, &official).names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    let changes = [
+        (
+            "initial_state",
+            json!("No resource group with the test's name exists."),
+        ),
+        ("conditions", json!("The subscription is read-only.")),
+        ("api_version", json!("2021-04-01")),
+        ("action", json!("check_existence(resource_group_name).")),
+        (
+            "expected_result",
+            json!("The resource group stays, and check_existence returns True."),
+        ),
+        ("comparison_rules", json!("Compare only the DELETE status.")),
+        ("kind", json!("negative")),
+        (
+            "client",
+            json!({ "name": "azure-mgmt-resource", "version": "23.0.0" }),
+        ),
+    ];
+    for (key, value) in changes {
+        let mut other = official.clone();
+        assert_ne!(other["cases"][0][key], value, "{key}");
+        other["cases"][0][key] = value;
+        check(&scenarios, &other)
+            .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    }
+
+    let step = "publish-results";
+    let mut published = fixture(step);
+    let reported =
+        |result: &Value| tree.check_with(step, result, &[("integrate-before-double", &official)]);
+    reported(&published).names("publish-results: official-unreported: ");
+    published["official"] = official.clone();
+    reported(&published).passes(step);
+    tree.check(step, &published)
+        .names("publish-results: official-unfounded: ");
+    published["official"]["passed"] = json!(2);
+    reported(&published).names("publish-results: official-unreported: ");
 }
 
 pub(crate) fn missing_ambient_condition_is_named() {
@@ -247,7 +442,7 @@ pub(crate) fn client_file_query_traces_to_discovery() {
     let tree = Tree::new("trace-query");
     let file = "v2022_09_01/operations/_operations.py";
     let discovery = fixture("discover-behavior").to_string();
-    let discovery: serde_json::Value =
+    let discovery: Value =
         serde_json::from_str(&discovery.replace(file, &format!("{file}?plain=1"))).unwrap();
     tree.check("discover-behavior", &discovery)
         .passes("discover-behavior");

@@ -14,20 +14,14 @@ use std::{
 /// The workflow file, relative to the copy's root.
 const WORKFLOW: &str = "factory/workflows/official-integration.yaml";
 
-/// The coverage matrix schema the returned result's matrix follows.
-const MATRIX: &str = "factory/schemas/matrix.schema.json";
-
 /// The Microsoft page that states what the emulator serves.
 const LEARN: &str =
     "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview";
 
-/// A private copy with the official-integration workflow and the matrix schema beside the
-/// service build.
+/// A private copy with the official-integration workflow beside the service build.
 fn tree(test: &str) -> Tree {
     let tree = Tree::new(test);
-    for file in [WORKFLOW, MATRIX] {
-        fs::copy(repo().join(file), tree.work().join(file)).unwrap();
-    }
+    fs::copy(repo().join(WORKFLOW), tree.work().join(WORKFLOW)).unwrap();
     tree
 }
 
@@ -525,8 +519,9 @@ pub(crate) fn client_view_requires_the_selected_operations() {
     check_call(&tree, &reported, &fixture("select-scope")).passes(call);
 }
 
-/// The returned result reports exactly what the client test established, and a required
-/// behavior the official implementation lacks makes it a gap.
+/// The returned result reports exactly what the client test established, carries the case of
+/// each required scenario that didn't pass as the client test ran it, and a required behavior
+/// the official implementation lacks makes it a gap.
 pub(crate) fn returned_result_reports_the_client_view() {
     let tree = tree("official-result");
     let step = "return-result";
@@ -576,6 +571,16 @@ pub(crate) fn returned_result_reports_the_client_view() {
     check(&tree, step, &replaced, &given).names("return-result: gap-unflagged: ");
     let call = check_call(&tree, &replaced, &fixture("select-scope"));
     call.names("official-integration: gap-unflagged: ");
+    let mut dropped = fixture("files/return-result-entra");
+    dropped["cases"] = json!([]);
+    check(&tree, step, &dropped, &given)
+        .names("return-result: case-mismatch: appconfig-entra-read");
+    check_call(&tree, &dropped, &fixture("select-scope"))
+        .names("official-integration: case-mismatch: appconfig-entra-read");
+    let mut rewritten = fixture("files/return-result-entra");
+    rewritten["cases"][0]["expected_result"] = json!("The read fails with status 401.");
+    check(&tree, step, &rewritten, &given)
+        .names("return-result: case-mismatch: appconfig-entra-read");
 }
 
 /// A limitation cites a run that failed. A required scenario that was skipped never ran, so it
@@ -637,4 +642,49 @@ pub(crate) fn call_step_flags_an_unserved_scope_operation() {
         .names("official-integration: gap-unflagged: ConfigurationStores_Create");
     let outside = fixture("files/return-result-outside-scope");
     check_call(&tree, &outside, &fixture("select-scope")).passes("official-integration");
+}
+
+/// Under the `both` outcome the double serves every required scenario, so a documented
+/// limitation of the official implementation holds nothing: package selection and the client
+/// test report it without a gap, and the result still reports it as the official side's gap.
+/// An uncited limitation and a failure that isn't a limitation stay defects.
+pub(crate) fn both_outcome_leaves_limitations_to_the_double() {
+    let tree = tree("official-both");
+    let both = fixture("files/select-scope-both");
+    let step = "test-client-view";
+    let view = fixture("files/test-client-view-entra-decided");
+    check(&tree, step, &view, &[]).names("test-client-view: gap-unreported: ");
+    check(&tree, step, &view, &[("select-scope", &both)]).passes(step);
+    let held = fixture("files/test-client-view-entra-limited");
+    check(&tree, step, &held, &[("select-scope", &both)])
+        .names("test-client-view: gap-unfounded: ");
+    let mut uncited = view.clone();
+    uncited["limitations"][0]["sources"] = json!(["https://example.com/emulator-limits"]);
+    check(&tree, step, &uncited, &[("select-scope", &both)])
+        .names("test-client-view: limitation-uncited: appconfig-entra-read");
+    let mut broken = view.clone();
+    broken["commands"][0]["outcome"] = json!("failed");
+    check(&tree, step, &broken, &[("select-scope", &both)])
+        .names("test-client-view: command-failed: status");
+
+    let result = fixture("files/return-result-entra");
+    let given = [("select-scope", &both), ("test-client-view", &view)];
+    check(&tree, "return-result", &result, &given).passes("return-result");
+    let mut hidden = result.clone();
+    hidden["gap"] = json!(false);
+    hidden["gaps"] = json!([]);
+    check(&tree, "return-result", &hidden, &given).names("return-result: gap-unflagged: ");
+
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let step = "select-package";
+    let mut package = fixture("files/select-package-control-plane");
+    check(&tree, step, &package, &[("select-scope", &scope)])
+        .names("select-package: gap-unfounded: ");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    check(&tree, step, &package, &[("select-scope", &scope)]).passes(step);
+    package["offline"]["runs"] = json!(false);
+    check(&tree, step, &package, &[("select-scope", &scope)])
+        .names("select-package: gap-unreported: ");
 }
