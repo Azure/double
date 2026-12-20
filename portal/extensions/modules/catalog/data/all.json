@@ -26,6 +26,10 @@
       "title": "Azure DevOps"
     },
     {
+      "id": "storage",
+      "title": "Azure Storage"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },

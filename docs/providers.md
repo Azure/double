@@ -10,6 +10,7 @@ Each provider's pages for test authors are its [service guide](overview.md#servi
 |---|---|---|---|
 | [Azure DevOps](services/azure-devops/README.md) | [azure-double-devops](../crates/azure-double-devops) | Yes; listener off by default | Runs local project, Git, and PR-extension workflows |
 | [Azure Key Vault](services/key-vault/README.md) | [azure-double-keyvault](../crates/azure-double-keyvault) | Yes | Emulates the Azure Key Vault secrets data plane |
+| Azure Storage | [azure-double-storage](../crates/azure-double-storage) | Yes; listener off by default | Declares the Blob host with no routes, so the listener answers `501` |
 | [Microsoft Entra ID](services/entra/README.md) | [azure-double-entra](../crates/azure-double-entra) | Yes | Serves the local sign-in authority's flows and tokens |
 | [Microsoft Graph](services/graph/README.md) | [azure-double graph](../crates/azure-double/src/graph.rs) | Yes | Serves the v1.0 directory reads and membership checks |
 | Managed identity listener | None | Listener only | Refuses requests without the App Service secret or the IMDS `Metadata` header; otherwise answers `501`, because no provider serves its token routes |
@@ -40,9 +41,10 @@ A *host* is one service that `azure-double start` serves. Every host but the man
 | `Host::Graph` | Microsoft Graph |
 | `Host::KeyVault` | Key Vault |
 | `Host::DevOps` | [Azure DevOps](services/azure-devops/README.md), off unless selected |
+| `Host::Blob` | Blob Storage, off unless selected |
 | `Host::ManagedIdentity` | Managed identity: IMDS's `/metadata/identity/oauth2/token` (`IMDS_TOKEN_PATH`) and App Service's `/MSI/token` (`APP_SERVICE_TOKEN_PATH`) |
 
-`azure-double start` runs `Host::DevOps` only with `--devops-port` or `--devops-origin`. It runs `Host::ManagedIdentity` only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
+`azure-double start` runs `Host::DevOps` only with `--devops-port` or `--devops-origin`. It runs `Host::Blob` only with `--blob-port` or `--blob-origin`. It runs `Host::ManagedIdentity` only with `--managed-identity-origin`, as the [CLI guide](start-azure-double.md#run-the-managed-identity-listener) describes. The managed identity listener refuses an App Service request without its secret before a route sees it, so a route on `/MSI/token` serves only checked requests. `azure-double portal start` runs only `Host::Portal`. A listener speaks plain HTTP unless `start` gives it an [HTTPS origin](start-azure-double.md#serve-a-listener-over-https); the managed identity listener always speaks plain HTTP. The listener code hands each connection to the same request handling whatever byte stream carries it, so TLS changes only how a connection is accepted.
 
 `Host::KeyVault` selects the Key Vault service listener. Its reported address identifies the service listener, not an individual vault. A provider can read the original request's `Host` header through `call.request.headers()`.
 

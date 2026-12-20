@@ -133,7 +133,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let mut listener_of = Vec::with_capacity(SERVICES.len());
     for (index, (service, port)) in SERVICES.iter().zip(ports).enumerate() {
         let origin = origins[index].as_ref();
-        if service.host == Host::DevOps && port.is_none() && origin.is_none() {
+        if service.opt_in && port.is_none() && origin.is_none() {
             listener_of.push(None);
             continue;
         }

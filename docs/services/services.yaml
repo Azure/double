@@ -87,3 +87,15 @@ services:
     provider_crate: azure-double-devops
     paths:
       - docs/services/azure-devops/**
+  # Blob Storage is the first part of Azure Storage that Azure Double covers. Queue Storage,
+  # Table Storage and Azure Files aren't covered.
+  - short: storage
+    name: Azure Storage
+    source: https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction
+    aliases: []
+    provider_crate: azure-double-storage
+    paths:
+      - crates/azure-double/tests/storage.rs
+      - crates/azure-double/tests/storage/**
+      - docs/services/storage/**
+      - tests/acceptance/storage/**

@@ -1,0 +1,19 @@
+[package]
+name = "azure-double-storage"
+version = "0.1.0"
+description = "Azure Storage provider for Azure Double, starting with Blob Storage"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+
+[package.metadata.azure-double]
+# This crate declares a provider with `declaration()`. The azure-double build calls it.
+provider = true
+
+[lints]
+workspace = true

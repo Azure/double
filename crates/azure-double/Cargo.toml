@@ -23,6 +23,7 @@ azure-double-mail = { version = "0.1.0", path = "../azure-double-mail" }
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
+azure-double-storage = { version = "0.1.0", path = "../azure-double-storage" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }
 base64 = "0.23.1"
 http-body-util = "0.1.5"

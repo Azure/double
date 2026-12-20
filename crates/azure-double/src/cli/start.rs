@@ -50,10 +50,12 @@ struct Service {
     /// The port the listener uses without its option. The defaults are fixed, so a cloud
     /// registered with the Azure CLI keeps working each time Azure Double starts.
     port: u16,
+    /// Whether the listener runs only when its port or origin option is given.
+    opt_in: bool,
 }
 
 /// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 6] = [
+const SERVICES: [Service; 7] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -61,6 +63,7 @@ const SERVICES: [Service; 6] = [
         option: "--portal-port",
         origin: None,
         port: 7400,
+        opt_in: false,
     },
     Service {
         host: Host::ResourceManager,
@@ -69,6 +72,7 @@ const SERVICES: [Service; 6] = [
         option: "--resource-manager-port",
         origin: Some("--resource-manager-origin"),
         port: 7401,
+        opt_in: false,
     },
     Service {
         host: Host::Authority,
@@ -77,6 +81,7 @@ const SERVICES: [Service; 6] = [
         option: "--authority-port",
         origin: Some("--authority-origin"),
         port: 7402,
+        opt_in: false,
     },
     Service {
         host: Host::Graph,
@@ -85,6 +90,7 @@ const SERVICES: [Service; 6] = [
         option: "--graph-port",
         origin: Some("--graph-origin"),
         port: 7403,
+        opt_in: false,
     },
     Service {
         host: Host::KeyVault,
@@ -93,6 +99,7 @@ const SERVICES: [Service; 6] = [
         option: "--key-vault-port",
         origin: Some("--key-vault-origin"),
         port: 7404,
+        opt_in: false,
     },
     Service {
         host: Host::DevOps,
@@ -101,6 +108,16 @@ const SERVICES: [Service; 6] = [
         option: "--devops-port",
         origin: Some("--devops-origin"),
         port: 7405,
+        opt_in: true,
+    },
+    Service {
+        host: Host::Blob,
+        label: "Azure Blob Storage",
+        listener: "Blob Storage",
+        option: "--blob-port",
+        origin: Some("--blob-origin"),
+        port: 7407,
+        opt_in: true,
     },
 ];
 
