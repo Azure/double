@@ -7,6 +7,12 @@
 //! api-version 2022-12-01, readme tag `package-subscriptions-2022-12`, where `SubscriptionListResult`
 //! requires `value` and leaves `nextLink` optional, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
+//! They also answer api-versions
+//! [2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json),
+//! whose `Subscription` has the same properties, and
+//! [2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json),
+//! whose `Subscription` has no `tenantId`, `managedByTenants` or `tags`. Azure PowerShell's
+//! Az.Accounts sends those two versions.
 //! The not-found, missing-token and expired-token answers are the ones the locked acceptance
 //! cases `subscription-not-found`, `arm-missing-token` and `arm-expired-token` of factory run
 //! `arm-resource-groups-1` assert, and the read fields are the ones `tenant-two-subscriptions`
@@ -75,6 +81,9 @@ impl Server {
             secret: random(),
         };
         let subscription = |id: &str, name: &str, policies: Value| json!({"subscriptionId": id, "displayName": name, "subscriptionPolicies": policies});
+        let mut first = subscription(FIRST, "First", policies("Internal_2014-09-01", "Off"));
+        first["tags"] = json!({"environment": "test"});
+        first["managedByTenants"] = json!([{"tenantId": OTHER_TENANT}]);
         let tenant = json!({
             "organization": {"id": TENANT, "displayName": "Contoso",
                 "verifiedDomains": [{"name": "contoso.example"}]},
@@ -87,7 +96,7 @@ impl Server {
                     "https://management.azure.com/", "https://management.azure.com",
                     "https://management.core.windows.net/", "https://management.core.windows.net"]}],
             "subscriptions": [
-                subscription(FIRST, "First", policies("Internal_2014-09-01", "Off")),
+                first,
                 subscription(SECOND, "Second", policies("PayAsYouGo_2014-09-01", "On")),
             ]
         });
@@ -358,12 +367,13 @@ fn a_list_needs_the_one_api_version() {
         "MissingApiVersionParameter"
     );
 
-    let other = server.get("/subscriptions?api-version=2016-06-01", Some(&token));
+    let other = server.get("/subscriptions?api-version=2020-01-01", Some(&token));
     assert_eq!(other.status, 400, "{}", other.body);
+    assert_eq!(other.header("x-ms-failure-cause"), Some("gateway"));
     assert_eq!(
         other.json(),
         json!({"error": {"code": "InvalidApiVersionParameter",
-            "message": "The api-version '2016-06-01' is invalid. The supported versions are '2022-12-01'."}})
+            "message": "The api-version '2020-01-01' is invalid. The supported versions are '2022-12-01,2021-01-01,2016-06-01'."}})
     );
 
     let repeated = server.get(
@@ -374,8 +384,65 @@ fn a_list_needs_the_one_api_version() {
     assert_eq!(
         repeated.json(),
         json!({"error": {"code": "InvalidApiVersionParameter",
-            "message": "The api-version '2022-12-01,2016-06-01' is invalid. The supported versions are '2022-12-01'."}})
+            "message": "The api-version '2022-12-01,2016-06-01' is invalid. The supported versions are '2022-12-01,2021-01-01,2016-06-01'."}})
     );
+}
+
+/// The list and the read answer 2021-01-01, which Az.Accounts sends first, with every property
+/// of the 2022-12-01 answer, and 2016-06-01, which it sends next, without the properties that
+/// version's `Subscription` lacks: `tenantId`, `managedByTenants` and `tags`.
+#[test]
+fn each_supported_version_answers_in_its_own_shape() {
+    let server = Server::start();
+    let token = server.token();
+
+    let full = server.get(&format!("/subscriptions/{FIRST}?{VERSION}"), Some(&token));
+    assert_eq!(full.status, 200, "{}", full.body);
+    let full = full.json();
+    assert_eq!(full["tenantId"], TENANT, "{full}");
+    assert_eq!(full["tags"], json!({"environment": "test"}), "{full}");
+    assert_eq!(
+        full["managedByTenants"],
+        json!([{"tenantId": OTHER_TENANT}]),
+        "{full}"
+    );
+    let mut older = full.clone();
+    for property in ["tenantId", "managedByTenants", "tags"] {
+        older.as_object_mut().expect("an object").remove(property);
+    }
+
+    for (version, expected) in [("2021-01-01", &full), ("2016-06-01", &older)] {
+        let read = server.get(
+            &format!("/subscriptions/{FIRST}?api-version={version}"),
+            Some(&token),
+        );
+        assert_eq!(read.status, 200, "{version}: {}", read.body);
+        assert_eq!(read.json(), *expected, "{version}");
+
+        let listed = server.get(
+            &format!("/subscriptions?api-version={version}"),
+            Some(&token),
+        );
+        assert_eq!(listed.status, 200, "{version}: {}", listed.body);
+        let listed = listed.json();
+        assert_eq!(
+            listed.as_object().map(serde_json::Map::len),
+            Some(1),
+            "{version}: {listed}"
+        );
+        let value = listed["value"].as_array().expect("a value array");
+        assert_eq!(value.len(), 2, "{version}: {listed}");
+        assert!(value.contains(expected), "{version}: {listed}");
+        let second = value
+            .iter()
+            .find(|subscription| subscription["subscriptionId"] == SECOND)
+            .expect("the second subscription");
+        assert_eq!(
+            second.get("tenantId").is_some(),
+            version == "2021-01-01",
+            "{version}: {second}"
+        );
+    }
 }
 
 /// A list with an expired token or a token that fails the check is refused like a read, with a
@@ -571,7 +638,7 @@ fn a_repeated_api_version_is_refused_with_the_values_sent() {
         assert_eq!(
             refused.json(),
             json!({"error": {"code": "InvalidApiVersionParameter",
-                "message": format!("The api-version '{sent}' is invalid. The supported versions are '2022-12-01'.")}}),
+                "message": format!("The api-version '{sent}' is invalid. The supported versions are '2022-12-01,2021-01-01,2016-06-01'.")}}),
             "{query}"
         );
     }

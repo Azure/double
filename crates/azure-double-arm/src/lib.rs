@@ -108,39 +108,50 @@ fn metadata(origins: &Origins) -> Option<Value> {
     Some(document)
 }
 
-/// The one api-version the subscription reads accept.
-const SUBSCRIPTION_VERSION: &str = "2022-12-01";
+/// The api-versions the subscription reads accept, newest first, as a refusal lists them. The
+/// Azure CLI sends 2022-12-01. Azure PowerShell's Az.Accounts sends 2021-01-01, and 2016-06-01
+/// when Resource Manager refuses that.
+const SUBSCRIPTION_VERSIONS: [&str; 3] = ["2022-12-01", "2021-01-01", "2016-06-01"];
 
-/// `GET /subscriptions` (`Subscriptions_List`, api-version 2022-12-01).
+/// The `Subscription` properties that the 2016-06-01 model doesn't have, so a read or list at
+/// that version leaves them out.
+const NOT_IN_2016: [&str; 3] = ["tenantId", "managedByTenants", "tags"];
+
+/// `GET /subscriptions` (`Subscriptions_List`, api-versions 2022-12-01, 2021-01-01 and 2016-06-01).
 ///
 /// The caller's token passes the same checks as for [`get_subscription`]. The answer lists every
-/// subscription of the token's verified tenant, in one page with no `nextLink`, and an empty
-/// `value` for a tenant with none. Role-based access control isn't modeled, so a token sees all of
-/// its tenant's subscriptions. An unauthenticated challenge names `common`, since no subscription
-/// names a tenant.
+/// subscription of the token's verified tenant, each as [`shape`] gives it for the requested
+/// version, in one page with no `nextLink`, and an empty `value` for a tenant with none. The
+/// 2021-01-01 and 2016-06-01 models mark `nextLink` required but give no value for the last page,
+/// and their pageable contract ends at a page without one, so every version leaves it out.
+/// Role-based access control isn't modeled, so a token sees all of its tenant's subscriptions.
+/// An unauthenticated challenge names `common`, since no subscription names a tenant.
 fn list_subscriptions(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Response {
     let verified = match authorize(call, directory, clock, || "common".to_owned()) {
         Ok(verified) => verified,
         Err(refused) => return refused,
     };
-    if let Some(refused) = check_version(call) {
-        return refused;
-    }
+    let version = match check_version(call) {
+        Ok(version) => version,
+        Err(refused) => return refused,
+    };
     let value: Vec<Value> = verified
         .tenant
         .resources(Collection::Subscriptions)
-        .map(|subscription| Value::from(subscription.graph().clone()))
+        .map(|subscription| shape(subscription.graph(), version))
         .collect();
     json_response(StatusCode::OK, &json!({ "value": value }))
 }
 
-/// `GET /subscriptions/{subscriptionId}` (`Subscriptions_Get`, api-version 2022-12-01).
+/// `GET /subscriptions/{subscriptionId}` (`Subscriptions_Get`, api-versions 2022-12-01, 2021-01-01
+/// and 2016-06-01).
 ///
 /// The caller's bearer token passes the [shared check](azure_double_bearer) against the instance's
 /// authority for one of Resource Manager's audiences. The read then looks only in the token's
 /// verified tenant. A subscription that another tenant holds is
 /// `InvalidAuthenticationTokenTenant`, with a challenge at that tenant's authority; one no tenant
-/// holds is `SubscriptionNotFound`. Role-based access control isn't modeled. The bodies, headers
+/// holds is `SubscriptionNotFound`. A found subscription is as [`shape`] gives it for the
+/// requested version. Role-based access control isn't modeled. The bodies, headers
 /// and codes of the missing-token, expired-token, missing-api-version and not-found answers
 /// follow Azure's published answers. The other-tenant code is published, and its status, message
 /// and challenge follow a response quoted on Microsoft Q&A. The `common` challenge for a
@@ -161,11 +172,12 @@ fn get_subscription(call: &Call<'_>, directory: &Directory, clock: &ServiceClock
         Ok(verified) => verified,
         Err(refused) => return refused,
     };
-    if let Some(refused) = check_version(call) {
-        return refused;
-    }
+    let version = match check_version(call) {
+        Ok(version) => version,
+        Err(refused) => return refused,
+    };
     if let Some(subscription) = verified.tenant.resource(Collection::Subscriptions, id) {
-        return json_response(StatusCode::OK, &Value::from(subscription.graph().clone()));
+        return json_response(StatusCode::OK, &shape(subscription.graph(), version));
     }
     let owner = owner();
     if owner == "common" {
@@ -230,8 +242,21 @@ fn authorize(
     }
 }
 
-/// Refuses a request that doesn't send exactly one `api-version` equal to [`SUBSCRIPTION_VERSION`].
-fn check_version(call: &Call<'_>) -> Option<Response> {
+/// A stored subscription in the `Subscription` model of `version`: the 2022-12-01 and 2021-01-01
+/// models have every stored property, and the 2016-06-01 model lacks [`NOT_IN_2016`].
+fn shape(subscription: &serde_json::Map<String, Value>, version: &str) -> Value {
+    let mut subscription = subscription.clone();
+    if version == "2016-06-01" {
+        for property in NOT_IN_2016 {
+            subscription.remove(property);
+        }
+    }
+    Value::Object(subscription)
+}
+
+/// Returns the one `api-version` the request sends when it is one of [`SUBSCRIPTION_VERSIONS`],
+/// or refuses the request.
+fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
     let query = call.request.uri().query().unwrap_or_default();
     // A field named `api-version` counts with or without a value: `api-version` alone sends
     // an empty one.
@@ -244,7 +269,7 @@ fn check_version(call: &Call<'_>) -> Option<Response> {
         })
         .collect();
     if versions.is_empty() {
-        return Some(gateway(
+        return Err(gateway(
             StatusCode::BAD_REQUEST,
             "MissingApiVersionParameter",
             "The api-version query parameter (?api-version=) is required for all requests.",
@@ -252,15 +277,19 @@ fn check_version(call: &Call<'_>) -> Option<Response> {
     }
     // A repeated api-version names every value the request sent, joined with a comma.
     let version = versions.join(",");
-    (version != SUBSCRIPTION_VERSION).then(|| {
-        gateway(
-            StatusCode::BAD_REQUEST,
-            "InvalidApiVersionParameter",
-            &format!(
-                "The api-version '{version}' is invalid. The supported versions are '{SUBSCRIPTION_VERSION}'."
-            ),
-        )
-    })
+    SUBSCRIPTION_VERSIONS
+        .into_iter()
+        .find(|supported| *supported == version)
+        .ok_or_else(|| {
+            gateway(
+                StatusCode::BAD_REQUEST,
+                "InvalidApiVersionParameter",
+                &format!(
+                    "The api-version '{version}' is invalid. The supported versions are '{}'.",
+                    SUBSCRIPTION_VERSIONS.join(",")
+                ),
+            )
+        })
 }
 
 /// Azure's answer to a token from one tenant for a subscription that `owner` holds. The
