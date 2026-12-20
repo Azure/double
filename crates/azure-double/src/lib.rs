@@ -18,6 +18,7 @@ mod service;
 mod time;
 mod utc;
 
+pub use assembly::LISTENING;
 pub use faults::Faults;
 
 /// Runs the `azure-double` command line with the arguments of this process and returns its exit

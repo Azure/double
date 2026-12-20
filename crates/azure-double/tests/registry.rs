@@ -214,3 +214,29 @@ fn an_invalid_graph_seed_stops_start() {
         "the message names the variable: {stderr}"
     );
 }
+
+/// An `AZURE_DOUBLE_GRAPH_SEED` that isn't a whole number matters only to `start`: commands that
+/// answer no requests still run and succeed.
+#[test]
+fn an_invalid_graph_seed_leaves_other_commands_running() {
+    for args in [
+        &["--version"][..],
+        &["--help"][..],
+        &["certificate", "--help"][..],
+    ] {
+        let output = unseeded::command(BIN)
+            .args(args)
+            .env("AZURE_DOUBLE_GRAPH_SEED", "0x2a")
+            .stdin(Stdio::null())
+            .output()
+            .expect("azure-double runs");
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {stderr}");
+        assert!(!output.stdout.is_empty(), "{args:?} prints its output");
+        assert!(
+            !stderr.contains("AZURE_DOUBLE_GRAPH_SEED"),
+            "{args:?} reads no seed: {stderr}"
+        );
+    }
+}

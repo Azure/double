@@ -201,7 +201,7 @@ fn assemble(
     environment: &Environment,
 ) -> Result<(Assembly, seed::Seeding), String> {
     let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
-    let assembly = Assembly::new(registry, &selection)?;
+    let assembly = Assembly::new(registry, &selection, true)?;
     let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
     let seeding = seed::Seeding {
         tenants: seed::import(assembly.directory.as_deref(), &seeds)?,

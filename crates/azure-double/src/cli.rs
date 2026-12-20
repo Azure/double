@@ -93,7 +93,7 @@ fn dispatch(
         catalog,
         services,
         ..
-    } = match Assembly::new(registry, &[]) {
+    } = match Assembly::new(registry, &[], false) {
         Ok(assembly) => assembly,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
