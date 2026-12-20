@@ -15,6 +15,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 | Validate a tenant file before importing it | [Check a tenant document](check-tenant-document.md) |
 | Load test data, change the service time, or diagnose a failing request | [Manage Azure Double](management.md) and the [management command reference](management-reference.md) |
 | Add Azure Double as a cloud to the Azure CLI and Azure PowerShell, or remove it | [Register Azure Double as a cloud](#register-azure-double-as-a-cloud) |
+| Check that this machine is ready for the running instance's addressing | [Check readiness](#check-readiness) |
 | Read help, the version, or an error from a script | [Read CLI output](cli-output.md) |
 
 ## Install the CLI
@@ -147,6 +148,29 @@ Each command starts the clients with their telemetry and update checks turned of
 On Windows, the command runs Azure PowerShell with `pwsh`. When `pwsh` isn't installed, or has no `Az.Accounts` module, it tries Windows PowerShell, `powershell`.
 
 To sign in, each client also needs to trust the [installation root](manage-installation-root.md#trust-the-root-in-one-shell), and the Azure CLI needs `AZURE_CORE_INSTANCE_DISCOVERY=false` in its environment. `Az.Accounts` 5.5.4 signs in with `Connect-AzAccount -Environment <cloud>`, such as `AzureDouble` under the default addressing, and needs no other switch: it [lists subscriptions](services/arm/README.md#list-subscriptions) and [tenants](services/arm/README.md#list-tenants) at API version `2021-01-01`, which Resource Manager serves, so the sign-in fills its context with the tenant's subscriptions, and `Get-AzTenant` returns the tenant. The [registration test](../crates/azure-double/tests/cloud_register.rs) runs that sign-in as a service principal that names its tenant with `-Tenant`, then reads the subscription with `Invoke-AzRestMethod`.
+
+## Check readiness
+
+`azure-double cloud status` reports whether this machine is ready for the addressing of the running Azure Double, and names the one command that closes each gap. It changes nothing.
+
+```shell
+azure-double cloud status
+azure-double cloud status --output json
+```
+
+It makes these checks, in this order:
+
+| Check | Ready when | Command that closes the gap |
+|---|---|---|
+| `instance` | An Azure Double portal answers [`GET /api/status`](portal.md#pages-navigation-and-status) at `--portal`, by default `http://127.0.0.1:7400/` | `azure-double start` |
+| `root trust` | The system trust store holds the [installation root](manage-installation-root.md#trust-the-root-on-the-system) | `azure-double certificate trust` |
+| Each name the instance serves, other than `localhost` and IP addresses | The name resolves on this machine, and only to loopback addresses. A wildcard Key Vault origin, such as `https://*.vault.azure-double.localhost:7404/`, is checked by looking up `azure-double-status.vault.azure-double.localhost`. | Under Azure Double's own cloud (`--addressing named`), `azure-double start --addressing localhost`. Under the default, the name comes from an origin option, such as `--key-vault-origin`, so `azure-double start` without it. |
+
+The names come from the `endpoints` field of the running instance's status, so under the default only a name an origin option serves is checked. Azure Double never changes the hosts file or the resolver configuration; a name that doesn't resolve is closed by serving `localhost` instead. On a system other than Azure Linux 4, the root trust check reports `unknown`, because `certificate trust` supports only that system trust store; [trust the root in one shell](manage-installation-root.md#trust-the-root-in-one-shell) there instead.
+
+The text output gives one line for each check, with its state, `ready`, `gap`, or `unknown`, and a `Run:` line with the command for each gap, then `No gaps: this machine is ready.` or the number of gaps. With `--output json`, it prints one JSON document with `portal`, `addressing` (`localhost`, `named`, or `null` when no instance answers), `ready`, and a `checks` array. Each check has `name`, `state`, `detail`, a `command` for a gap, and, for a wildcard, the `lookup` name. The command exits with `0` when every check is ready, and `1` otherwise.
+
+The command is named after the `cloud` group it belongs to, so it doesn't collide with the portal's `/api/status`.
 
 ## Banner
 

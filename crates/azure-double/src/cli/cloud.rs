@@ -2,7 +2,8 @@
 //! serves, with the endpoints it serves at, to each installed client that keeps a list of
 //! clouds: the Azure CLI and Azure PowerShell. `unregister` removes what `register` added and
 //! selects again what it replaced. Each command states every change before it makes it, with
-//! the command that undoes it, and changes nothing else.
+//! the command that undoes it, and changes nothing else. `status` reports whether this machine
+//! is ready for the running instance's addressing, and changes nothing.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -21,6 +22,8 @@ use super::management::DEFAULT_PORTAL;
 use super::management::client::{self, Failure, Portal};
 use crate::environment::{Environment, Variable};
 
+mod status;
+
 /// The cloud the Azure CLI selects when nothing else was selected before `register`.
 const AZURE_CLI_DEFAULT_CLOUD: &str = "AzureCloud";
 
@@ -33,6 +36,7 @@ const HELP: &str = "\
 Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-powershell]...
                                    [--output json]
        azure-double cloud unregister [--client azure-cli|azure-powershell]... [--output json]
+       azure-double cloud status [--portal <url>] [--output json]
 
 Registers the cloud a running Azure Double serves in the clients on this machine that keep a
 list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
@@ -40,7 +44,8 @@ instance, so they are the addresses and ports it serves at. The cloud is named A
 under the default addressing, and after the name suffix, such as azure-double.localhost, under
 --addressing named.
 Before each change, the command states the change, what it affects, and the command that undoes
-it. It changes nothing else.
+it. It changes nothing else. Status reports whether this machine is ready for the running
+instance's addressing, and changes nothing.
 
 Commands:
   register    Add the cloud to the Azure CLI and select it, and add it as an environment to
@@ -50,17 +55,23 @@ Commands:
   unregister  Remove the cloud register added from each client, and select again the cloud or
               context that was selected before register. A cloud or environment that was
               there before register stays.
+  status      Check that an instance answers, that the system trust store holds the
+              installation root, and that each name the instance serves, other than localhost
+              and IP addresses, resolves to loopback. Each gap names the command that closes it.
+              Exits with 1 when there's a gap.
 
 Options:
   --portal <url>
-           With register, the running instance's portal address. Default: http://127.0.0.1:7400/
+           With register or status, the running instance's portal address.
+           Default: http://127.0.0.1:7400/
   --client <client>
            Change only this client: azure-cli or azure-powershell. Repeat it for both. A client
            this option names must be installed. Without it, the command changes each installed
            client and skips the others.
   --output json
-           Print one JSON document that lists each client's outcome, with the change, what it
-           affects, and its undo, instead of text.
+           Print one JSON document instead of text. For register and unregister, it lists each
+           client's outcome, with the change, what it affects, and its undo. For status, it
+           lists each check, its state, and the command that closes a gap.
   --help   Show this help.
 ";
 
@@ -288,6 +299,10 @@ pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     environment: &Environment,
 ) -> io::Result<ExitCode> {
+    let mut args = args.peekable();
+    if args.next_if(|arg| arg == "status").is_some() {
+        return status::run(args, environment);
+    }
     let request = match parse(args) {
         Ok(Some(request)) => request,
         Ok(None) => {
@@ -383,32 +398,20 @@ pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
     let pass = "pass --portal with the portal address 'azure-double start' prints";
     let portal = Portal::parse(url)
         .ok_or_else(|| format!("{url} isn't a loopback http:// address, {unchanged}."))?;
-    let request = client::Request {
-        method: "GET",
-        path: "/api/status",
-        if_match: None,
-        body: None,
-    };
-    let answer = client::send(&portal, &request).map_err(|failure| match failure {
-        Failure::Unreachable(error) => format!(
+    let status = instance_status(&portal).map_err(|failure| match failure {
+        NoStatus::Unreachable(error) => format!(
             "No Azure Double instance answers at {url} ({error}), {unchanged}. Start one with \
              'azure-double start', or {pass}."
         ),
-        Failure::NoAnswer(error) => format!(
+        NoStatus::NoAnswer(error) => format!(
             "Something at {url} accepted the connection but didn't answer as Azure Double does \
              ({error}), {unchanged}. To register an instance that runs, {pass}."
         ),
+        NoStatus::NotAzureDouble(status) => format!(
+            "{url} didn't answer as Azure Double's portal does (status {status}), {unchanged}. \
+             To register an instance that runs, {pass}."
+        ),
     })?;
-    let status: Option<Value> = (answer.status == 200)
-        .then(|| serde_json::from_slice(&answer.body).ok())
-        .flatten();
-    let Some(status) = status else {
-        return Err(format!(
-            "{url} didn't answer as Azure Double's portal does (status {}), {unchanged}. To \
-             register an instance that runs, {pass}.",
-            answer.status
-        ));
-    };
     Registration::from_json(&status["cloud"]).ok_or_else(|| {
         format!(
             "The instance at {url} doesn't run Resource Manager, the authority, and Microsoft \
@@ -416,6 +419,34 @@ pub(super) fn running_registration(url: &str) -> Result<Registration, String> {
              them with 'azure-double start'."
         )
     })
+}
+
+/// Why the instance at a portal address gave no status report.
+enum NoStatus {
+    /// Nothing accepted the connection.
+    Unreachable(io::Error),
+    /// Something accepted the connection but didn't answer.
+    NoAnswer(io::Error),
+    /// Something answered with this status code, or with a body that isn't JSON.
+    NotAzureDouble(u16),
+}
+
+/// What the running instance whose portal is at `portal` reports at `/api/status`.
+fn instance_status(portal: &Portal) -> Result<Value, NoStatus> {
+    let request = client::Request {
+        method: "GET",
+        path: "/api/status",
+        if_match: None,
+        body: None,
+    };
+    let answer = client::send(portal, &request).map_err(|failure| match failure {
+        Failure::Unreachable(error) => NoStatus::Unreachable(error),
+        Failure::NoAnswer(error) => NoStatus::NoAnswer(error),
+    })?;
+    (answer.status == 200)
+        .then(|| serde_json::from_slice(&answer.body).ok())
+        .flatten()
+        .ok_or(NoStatus::NotAzureDouble(answer.status))
 }
 
 fn capitalized(text: &str) -> String {

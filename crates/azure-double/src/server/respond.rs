@@ -266,11 +266,7 @@ impl Served {
             return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            let response = status(
-                self.origins.get(Host::Portal).unwrap_or_default(),
-                &self.catalog.roster().report(),
-                cli::Registration::of(&self.origins).map(|cloud| cloud.to_json()),
-            );
+            let response = status(&self.origins, &self.catalog.roster().report());
             return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
@@ -284,21 +280,35 @@ impl Served {
     }
 }
 
-/// The status report. `cloud` is the registration of the cloud the running hosts serve, when
+/// The status report of the hosts at `origins`. `addressing` says how they're named: `named` for
+/// Azure Double's own cloud, or `localhost` for the default. `endpoints` gives each running host's
+/// origin, as `start --output json` does, which `azure-double cloud status` reads to check that
+/// each name resolves. `cloud` is the registration of the cloud the running hosts serve, when
 /// Resource Manager, the authority, and Microsoft Graph run, which `azure-double cloud register`
 /// reads.
-fn status(
-    portal: &str,
-    providers: &serde_json::Value,
-    cloud: Option<serde_json::Value>,
-) -> Response<Full<Bytes>> {
-    let cloud = cloud
-        .map(|cloud| format!(",\"cloud\":{cloud}"))
+fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Bytes>> {
+    let portal = origins.get(Host::Portal).unwrap_or_default();
+    let addressing = if origins.cloud().suffix.is_some() {
+        "named"
+    } else {
+        "localhost"
+    };
+    let endpoints: serde_json::Map<String, serde_json::Value> = Host::ALL
+        .iter()
+        .filter_map(|&host| {
+            origins
+                .get(host)
+                .map(|origin| (host.name().to_owned(), serde_json::Value::from(origin)))
+        })
+        .collect();
+    let cloud = cli::Registration::of(origins)
+        .map(|cloud| format!(",\"cloud\":{}", cloud.to_json()))
         .unwrap_or_default();
     let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}{cloud}}}\n",
+        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers},\"addressing\":\"{addressing}\",\"endpoints\":{}{cloud}}}\n",
         env!("AZURE_DOUBLE_BUILD_VERSION"),
         serde_json::Value::from(cli::CAPABILITIES),
+        serde_json::Value::Object(endpoints),
     );
     let mut response = Response::new(Full::new(Bytes::from(body)));
     response

@@ -27,6 +27,8 @@ mod trust_store;
 #[cfg(target_os = "linux")]
 use browser_profile::{trust as trust_browser_profile, untrust as untrust_browser_profile};
 #[cfg(target_os = "linux")]
+pub(super) use trust_store::system_trust;
+#[cfg(target_os = "linux")]
 use trust_store::{rotate, trust, untrust};
 
 const HELP: &str = "\
@@ -87,6 +89,28 @@ pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation
 %XDG_STATE_HOME%\\azure-double, or in %LOCALAPPDATA%\\azure-double when XDG_STATE_HOME isn't \
 an absolute path. Neither XDG_STATE_HOME nor LOCALAPPDATA is an absolute path, so set one of \
 them.";
+
+/// Whether the system trust store holds the installation root, as `azure-double cloud status`
+/// reports it.
+pub(super) enum RootTrust {
+    /// The system trust store holds the root with this fingerprint.
+    Trusted(String),
+    /// The system trust store doesn't hold the root with this fingerprint, or there's no root.
+    Untrusted(Option<String>),
+    /// Why the system trust store can't be checked.
+    Unknown(String),
+}
+
+/// Reports that only Azure Linux 4's system trust store is checked, as `trust` only changes it.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn system_trust(_state: &Path) -> RootTrust {
+    RootTrust::Unknown(
+        "Azure Double checks only the system trust store of Azure Linux 4, the only one \
+         'azure-double certificate trust' changes. Use 'azure-double certificate env' for \
+         process-only certificate settings."
+            .to_owned(),
+    )
+}
 
 /// Where `trust --browser-profile` gets the installation root.
 #[derive(Clone, Copy)]
