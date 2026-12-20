@@ -301,7 +301,7 @@ The scoring tests and the specification pack tests start no containers, and they
 cargo test --locked -p factory-acceptance-check --bin acceptance --test trace
 ```
 
-The unit tests of the probes, the name recorder, and the control listener in [tools.rs](src/tools.rs) also start no containers, and neither does [tests/tools.rs](tests/tools.rs), which runs the control listener on this machine and checks that it closes each connection on 127.0.0.1 and `::1`:
+The unit tests of the probes, the name recorder, and the control listener in [tools.rs](src/tools.rs) also start no containers, and neither does [tests/tools.rs](tests/tools.rs), which runs the control listener on this machine, waits until 127.0.0.1 and `::1` each accept a connection, and checks that it closes each connection on both addresses:
 
 ```console
 cargo test --locked -p factory-acceptance-check --bin acceptance-tools --test tools

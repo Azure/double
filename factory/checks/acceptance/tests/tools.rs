@@ -62,15 +62,17 @@ fn control_mode_closes_each_connection_on_both_loopback_addresses() {
         .stdout(Stdio::null())
         .spawn()
         .expect("start the control listener");
-    let ready = listening(
-        &mut control,
-        SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
-    );
-    let answers = [
+    let addresses = [
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(Ipv6Addr::LOCALHOST),
     ]
-    .map(|address| answer(SocketAddr::new(address, port)));
+    .map(|address| SocketAddr::new(address, port));
+    // The listener binds 127.0.0.1 before ::1, so a connection to 127.0.0.1 doesn't show that
+    // ::1 is ready.
+    let ready = addresses
+        .iter()
+        .all(|&address| listening(&mut control, address));
+    let answers = addresses.map(answer);
     let exited = control.try_wait().expect("read the listener's status");
     let _ = control.kill();
     let _ = control.wait();
