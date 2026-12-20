@@ -1,18 +1,23 @@
-//! Builds and tests a sample as `cargo xtask sample <name> build|test`. `build` builds the sample's
-//! dev container image from its Containerfile. `test` builds it, then runs the sample's tests in
-//! that image with no network, as a developer's offline dev container does. The Samples workflow
-//! runs `test` for each sample in its matrix. To add a sample, add an entry to [`SAMPLES`] and to
-//! that matrix.
+//! Builds, tests, and runs a sample as `cargo xtask sample <name> build|test|run`. `build` builds
+//! the sample's dev container image from its Containerfile. `test` builds it, then runs the sample's
+//! tests in that image with no network, as a developer's offline dev container does. `run` builds
+//! it, then starts the sample in it with its ports published on this machine's loopback address, so
+//! a browser here can open it. The task needs only Podman and this repository's Rust toolchain, so
+//! it needs no emulation on x86-64 or Arm machines that run Podman. The sample's page says where it was run. The
+//! Samples workflow runs `test` for each sample in its matrix. To add a sample, add an entry to
+//! [`SAMPLES`] and to that matrix.
 
 use std::error::Error;
 use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::artifact_check::ENGINE;
 use crate::workspace_root;
 
-const USAGE: &str = "Usage: cargo xtask sample <name> build|test";
+const USAGE: &str = "Usage: cargo xtask sample <name> build|test|run";
 
 /// A sample that the task checks.
 struct Sample {
@@ -28,6 +33,22 @@ struct Sample {
     /// projects, and restores the packages only from the image's prepared folder, as the sample's
     /// launcher does.
     tests: &'static str,
+    /// How `run` starts the sample.
+    run: Run,
+}
+
+/// How `run` starts a sample in its image.
+struct Run {
+    /// The script that starts the sample as the image's `dev` account, with the sample mounted
+    /// read-only at `/src`. It ends in `exec`, so Ctrl+C reaches the sample's own command.
+    script: &'static str,
+    /// Environment variables for the container, which make the sample's listeners reachable
+    /// through the published ports.
+    variables: &'static [(&'static str, &'static str)],
+    /// The ports the container publishes, each on this machine's loopback address only.
+    ports: &'static [u16],
+    /// Where the sample is ready, which the sample prints too.
+    url: &'static str,
 }
 
 /// Copies the sample from its read-only mount at `/src` into `$HOME/sample` and enters it. The
@@ -52,6 +73,15 @@ const SAMPLES: &[Sample] = &[Sample {
         r#"dotnet restore tests/ContosoExpenses.Tests --locked-mode --source "$HOME/.nuget/packages" -p:NuGetAudit=false --verbosity quiet
 dotnet test tests/ContosoExpenses.Tests --no-restore --nologo"#
     ),
+    run: Run {
+        script: concat!(copy_sample!(), "exec contoso-expenses-sample"),
+        variables: &[("CONTOSO_EXPENSES_BIND", "0.0.0.0")],
+        // The app, and Azure Double's sign-in authority, which the browser opens. The other
+        // listeners serve the app from inside the container, and the portal's management API
+        // has no authentication.
+        ports: &[5000, 7402],
+        url: "http://localhost:5000",
+    },
 }];
 
 /// What the task does with a sample.
@@ -61,6 +91,8 @@ enum Action {
     Build,
     /// Builds the image, then runs the sample's tests in it.
     Test,
+    /// Builds the image, then starts the sample in it.
+    Run,
 }
 
 /// Builds the image of the sample that the arguments name, and with `test` runs its tests in it.
@@ -76,8 +108,13 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     let tag = format!("localhost/{}-sample:ci", sample.name);
     engine(&words(["pull", crate::azure_linux_image()]))?;
     engine(&build(sample, root, &tag, &build_arguments(root)?))?;
-    if action == Action::Test {
-        engine(&test(sample, root, &tag))?;
+    match action {
+        Action::Build => {}
+        Action::Test => engine(&test(sample, root, &tag))?,
+        Action::Run => {
+            let _ = io::stdout().lock().write_all(run_notes(sample).as_bytes());
+            engine(&start(sample, root, &tag))?;
+        }
     }
     Ok(())
 }
@@ -90,6 +127,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(&'static Sample, A
     let action = match action.to_str() {
         Some("build") => Action::Build,
         Some("test") => Action::Test,
+        Some("run") => Action::Run,
         _ => return Err(USAGE.into()),
     };
     let name = name.to_string_lossy();
@@ -106,22 +144,26 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(&'static Sample, A
     Ok((sample, action))
 }
 
-/// The `--build-arg NAME=value` flags that the Containerfile build takes, from the `NAME=value`
-/// lines that `xtask/ci/build-args.sh` prints for the base image and the Rust toolchain.
+/// The `--build-arg NAME=value` flags that the Containerfile build takes: the pinned base image
+/// and the Rust toolchain. They match what `xtask/ci/build-args.sh` prints, which the dev
+/// containers and workflows use, and a test checks it. The task reads them here, so it needs no
+/// shell.
 fn build_arguments(root: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    let output = Command::new("sh")
-        .arg(root.join("xtask/ci/build-args.sh"))
-        .stdin(Stdio::null())
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "xtask/ci/build-args.sh failed: {}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    Ok(build_flags(&String::from_utf8_lossy(&output.stdout)))
+    let file = root.join("rust-toolchain.toml");
+    let toolchain = fs::read_to_string(&file)
+        .map_err(|error| format!("could not read {}: {error}", file.display()))?;
+    let toolchain = toolchain
+        .parse::<toml::Table>()
+        .map_err(|error| format!("could not parse {}: {error}", file.display()))?;
+    let channel = toolchain
+        .get("toolchain")
+        .and_then(|table| table.get("channel"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| format!("{} has no toolchain.channel", file.display()))?;
+    Ok(build_flags(&format!(
+        "AZURE_LINUX_IMAGE={}\nRUST_TOOLCHAIN={channel}\n",
+        crate::azure_linux_image()
+    )))
 }
 
 fn build_flags(lines: &str) -> Vec<String> {
@@ -170,6 +212,59 @@ fn test(sample: &Sample, root: &Path, tag: &str) -> Vec<String> {
     ])
 }
 
+/// The name of the container that `run` starts.
+fn container(sample: &Sample) -> String {
+    format!("{}-run", sample.name)
+}
+
+fn start(sample: &Sample, root: &Path, tag: &str) -> Vec<String> {
+    let mut command = words([
+        "run",
+        "--rm",
+        "--pull=never",
+        "--replace",
+        "--name",
+        &container(sample),
+        "--user",
+        "dev",
+        "--volume",
+        &format!("{}:/src:ro", root.join(sample.directory).display()),
+    ]);
+    for (name, value) in sample.run.variables {
+        command.extend(words(["--env", &format!("{name}={value}")]));
+    }
+    for port in sample.run.ports {
+        command.extend(words(["--publish", &format!("127.0.0.1:{port}:{port}")]));
+    }
+    command.extend(words([
+        tag,
+        "bash",
+        "-euo",
+        "pipefail",
+        "-c",
+        sample.run.script,
+    ]));
+    command
+}
+
+/// What the task tells the reader before the sample's own output starts: where to open it, how to
+/// make the browser trust Azure Double, and how to stop.
+fn run_notes(sample: &Sample) -> String {
+    let container = container(sample);
+    format!(
+        "Starting {name}. The first build takes several minutes. When the sample says it is ready, open {url}.\n\
+         \n\
+         To sign in, your browser has to trust Azure Double's installation root. In another terminal, export it:\n\
+         \n  podman exec {container} azure-double certificate export --out /tmp/azure-double-root.pem\
+         \n  podman cp {container}:/tmp/azure-double-root.pem azure-double-root.pem\n\
+         \n\
+         Then import azure-double-root.pem as a trusted root in your browser or system. docs/samples/{name}.md describes both steps.\n\
+         Press Ctrl+C to stop the sample.\n\n",
+        name = sample.name,
+        url = sample.run.url,
+    )
+}
+
 /// Runs the engine with `args`, showing its output.
 fn engine(args: &[String]) -> Result<(), Box<dyn Error>> {
     let status = Command::new(ENGINE)
@@ -205,6 +300,8 @@ mod tests {
         assert_eq!((sample.name, action), ("contoso-dotnet", Action::Test));
         let (_, action) = parse(args(&["contoso-dotnet", "build"])).unwrap();
         assert_eq!(action, Action::Build);
+        let (_, action) = parse(args(&["contoso-dotnet", "run"])).unwrap();
+        assert_eq!(action, Action::Run);
     }
 
     #[test]
@@ -253,22 +350,36 @@ mod tests {
         );
     }
 
+    /// The script that the dev containers and workflows read the pins with.
+    #[cfg(unix)]
     #[test]
-    fn the_pinned_values_come_from_the_script_that_the_dev_containers_use() {
+    fn the_pinned_values_match_what_the_shell_script_prints() {
+        let output = Command::new("sh")
+            .arg(workspace_root().join("xtask/ci/build-args.sh"))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+
+        assert_eq!(
+            build_arguments(workspace_root()).unwrap(),
+            build_flags(&String::from_utf8(output.stdout).unwrap())
+        );
+    }
+
+    #[test]
+    fn the_pinned_values_are_the_base_image_and_the_toolchain() {
         let flags = build_arguments(workspace_root()).unwrap();
 
-        let names: Vec<_> = flags
-            .chunks(2)
-            .map(|pair| (pair[0].as_str(), pair[1].split('=').next().unwrap()))
-            .collect();
+        assert_eq!(flags.len(), 4);
+        assert_eq!(flags[0], "--build-arg");
         assert_eq!(
-            names,
-            [
-                ("--build-arg", "AZURE_LINUX_IMAGE"),
-                ("--build-arg", "RUST_TOOLCHAIN")
-            ]
+            flags[1],
+            format!("AZURE_LINUX_IMAGE={}", crate::azure_linux_image())
         );
-        assert!(flags[1].ends_with(crate::azure_linux_image()), "{flags:?}");
+        assert!(
+            flags[3].len() > "RUST_TOOLCHAIN=".len() && flags[3].starts_with("RUST_TOOLCHAIN="),
+            "{flags:?}"
+        );
     }
 
     #[test]
@@ -286,16 +397,65 @@ mod tests {
     }
 
     #[test]
-    fn the_script_copies_the_sample_without_its_build_output() {
+    fn run_publishes_only_the_browser_ports_on_loopback_and_opts_the_sample_in_to_binding() {
+        let command = start(&SAMPLES[0], Path::new("/work"), "localhost/x:ci").join(" ");
+
+        assert!(
+            command.contains(
+                "--publish 127.0.0.1:5000:5000 --publish 127.0.0.1:7402:7402 localhost/x:ci"
+            ),
+            "{command}"
+        );
+        assert!(
+            command.contains("--env CONTOSO_EXPENSES_BIND=0.0.0.0"),
+            "{command}"
+        );
+        assert!(command.contains("--name contoso-dotnet-run"), "{command}");
+        // The portal's management API at 7400 has no authentication, so it isn't published.
+        assert!(!command.contains("7400"), "{command}");
+        // It isn't the offline test run: the published ports need the container's network.
+        assert!(!command.contains("--network none"), "{command}");
+    }
+
+    #[test]
+    fn run_tells_the_reader_where_to_open_the_sample_and_how_to_trust_azure_double() {
+        let notes = run_notes(&SAMPLES[0]);
+
+        assert!(notes.contains("open http://localhost:5000."), "{notes}");
+        assert!(
+            notes.contains("podman exec contoso-dotnet-run azure-double certificate export --out /tmp/azure-double-root.pem"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains(
+                "podman cp contoso-dotnet-run:/tmp/azure-double-root.pem azure-double-root.pem"
+            ),
+            "{notes}"
+        );
+    }
+
+    #[test]
+    fn the_published_ports_are_the_ones_the_launcher_serves() {
+        // The launcher's constants are 5000 for the app and 7402 for the sign-in authority.
+        let launcher = fs::read_to_string(
+            workspace_root().join("samples/contoso-dotnet/launcher/src/launch.rs"),
+        )
+        .unwrap();
+        assert!(launcher.contains("const APP_PORT: u16 = 5000;"));
+        assert!(launcher.contains("const AUTHORITY: &str = \"https://localhost:7402\";"));
+        assert_eq!(SAMPLES[0].run.ports, [5000, 7402]);
+    }
+
+    #[test]
+    fn both_scripts_copy_the_sample_without_its_build_output() {
         for sample in SAMPLES {
-            assert!(
-                sample
-                    .tests
-                    .contains(r"find . -type d \( -name bin -o -name obj \) -prune"),
-                "{}",
-                sample.tests
-            );
-            assert!(!sample.tests.contains("cp -r"), "{}", sample.tests);
+            for script in [sample.tests, sample.run.script] {
+                assert!(
+                    script.contains(r"find . -type d \( -name bin -o -name obj \) -prune"),
+                    "{script}"
+                );
+                assert!(!script.contains("cp -r"), "{script}");
+            }
         }
     }
 

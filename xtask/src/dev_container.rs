@@ -3,9 +3,10 @@
 //! releases install them from, and checks that the release workflow names one
 //! rust-crate-release revision.
 //!
-//! The Containerfiles repeat `RUSTUP_VERSION`, `RUSTUP_SHA256`, and in the dev
-//! container `CARGO_DENY_VERSION`, the variables of `xtask/ci/prepare.sh`, and
-//! each copy must match. Their base image and Rust toolchain are build arguments
+//! The Containerfiles repeat `RUSTUP_VERSION` and `RUSTUP_SHA256`, the sample's
+//! also `RUSTUP_AARCH64_SHA256` for Arm machines, and the dev container's also
+//! `CARGO_DENY_VERSION`. These are variables of `xtask/ci/prepare.sh`, and each
+//! copy must match. Their base image and Rust toolchain are build arguments
 //! with no default, which `xtask/ci/build-args.sh` reads from
 //! `xtask/ci/azure-linux-image` and `rust-toolchain.toml`, so they hold no copy.
 //!
@@ -32,7 +33,7 @@ const CONTAINERFILES: [(&str, &[&str]); 2] = [
     ),
     (
         "samples/contoso-dotnet/.devcontainer/Containerfile",
-        &["RUSTUP_VERSION", "RUSTUP_SHA256"],
+        &["RUSTUP_VERSION", "RUSTUP_SHA256", "RUSTUP_AARCH64_SHA256"],
     ),
 ];
 const SCRIPT: &str = "xtask/ci/prepare.sh";
