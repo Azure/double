@@ -42,13 +42,13 @@ Supported operations compute responses from request data and environment state u
 
 ## P4: Work with the clients customers ship
 
-An application uses released Azure SDKs, MSAL, and Azure CLI exactly as published, configured only through their documented options. No patched SDK, no wrapped credential, and no bypassed authentication flow. Azure Double never asks an application to turn off or weaken a security check that production keeps on, such as HTTPS enforcement, token signature, issuer, or audience validation, or certificate validation. Azure Double never asks an application to change its code. A client that Azure Double can't serve as shipped is a gap in Azure Double, recorded in the coverage matrix. Every non-default option a scenario needs appears in that scenario's documentation.
+An application uses released Azure SDKs, MSAL, and Azure CLI exactly as published, configured only through their documented options. No patched SDK, no wrapped credential, and no bypassed authentication flow. Azure Double never asks an application to change its code, and never asks for code that turns off or weakens a security check that production keeps on, such as HTTPS enforcement, token signature, issuer, or audience validation, or certificate validation, even behind a flag. A client option that only code can set counts as code. A documented client setting outside the code, such as an environment variable or a configuration file, that only the test environment uses is acceptable, even when it relaxes a check, because the shipped application doesn't change. A client that Azure Double can't serve as shipped is a gap in Azure Double, recorded in the coverage matrix. Every non-default option a scenario needs appears in that scenario's documentation.
 
-**Why:** Azure Double exists to test the customer's real code path. A test that needs different client code tests something else. A security check that is off in tests is a check that can stay off in production, so customers keep the security of the code they write.
+**Why:** Azure Double exists to test the customer's real code path. A test that needs different client code tests something else. Code that can turn off a security check ships with the application, flag and all, so the check can end up off in production. A setting that stays in the test environment leaves the shipped application unchanged, so customers keep the security of the code they write.
 
 **When it may bend:** It doesn't bend for convenience. When a released client refuses a configuration that a lower-priority principle prefers, this principle wins for that client, and the coverage matrix records which clients need what.
 
-**Test:** Does the application need any code, package, or setting it wouldn't ship to production, other than an endpoint, and does anything it sets turn off a security check?
+**Test:** Does the application need any code or package it wouldn't ship to production, and can its code, including a client option that only code can set, turn off or weaken a security check?
 
 ## P5: No environment setup beyond install
 
