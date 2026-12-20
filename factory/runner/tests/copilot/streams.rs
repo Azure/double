@@ -1,12 +1,13 @@
 //! Copilot prints the agent's reply from a stream of events. When its log says it dropped events
 //! from that stream, the printed reply can be missing parts and still parse, so the dispatch
-//! program keeps no output from it and fails the attempt with the call's spending.
+//! program keeps no output from it and fails the attempt with the call's spending, unless
+//! Copilot's own record of the session shows the reply whole.
 use crate::support::{PLAN, Scratch, options, started_then_spent, text};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 
 /// The warning Copilot 1.0.125 writes to its process log when it drops events from a session's
-/// stream.
+/// stream. Copilot 1.0.129 writes the same warning.
 const DROPPED: &str = "2026-12-12T15:08:29.988Z [WARNING] [rust:copilot_sdk::router] dropped \
                        events held for an unregistered session: too many events or bytes held \
                        for unregistered sessions {\"session_id\":\"\
@@ -18,21 +19,117 @@ const ANALYTICS: &str = "2026-12-12T15:04:30.672Z [WARNING] [rust:task_analytics
                          analytics lost input to backpressure or a lagged subscription \
                          {\"dropped\":1}\n";
 
+/// The session the dropped-events warning names.
+const SESSION: &str = "00000000-0000-4000-8000-000000000001";
+
+/// The reply the stand-in prints for the passing plan, in the two assistant messages Copilot
+/// records for it: the agent's notes, then the result.
+const NOTES: &str = "A result looks like {\"example\": {}}.";
+const RESULT: &str = "```json\n{\"plan\": 1}\n```";
+
 /// Runs `copilot-dispatch` on an order whose agent replies with the passing plan while Copilot
 /// writes `log` to its process log, and returns its result with the order.
 fn dispatched(test: &str, log: &str) -> (Scratch, Value, Output) {
+    recorded(test, log, None)
+}
+
+/// Runs `copilot-dispatch` as [`dispatched`] does, with Copilot keeping `events`, when given, as
+/// its record of the session the warning names.
+fn recorded(test: &str, log: &str, events: Option<&str>) -> (Scratch, Value, Output) {
     let scratch = Scratch::new(test);
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
-    scratch.answer(&json!({ "output": PLAN, "nano": 1_000_000_000_u64, "log": log }));
+    let mut answer = json!({ "output": PLAN, "nano": 1_000_000_000_u64, "log": log });
+    if let Some(events) = events {
+        answer["session"] = json!({ "id": SESSION, "events": events });
+    }
+    scratch.answer(&answer);
     let order = scratch.order(Some(&prompt));
     let out = scratch.dispatch(&order, &options());
     (scratch, order, out)
 }
 
-/// A reply printed after Copilot dropped events gives the step no output, although it ends in
-/// an object that parses. The dispatch program still reports the call's spending, exits 1, and
-/// names the dropped events and the log that reports them.
+/// A session record as Copilot 1.0.129 keeps it, one JSON event per line, trimmed to the fields
+/// the dispatch program reads: the session's start, an assistant message for each of
+/// `messages`, and its shutdown when `shutdown` is true.
+fn events(messages: &[&str], shutdown: bool) -> String {
+    let start = json!({
+        "type": "session.start",
+        "data": { "sessionId": SESSION, "producer": "copilot-agent", "copilotVersion": "1.0.129" },
+    });
+    let mut lines = vec![start];
+    lines.extend(messages.iter().map(|content| {
+        json!({ "type": "assistant.message", "data": { "model": "model", "content": content } })
+    }));
+    if shutdown {
+        let snapshot = json!({ "aiCreditsStatus": "complete" });
+        lines.push(
+            json!({ "type": "session.shutdown", "data": { "accountingSnapshot": snapshot } }),
+        );
+    }
+    lines.iter().fold(String::new(), |mut record, line| {
+        record.push_str(&line.to_string());
+        record.push('\n');
+        record
+    })
+}
+
+/// Asserts that the dispatch program failed the call as `reply-incomplete` for `why`, kept no
+/// output, and still reported the call's spending.
+fn incomplete(order: &Value, out: &Output, why: &str) {
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(text(&out.stdout), started_then_spent(1));
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+    assert!(stderr.contains("reply-incomplete"), "{stderr}");
+    assert!(stderr.contains(why), "{stderr}");
+}
+
+/// Copilot 1.0.129 doesn't register a prompt-mode session with its router, so a long session
+/// overflows the router's hold and logs a drop for the reply's own session although the reply
+/// it prints is whole. When Copilot's record of that session shut down and ends with the
+/// printed reply, the step keeps its result.
+pub(crate) fn recorded_session_keeps_the_reply() {
+    let record = events(&[NOTES, RESULT], true);
+    let (_scratch, order, out) = recorded("recorded", DROPPED, Some(&record));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let kept = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    assert_eq!(kept, PLAN);
+}
+
+/// A printed reply that stops short of the session's last assistant message lost its end,
+/// although what it holds ends in an object that parses, so the step keeps no output.
+pub(crate) fn reply_short_of_its_record_keeps_no_output() {
+    let longer = format!("{RESULT}\n\nThe plan covers every widget.");
+    let record = events(&[NOTES, &longer], true);
+    let (_scratch, order, out) = recorded("short", DROPPED, Some(&record));
+    incomplete(&order, &out, "doesn't end with the last assistant message");
+}
+
+/// A record without the session's shutdown, or with a line that isn't JSON, can't show the
+/// reply whole, so the step keeps no output.
+pub(crate) fn unfinished_or_unreadable_record_keeps_no_output() {
+    let record = events(&[NOTES, RESULT], false);
+    let (_scratch, order, out) = recorded("unfinished", DROPPED, Some(&record));
+    incomplete(&order, &out, "has no `session.shutdown` event");
+    let record = format!("{{\"type\":\n{}", events(&[NOTES, RESULT], true));
+    let (_scratch, order, out) = recorded("unreadable", DROPPED, Some(&record));
+    incomplete(&order, &out, "line 1 of");
+}
+
+/// A drop whose warning names no session can't be checked against a record, so the step keeps
+/// no output.
+pub(crate) fn drop_without_a_session_keeps_no_output() {
+    let unnamed = DROPPED.replace(&format!("\"session_id\":\"{SESSION}\","), "");
+    let record = events(&[NOTES, RESULT], true);
+    let (_scratch, order, out) = recorded("unnamed", &unnamed, Some(&record));
+    incomplete(&order, &out, "the warning names no session");
+}
+
+/// A reply printed after Copilot dropped events gives the step no output when Copilot kept no
+/// record of the session, although it ends in an object that parses. The dispatch program
+/// still reports the call's spending, exits 1, and names the dropped events and the log that
+/// reports them.
 pub(crate) fn dropped_events_keep_no_output() {
     let (_scratch, order, out) = dispatched("dropped", DROPPED);
     let stderr = text(&out.stderr);

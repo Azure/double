@@ -7,9 +7,10 @@
 //! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
 //! can spend, and then the AI credits the call used as the step's spending. A reply
 //! Copilot printed after its logs say it dropped events from the reply's stream gives no
-//! output, and the call fails as `reply-incomplete`. A run is unattended, so a reply that ends
-//! with a question, with or without a result before it, gives no output, and the call fails as
-//! `reply-asks-question` with the question. A prompt too long for a command line goes
+//! output, and the call fails as `reply-incomplete`, unless Copilot's own record of the session
+//! shows the reply whole. A run is unattended, so a reply that ends with a question, with or
+//! without a result before it, gives no output, and the call fails as `reply-asks-question` with
+//! the question. A prompt too long for a command line goes
 //! to `prompt/prompt.md` beside the order, which the agent may read, and Copilot gets a short
 //! prompt that points to it; the report then names the file as `prompt`. An order it refuses
 //! before Copilot starts reports
@@ -147,9 +148,15 @@ fn main() -> ExitCode {
         ));
     }
     // A reply printed after Copilot dropped events from its stream can parse without being
-    // whole, so it gives the step nothing.
+    // whole, so it gives the step nothing unless Copilot's record of the session, kept under
+    // the `COPILOT_HOME` Copilot inherits or `.copilot` in the user's home, shows it whole.
+    let home = env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| {
+        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(|home| PathBuf::from(home).join(".copilot"))
+    });
     let failure = if called.status.success() {
-        logs.dropped().or_else(|| keep(&reply, &call.output).err())
+        logs.incomplete(&reply, home.as_deref())
+            .or_else(|| keep(&reply, &call.output).err())
     } else {
         None
     };

@@ -101,11 +101,13 @@ impl Scratch {
     pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.stand_in.join("read.md")).unwrap_or_default()
     }
-    /// A process in the working directory, with the stand-in in place of Copilot.
+    /// A process in the working directory, with the stand-in in place of Copilot and a Copilot
+    /// home of its own, where the stand-in keeps its session records.
     fn process(&self, program: &str) -> Command {
         let mut process = Command::new(program);
         process
             .env(stand_in::VAR, &self.stand_in)
+            .env("COPILOT_HOME", self.root.join("copilot-home"))
             .env_remove("FACTORY_RUNNER_MINUTE")
             .current_dir(&self.work)
             .stdin(Stdio::null());

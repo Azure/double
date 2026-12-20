@@ -119,6 +119,22 @@ const TESTS: &[harness::Test] = &[
         "dropped_events_fail_the_attempt",
         streams::dropped_events_fail_the_attempt,
     ),
+    (
+        "recorded_session_keeps_the_reply",
+        streams::recorded_session_keeps_the_reply,
+    ),
+    (
+        "reply_short_of_its_record_keeps_no_output",
+        streams::reply_short_of_its_record_keeps_no_output,
+    ),
+    (
+        "unfinished_or_unreadable_record_keeps_no_output",
+        streams::unfinished_or_unreadable_record_keeps_no_output,
+    ),
+    (
+        "drop_without_a_session_keeps_no_output",
+        streams::drop_without_a_session_keeps_no_output,
+    ),
 ];
 
 #[expect(

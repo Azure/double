@@ -9,6 +9,8 @@
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
 //! - `log`, when present, is written to a process log in the `--log-dir` directory, as Copilot
 //!   writes its warnings there.
+//! - `session`, when present, holds an `id` and the `events` text that Copilot keeps as its
+//!   record of the session, in `session-state/ID/events.jsonl` under `COPILOT_HOME`.
 //! - `exit` is the exit code, or 0.
 //!
 //! When the prompt names a file between backticks that lies in a directory given with `--add-dir`,
@@ -50,6 +52,13 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         let logs = Path::new(value(&args, "--log-dir"));
         fs::create_dir_all(logs).unwrap();
         fs::write(logs.join("process-1-1.log"), log).unwrap();
+    }
+    if let Some(id) = answer["session"]["id"].as_str() {
+        let home = env::var_os("COPILOT_HOME").unwrap();
+        let record = Path::new(&home).join("session-state").join(id);
+        fs::create_dir_all(&record).unwrap();
+        let events = answer["session"]["events"].as_str().unwrap();
+        fs::write(record.join("events.jsonl"), events).unwrap();
     }
     let made = answer["output"].as_str().map_or_else(
         || "done.".to_owned(),
