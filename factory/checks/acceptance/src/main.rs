@@ -14,8 +14,9 @@
 //! whether it does, so each of them fails the check too.
 //!
 //! `--replay FILE` runs no client. It starts the product the same way, confirms the boundary,
-//! and replays a service page's setup and demonstrations on the product image, so the page's
-//! output can be compared with what the product printed. The report is then a transcript; its
+//! and replays a service page's demonstrations on the product image with the variables the
+//! page's setup assigns, so the page's output can be compared with what the product printed.
+//! Setup that is anything but such assignments runs nothing. The report is then a transcript; its
 //! exit status is 0 when the replay ran inside the boundary, whatever the commands printed.
 
 mod args;
@@ -23,6 +24,7 @@ mod control;
 mod engine;
 mod replay;
 mod session;
+mod setup;
 mod suite;
 mod trace;
 mod verdict;
@@ -131,12 +133,20 @@ fn check() -> Result<bool, String> {
     finish(&args, report, &reasons, &summary, "accepted")
 }
 
-/// Replays the setup and demonstrations in the `plan` file on the product and reports the
+/// Replays the demonstrations in the `plan` file on the product, under its setup, and reports the
 /// transcript. The verdict says only whether the replay ran inside the boundary.
 fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, String> {
     let text = fs::read_to_string(plan).map_err(|e| format!("{}: {e}", plan.display()))?;
     let plan: replay::Plan =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", plan.display()))?;
+    if let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations) {
+        let report = json!({"suite": {"name": suite.name, "version": suite.version,
+            "file": args.suite}, "product": args.image,
+            "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
+            "demonstrations": replay::transcript(&plan, "", "")});
+        let summary = "replayed no command, because the setup isn't one the replay runs";
+        return finish(args, report, &[], summary, "replayed");
+    }
     let mut run = Run::start()?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     let mut report = json!({"suite": {"name": suite.name, "version": suite.version,
@@ -168,9 +178,9 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, Stri
         reasons.push(error);
     }
     let summary = format!(
-        "replayed {} setup and {} demonstration commands",
-        plan.setup.len(),
-        plan.demonstrations.len()
+        "replayed {} demonstration commands with {} setup variables",
+        plan.demonstrations.len(),
+        plan.setup.len()
     );
     finish(args, report, &reasons, &summary, "replayed")
 }

@@ -2,15 +2,20 @@
 //! the build acceptance accepted and not from whoever wrote the page.
 //!
 //! The product starts as it does for the suite, with no network, and the boundary probe runs
-//! first. One more container from the product image joins the product's namespace and runs a
-//! shell script. The script runs the setup commands in one shell, with every variable they set
-//! exported, then stops every process the setup left running, so no stand-in server answers in
-//! the product's place. It then runs each demonstration in order in a second shell, which
-//! starts in the same directory and receives the variables the setup set, except those that
-//! choose which programs or configuration files a command loads. Each command's standard output
-//! and standard error, together, and its exit status go into the transcript.
+//! first. Setup runs no command: [`crate::setup::environment`] reads each setup entry as a
+//! literal variable assignment that a demonstration expands, and refuses anything else, so
+//! nothing the page doesn't show can install a stand-in program, write a configuration file, or
+//! leave a process answering in the product's place. One more container from the product image
+//! then joins the product's network namespace with a read-only file system, receives only those
+//! variables beside the image's own, and runs the demonstrations in order in one shell, in a new
+//! empty directory under the container's own temporary file system that is also its home
+//! directory. Each command's standard output and standard error, together, and its exit status
+//! go into the transcript.
+//!
+//! What a demonstration itself does shows on the page. That includes a command that prints text
+//! of its own, such as `echo`, and one that reads the script's marker from its command line and
+//! prints lines that look like a later command's result; the replay doesn't stop either.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::Deserialize;
@@ -18,36 +23,29 @@ use serde_json::{Value, json};
 
 use crate::engine::{Run, output};
 use crate::session::{self, Product};
+use crate::setup;
 use crate::suite::Suite;
 
-/// What to replay: the setup commands, then the demonstrations, each a shell command.
+/// What to replay: the setup's variable assignments, then the demonstrations, each a shell
+/// command.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
-    /// The commands that prepare the demonstrations.
+    /// The variable assignments the demonstrations run with, which [`setup::environment`] reads.
     pub setup: Vec<String>,
     /// The commands the page shows, in page order.
     pub demonstrations: Vec<String>,
 }
-
-/// Variables the setup may not pass to the demonstrations, because they choose which programs,
-/// libraries, or configuration files the shell and its commands load. A pattern ends with `*`.
-const WITHHELD: &str = "PATH|HOME|PWD|OLDPWD|SHLVL|_|IFS|ENV|BASH*|SHELLOPTS|CDPATH|GLOBIGNORE|\
-                        EXECIGNORE|POSIXLY_CORRECT|PROMPT_COMMAND*|PS[0-9]|LD_*|CURL_HOME|XDG_*";
 
 /// `text` as one single-quoted shell word.
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// The script the replay container runs with `bash --noprofile --norc -c`. `marker` begins every
-/// line the script prints around a command's output.
+/// The script the replay container runs with `bash --noprofile --norc -c`. It makes a new empty
+/// directory its working and home directory, then runs each demonstration there in one shell.
+/// `marker` begins every line the script prints around a command's output.
 pub fn script(plan: &Plan, marker: &str) -> String {
-    let mut setup = String::from("set -a\n");
-    for command in &plan.setup {
-        let _ = writeln!(setup, "eval -- {} </dev/null || exit $?", quote(command));
-    }
-    setup.push_str("env -0 >\"$1\"\n");
     let mut shown = String::new();
     for (index, command) in plan.demonstrations.iter().enumerate() {
         let _ = write!(
@@ -61,25 +59,9 @@ pub fn script(plan: &Plan, marker: &str) -> String {
     format!(
         "exec 2>&1\n\
          cd \"$(mktemp -d)\" || exit 97\n\
-         variables=\"$PWD/.replay-environment\"\n\
-         printf '%s setup\\n' {m}\n\
-         bash --noprofile --norc -c {setup} setup \"$variables\" </dev/null\n\
-         status=$?\n\
-         kill -9 -1 2>/dev/null\n\
-         printf '\\n%s setup-end %s\\n' {m} \"$status\"\n\
-         if [ -f \"$variables\" ]; then\n\
-         while IFS= read -r -d '' entry; do\n\
-         case ${{entry%%=*}} in\n\
-         ''|[0-9]*|*[!A-Za-z0-9_]*|{WITHHELD}) ;;\n\
-         *) export \"$entry\" ;;\n\
-         esac\n\
-         done <\"$variables\"\n\
-         rm -f \"$variables\"\n\
-         fi\n\
+         export HOME=\"$PWD\"\n\
          bash --noprofile --norc -c {shown} demonstrations </dev/null\n\
          exit 0\n",
-        m = quote(marker),
-        setup = quote(&setup),
         shown = quote(&shown),
     )
 }
@@ -100,17 +82,10 @@ fn between(printed: &str, from: usize, start: &str, end: &str) -> Option<(String
     Some((printed[begins..ends].to_owned(), status, line))
 }
 
-/// The transcript's `setup` and `demonstrations` from what the script printed. A command the
-/// script never reached has no exit status and no output.
-pub fn transcript(plan: &Plan, printed: &str, marker: &str) -> (Value, Value) {
-    let found = between(
-        printed,
-        0,
-        &format!("{marker} setup\n"),
-        &format!("\n{marker} setup-end "),
-    );
-    let (output, status, mut at) = found.unwrap_or((String::new(), Value::Null, 0));
-    let setup = json!({"commands": plan.setup, "status": status, "output": output});
+/// The transcript's `demonstrations` from what the script printed. A command the script never
+/// reached has no exit status and no output.
+pub fn transcript(plan: &Plan, printed: &str, marker: &str) -> Value {
+    let mut at = 0;
     let mut shown = Vec::new();
     for (index, command) in plan.demonstrations.iter().enumerate() {
         let start = format!("{marker} begin {index}\n");
@@ -124,11 +99,12 @@ pub fn transcript(plan: &Plan, printed: &str, marker: &str) -> (Value, Value) {
         };
         shown.push(json!({"command": command, "status": status, "output": output}));
     }
-    (setup, json!(shown))
+    json!(shown)
 }
 
 /// Starts the product, confirms the boundary, replays `plan` in its namespace, and records the
-/// transcript in `report`. A boundary finding stops the replay and goes into `reasons`.
+/// transcript in `report`. A boundary finding stops the replay and goes into `reasons`. The
+/// caller refuses the setup [`setup::environment`] refuses before any container starts.
 pub fn replay(
     plan: &Plan,
     product: &Product<'_>,
@@ -138,30 +114,36 @@ pub fn replay(
     report: &mut Value,
     reasons: &mut Vec<String>,
 ) -> Result<(), String> {
+    let variables = setup::environment(&plan.setup, &plan.demonstrations)
+        .map_err(|refused| refused.join("; "))?;
     let images = session::resolve_images([product.image, suite.tools.as_str()])?;
     report["images"] = json!(images);
     let namespace = session::start(product, suite, &images, run)?;
     if !namespace.probe(run, "boundary", &[suite.product.ready], report, reasons)? {
         return Ok(());
     }
-    // The run ID ends in a random number, so a command can't know the marker before it runs.
+    // The run ID ends in a random number, so the page's author can't know the marker. A command
+    // can still read it from the script's command line while it runs; see the module comment.
     let marker = format!("replay-{}", run.id);
-    let mut command = run.container("demonstrations", &namespace.shared, &BTreeMap::new())?;
+    let mut command = run.container("demonstrations", &namespace.shared, &variables)?;
     command
+        .args(["--read-only", "--read-only-tmpfs=true"])
         .args(["--timeout", timeout, "--entrypoint", "bash"])
         .arg(&images[product.image])
         .args(["--noprofile", "--norc", "-c"])
         .arg(script(plan, &marker));
     let printed = output(&mut command)?;
-    let (setup, shown) = transcript(plan, &printed, &marker);
-    report["setup"] = setup;
-    report["demonstrations"] = shown;
+    report["setup"] = json!({"commands": plan.setup, "status": 0, "output": ""});
+    report["demonstrations"] = transcript(plan, &printed, &marker);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::{env, fs};
 
     fn plan() -> Plan {
         Plan {
@@ -174,6 +156,39 @@ mod tests {
         }
     }
 
+    /// A local Bash. On Windows it is the one Git installs, because `bash` on `PATH` there can
+    /// start a Linux distribution that doesn't see this process's variables.
+    fn bash() -> Command {
+        if cfg!(windows) {
+            let exec = Command::new("git").arg("--exec-path").output().unwrap();
+            let exec = PathBuf::from(String::from_utf8(exec.stdout).unwrap().trim());
+            let git = exec.ancestors().nth(3).unwrap();
+            Command::new(git.join("bin").join("bash.exe"))
+        } else {
+            Command::new("bash")
+        }
+    }
+
+    /// Runs the replay script for `plan` in a local Bash, as the replay container does, with the
+    /// variables the setup gives and `home` as the inherited home directory, and returns the
+    /// transcript of what it printed.
+    fn run(plan: &Plan, home: &Path) -> Value {
+        let variables = setup::environment(&plan.setup, &plan.demonstrations).unwrap();
+        let ran = bash()
+            .args(["--noprofile", "--norc", "-c"])
+            .arg(script(plan, "replay-test-7"))
+            .env("HOME", home)
+            .envs(&variables)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        transcript(
+            plan,
+            &String::from_utf8(ran.stdout).unwrap(),
+            "replay-test-7",
+        )
+    }
+
     #[test]
     fn quoting_keeps_single_quotes_in_one_word() {
         assert_eq!(quote("it's"), r"'it'\''s'");
@@ -181,29 +196,49 @@ mod tests {
     }
 
     #[test]
-    fn the_script_runs_setup_then_each_demonstration_in_order() {
-        let script = script(&plan(), "M");
-        let setup = script.find("export ENDPOINT").unwrap();
-        let stop = script.find("kill -9 -1").unwrap();
-        let first = script.find("curl -s").unwrap();
-        let second = script.find("echo").unwrap();
-        assert!(setup < stop && stop < first && first < second, "{script}");
-        assert!(script.contains("begin 2"), "{script}");
-        assert!(script.ends_with("exit 0\n"), "{script}");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test owns its scratch directory"
+    )]
+    fn the_script_runs_each_demonstration_in_a_fresh_home_and_records_its_status() {
+        let home = env::temp_dir().join(format!("replay-home-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".curlrc"), "write-out = \"fabricated\"\n").unwrap();
+        let plan = Plan {
+            setup: vec!["export ENDPOINT=http://127.0.0.1:8080".to_owned()],
+            demonstrations: vec![
+                "printf '%s\\n' \"$ENDPOINT\"".to_owned(),
+                "ls -A \"$HOME\"; [ \"$HOME\" = \"$PWD\" ]".to_owned(),
+                "echo 'it'\"'\"'s'; echo warning >&2; (exit 3)".to_owned(),
+                "exit 4".to_owned(),
+                "echo never".to_owned(),
+            ],
+        };
+        let shown = run(&plan, &home);
+        fs::remove_dir_all(&home).unwrap();
+        let shown: Vec<(Value, Value)> = shown
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["status"].clone(), entry["output"].clone()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (json!(0), json!("http://127.0.0.1:8080\n")),
+                (json!(0), json!("")),
+                (json!(3), json!("it's\nwarning\n")),
+                (Value::Null, json!("")),
+                (Value::Null, json!("")),
+            ]
+        );
     }
 
     #[test]
     fn the_transcript_holds_what_each_command_printed_and_its_status() {
-        let printed = "M setup\n\nM setup-end 0\n\
-                       M begin 0\n{\"a\":1}\nM end 0 0\n\
+        let printed = "M begin 0\n{\"a\":1}\nM end 0 0\n\
                        M begin 1\nit's\nwarning\n\nM end 1 3\n";
-        let (setup, shown) = transcript(&plan(), printed, "M");
-        assert_eq!(setup["status"], 0);
-        assert_eq!(setup["output"], "");
-        assert_eq!(
-            setup["commands"][0],
-            "export ENDPOINT=http://127.0.0.1:8080"
-        );
+        let shown = transcript(&plan(), printed, "M");
         assert_eq!(shown[0]["output"], "{\"a\":1}");
         assert_eq!(shown[0]["status"], 0);
         assert_eq!(shown[1]["output"], "it's\nwarning\n");
@@ -215,9 +250,8 @@ mod tests {
 
     #[test]
     fn printed_text_without_the_marker_is_not_a_transcript() {
-        let printed = "x setup\n\nx setup-end 0\nx begin 0\nfake\nx end 0 0\n";
-        let (setup, shown) = transcript(&plan(), printed, "M");
-        assert_eq!(setup["status"], Value::Null);
+        let printed = "x begin 0\nfake\nx end 0 0\n";
+        let shown = transcript(&plan(), printed, "M");
         assert_eq!(shown[0]["status"], Value::Null);
     }
 }
