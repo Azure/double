@@ -95,6 +95,29 @@ fn service_build_validates() {
     );
 }
 
+/// A service build started without `--budget` is authorized 200 units, which is 2,000 AI
+/// credits, about $20, at copilot-dispatch's default of 10 AI credits per unit.
+#[test]
+fn service_build_defaults_to_two_thousand_ai_credits() {
+    let walk = Walk::budgeted("service-build", "service-budget", &[], SERVICE_INPUTS, None);
+    let budget = json!({ "authorized": 200, "spent": 0, "reserved": 0 });
+    assert_eq!(walk.status()["budget"], budget);
+}
+
+/// `--budget` overrides the workflow's budget.
+#[test]
+fn budget_option_overrides_the_service_build_budget() {
+    let walk = Walk::budgeted(
+        "service-build",
+        "service-own",
+        &[],
+        SERVICE_INPUTS,
+        Some("7"),
+    );
+    let budget = json!({ "authorized": 7, "spent": 0, "reserved": 0 });
+    assert_eq!(walk.status()["budget"], budget);
+}
+
 #[test]
 fn failed_acceptance_returns_to_check_and_repair() {
     let walk = Walk::new(

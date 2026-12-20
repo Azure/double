@@ -196,7 +196,7 @@ fn options(mut args: Vec<String>) -> Result<Options, String> {
     let mut options = Options {
         copilot: "copilot".to_owned(),
         plugin: PathBuf::from("factory"),
-        per_unit: 1,
+        per_unit: 10,
         models: BTreeMap::new(),
         repair: None,
         extra: Vec::new(),

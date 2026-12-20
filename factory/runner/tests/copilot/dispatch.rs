@@ -89,6 +89,21 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     assert_eq!(status["budget"], budget);
 }
 
+/// Without `--credits-per-unit`, one unit of the runner's budget is 10 AI credits: a 4-unit
+/// reservation lets Copilot spend 40, and 25 AI credits of usage is charged as 3 units.
+pub(crate) fn a_unit_is_ten_ai_credits_by_default() {
+    let scratch = Scratch::new("per-unit");
+    scratch.prompt("Plan the work for `{input:scope}`.\n");
+    scratch.answer(&json!({ "output": PLAN, "nano": 25_000_000_000_u64 }));
+    let out = scratch.run("per-unit", &["--model", "stand-in"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let calls = scratch.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(value(&calls[0], "--max-ai-credits"), "40");
+    let budget = json!({ "authorized": 20, "spent": 3, "reserved": 0 });
+    assert_eq!(scratch.status("per-unit")["budget"], budget);
+}
+
 /// Windows limits a command line to 32,767 characters, and a step's prompt with its repair
 /// tasks can be longer. A long prompt goes to a file in the attempt's directory, in a directory
 /// the agent may read, and Copilot gets a short prompt that points to it. The dispatch report
@@ -163,7 +178,7 @@ pub(crate) fn failed_copilot_still_reports_its_spending() {
     let scratch = Scratch::new("failed");
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
-    scratch.answer(&json!({ "nano": 1_500_000_000_u64, "exit": 3 }));
+    scratch.answer(&json!({ "nano": 15_000_000_000_u64, "exit": 3 }));
     let out = scratch.dispatch(&scratch.order(Some(&prompt)), &options());
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), started_then_spent(2));

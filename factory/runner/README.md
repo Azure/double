@@ -6,7 +6,7 @@ If an option is not defined for the selected command, the runner prints that com
 
 ## Validate a workflow definition
 
-The `runner` executable checks a workflow definition before any of its steps run. The runner decides each transition from check results, so the definition itself must bound every step and route every way to completion through the required checks ([Workflow execution](../../docs/factory/README.md#workflow-execution)). A definition is a YAML file that names the workflow, lists the inputs its caller supplies, names the checks every completed run passes, and gives the start step and the steps. The [workflow schema](src/schema/workflow.schema.json) describes the format. The [service build fixture](tests/fixtures/service-build.yaml) expresses [Build one service](../../docs/factory/workflows/service-build.md) in it.
+The `runner` executable checks a workflow definition before any of its steps run. The runner decides each transition from check results, so the definition itself must bound every step and route every way to completion through the required checks ([Workflow execution](../../docs/factory/README.md#workflow-execution)). A definition is a YAML file that names the workflow, lists the inputs its caller supplies, names the checks every completed run passes, and gives the start step and the steps. An optional `budget` gives the spending units a run gets when it starts without `--budget`. The [workflow schema](src/schema/workflow.schema.json) describes the format. The [service build fixture](tests/fixtures/service-build.yaml) expresses [Build one service](../../docs/factory/workflows/service-build.md) in it.
 
 Each step declares these fields:
 
@@ -83,8 +83,8 @@ The schema test compares numbers as floats, so it checks the spending bound with
 The `runner` executable also runs a valid definition and keeps its durable run record ([Recovery and spending](../../docs/factory/README.md#recovery-and-spending)). Each command is a separate process that reads the record, makes one change, and writes it before acting, so stopping the process at any point and running the next command continues the same run. `STATE` denotes the factory's state directory. It must be outside every Git working tree; `start` resolves `..` and symbolic links in the path, then refuses a directory inside one, so a run never writes into the repository ([The repository is sacred](../../docs/design/principles.md#p17-the-repository-is-sacred)).
 
 ```text
-runner run --state STATE --run RUN [--workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...] [--stop-before STEP] -- PROGRAM [ARG]...
-runner start --state STATE --run RUN --workflow FILE --budget UNITS [--workdir DIR] [--input NAME=FILE]...
+runner run --state STATE --run RUN [--workflow FILE [--budget UNITS] [--workdir DIR] [--input NAME=FILE]...] [--stop-before STEP] -- PROGRAM [ARG]...
+runner start --state STATE --run RUN --workflow FILE [--budget UNITS] [--workdir DIR] [--input NAME=FILE]...
 runner next --state STATE --run RUN
 runner submit --state STATE --run RUN --step STEP --output FILE --spent UNITS
 runner supply --state STATE --run RUN --input NAME=FILE
@@ -97,7 +97,7 @@ runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit 
 runner summary --state STATE --run RUN
 ```
 
-`start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. Commands and validators run in `--workdir`, which defaults to the current directory. `start` checks every input name and reads every input file before it creates the run directory, and each supplied input is copied into the run. If `start` stops after it creates `STATE/runs/RUN/` but before it writes the first record version, running `start` again with the same `RUN` takes that directory over.
+`start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. `--budget` defaults to the workflow's `budget`; a workflow without one needs `--budget`. Commands and validators run in `--workdir`, which defaults to the current directory. `start` checks every input name and reads every input file before it creates the run directory, and each supplied input is copied into the run. If `start` stops after it creates `STATE/runs/RUN/` but before it writes the first record version, running `start` again with the same `RUN` takes that directory over.
 
 The runner finds each command, validator, and verification program the way the platform does, then starts that file in `--workdir`. A program with a folder part, such as `./check`, is found from `--workdir`. An absolute path is used as given. On Windows the runner tries either with `.exe` added first. A bare name such as `prompts` is searched for: on Windows in the runner's own directory, the Windows system directories, and then each `PATH` entry, with `.exe` added when the name has no extension; on Linux and macOS in each `PATH` entry, for an executable file, with an empty or relative entry taken from `--workdir`.
 
