@@ -19,10 +19,6 @@
 //! without `AZURE_DOUBLE_VERSION` reports the version of a build without a commit, and `cargo
 //! xtask package` sets `AZURE_DOUBLE_VERSION` to the commit's version.
 
-#[expect(
-    dead_code,
-    reason = "the build script reads no Git, so it never builds a Commit"
-)]
 #[path = "build/version.rs"]
 mod version;
 
