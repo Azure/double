@@ -7,6 +7,9 @@
 //! write, so these tests live in this crate. A write that no route serves, or that a route on
 //! another listener serves, is in the request log and is not in the Activity Log.
 
+#[path = "../../azure-double/tests/support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "../../azure-double/tests/support/instance.rs"]
 #[expect(
     dead_code,

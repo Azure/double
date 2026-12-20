@@ -9,6 +9,9 @@
 //! clients keep their own clocks, so after `azure-double time synchronize` new tokens are dated
 //! near the host's time again.
 
+#[path = "../../azure-double/tests/support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "../../azure-double/tests/support/instance.rs"]
 mod instance;
 #[path = "../../azure-double/tests/support/unseeded.rs"]
