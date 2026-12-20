@@ -766,7 +766,7 @@ fn bind_addresses_must_not_overlap() {
 #[cfg(target_os = "linux")]
 #[test]
 fn parallel_servers_keep_connections_on_their_own_addresses() {
-    let (default, other) = thread::scope(|scope| {
+    let (default, other) = std::thread::scope(|scope| {
         let default = scope.spawn(|| Server::start(&[]));
         let other = scope.spawn(|| Server::start(&["--bind", "127.0.0.2", "--bind", "127.0.0.3"]));
         (
@@ -826,9 +826,7 @@ fn a_negative_probe_rejects_an_exited_child() {
         .bind(&target.into())
         .expect("bind without listening");
 
-    let child = server.child.get_mut();
-    child.kill().expect("stop the ready child");
-    child.wait().expect("reap the ready child");
+    server.child.get_mut().stop();
     let refusal =
         TcpStream::connect(target).expect_err("the negative endpoint refuses a connection");
     assert_eq!(refusal.kind(), ErrorKind::ConnectionRefused);
