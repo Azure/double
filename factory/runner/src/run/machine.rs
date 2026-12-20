@@ -31,6 +31,10 @@ use std::{
 /// How the error for a program that couldn't start begins.
 const CANNOT_START: &str = "cannot start `";
 
+/// Where a reused result leads, how the move takes part in a route back, what the run waits for
+/// when the move stops at its route back limit, and why a move to `blocked` holds the run.
+type Replayed = (String, Option<Route>, Option<String>, Option<finish::Why>);
+
 /// Checks that `id` can name a run: ASCII letters, digits, and hyphens, so it is one directory
 /// under the state directory's `runs`.
 pub(crate) fn check_id(id: &str) -> Result<(), String> {
@@ -248,13 +252,12 @@ impl Run {
             if let Some(at) = self.reusable(step, &inputs).filter(|_| self.walking(&id)) {
                 let result = self.record.results.get(at);
                 let result = result.ok_or("a reused result is missing from the record")?;
-                let (next, route, limit, route_backs) = self.replayed(step, result)?;
+                let (next, route, limit, why) = self.replayed(step, result)?;
                 self.record.walked.insert(id.clone(), at);
                 if let Some(when) = limit {
                     self.limited(&id, true, true, when)?;
                     continue;
                 }
-                let why = self.why(&id, at, route_backs);
                 self.advance(&id, next, true, true, why, route)?;
                 continue;
             }
@@ -496,33 +499,41 @@ impl Run {
 
     /// Where a reused result leads: where it led before, except that a result that answered a
     /// route back goes on to the next step asked, or returns to the step that asked, only while
-    /// that route back is active in this walk, and otherwise takes the step's ordinary transition. A passing result that stopped
-    /// at its route back limit stops there again, with what the run waits for. The last value
-    /// says whether the move chose among the route backs too, so a hold comes from the branch it
-    /// took.
-    fn replayed(
-        &self,
-        step: &Step,
-        result: &StepResult,
-    ) -> Result<(String, Option<Route>, Option<String>, bool), String> {
+    /// that route back is active in this walk, and otherwise takes the step's ordinary transition.
+    /// A passing result that stopped at its route back limit stops there again, with what the run
+    /// waits for. The last value says why a move to `blocked` holds the run, from the branch that
+    /// chose the move and the retained output, when the result has one.
+    fn replayed(&self, step: &Step, result: &StepResult) -> Result<Replayed, String> {
         let bytes = || match &result.output {
             Some(cited) => fs::read(self.store.path(cited)).map_err(|error| error.to_string()),
             None => Ok(Vec::new()),
         };
         if result.passed && result.next == BLOCKED && result.route.is_none() {
-            let (next, when, _) = self.next_step(step, &step.id, false, &bytes()?);
+            let bytes = bytes()?;
+            let (next, when, _, branch) = self.next_step(step, &step.id, false, &bytes);
             if when.is_some() {
-                return Ok((next, None, when, true));
+                return Ok((next, None, when, None));
             }
+            let why = result
+                .output
+                .as_ref()
+                .and_then(|_| self.held(step, branch, &bytes));
+            return Ok((result.next.clone(), None, None, why));
         }
         if !matches!(result.route, Some(Route::Next | Route::Return)) {
-            return Ok((result.next.clone(), result.route, None, true));
+            return Ok((result.next.clone(), result.route, None, None));
         }
         if let Some(caller) = self.called_by(&step.id) {
             let (next, route) = self.answered(&step.id, caller);
-            return Ok((next, Some(route), None, true));
+            return Ok((next, Some(route), None, None));
         }
-        Ok((finish::ordinary(step, &bytes()?), None, None, false))
+        let bytes = bytes()?;
+        let (next, branch) = finish::ordinary(step, &bytes);
+        let why = result
+            .output
+            .as_ref()
+            .and_then(|_| self.held(step, branch, &bytes));
+        Ok((next, None, None, why))
     }
 
     /// Runs a command step whose reservation is recorded, then checks and records its output.

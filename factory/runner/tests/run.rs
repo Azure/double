@@ -1485,6 +1485,51 @@ fn a_reused_hold_is_reused_again_on_each_later_walk() {
     }
 }
 
+/// An output that passes its check but isn't JSON can't take a branch: one that starts with a
+/// byte-order mark, holds a second value, holds a number past the range of a double, or holds a
+/// lone surrogate blocks the run on a corrected output, and never takes `success` to `record`.
+#[test]
+fn a_checked_output_that_isnt_json_blocks_a_step_with_branches() {
+    let s = Scratch::new("held-unread-json");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    let block = r#""block":{"cause":"No outcome.","input":"scope","clears":"An outcome."}"#;
+    let held = format!("{{\"held\":true,{block}}}");
+    let outputs = [
+        ("bom", format!("\u{feff}{held}")),
+        ("second", format!("{held}\n{held}\n")),
+        ("range", format!("{{\"held\":true,\"n\":1e400,{block}}}")),
+        ("surrogate", held.replace("No outcome.", r"\ud800")),
+    ];
+    let unread = "a corrected output: the checked output isn't JSON: ";
+    let (mut seen, mut printed) = (Vec::new(), Vec::new());
+    for (run, output) in &outputs {
+        s.start(run, HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+        s.next(run);
+        s.submit(run, "choose", output, "1");
+        let next = s.next(run);
+        let blocked = &next["blocked"];
+        let when = blocked["resume_when"].as_str().unwrap_or_default();
+        let recorded = s.results(run, "record").len();
+        seen.push((
+            *run,
+            blocked["step"].clone(),
+            when.starts_with(unread),
+            recorded,
+        ));
+        printed.push(next);
+    }
+    let expected: Vec<_> = outputs
+        .iter()
+        .map(|(run, _)| (*run, json!("choose"), true, 0))
+        .collect();
+    assert_eq!(seen, expected, "{printed:#?}");
+    assert!(
+        printed.iter().all(|next| next["blocked"]["hold"].is_null()),
+        "{printed:#?}"
+    );
+}
+
 #[test]
 fn authorization_increase_keeps_spending() {
     let s = Scratch::new("authorize");
