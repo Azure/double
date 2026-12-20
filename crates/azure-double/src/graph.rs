@@ -723,6 +723,7 @@ impl Provider for Graph {
             host: Host::Graph,
             method,
             path,
+            operation: None,
         })
         .collect()
     }

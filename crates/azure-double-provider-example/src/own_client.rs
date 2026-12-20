@@ -34,6 +34,7 @@ pub(crate) fn route() -> Route {
         host: Host::ResourceManager,
         method: Method::GET,
         path: "/example/v1.0/own-client",
+        operation: None,
     }
 }
 

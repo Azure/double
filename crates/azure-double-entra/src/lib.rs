@@ -386,6 +386,7 @@ impl<D: DirectoryRead> Provider for Entra<D> {
             id,
             path,
             host: Host::Authority,
+            operation: None,
         })
         .collect()
     }

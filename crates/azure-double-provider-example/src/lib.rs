@@ -135,98 +135,75 @@ impl Example {
 impl Provider for Example {
     fn routes(&self) -> Vec<Route> {
         [
-            Route {
-                id: ECHO_WORD,
-                host: Host::Portal,
-                method: Method::GET,
-                path: "/example/v1.0/echo/{word}",
-            },
-            Route {
-                id: ECHO_BODY,
-                host: Host::Portal,
-                method: Method::POST,
-                path: "/example/v1.0/echo",
-            },
-            Route {
-                id: ITEM_GET,
-                host: Host::Portal,
-                method: Method::GET,
-                path: "/example/items/{name}",
-            },
-            Route {
-                id: ITEM_PUT,
-                host: Host::Portal,
-                method: Method::PUT,
-                path: "/example/items/{name}",
-            },
-            Route {
-                id: ORIGINS,
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: "/example/v1.0/origins",
-            },
-            Route {
-                id: RESOURCE_GROUP,
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
-            },
-            Route {
-                id: IMDS_TOKEN,
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: IMDS_TOKEN_PATH,
-            },
-            Route {
-                id: MANAGED_IDENTITY_IMDS_TOKEN,
-                host: Host::ManagedIdentity,
-                method: Method::GET,
-                path: IMDS_TOKEN_PATH,
-            },
-            Route {
-                id: APP_SERVICE_TOKEN,
-                host: Host::ManagedIdentity,
-                method: Method::GET,
-                path: APP_SERVICE_TOKEN_PATH,
-            },
-            Route {
-                id: HOST_NAME,
-                host: Host::KeyVault,
-                method: Method::GET,
-                path: "/example/v1.0/host",
-            },
-            Route {
-                id: AUTHORITY_HOST_NAME,
-                host: Host::Authority,
-                method: Method::GET,
-                path: "/example/v1.0/authority/host",
-            },
-            Route {
-                id: GRAPH_HOST_NAME,
-                host: Host::Graph,
-                method: Method::GET,
-                path: "/example/v1.0/graph/host",
-            },
-            Route {
-                id: AUTHORITY_DISCOVERY,
-                host: Host::Authority,
-                method: Method::GET,
-                path: DISCOVERY,
-            },
-            Route {
-                id: GRAPH_DISCOVERY,
-                host: Host::Graph,
-                method: Method::GET,
-                path: DISCOVERY,
-            },
-            Route {
-                id: FETCH,
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: "/example/v1.0/fetch",
-            },
+            (
+                ECHO_WORD,
+                Host::Portal,
+                Method::GET,
+                "/example/v1.0/echo/{word}",
+            ),
+            (ECHO_BODY, Host::Portal, Method::POST, "/example/v1.0/echo"),
+            (ITEM_GET, Host::Portal, Method::GET, "/example/items/{name}"),
+            (ITEM_PUT, Host::Portal, Method::PUT, "/example/items/{name}"),
+            (
+                ORIGINS,
+                Host::ResourceManager,
+                Method::GET,
+                "/example/v1.0/origins",
+            ),
+            (
+                RESOURCE_GROUP,
+                Host::ResourceManager,
+                Method::GET,
+                "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+            ),
+            (
+                IMDS_TOKEN,
+                Host::ResourceManager,
+                Method::GET,
+                IMDS_TOKEN_PATH,
+            ),
+            (
+                MANAGED_IDENTITY_IMDS_TOKEN,
+                Host::ManagedIdentity,
+                Method::GET,
+                IMDS_TOKEN_PATH,
+            ),
+            (
+                APP_SERVICE_TOKEN,
+                Host::ManagedIdentity,
+                Method::GET,
+                APP_SERVICE_TOKEN_PATH,
+            ),
+            (HOST_NAME, Host::KeyVault, Method::GET, "/example/v1.0/host"),
+            (
+                AUTHORITY_HOST_NAME,
+                Host::Authority,
+                Method::GET,
+                "/example/v1.0/authority/host",
+            ),
+            (
+                GRAPH_HOST_NAME,
+                Host::Graph,
+                Method::GET,
+                "/example/v1.0/graph/host",
+            ),
+            (AUTHORITY_DISCOVERY, Host::Authority, Method::GET, DISCOVERY),
+            (GRAPH_DISCOVERY, Host::Graph, Method::GET, DISCOVERY),
+            (
+                FETCH,
+                Host::ResourceManager,
+                Method::GET,
+                "/example/v1.0/fetch",
+            ),
         ]
         .into_iter()
+        .map(|(id, host, method, path)| Route {
+            id,
+            host,
+            method,
+            path,
+            operation: None,
+        })
         .chain([token::route()])
         .chain([resource_group_put()])
         .chain(stored::routes())
@@ -306,6 +283,7 @@ fn resource_group_put() -> Route {
         host: Host::ResourceManager,
         method: Method::PUT,
         path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+        operation: None,
     }
 }
 

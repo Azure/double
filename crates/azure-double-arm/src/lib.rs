@@ -49,26 +49,7 @@ impl ResourceManager {
 
 impl Provider for ResourceManager {
     fn routes(&self) -> Vec<Route> {
-        vec![
-            Route {
-                id: "metadata",
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: "/metadata/endpoints",
-            },
-            Route {
-                id: "subscriptions",
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: "/subscriptions",
-            },
-            Route {
-                id: "subscription",
-                host: Host::ResourceManager,
-                method: Method::GET,
-                path: "/subscriptions/{subscriptionId}",
-            },
-        ]
+        routes()
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -390,6 +371,33 @@ fn invariant(seconds: u64) -> String {
     )
 }
 
+/// The metadata route and the two subscription routes, with the operation each answers.
+fn routes() -> Vec<Route> {
+    vec![
+        Route {
+            id: "metadata",
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/metadata/endpoints",
+            operation: None,
+        },
+        Route {
+            id: "subscriptions",
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions",
+            operation: Some("Subscriptions_List"),
+        },
+        Route {
+            id: "subscription",
+            host: Host::ResourceManager,
+            method: Method::GET,
+            path: "/subscriptions/{subscriptionId}",
+            operation: Some("Subscriptions_Get"),
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use azure_double_provider::{Host, Origins};
@@ -408,6 +416,24 @@ mod tests {
         assert_eq!(
             super::audiences(&Origins::new(Vec::new())),
             super::AUDIENCES
+        );
+    }
+
+    /// Each subscription route names the `Subscriptions` operation it answers in the 2022-12-01
+    /// specification, and the metadata route, which no specification defines, names none.
+    #[test]
+    fn each_route_names_the_operation_it_answers() {
+        let named: Vec<(&str, Option<&str>)> = super::routes()
+            .iter()
+            .map(|route| (route.path, route.operation))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("/metadata/endpoints", None),
+                ("/subscriptions", Some("Subscriptions_List")),
+                ("/subscriptions/{subscriptionId}", Some("Subscriptions_Get")),
+            ]
         );
     }
 

@@ -54,6 +54,7 @@ impl Provider for Monitor {
             host: Host::ResourceManager,
             method: Method::POST,
             path: "/alerts/{rule}/fire",
+            operation: None,
         }]
     }
 
@@ -104,6 +105,7 @@ impl Provider for Expiry {
             host: Host::KeyVault,
             method: Method::POST,
             path: "/secrets/{name}/expiring",
+            operation: None,
         }]
     }
 

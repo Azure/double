@@ -133,6 +133,10 @@ pub struct Route {
     /// a route. When a service sends the version as a query parameter, the provider reads it from
     /// the request and answers an unsupported version itself.
     pub path: &'static str,
+    /// The `operationId` in the service's REST specification that the route answers, or `None`
+    /// for a route that answers no operation of such a specification. Several routes can answer
+    /// one operation, such as a path and its trailing-slash alias.
+    pub operation: Option<&'static str>,
 }
 
 impl Route {
@@ -478,6 +482,7 @@ mod tests {
             host,
             method: http::Method::GET,
             path: "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}",
+            operation: None,
         }
     }
 
@@ -508,6 +513,7 @@ mod tests {
             host: Host::Graph,
             method: http::Method::GET,
             path: "/v1.0/items(key={key})",
+            operation: None,
         };
         assert_eq!(
             route.capture("/v1.0/items(key='a')"),
