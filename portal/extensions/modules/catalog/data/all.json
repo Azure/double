@@ -1497,10 +1497,9 @@
           "id": "Vaults_CreateOrUpdate",
           "name": "Vaults_CreateOrUpdate",
           "request": "PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-          "apiVersion": null,
+          "apiVersion": "2026-05-15",
           "surface": "control-plane",
-          "state": "discovered",
-          "reason": "The emulator does not serve this operation and answers 501.",
+          "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
           "acceptance": {
             "result": "not-recorded",
@@ -1512,11 +1511,10 @@
           "id": "Vaults_Get",
           "name": "Vaults_Get",
           "request": "GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-          "apiVersion": null,
+          "apiVersion": "2026-05-15",
           "surface": "control-plane",
-          "state": "discovered",
-          "reason": "The emulator does not serve this operation and answers 501.",
-          "source": "https://github.com/Azure/azure-sdk-for-net/blob/1dca6e97df8ba41b7e5397ad835838a91198ee85/sdk/keyvault/Azure.ResourceManager.KeyVault/src/Generated/RestOperations/VaultsRestOperations.cs#L47",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -1557,10 +1555,9 @@
           "id": "Vaults_Delete",
           "name": "Vaults_Delete",
           "request": "DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}",
-          "apiVersion": null,
+          "apiVersion": "2026-05-15",
           "surface": "control-plane",
-          "state": "discovered",
-          "reason": "The emulator does not serve this operation and answers 501.",
+          "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
           "acceptance": {
             "result": "not-recorded",
@@ -2126,124 +2123,12 @@
         },
         {
           "service": "key-vault",
-          "id": "vaults-createorupdate",
-          "name": "Vaults_CreateOrUpdate",
+          "id": "list-vaults-inspect-or-purge-deleted-vaults-update-access-po",
+          "name": "List vaults; inspect or purge deleted vaults; update access policies.",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-get",
-          "name": "Vaults_Get",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-listbyresourcegroup",
-          "name": "Vaults_ListByResourceGroup",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-listbysubscription",
-          "name": "Vaults_ListBySubscription",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-delete",
-          "name": "Vaults_Delete",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-getdeleted",
-          "name": "Vaults_GetDeleted",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-purgedeleted",
-          "name": "Vaults_PurgeDeleted",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "vaults-updateaccesspolicy",
-          "name": "Vaults_UpdateAccessPolicy",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests. The vault's grants configuration sets each caller's permissions.",
-          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2023-07-01/keyvault.json",
-          "acceptance": {
-            "result": "none",
-            "clients": []
-          }
-        },
-        {
-          "service": "key-vault",
-          "id": "create-get-list-and-delete-vaults-inspect-or-purge-deleted-v",
-          "name": "Create, get, list and delete vaults; inspect or purge deleted vaults; update access policies; use the returned vaultUri.",
-          "apiVersion": null,
-          "surface": "data-plane",
-          "state": "discovered",
-          "reason": "The Key Vault listener serves no Azure Resource Manager route, and the Resource Manager listener answers 501 to vault management requests. No request returns a vaultUri; use the Key Vault listener's origin as the vault URL.",
+          "reason": "The Resource Manager listener serves only creating, reading and deleting vaults; creating and reading return the vault's local vaultUri. It answers 501 to these operations.",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/resource-manager/Microsoft.KeyVault/KeyVault/stable/2026-05-15/openapi.json",
           "acceptance": {
             "result": "none",
@@ -2257,7 +2142,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, GET /metadata/endpoints, and the subscription reads, but the Resource Manager listener answers 501 to the resource-group and vault management operations.",
+          "reason": "The Azure CLI isn't a supported client of this provider. Azure Resource Manager serves cloud discovery, GET /metadata/endpoints, and the subscription reads, but the Resource Manager listener answers 501 to the resource-group operations and to every vault operation except creating, reading and deleting a vault.",
           "source": "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py",
           "acceptance": {
             "result": "none",
@@ -2311,7 +2196,7 @@
           "id": "vaults-list",
           "name": "Vaults_List",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "The Resource Manager listener answers 501.",
           "source": null,
@@ -2325,7 +2210,7 @@
           "id": "resourcegroups-createorupdate",
           "name": "ResourceGroups_CreateOrUpdate",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "The Resource Manager listener answers 501.",
           "source": null,
@@ -2339,7 +2224,7 @@
           "id": "resourcegroups-get",
           "name": "ResourceGroups_Get",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "The Resource Manager listener answers 501.",
           "source": null,
@@ -2353,7 +2238,7 @@
           "id": "tenants-list",
           "name": "Tenants_List",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "The Resource Manager listener answers 501.",
           "source": null,
@@ -2367,7 +2252,7 @@
           "id": "resources-list",
           "name": "Resources_List",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "The Resource Manager listener answers 501.",
           "source": null,
@@ -2423,7 +2308,7 @@
           "id": "get-metadata-endpoints",
           "name": "GET /metadata/endpoints",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,
@@ -2437,7 +2322,7 @@
           "id": "subscriptions-list",
           "name": "Subscriptions_List",
           "apiVersion": null,
-          "surface": "data-plane",
+          "surface": "control-plane",
           "state": "discovered",
           "reason": "Provided by Azure Resource Manager. Azure Resource Manager serves this operation; this service's build doesn't implement it.",
           "source": null,

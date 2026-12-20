@@ -4,5 +4,11 @@
       { "pattern": "throttl", "surface": "external-trigger" },
       { "pattern": "sign-in authority|signs in|authentication", "surface": "cross-cutting" }
     ]
+  },
+  "key-vault": {
+    "rules": [
+      { "pattern": "^\\S+ [A-Za-z]+_[A-Za-z]+$", "surface": "control-plane" },
+      { "pattern": "^get-metadata-endpoints |^list-vaults-", "surface": "control-plane" }
+    ]
   }
 }

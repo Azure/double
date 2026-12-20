@@ -8,7 +8,12 @@ use serde_json::{Value, json};
 
 use crate::{DeletedSecret, KeyVault, Secret, SecretState, SecretVersion, paging};
 
-pub(crate) fn set(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response {
+pub(crate) fn set(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    configuration: &Value,
+    name: &str,
+) -> Response {
     let input = match vault.input(call) {
         Ok(input) => input,
         Err(response) => return response,
@@ -78,7 +83,7 @@ pub(crate) fn set(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response {
         let latest = secret.versions.last().expect("set creates a version");
         return vault.response(
             StatusCode::OK,
-            &vault.item(call, &secret, latest, true, true),
+            &vault.item(call, configuration, &secret, latest, true, true),
         );
     }
 }
@@ -93,6 +98,7 @@ fn find<'a>(secret: &'a Secret, version: Option<&str>) -> Option<&'a SecretVersi
 pub(crate) fn get(
     vault: &KeyVault,
     call: &Call<'_>,
+    configuration: &Value,
     name: &str,
     version: Option<&str>,
 ) -> Response {
@@ -116,14 +122,19 @@ pub(crate) fn get(
     }
     vault.response(
         StatusCode::OK,
-        &vault.item(call, &secret, version, true, true),
+        &vault.item(call, configuration, &secret, version, true, true),
     )
 }
 
 /// Update Secret omits `value` from the response, as the published spec example's `200` body
 /// does (`id`, `contentType`, `attributes` and `tags`, no `value`):
 /// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/UpdateSecret-example.json>
-pub(crate) fn update(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response {
+pub(crate) fn update(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    configuration: &Value,
+    name: &str,
+) -> Response {
     let input = match vault.input(call) {
         Ok(input) => input,
         Err(response) => return response,
@@ -199,14 +210,19 @@ pub(crate) fn update(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
         }
         return vault.response(
             StatusCode::OK,
-            &vault.item(call, &secret, &result, false, true),
+            &vault.item(call, configuration, &secret, &result, false, true),
         );
     }
 }
 
 /// Replaces the live state with deleted state in one compare-and-swap. A concurrent write
 /// invalidates the version and retries; there is no intermediate cross-store transition.
-pub(crate) fn delete(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response {
+pub(crate) fn delete(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    configuration: &Value,
+    name: &str,
+) -> Response {
     loop {
         let Some(entry) = vault.secrets.get(name) else {
             return vault.response(
@@ -239,7 +255,7 @@ pub(crate) fn delete(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
             // https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/DeleteSecret-example.json
             return vault.response(
                 StatusCode::OK,
-                &deleted_item(vault, call, &deleted, false, true),
+                &deleted_item(vault, call, configuration, &deleted, false, true),
             );
         }
     }
@@ -254,6 +270,7 @@ pub(crate) fn delete(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response 
 fn deleted_item(
     vault: &KeyVault,
     call: &Call<'_>,
+    configuration: &Value,
     deleted: &DeletedSecret,
     include_value: bool,
     versioned: bool,
@@ -264,7 +281,14 @@ fn deleted_item(
         .last()
         .expect("a secret has a version");
     let mut item = vault
-        .item(call, &deleted.secret, version, include_value, versioned)
+        .item(
+            call,
+            configuration,
+            &deleted.secret,
+            version,
+            include_value,
+            versioned,
+        )
         .as_object()
         .expect("an object")
         .clone();
@@ -272,7 +296,7 @@ fn deleted_item(
         "recoveryId".to_owned(),
         json!(format!(
             "{}deletedsecrets/{}",
-            KeyVault::origin(call),
+            vault.origin(call),
             deleted.secret.name
         )),
     );
@@ -284,7 +308,12 @@ fn deleted_item(
     Value::Object(item)
 }
 
-pub(crate) fn deleted(vault: &KeyVault, call: &Call<'_>, name: Option<&str>) -> Response {
+pub(crate) fn deleted(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    configuration: &Value,
+    name: Option<&str>,
+) -> Response {
     if let Some(name) = name {
         return vault
             .secrets
@@ -303,7 +332,7 @@ pub(crate) fn deleted(vault: &KeyVault, call: &Call<'_>, name: Option<&str>) -> 
                     };
                     vault.response(
                         StatusCode::OK,
-                        &deleted_item(vault, call, deleted, false, true),
+                        &deleted_item(vault, call, configuration, deleted, false, true),
                     )
                 },
             );
@@ -313,7 +342,14 @@ pub(crate) fn deleted(vault: &KeyVault, call: &Call<'_>, name: Option<&str>) -> 
         .snapshot()
         .iter()
         .filter_map(|(_, entry)| match &*entry.value {
-            SecretState::Deleted(deleted) => Some(deleted_item(vault, call, deleted, false, false)),
+            SecretState::Deleted(deleted) => Some(deleted_item(
+                vault,
+                call,
+                configuration,
+                deleted,
+                false,
+                false,
+            )),
             SecretState::Live(_) => None,
         })
         .collect();
@@ -322,7 +358,12 @@ pub(crate) fn deleted(vault: &KeyVault, call: &Call<'_>, name: Option<&str>) -> 
 
 /// Recovers only the deleted state read by this attempt. A concurrent recover, purge or set
 /// cannot be overwritten: losing the compare-and-swap restarts with the current state.
-pub(crate) fn recover(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response {
+pub(crate) fn recover(
+    vault: &KeyVault,
+    call: &Call<'_>,
+    configuration: &Value,
+    name: &str,
+) -> Response {
     loop {
         let Some(entry) = vault.secrets.get(name) else {
             return vault.response(
@@ -351,13 +392,16 @@ pub(crate) fn recover(vault: &KeyVault, call: &Call<'_>, name: &str) -> Response
         }
         return vault.response(
             StatusCode::OK,
-            &vault.item(call, secret, latest, false, true),
+            &vault.item(call, configuration, secret, latest, false, true),
         );
     }
 }
 
-pub(crate) fn purge(vault: &KeyVault, name: &str) -> Response {
-    if vault.purge_protected() {
+/// Purges deleted secret `name` under `configuration`, the vault settings the request was
+/// authorized with, so a settings change between the authorization and the purge can't make the
+/// two disagree.
+pub(crate) fn purge(vault: &KeyVault, configuration: &Value, name: &str) -> Response {
+    if configuration["purgeProtection"].as_bool() == Some(true) {
         return vault.response(
             StatusCode::FORBIDDEN,
             &json!({"error":{"code":"Forbidden","message":"Purge protection is enabled."}}),

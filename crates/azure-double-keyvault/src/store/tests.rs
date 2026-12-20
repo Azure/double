@@ -98,12 +98,13 @@ fn run(
     let origins = Origins::default();
     let gate = Gate::standard();
     let call = Call::new(route, &params, &request, &origins, &gate);
+    let configuration = vault.settings().unwrap_or_default();
     match route {
-        "set-secret" => super::set(vault, &call, name),
-        "update-secret" => super::update(vault, &call, name),
-        "delete-secret" => super::delete(vault, &call, name),
-        "recover-secret" => super::recover(vault, &call, name),
-        "purge-secret" => super::purge(vault, name),
+        "set-secret" => super::set(vault, &call, &configuration, name),
+        "update-secret" => super::update(vault, &call, &configuration, name),
+        "delete-secret" => super::delete(vault, &call, &configuration, name),
+        "recover-secret" => super::recover(vault, &call, &configuration, name),
+        "purge-secret" => super::purge(vault, &configuration, name),
         _ => unreachable!("a store route"),
     }
 }

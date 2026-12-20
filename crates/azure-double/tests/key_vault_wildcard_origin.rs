@@ -30,6 +30,8 @@ const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+const SUBSCRIPTION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 /// The vault name the scenarios configure under the wildcard origin.
 const VAULT: &str = "contoso";
 
@@ -230,7 +232,7 @@ fn a_dedicated_wildcard_listener_refuses_an_unmatched_local_target() {
 fn a_wildcard_origin_serves_no_vault_name_before_the_configuration_names_one() {
     let started = start_wildcard("unconfigured-vault-name");
     import_tenant(&started.portal);
-    let token = token(&plain_address(&json!(started.authority)));
+    let token = token(&plain_address(&json!(started.authority)), VAULT_APPLICATION);
     let trusts_root = client(&export_root(&started.state));
     let name = format!("{VAULT}.vault.azure-double.localhost");
     let (status, body) = https_json(
@@ -311,6 +313,148 @@ fn assert_deleted_links(item: &Value, origin: &str, versioned: bool) {
     );
 }
 
+/// Creating a vault through the Resource Manager with the configured vault's name is refused with
+/// the conflict Azure gives for a vault name in use, so the configured vault's endpoint keeps
+/// serving its own secrets under its own grants.
+#[test]
+fn a_vault_named_for_the_configured_vault_is_refused_and_the_endpoint_keeps_its_vault() {
+    let started = start_wildcard("created-after-configured");
+    import_tenant(&started.portal);
+    let (status, body) = put_configuration(&started.portal, &started.authority, Some(json!(VAULT)));
+    assert_eq!(status, 200, "{body}");
+    let authority = plain_address(&json!(started.authority));
+    let vault_token = token(&authority, VAULT_APPLICATION);
+    let arm_token = token(&authority, RESOURCE_MANAGER_APPLICATION);
+    let trusts_root = client(&export_root(&started.state));
+    let configured = format!("{VAULT}.vault.azure-double.localhost");
+    let port = started.port;
+    let request = |method, path: &str, body: &Value| {
+        https_json(
+            &trusts_root,
+            (port, &configured, &format!("{configured}:{port}")),
+            method,
+            &format!("{path}?api-version=2026-04-01"),
+            body,
+            &vault_token,
+        )
+    };
+    let (status, set) = request(
+        "PUT",
+        "/secrets/sample",
+        &json!({"value": "configured-value"}),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    // An empty policy list would deny every request at the endpoint if the created vault took it.
+    for name in [VAULT, "Contoso"] {
+        let (status, body) = create_vault(&started, &arm_token, name, &json!([]));
+        assert_eq!(status, 409, "{name}: {body}");
+        assert_eq!(
+            body["error"]["code"], "VaultAlreadyExists",
+            "{name}: {body}"
+        );
+    }
+    let (status, body) = plain_request(
+        &started.resource_manager,
+        "GET",
+        &vault_path(VAULT),
+        &Value::Null,
+        Some(&arm_token),
+    );
+    assert_eq!(status, 404, "a refused create leaves no vault: {body}");
+
+    let (status, kept) = request("GET", "/secrets/sample", &json!({}));
+    assert_eq!(status, 200, "the configured grants still apply: {kept}");
+    assert_eq!(
+        kept["value"], "configured-value",
+        "the configured store still serves: {kept}"
+    );
+    let (status, body) = request("DELETE", "/secrets/sample", &json!({}));
+    assert_eq!(
+        status, 200,
+        "the configured grant to delete still applies: {body}"
+    );
+}
+
+/// Configuring `vaultName` as the name of a vault created through the Resource Manager is refused,
+/// so the created vault's endpoint keeps serving its own secrets under its own access policy.
+#[test]
+fn a_configured_vault_name_held_by_a_created_vault_is_refused_and_the_endpoint_keeps_its_vault() {
+    let started = start_wildcard("configured-after-created");
+    import_tenant(&started.portal);
+    let authority = plain_address(&json!(started.authority));
+    let vault_token = token(&authority, VAULT_APPLICATION);
+    let arm_token = token(&authority, RESOURCE_MANAGER_APPLICATION);
+    let policies = json!([{"tenantId": TENANT, "objectId": PRINCIPAL,
+        "permissions": {"secrets": ["get", "set"]}}]);
+    let (status, body) = create_vault(&started, &arm_token, VAULT, &policies);
+    assert_eq!(status, 201, "{body}");
+    let trusts_root = client(&export_root(&started.state));
+    let created = format!("{VAULT}.vault.azure-double.localhost");
+    let port = started.port;
+    let request = |method, path: &str, body: &Value| {
+        https_json(
+            &trusts_root,
+            (port, &created, &format!("{created}:{port}")),
+            method,
+            &format!("{path}?api-version=2026-04-01"),
+            body,
+            &vault_token,
+        )
+    };
+    let (status, set) = request("PUT", "/secrets/sample", &json!({"value": "created-value"}));
+    assert_eq!(status, 200, "{set}");
+
+    // The configuration's grants allow delete; the created vault's policy doesn't.
+    for name in [VAULT, "Contoso"] {
+        let (status, body) =
+            put_configuration(&started.portal, &started.authority, Some(json!(name)));
+        assert_eq!(status, 400, "{name}: {body}");
+        assert_eq!(body["error"]["code"], "InvalidInput", "{name}: {body}");
+    }
+    let (status, body) =
+        put_configuration(&started.portal, &started.authority, Some(json!("fabrikam")));
+    assert_eq!(status, 200, "another name is accepted: {body}");
+
+    let (status, kept) = request("GET", "/secrets/sample", &json!({}));
+    assert_eq!(status, 200, "{kept}");
+    assert_eq!(
+        kept["value"], "created-value",
+        "the created store still serves: {kept}"
+    );
+    let (status, body) = request("DELETE", "/secrets/sample", &json!({}));
+    assert_eq!(
+        status, 403,
+        "the created vault's policy still applies: {body}"
+    );
+}
+
+/// The Resource Manager path of vault `name` in the subscription, at the vault api-version.
+fn vault_path(name: &str) -> String {
+    format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/sample-group/providers/Microsoft.KeyVault/vaults/{name}?api-version=2026-05-15"
+    )
+}
+
+/// Creates vault `name` through the Resource Manager with access policies `policies`.
+fn create_vault(started: &Started, arm_token: &str, name: &str, policies: &Value) -> (u16, Value) {
+    plain_request(
+        &started.resource_manager,
+        "PUT",
+        &vault_path(name),
+        &json!({
+            "location": "eastus",
+            "properties": {
+                "tenantId": TENANT,
+                "sku": {"family": "A", "name": "standard"},
+                "enableRbacAuthorization": false,
+                "accessPolicies": policies
+            }
+        }),
+        Some(arm_token),
+    )
+}
+
 /// A server started with the wildcard origin and its configured vault, with the port, a client
 /// that trusts only the installation root, and a token.
 fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Scratch) {
@@ -318,7 +462,7 @@ fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Sc
     import_tenant(&started.portal);
     let (status, body) = put_configuration(&started.portal, &started.authority, Some(json!(VAULT)));
     assert_eq!(status, 200, "{body}");
-    let token = token(&plain_address(&json!(started.authority)));
+    let token = token(&plain_address(&json!(started.authority)), VAULT_APPLICATION);
     let trusts_root = client(&export_root(&started.state));
     (
         started.port,
@@ -333,6 +477,7 @@ fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Sc
 struct Started {
     port: u16,
     portal: String,
+    resource_manager: String,
     authority: String,
     server: Server,
     state: Scratch,
@@ -367,6 +512,7 @@ fn start_wildcard(scenario: &str) -> Started {
         .filter(|port| *port != 0)
         .unwrap_or_else(|| panic!("{endpoints} reports the wildcard origin with its bound port"));
     let portal = plain_address(&endpoints["portal"]);
+    let resource_manager = plain_address(&endpoints["resourceManager"]);
     let authority = endpoints["authority"]
         .as_str()
         .expect("an authority origin")
@@ -374,13 +520,15 @@ fn start_wildcard(scenario: &str) -> Started {
     Started {
         port,
         portal,
+        resource_manager,
         authority,
         server,
         state,
     }
 }
 
-/// Imports a tenant whose application holds a client secret.
+/// Imports a tenant that owns one subscription, whose application holds a client secret, with the
+/// Key Vault and Resource Manager service principals.
 fn import_tenant(portal: &str) {
     let (status, body) = plain_json(
         portal,
@@ -389,12 +537,14 @@ fn import_tenant(portal: &str) {
         &json!({
             "document": {
                 "organization": {"id": TENANT, "displayName": "Synthetic Tenant"},
+                "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "Synthetic Subscription"}],
                 "applications": [{"id": "44444444-4444-4444-8444-444444444444", "appId": CLIENT,
                     "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
                         "secretText": SECRET, "startDateTime": "2020-01-01T00:00:00Z",
                         "endDateTime": "2099-01-01T00:00:00Z"}]}],
                 "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
-                    {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION}]
+                    {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION},
+                    {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION}]
             }
         }),
     );
@@ -420,10 +570,10 @@ fn put_configuration(portal: &str, authority: &str, vault_name: Option<Value>) -
     )
 }
 
-/// Redeems the application's client secret at the product's authority for a Key Vault token.
-fn token(authority: &str) -> String {
+/// Redeems the application's client secret at the product's authority for a token to `resource`.
+fn token(authority: &str, resource: &str) -> String {
     let body = format!(
-        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope={VAULT_APPLICATION}%2F.default"
+        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope={resource}%2F.default"
     );
     let mut stream = TcpStream::connect(authority).expect("connect to the authority");
     stream
@@ -462,6 +612,17 @@ fn plain_address(endpoint: &Value) -> String {
 }
 
 fn plain_json(address: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    plain_request(address, method, path, body, None)
+}
+
+/// Sends one JSON request over plain HTTP, with `token` as its bearer token when it is given.
+fn plain_request(
+    address: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+    token: Option<&str>,
+) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).expect("connect to the product");
     stream
         .set_read_timeout(Some(HANG_LIMIT))
@@ -469,8 +630,11 @@ fn plain_json(address: &str, method: &str, path: &str, body: &Value) -> (u16, Va
     let body = body.to_string();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{}Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        token.map_or_else(String::new, |token| format!(
+            "Authorization: Bearer {token}\r\n"
+        )),
         body.len()
     )
     .expect("send the request");

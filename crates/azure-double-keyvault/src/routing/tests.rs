@@ -215,9 +215,9 @@ fn a_change_between_the_name_check_and_authorization_does_not_grant_the_request(
     );
 }
 
-/// Each secrets route names the operation of the secrets specification that its method and
-/// path answer, including the trailing-slash and versioned aliases of `GetSecret` and
-/// `UpdateSecret`.
+/// Each route names the operation of the pinned specification that its method and path answer:
+/// the secrets routes, including the trailing-slash and versioned aliases of `GetSecret` and
+/// `UpdateSecret`, and the vault routes on the Resource Manager.
 #[test]
 fn each_route_names_the_operation_of_its_method_and_path() {
     let mut named: Vec<(String, &str, &str)> = super::routes()
@@ -228,12 +228,16 @@ fn each_route_names_the_operation_of_its_method_and_path() {
                 route.path,
                 route
                     .operation
-                    .expect("each secrets route names its operation"),
+                    .expect("each Key Vault route names its operation"),
             )
         })
         .collect();
     named.sort();
+    let vault = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}";
     let mut expected = vec![
+        ("DELETE", vault, "Vaults_Delete"),
+        ("GET", vault, "Vaults_Get"),
+        ("PUT", vault, "Vaults_CreateOrUpdate"),
         ("DELETE", "/deletedsecrets/{name}", "PurgeDeletedSecret"),
         ("DELETE", "/secrets/{name}", "DeleteSecret"),
         ("GET", "/deletedsecrets", "GetDeletedSecrets"),

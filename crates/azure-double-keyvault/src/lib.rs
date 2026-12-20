@@ -24,6 +24,7 @@ mod paging;
 mod routing;
 mod store;
 mod vault_origin;
+mod vaults;
 
 pub use declaration::declaration;
 
@@ -84,6 +85,12 @@ pub struct KeyVault {
     seed: u64,
     identifiers: AtomicU64,
     request_ids: AtomicU64,
+    /// The vaults created through the Resource Manager, by lowercase name. Each one is a vault of
+    /// its own, served at its own local name.
+    vaults: Arc<Store<vaults::Vault>>,
+    /// Where a vault created through the Resource Manager finds its settings, or `None` for the
+    /// vault the `key-vault-configure` operation configures.
+    home: Option<vaults::Home>,
 }
 
 impl KeyVault {
@@ -132,6 +139,8 @@ impl KeyVault {
             seed: Randomness::new().seed(),
             identifiers: AtomicU64::new(0),
             request_ids: AtomicU64::new(0),
+            vaults: Arc::new(Store::new()),
+            home: None,
         }
     }
 
@@ -146,8 +155,10 @@ impl KeyVault {
             .replace('-', "")
     }
 
-    fn recovery_level(&self) -> &'static str {
-        if self.purge_protected() {
+    /// The `recoveryLevel` of every secret in a response, from `configuration`, the vault settings
+    /// the request was authorized with.
+    fn recovery_level(configuration: &Value) -> &'static str {
+        if configuration["purgeProtection"].as_bool() == Some(true) {
             "Recoverable"
         } else {
             "Recoverable+Purgeable"
@@ -223,9 +234,13 @@ impl KeyVault {
             .expect("static response builder is valid")
     }
 
-    /// The origin of the vault the request reaches, such as `https://contoso.vault.azure-double.localhost/`
-    /// under the wildcard origin `https://*.vault.azure-double.localhost/`.
-    fn origin<'a>(call: &'a Call<'_>) -> Cow<'a, str> {
+    /// The origin of the vault the request reaches: a created vault's `vaultUri`, or else the Key
+    /// Vault listener's origin, such as `https://contoso.vault.azure-double.localhost/` under the
+    /// wildcard origin `https://*.vault.azure-double.localhost/`.
+    fn origin<'a>(&'a self, call: &'a Call<'_>) -> Cow<'a, str> {
+        if let Some(home) = &self.home {
+            return Cow::Borrowed(home.endpoint());
+        }
         let origin = call
             .origins
             .get(Host::KeyVault)
@@ -233,26 +248,27 @@ impl KeyVault {
         vault_origin::vault_origin(origin, call)
     }
 
-    fn uri(call: &Call<'_>, name: &str, version: &str) -> String {
-        format!("{}secrets/{name}/{version}", Self::origin(call))
+    fn uri(&self, call: &Call<'_>, name: &str, version: &str) -> String {
+        format!("{}secrets/{name}/{version}", self.origin(call))
     }
 
     /// The unversioned identifier `ListSecrets` uses for each secret: no version segment, as the
     /// published REST spec's example shows (`GetSecrets-example.json`, whose `value[].id` carries
     /// no version segment, unlike `GetSecret-example.json`'s single-item response).
-    fn unversioned_uri(call: &Call<'_>, name: &str) -> String {
-        format!("{}secrets/{name}", Self::origin(call))
+    fn unversioned_uri(&self, call: &Call<'_>, name: &str) -> String {
+        format!("{}secrets/{name}", self.origin(call))
     }
 
     /// The scheme and host (no port, no trailing slash) this vault's own listener answers requests
     /// on, derived from `call.origins` rather than any fixed string, so the bearer challenge's
     /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
     /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds). A vault
-    /// under `DEFAULT_SUFFIX` challenges for the suffix's origin instead.
-    /// Under a wildcard origin every vault shares the parent resource that
+    /// under `DEFAULT_SUFFIX`, such as one created through the Resource Manager, challenges for the
+    /// suffix's origin instead, because a released client accepts a challenge only for a parent of
+    /// the name it called. Under a wildcard origin every vault shares the parent resource that
     /// [`vault_origin::wildcard_resource`] gives, as public-cloud vaults share
     /// `https://vault.azure.net`, so a released client's default challenge verification accepts it.
-    pub(crate) fn audience(call: &Call<'_>) -> String {
+    pub(crate) fn audience(&self, call: &Call<'_>) -> String {
         if let Some(resource) = call
             .origins
             .get(Host::KeyVault)
@@ -260,7 +276,8 @@ impl KeyVault {
         {
             return resource;
         }
-        let origin: azure_double_provider::http::Uri = Self::origin(call)
+        let origin: azure_double_provider::http::Uri = self
+            .origin(call)
             .parse()
             .expect("the vault's own configured/bound origin is a valid URI");
         let host = origin.host().unwrap_or("localhost");
@@ -316,15 +333,16 @@ impl KeyVault {
     fn item(
         &self,
         call: &Call<'_>,
+        configuration: &Value,
         secret: &Secret,
         version: &SecretVersion,
         include_value: bool,
         versioned: bool,
     ) -> Value {
         let id = if versioned {
-            Self::uri(call, &secret.name, &version.version)
+            self.uri(call, &secret.name, &version.version)
         } else {
-            Self::unversioned_uri(call, &secret.name)
+            self.unversioned_uri(call, &secret.name)
         };
         let mut attributes = serde_json::Map::new();
         attributes.insert("enabled".to_owned(), json!(version.enabled));
@@ -336,7 +354,10 @@ impl KeyVault {
         if let Some(expires) = version.expires {
             attributes.insert("exp".to_owned(), json!(expires));
         }
-        attributes.insert("recoveryLevel".to_owned(), json!(self.recovery_level()));
+        attributes.insert(
+            "recoveryLevel".to_owned(),
+            json!(Self::recovery_level(configuration)),
+        );
         attributes.insert("recoverableDays".to_owned(), json!(90));
         let mut item = serde_json::Map::new();
         item.insert("id".to_owned(), json!(id));
@@ -362,12 +383,18 @@ impl KeyVault {
             })
     }
 
-    fn purge_protected(&self) -> bool {
-        self.configuration
-            .get("vault")
-            .as_ref()
-            .and_then(|entry| entry.value["purgeProtection"].as_bool())
-            .unwrap_or(false)
+    /// The vault's settings: its tenant, grants and purge protection. A vault created through the
+    /// Resource Manager reads them from its entry in the vault registry, which publishes them in
+    /// the same write as the vault's resource. The configured vault reads what the
+    /// `key-vault-configure` operation stored.
+    fn settings(&self) -> Option<Value> {
+        match &self.home {
+            Some(home) => home.settings(self),
+            None => self
+                .configuration
+                .get("vault")
+                .map(|entry| (*entry.value).clone()),
+        }
     }
 }
 
@@ -465,6 +492,15 @@ impl Provider for KeyVault {
                 return Err(ManagementError::invalid_input(
                     "The vault name is invalid. Under a wildcard Key Vault origin, name the vault with vaultName: 3 to 24 letters, digits and hyphens that start with a letter, end with a letter or digit, and have no consecutive hyphens. Under any other origin, vaultName is optional and equals the first label of the origin's host.",
                 ));
+            }
+            // A created vault keeps its endpoint, so the configured vault can't take its host.
+            if let Some(served) = call.origins.get(Host::KeyVault).and_then(|origin| {
+                vault_origin::served_host(origin, document.get("vaultName").and_then(Value::as_str))
+            }) && vaults::holds_host(self, &served)
+            {
+                return Err(ManagementError::invalid_input(format!(
+                    "The vault name is already in use: a vault created through the Resource Manager serves {served}. Choose another vaultName, or delete that vault first."
+                )));
             }
             let precondition = call.if_match.map_or(Precondition::Absent, |version| {
                 Precondition::Matches(azure_double_state::Version::new(version))

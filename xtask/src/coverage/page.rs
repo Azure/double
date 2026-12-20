@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use super::pins::Pin;
-use super::snapshot::{Spec, newer};
+use super::snapshot::{Spec, file_version, newer};
 use super::sources::Marker;
 
 /// The comment before the generated table.
@@ -19,21 +19,57 @@ const ROOT: &str = "../../../";
 
 /// The text between the markers: the summary sentence and one row per operation of `spec`.
 /// `named` holds the operations that the service's routes name, and `markers` the service's
-/// test markers.
+/// test markers. When the pinned files carry more than one API version, the sentence counts
+/// each file's operations at its own version and names the surface that serves them.
 pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[Marker]) -> String {
-    let implemented = spec
-        .operations
-        .iter()
-        .filter(|operation| named.contains(operation.id.as_str()))
-        .count();
+    let counted = |file: Option<&str>| {
+        let operations: Vec<_> = spec
+            .operations
+            .iter()
+            .filter(|operation| file.is_none_or(|file| operation.file == file))
+            .collect();
+        let implemented = operations
+            .iter()
+            .filter(|operation| named.contains(operation.id.as_str()))
+            .count();
+        (implemented, operations.len())
+    };
+    let (implemented, total) = counted(None);
     let short = &spec.commit[..7];
-    let mut text = format!(
-        "Azure Double implements {implemented} of {} operations of {} {}, from [azure-rest-api-specs at {short}]({SPECS}/tree/{}).",
-        spec.operations.len(),
-        pin.name,
-        spec.api_version,
-        spec.commit,
+    let source = format!(
+        "[azure-rest-api-specs at {short}]({SPECS}/tree/{})",
+        spec.commit
     );
+    let versions: BTreeSet<&str> = spec
+        .files
+        .iter()
+        .map(|file| file_version(file).unwrap_or(&spec.api_version))
+        .collect();
+    let mut text = if versions.len() > 1 {
+        let parts: Vec<String> = spec
+            .files
+            .iter()
+            .map(|file| {
+                let (implemented, total) = counted(Some(file));
+                let name = file.rsplit('/').next().unwrap_or(file);
+                let version = file_version(file).unwrap_or(&spec.api_version);
+                format!(
+                    "{implemented} of {total} operations of `{name}` at {version}{}",
+                    surface(file)
+                )
+            })
+            .collect();
+        format!(
+            "Azure Double implements {implemented} of {total} operations of {}, from {source}: {}.",
+            pin.name,
+            joined(&parts),
+        )
+    } else {
+        format!(
+            "Azure Double implements {implemented} of {total} operations of {} {}, from {source}.",
+            pin.name, spec.api_version,
+        )
+    };
     if newer(&spec.newest_stable, &spec.api_version) == Ordering::Greater {
         let _ = write!(
             text,
@@ -70,6 +106,27 @@ pub(crate) fn render(pin: &Pin, spec: &Spec, named: &BTreeSet<&str>, markers: &[
         );
     }
     text
+}
+
+/// The surface that serves the operations of `file`, as a phrase that follows its version.
+fn surface(file: &str) -> &'static str {
+    if file.contains("/resource-manager/") {
+        " through the Resource Manager"
+    } else if file.contains("/data-plane/") {
+        " on the data plane"
+    } else {
+        ""
+    }
+}
+
+/// `parts` joined as an English list: `a and b`, or `a, b, and c`.
+fn joined(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
 }
 
 /// The page with `block` between its markers, or `None` when the page lacks either marker.
@@ -146,6 +203,34 @@ mod tests {
              | --- | --- | --- | --- |\n\
              | [SetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L5) | `PUT /secrets/{name}` | Implemented | [`sets_a_secret`](../../../crates/server/tests/vault.rs) |\n\
              | [GetSecret](https://github.com/Azure/azure-rest-api-specs/blob/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json#L8) | `GET /secrets/{name}` | Not implemented | None |\n"
+        );
+    }
+
+    #[test]
+    fn files_at_two_versions_are_counted_at_each_version_and_surface() {
+        let mut spec = spec("7.5");
+        let secrets = "specification/vault/data-plane/stable/7.5/secrets.json";
+        let vaults = "specification/vault/resource-manager/stable/2026-05-15/vaults.json";
+        spec.files = vec![secrets.to_owned(), vaults.to_owned()];
+        for operation in &mut spec.operations {
+            operation.file = secrets.to_owned();
+        }
+        spec.operations.push(Operation {
+            id: "Vaults_Get".to_owned(),
+            method: "GET".to_owned(),
+            path: "/vaults/{name}".to_owned(),
+            file: vaults.to_owned(),
+            line: 3,
+        });
+        let named = BTreeSet::from(["SetSecret", "Vaults_Get"]);
+
+        let text = render(&pin(), &spec, &named, &[]);
+
+        assert!(
+            text.starts_with(
+                "Azure Double implements 2 of 3 operations of Vault secrets, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567): 1 of 2 operations of `secrets.json` at 7.5 on the data plane and 1 of 1 operations of `vaults.json` at 2026-05-15 through the Resource Manager.\n"
+            ),
+            "{text}"
         );
     }
 

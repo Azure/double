@@ -109,6 +109,7 @@ export function parseDocument(markdown, rules) {
     }
   }
 
+  const matrixEntries = [];
   const matrixStart = lines.findIndex((line) => line.includes("<!-- operations-matrix:start -->"));
   const matrixEnd = lines.findIndex((line) => line.includes("<!-- operations-matrix:end -->"));
   if (matrixStart >= 0 && matrixEnd > matrixStart) {
@@ -138,10 +139,15 @@ export function parseDocument(markdown, rules) {
         // each, with no client result: the matrix records no run against an operation. A version
         // row links the source for its own version, or none when the matrix names no such source,
         // so it never shows another version's source as its own.
+        // On a page that names its versions, an operation whose specifications name only versions
+        // the page doesn't list, such as a Resource Manager operation on a data-plane page, is
+        // served at the newest of them. A page that names no version claims none for any row.
         const at = (version) => ({ ...row, apiVersion: version, source: versionUrl(source, version) });
-        if (!built || servedVersions.length === 0) entries.push(row);
-        else if (servedVersions.length === 1) entries.push(at(servedVersions[0]));
-        else for (const version of servedVersions) entries.push({ ...at(version), id: `${id}@${version}` });
+        const specified = allUrls(source).map((url) => url.match(/\/stable\/(\d{4}-\d{2}-\d{2})\//)?.[1]).filter(Boolean).sort();
+        const versions = servedVersions.length > 0 && specified.length > 0 && !specified.some((version) => servedVersions.includes(version)) ? specified.slice(-1) : servedVersions;
+        const rows = !built || versions.length === 0 ? [row] : versions.length === 1 ? [at(versions[0])] : versions.map((version) => ({ ...at(version), id: `${id}@${version}` }));
+        entries.push(...rows);
+        matrixEntries.push(...rows);
       }
     }
   }
@@ -152,6 +158,14 @@ export function parseDocument(markdown, rules) {
     if (lines[start + 1] !== COVERAGE_HEADER || lines[start + 2] !== "|---|---|---|") {
       problems.push(`The coverage matrix doesn't start with the generated header ${COVERAGE_HEADER}; its rows were left out.`);
     } else {
+      // A coverage row for an operation that the operations matrix lists is that operation, so it adds
+      // no row of its own: the matrix row already carries the operation's plane, versions and
+      // source. A recorded client pass moves to the matrix rows.
+      const listed = new Map();
+      for (const entry of matrixEntries) {
+        const key = entry.id.split("@")[0].toLowerCase().replace(/_/g, "-");
+        listed.set(key, [...(listed.get(key) ?? []), entry]);
+      }
       for (const [behavior, status = "", cell = ""] of tableAfter(lines.slice(0, end), start + 1)) {
         const evidence = cell.endsWith(DETAILS_LINK) ? cell.slice(0, -DETAILS_LINK.length).trim() : cell;
         const provider = status.match(/^Provided by \[([^\]]+)\]\([^)]*\)$/)?.[1];
@@ -163,6 +177,12 @@ export function parseDocument(markdown, rules) {
         const name = plain(behavior);
         const id = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) ? name : slug(name);
         const reason = provider ? `Provided by ${provider}. ${plain(evidence)}` : plain(evidence).split(/\s+Sources?:/)[0].trim();
+        const same = listed.get(id);
+        if (same) {
+          const acceptance = emulated ? acceptanceOf(evidence) : null;
+          if (acceptance?.result === "passed") for (const entry of same) entry.acceptance = acceptance;
+          continue;
+        }
         entries.push({
           id: unique(id),
           name: humanize(name),

@@ -33,7 +33,8 @@ pub(crate) struct Spec {
     pub(crate) commit: String,
     pub(crate) api_version: String,
     pub(crate) files: Vec<String>,
-    /// The newest stable API version in the folders of the pinned files, at the pinned commit.
+    /// The newest stable API version in the folders of the pinned files at `api_version`, at the
+    /// pinned commit.
     pub(crate) newest_stable: String,
     pub(crate) operations: Vec<Operation>,
 }
@@ -129,7 +130,10 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
 }
 
 /// Reads each pin's specification files and stable versions through `fetch`, which returns the
-/// body of a URL.
+/// body of a URL. Each file sits in the `stable/<version>/` folder of its own version, which may
+/// differ from the pin's `api_version`, such as a resource-manager file beside a data-plane one.
+/// Only the folders of files at the pin's `api_version` give the newest stable version, since a
+/// newer version of another file is a version of a different surface.
 pub(crate) fn refresh(
     pins: &[Pin],
     fetch: &dyn Fn(&str) -> Result<String, String>,
@@ -141,7 +145,13 @@ pub(crate) fn refresh(
             for file in &pin.files {
                 let text = fetch(&format!("{RAW}/{}/{file}", pin.commit))?;
                 operations.extend(operations_in(file, &text)?);
-                let folder = stable_folder(file, &pin.api_version)?;
+                let version = file_version(file).ok_or_else(|| {
+                    format!("The specification file {file} isn't in a `stable/<version>/` folder.")
+                })?;
+                if version != pin.api_version {
+                    continue;
+                }
+                let folder = stable_folder(file, version)?;
                 let listing = fetch(&format!("{CONTENTS}/{folder}?ref={}", pin.commit))?;
                 for version in versions_in(&listing)? {
                     if newer(&version, &newest_stable) == Ordering::Greater {
@@ -226,6 +236,14 @@ fn stable_folder<'f>(file: &'f str, version: &str) -> Result<&'f str, String> {
         .ok_or_else(|| {
             format!("The specification file {file} isn't in a `stable/{version}/` folder.")
         })
+}
+
+/// The stable API version of `file`, from the `stable/<version>/` folder that holds it.
+pub(crate) fn file_version(file: &str) -> Option<&str> {
+    let (_, rest) = file.split_once("/stable/")?;
+    rest.split_once('/')
+        .map(|(version, _)| version)
+        .filter(|version| !version.is_empty())
 }
 
 /// The folder names in a contents listing, which are the stable versions.
@@ -357,7 +375,56 @@ mod tests {
 
         assert_eq!(
             refresh(&[pin], &fetch).unwrap_err(),
-            "The specification file specification/vault/preview/7.5/secrets.json isn't in a `stable/7.5/` folder."
+            "The specification file specification/vault/preview/7.5/secrets.json isn't in a `stable/<version>/` folder."
         );
+    }
+
+    #[test]
+    fn refresh_reads_files_at_two_versions_and_the_newest_version_beside_the_pinned_one() {
+        let mut pin = pin();
+        pin.files
+            .push("specification/vault/resource-manager/stable/2026-05-15/vaults.json".to_owned());
+        let fetch = |url: &str| -> Result<String, String> {
+            match url {
+                "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json" => {
+                    Ok(DOCUMENT.to_owned())
+                }
+                "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/0123456789abcdef0123456789abcdef01234567/specification/vault/resource-manager/stable/2026-05-15/vaults.json" => {
+                    Ok(
+                        r#"{"paths": {"/vaults/{name}": {"get": {"operationId": "Vaults_Get"}}}}"#
+                            .to_owned(),
+                    )
+                }
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/stable?ref=0123456789abcdef0123456789abcdef01234567" => {
+                    Ok(r#"[{"name":"7.5","type":"dir"},{"name":"7.6","type":"dir"}]"#.to_owned())
+                }
+                other => Err(format!("unexpected {other}")),
+            }
+        };
+
+        let specs = refresh(std::slice::from_ref(&pin), &fetch).unwrap();
+
+        let versions: Vec<Option<&str>> = specs[0]
+            .files
+            .iter()
+            .map(|file| file_version(file))
+            .collect();
+        assert_eq!(versions, [Some("7.5"), Some("2026-05-15")]);
+        let read: Vec<(&str, Option<&str>)> = specs[0]
+            .operations
+            .iter()
+            .map(|operation| (operation.id.as_str(), file_version(&operation.file)))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("SetSecret", Some("7.5")),
+                ("GetSecret", Some("7.5")),
+                ("RestoreSecret", Some("7.5")),
+                ("Vaults_Get", Some("2026-05-15")),
+            ]
+        );
+        assert_eq!(specs[0].newest_stable, "7.6");
+        assert!(specs[0].matches(&pin));
     }
 }

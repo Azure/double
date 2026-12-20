@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
-const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
+const PRINCIPAL: &str = "3333cccc-3333-4333-8333-33333333cccc";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const SECRET: &str = "synthetic-client-secret";
@@ -191,11 +191,15 @@ fn the_permission_check_comes_before_the_api_version_check() {
         }
     }
 }
-/// A caller that holds the grants sets a secret and gets it back.
+
+/// A caller that holds the grants sets a secret and gets it back. Object IDs are GUIDs, so a grant
+/// keyed by the caller's ID in capitals holds for the caller the directory spells in lowercase.
 // covers: key-vault SetSecret
 #[test]
 fn a_caller_with_the_grants_sets_and_gets_a_secret() {
-    let (server, token) = start(&json!({PRINCIPAL: ["set", "get"]}));
+    let upper = PRINCIPAL.to_ascii_uppercase();
+    assert_ne!(upper, PRINCIPAL, "the fixture ID has hex letters");
+    let (server, token) = start(&json!({upper: ["set", "get"]}));
 
     let set = vault(
         &server,

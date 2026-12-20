@@ -10,8 +10,8 @@ use azure_double_directory::Directory;
 use azure_double_keyvault::KeyVault;
 use azure_double_provider::http::header::WWW_AUTHENTICATE;
 use azure_double_provider::{
-    Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Provider, Reason, Refusal,
-    Request, Response, Verdict, http,
+    Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Provider, Reason, Record,
+    Refusal, Reply, Request, Response, Verdict, http,
 };
 use serde_json::{Map, Value, json};
 
@@ -125,28 +125,140 @@ fn vault() -> KeyVault {
     KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new())
 }
 
-/// A vault that a tenant and an authority are configured for.
-fn configured() -> KeyVault {
+/// A directory with the tenant imported.
+fn tenant_directory() -> Arc<Directory> {
     let directory = Arc::new(Directory::new());
     let tenant = json!({"organization": {"id": TENANT}});
     directory
         .import(tenant.as_object().expect("an object"), None)
         .expect("the tenant imports");
-    let vault = KeyVault::with_clock(directory, ServiceClock::new());
+    directory
+}
+
+/// A vault that a tenant and an authority are configured for.
+fn configured() -> KeyVault {
+    let vault = KeyVault::with_clock(tenant_directory(), ServiceClock::new());
+    configure_protection(&vault, false, None);
+    vault
+}
+
+/// Configures `vault` for the tenant and authority, with purge protection on when `protected`,
+/// over the configuration at version `replaces`, and returns the new configuration's version.
+fn configure_protection(vault: &KeyVault, protected: bool, replaces: Option<u64>) -> u64 {
     let input = Map::from_iter([(
         "document".to_owned(),
-        json!({"tenant": TENANT, "authority": "http://127.0.0.1:7499/", "grants": {}}),
+        json!({"tenant": TENANT, "authority": "http://127.0.0.1:7499/", "grants": {},
+            "purgeProtection": protected}),
     )]);
     let origins = Origins::new(Vec::new());
-    vault
+    let reply = vault
         .manage(&Manage {
             operation: "key-vault-configure",
             input: &input,
-            if_match: None,
+            if_match: replaces,
             origins: &origins,
         })
         .expect("the vault configures");
-    vault
+    let Reply::Item(Record {
+        version: Some(version),
+        ..
+    }) = reply
+    else {
+        panic!("the configuration and its version");
+    };
+    version
+}
+
+/// An authorization point that turns the vault's purge protection on while it decides, as an
+/// update landing between a request's authorization and its dispatch does, and then lets the
+/// request through as [`LetsRefusalsThrough`] does.
+#[derive(Debug)]
+struct ProtectsWhileDeciding {
+    vault: Arc<KeyVault>,
+    version: u64,
+}
+
+impl Authorizer for ProtectsWhileDeciding {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        configure_protection(&self.vault, true, Some(self.version));
+        LetsRefusalsThrough.decide(ask)
+    }
+}
+
+/// A purge runs under the one settings snapshot its authorization read. Purge protection turned on
+/// after that read and before the purge doesn't refuse it halfway, with the grants of one
+/// snapshot and the protection of another.
+#[test]
+fn a_purge_follows_the_settings_it_was_authorized_with() {
+    let vault = Arc::new(KeyVault::with_clock(
+        tenant_directory(),
+        ServiceClock::new(),
+    ));
+    let version = configure_protection(&vault, false, None);
+    let through = || Gate::new(Arc::new(LetsRefusalsThrough));
+    let response = send(&vault, &through(), "set-secret", &set(r#"{"value":"x"}"#));
+    assert_eq!(response.status(), http::StatusCode::OK);
+    let delete = request(http::Method::DELETE, "/secrets/s1?api-version=7.5", "");
+    let response = send(&vault, &through(), "delete-secret", &delete);
+    assert_eq!(response.status(), http::StatusCode::OK);
+
+    let purge = request(
+        http::Method::DELETE,
+        "/deletedsecrets/s1?api-version=7.5",
+        "",
+    );
+    let gate = Gate::new(Arc::new(ProtectsWhileDeciding {
+        vault: Arc::clone(&vault),
+        version,
+    }));
+    let response = send(&vault, &gate, "purge-secret", &purge);
+    assert_eq!(
+        response.status(),
+        http::StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(response.body())
+    );
+
+    // The next purge reads the protection the update turned on.
+    let response = send(&vault, &through(), "purge-secret", &purge);
+    assert_eq!(response.status(), http::StatusCode::FORBIDDEN);
+}
+
+/// A response reports the `recoveryLevel` of the settings its authorization read. Purge
+/// protection turned on after that read reaches the next response, not the current one.
+#[test]
+fn a_response_reports_the_recovery_level_it_was_authorized_with() {
+    let vault = Arc::new(KeyVault::with_clock(
+        tenant_directory(),
+        ServiceClock::new(),
+    ));
+    let version = configure_protection(&vault, false, None);
+    let through = || Gate::new(Arc::new(LetsRefusalsThrough));
+    let response = send(&vault, &through(), "set-secret", &set(r#"{"value":"x"}"#));
+    assert_eq!(response.status(), http::StatusCode::OK);
+
+    let gate = Gate::new(Arc::new(ProtectsWhileDeciding {
+        vault: Arc::clone(&vault),
+        version,
+    }));
+    let response = send(&vault, &gate, "get-secret", &get());
+    assert_eq!(
+        response.status(),
+        http::StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(response.body())
+    );
+    assert_eq!(
+        body(&response)["attributes"]["recoveryLevel"],
+        "Recoverable+Purgeable"
+    );
+
+    let response = send(&vault, &through(), "get-secret", &get());
+    assert_eq!(response.status(), http::StatusCode::OK);
+    assert_eq!(
+        body(&response)["attributes"]["recoveryLevel"],
+        "Recoverable"
+    );
 }
 
 /// With the standard gate a request that carries no token gets the vault's own `401` and its
