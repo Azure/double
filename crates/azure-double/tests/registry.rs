@@ -99,6 +99,30 @@ fn a_selected_service_starts_with_what_it_needs_and_nothing_else() {
 }
 
 #[test]
+fn status_gives_each_running_service_the_reason_it_started() {
+    let server = Instance::start(BIN, &["--service", "key-vault"]);
+
+    let status = server.call("GET", "/api/status", None, None).json();
+
+    let reasons: Vec<Value> = status["providers"]["running"]
+        .as_array()
+        .unwrap_or_else(|| panic!("status lists the running services: {status}"))
+        .iter()
+        .map(|service| json!([service["name"], service["reason"], service["path"]]))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            json!(["clock", "core", null]),
+            json!(["directory", "dependency", ["key-vault", "directory"]]),
+            json!(["key-vault", "asked", null]),
+            json!(["faults", "core", null]),
+        ],
+        "{status}"
+    );
+}
+
+#[test]
 fn a_host_whose_service_was_not_started_answers_not_started_naming_the_flag() {
     let server = Instance::start(BIN, &["--service", "key-vault"]);
 

@@ -117,7 +117,7 @@ class Cases(unittest.TestCase):
             binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
             "https://vault.azure-double.localhost:0", "--host-certificate",
-            authority["hostCertificate"], "--output", "json"
+            authority["hostCertificate"], "--service", "key-vault", "--output", "json"
         ], env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.stop, self.product)
         endpoints = json.loads(self.product.stdout.readline())["endpoints"]
@@ -129,6 +129,10 @@ class Cases(unittest.TestCase):
         self.http = local_session()
         self.http.verify = self.trust
         self.addCleanup(self.http.close)
+        status = self.http.get(self.portal + "api/status", timeout=10).json()
+        self.assertEqual(
+            sorted(service["name"] for service in status["providers"]["running"]),
+            ["clock", "directory", "faults", "key-vault"])
         document = {
             "organization": {"id": TENANT, "displayName": "Synthetic Tenant",
                              "verifiedDomains": [{"name": "synthetic.example", "isDefault": True}]},

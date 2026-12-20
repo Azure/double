@@ -392,7 +392,7 @@ sealed class Product : IDisposable
     var start = new ProcessStartInfo(Binary) { RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var arg in new[] { "start", "--portal-port", "0", "--resource-manager-port", "0",
             "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", "https://vault.azure-double.localhost:0",
-            "--host-certificate", authority.ExportHostCertificate(state),
+            "--host-certificate", authority.ExportHostCertificate(state), "--service", "key-vault",
             "--output", "json" }) start.ArgumentList.Add(arg);
     start.Environment["XDG_STATE_HOME"] = state;
     start.Environment.Remove("AZURE_DOUBLE_AUTHORITY_ROOT");
@@ -415,6 +415,11 @@ sealed class Product : IDisposable
 
   internal async Task Configure(HttpClient http, Authority authority)
   {
+    var status = JsonNode.Parse(await http.GetStringAsync(Portal + "api/status"))!;
+    var running = status["providers"]!["running"]!.AsArray()
+      .Select(service => service!["name"]!.GetValue<string>()).Order().ToArray();
+    Tests.Check(running.SequenceEqual(new[] { "clock", "directory", "faults", "key-vault" }),
+      $"The instance runs only Key Vault and what it needs, not {string.Join(", ", running)}.");
     var document = new JsonObject
     {
       ["organization"] = new JsonObject

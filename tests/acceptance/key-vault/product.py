@@ -6,6 +6,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import subprocess
 import tempfile
+from urllib.request import ProxyHandler, build_opener
 
 
 class Product:
@@ -34,12 +35,18 @@ class Product:
     self.process = subprocess.Popen([
       "/usr/local/bin/azure-double", "start", "--portal-port", "0",
       "--resource-manager-port", "0", "--authority-port", "0", "--graph-port", "0",
-      "--key-vault-origin", "https://localhost:18444", "--output", "json"
+      "--key-vault-origin", "https://localhost:18444", "--service", "key-vault",
+      "--output", "json"
     ], env=env, stdout=subprocess.PIPE, text=True)
     line = self.process.stdout.readline()
     if not line:
       raise RuntimeError("The product exited before publishing its endpoints.")
     ready = json.loads(line)
+    with build_opener(ProxyHandler({})).open(ready["endpoints"]["portal"] + "api/status",
+                                             timeout=10) as response:
+      running = sorted(service["name"] for service in json.load(response)["providers"]["running"])
+    if running != ["clock", "directory", "faults", "key-vault"]:
+      raise RuntimeError(f"The product runs {running}, not only Key Vault and what it needs.")
     root = subprocess.check_output([
       "/usr/local/bin/azure-double", "certificate", "export"
     ], env=env, text=True)

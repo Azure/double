@@ -1459,6 +1459,32 @@ fn unused_portal_stays_reserved_without_listening() {
     assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
 }
 
+/// The example provider lives in its own crate and its executable passes only its declarations,
+/// yet the status report lists it as running, as it lists a provider of the product.
+#[test]
+fn status_lists_the_example_provider_from_its_own_crate() {
+    let server = Server::start();
+
+    let status = server.call("GET", "/api/status", None, None).json();
+
+    let running = status["providers"]["running"]
+        .as_array()
+        .unwrap_or_else(|| panic!("status lists the running services: {status}"));
+    let example = running
+        .iter()
+        .find(|service| service["name"] == "example")
+        .unwrap_or_else(|| panic!("status lists the example service: {status}"));
+    assert_eq!(example["reason"], "asked", "{status}");
+    assert!(
+        example["hosts"]
+            .as_array()
+            .is_some_and(|hosts| hosts.contains(&json!("portal"))),
+        "{status}"
+    );
+    let answer = server.call("GET", "/example/v1.0/echo/served", None, None);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+}
+
 /// An instance started by a test, with the JSON object from its first line. Dropping it kills
 /// and reaps the process.
 struct Server {
