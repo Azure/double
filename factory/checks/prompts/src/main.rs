@@ -560,6 +560,27 @@ fn read_inputs(
     Ok(read)
 }
 
+/// A routed step's output under its schema and content checks. A reply to a route back keeps
+/// its earlier result, so a defect that result has too, under a check that changed after it
+/// passed, stays with it.
+fn judge_routed<'v>(
+    step: &str,
+    schema: &Path,
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    let mut judged = schema::validate(schema, output, contract)?;
+    judged.extend(routed(step, output, workflow, contract, input)?);
+    if let Some(earlier) = input(step) {
+        let mut before = schema::validate(schema, earlier, contract)?;
+        before.extend(routed(step, earlier, workflow, contract, input)?);
+        judged.retain(|found| !before.contains(found));
+    }
+    Ok(judged)
+}
+
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
 fn check_step(
     workflow: &Path,
@@ -592,27 +613,23 @@ fn check_step(
         defects.extend(asked);
         return Ok(defects);
     }
-    defects.extend(schema::validate(&schema, &output, contract)?);
+    if !ROUTED.contains(&step) {
+        defects.extend(schema::validate(&schema, &output, contract)?);
+    }
     defects.extend(question::repeated(
         &output, step, workflow, contract, &input,
     )?);
     let current = contract >= 2;
     match step {
-        "select-scope" => {
-            defects.extend(scope::select(&output, &Registry::load(workflow)?));
-            let request = input("service").and_then(Value::as_str);
-            defects.extend(outcome::check(&output, request));
-            let use_case = input("use-case").and_then(Value::as_str);
-            defects.extend(usecase::account(&output, use_case, contract >= 3));
+        step if ROUTED.contains(&step) => {
+            defects.extend(judge_routed(
+                step, &schema, &output, workflow, contract, &input,
+            )?);
             for asker in askers(contract) {
                 defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
             }
             defects.extend(scope::kept(&output, input(step)));
-            if contract >= 16 {
-                defects.extend(transports::contracted(&output));
-            }
         }
-        "discover-behavior" => defects.extend(discover(workflow, &output, contract, &input)?),
         "write-and-validate-scenarios" => {
             defects.extend(write_scenarios(
                 &output, workflow, contract, current, &input,
@@ -718,6 +735,46 @@ fn replay<'v>(
     }
 }
 
+/// The steps a build routes back to.
+const ROUTED: [&str; 2] = ["select-scope", "discover-behavior"];
+
+/// The rules on the result of `step`, one of `ROUTED`, besides its schema and the answers to a
+/// route back.
+fn routed<'v>(
+    step: &str,
+    value: &Value,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    let mut defects = Vec::new();
+    if step == "select-scope" {
+        defects.extend(scope::select(value, &Registry::load(workflow)?));
+        let request = input("service").and_then(Value::as_str);
+        defects.extend(outcome::check(value, request));
+        let use_case = input("use-case").and_then(Value::as_str);
+        defects.extend(usecase::account(value, use_case, contract >= 3));
+        if contract >= 16 {
+            defects.extend(transports::contracted(value));
+        }
+    } else {
+        let conditions = workflow::ambient_conditions(workflow)?;
+        let registry = Registry::load(workflow)?;
+        let scope = input("select-scope");
+        defects.extend(scope::discover(value, scope, &conditions, &registry));
+        if contract >= 5 {
+            defects.extend(forms::discovered(value, scope, &registry));
+        }
+        if contract >= 11 {
+            defects.extend(transports::inventoried(value, scope));
+        }
+        if contract >= 16 {
+            defects.extend(transports::chosen(value, scope));
+        }
+    }
+    Ok(defects)
+}
+
 /// The `write-and-validate-scenarios` rules, which read the scope and discovery they build on
 /// and, under `both`, the official result whose scenarios the double takes over. From contract 7
 /// the selected-sender rule needs the scope, so an absent scope is a defect rather than a skipped
@@ -777,38 +834,6 @@ fn write_scenarios<'v>(
         input("select-scope"),
         input("integrate-before-double"),
     ));
-    Ok(defects)
-}
-
-/// Checks discover-behavior's output under `contract`.
-fn discover<'v>(
-    workflow: &Path,
-    output: &Value,
-    contract: u8,
-    input: &dyn Fn(&str) -> Option<&'v Value>,
-) -> Result<Vec<Defect>, String> {
-    let conditions = workflow::ambient_conditions(workflow)?;
-    let registry = Registry::load(workflow)?;
-    let scope = input("select-scope");
-    let mut defects = scope::discover(output, scope, &conditions, &registry);
-    if contract >= 5 {
-        defects.extend(forms::discovered(output, scope, &registry));
-    }
-    if contract >= 11 {
-        defects.extend(transports::inventoried(output, scope));
-    }
-    if contract >= 16 {
-        defects.extend(transports::chosen(output, scope));
-    }
-    for asker in askers(contract) {
-        defects.extend(scope::answered(
-            output,
-            input(asker),
-            "discover-behavior",
-            contract >= 7,
-        ));
-    }
-    defects.extend(scope::kept(output, input("discover-behavior")));
     Ok(defects)
 }
 

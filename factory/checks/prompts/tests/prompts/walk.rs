@@ -1202,6 +1202,88 @@ pub(crate) fn pinned_evidence_return_keeps_a_scope_saved_without_flags() {
     );
 }
 
+/// A newer check put in place during a run can reject a scope that passed when it was saved.
+/// When the build then routes back to select-scope, a reply that adds the field the newer schema
+/// requires fails as a changed scope, and the reply that keeps the saved scope and answers the
+/// question passes, because the defect it keeps is the saved scope's. The run returns to the
+/// build and completes.
+pub(crate) fn evidence_return_keeps_a_scope_a_newer_check_rejects() {
+    let saved = fixture("select-scope");
+    let question = "Which API version lists resource groups?";
+    let mut asking = fixture("build-the-fake");
+    asking["needs_evidence"] = json!({ "select-scope": [{ "question": question }] });
+    let mut answered = saved.clone();
+    answered["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The selected API version, 2022-09-01.",
+        "sources": ["https://learn.microsoft.com/rest/api/resources/resource-groups/list"]
+    }]);
+    let mut reviewed = answered.clone();
+    reviewed["reviewed"] = json!(true);
+    let answers = [
+        ("select-scope", vec![reviewed, answered]),
+        ("build-the-fake", vec![asking, fixture("build-the-fake")]),
+    ];
+    let walk = Walk::new("walk-newer-check", &fixture("references"), &answers);
+    walk.start("mid", false);
+    let order: Value = serde_json::from_str(&walk.runner("mid", "next", &[])).unwrap();
+    assert_eq!(order["step"], "select-scope");
+    let file = walk.tree.write("select-scope-output", &saved);
+    let file = file.display().to_string();
+    let args = ["--step", "select-scope", "--output", &file, "--spent", "1"];
+    walk.runner("mid", "submit", &args);
+
+    // The operator puts a newer scope schema in place, which requires a field the saved scope
+    // lacks, and a new selection must give it.
+    let schema = "factory/workflows/schemas/scope.schema.json";
+    walk.tree.edit(
+        schema,
+        r#""official_search", "gaps"]"#,
+        r#""official_search", "gaps", "reviewed"]"#,
+    );
+    walk.tree.edit(
+        schema,
+        r#""properties": {
+    "service""#,
+        r#""properties": {
+    "reviewed": { "type": "boolean" },
+    "service""#,
+    );
+    walk.tree
+        .check("select-scope", &saved)
+        .names("select-scope: evidence-missing: /: missing properties 'reviewed'");
+    // The builds start from the branch's tip and leave the worktree clean, so the newer schema
+    // is committed and the builds return that commit.
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Require reviewed in the scope",
+    ));
+
+    let out = checked(&walk.resume("mid"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `mid` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = vec![
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-protocol-crates",
+        "build-the-fake",
+        "select-scope",
+        "select-scope",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+    let status = walk.runner("mid", "status", &[]);
+    assert!(
+        status.contains("changed-on-route-back: `reviewed`"),
+        "{status}"
+    );
+}
+
 /// The workflow that writes the docs for a run that finished without the docs step.
 const DOCS_WORKFLOW: &str = "factory/workflows/service-docs.yaml";
 
