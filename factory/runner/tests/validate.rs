@@ -596,7 +596,7 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 10] = [
+const VALID: [(&str, Edit); 11] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -635,6 +635,12 @@ const VALID: [(&str, Edit); 10] = [
         "branch that holds with a required input that may be null",
         |w| {
             holds(w, "block-fields.schema.json", "/nullable_input");
+        },
+    ),
+    (
+        "branch that holds with a fixed block whose input the step reads",
+        |w| {
+            holds(w, "block-fields.schema.json", "/fixed_read_input");
         },
     ),
     (
@@ -1267,6 +1273,18 @@ const CASES: &[(&str, &str, Edit)] = &[
          lists no workflow input that the step reads",
         |w| holds(w, "block-fields.schema.json", "/unread_input"),
     ),
+    (
+        "hold whose fixed block names an input the step doesn't read",
+        "step `select-scope`: branch hold `/fixed_unread_input` names a block whose `const` or \
+         `enum` lists only blocks whose `input` isn't a workflow input that the step reads",
+        |w| holds(w, "block-fields.schema.json", "/fixed_unread_input"),
+    ),
+    (
+        "hold whose listed blocks name only inputs the step doesn't read",
+        "step `select-scope`: branch hold `/listed_unread_inputs` names a block whose `const` or \
+         `enum` lists only blocks whose `input` isn't a workflow input that the step reads",
+        |w| holds(w, "block-fields.schema.json", "/listed_unread_inputs"),
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1308,6 +1326,8 @@ const CHECKER_ONLY: &[&str] = &[
     "hold whose cause const and enum share no value",
     "hold whose closed block leaves out clears",
     "hold whose required input names no input the step reads",
+    "hold whose fixed block names an input the step doesn't read",
+    "hold whose listed blocks name only inputs the step doesn't read",
 ];
 
 #[test]
@@ -1424,6 +1444,20 @@ const SUBSET: &[(&str, Option<&str>)] = &[
         Some("names a property that can't hold a block"),
     ),
     ("/listed", Some("names a property that can't hold a block")),
+    (
+        "/untyped/block",
+        Some(
+            "passes through `schemas/subset.schema.json#/properties/untyped`, which allows an \
+             array",
+        ),
+    ),
+    (
+        "/scalar/block",
+        Some(
+            "passes through `schemas/subset.schema.json#/properties/scalar`, which can't be an \
+             object",
+        ),
+    ),
     ("/guarded/block", None),
     ("/referenced", None),
 ];

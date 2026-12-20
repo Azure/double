@@ -37,7 +37,9 @@
       "else": { "not": { "required": ["block"] } },
       "properties": { "flag": { "type": "boolean" }, "block": { "$ref": "#/$defs/block" } }
     },
-    "referenced": { "$ref": "#/$defs/block", "description": "The block.", "x-note": "Annotated." }
+    "referenced": { "$ref": "#/$defs/block", "description": "The block.", "x-note": "Annotated." },
+    "untyped": { "properties": { "block": { "$ref": "#/$defs/block" } } },
+    "scalar": { "type": "string", "properties": { "block": { "$ref": "#/$defs/block" } } }
   },
   "$defs": {
     "text": { "type": "string", "pattern": "\\S", "minLength": 1 },

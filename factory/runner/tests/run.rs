@@ -1237,6 +1237,114 @@ fn a_walk_reused_to_complete_is_reused_again_on_each_later_walk() {
     }
 }
 
+/// `OPTIONAL`, where `extra` routes back to `choose` when it asks something, and `choose` also
+/// declares `extra` an optional input that its validation reads.
+const OPTIONAL_ROUTED: &str = r#"
+name: optional
+inputs: [scope]
+required_checks: [scenarios]
+start: choose
+steps:
+  - id: choose
+    kind: agent
+    agent: Linden
+    inputs: [scope]
+    optional_inputs: [extra]
+    output_schema: result.schema.json
+    validation: [git, rev-parse, --sq-quote, "{input:extra}"]
+    transitions:
+      success: write
+      failure: choose
+      branches:
+        - when: /expectation
+          to: extra
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: extra
+    kind: agent
+    agent: Rowan
+    inputs: [scope, choose]
+    output_schema: asks.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: write
+      failure: extra
+      branches:
+        - when: /needs_evidence
+          to: choose
+          route_back: 1
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: write
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    optional_inputs: [extra]
+    output_schema: result.schema.json
+    validation: [git, rev-parse, --sq-quote, "{input:extra}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: write }
+    limits: { attempts: 2, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// A declared optional input whose step takes part in a route back is empty, not `none`, until
+/// that step passes: when `choose` sends the run straight to `write`, `extra` is empty in the
+/// prompt and validation argument of `choose`, the step it routes back to, and of `write`. While
+/// its route back is active, `choose` reads the question `extra` asked.
+#[test]
+fn an_optional_input_that_routes_back_is_empty_until_its_step_passes() {
+    let s = Scratch::new("optional-routed");
+    let asks = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("asks.schema.json"), asks).unwrap();
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::create_dir_all(&prompts).unwrap();
+    for step in ["choose", "write"] {
+        fs::write(
+            prompts.join(format!("{step}.md")),
+            "Extra: [{input:extra}]\n",
+        )
+        .unwrap();
+    }
+    let first_line = |order: &Value| {
+        let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+        prompt.lines().next().unwrap_or_default().to_owned()
+    };
+
+    s.start("skipped", OPTIONAL_ROUTED, "9", &["scope=scope.txt"]);
+    let mut seen = Vec::new();
+    for step in ["choose", "write"] {
+        let order = s.next("skipped");
+        assert_eq!(order["step"], step, "{order}");
+        s.submit("skipped", step, "{\"expectation\": false}\n", "1");
+        let checked = s.results("skipped", step)[0]["validation"][3].clone();
+        seen.push((first_line(&order), checked));
+    }
+    assert_eq!(s.next("skipped"), "run `skipped` is complete");
+    let empty = ("Extra: []".to_owned(), json!(""));
+    assert_eq!(seen, [empty.clone(), empty]);
+
+    s.start("asked", OPTIONAL_ROUTED, "9", &["scope=scope.txt"]);
+    s.next("asked");
+    s.submit("asked", "choose", "{\"expectation\": true}\n", "1");
+    assert_eq!(s.next("asked")["step"], "extra");
+    s.submit(
+        "asked",
+        "extra",
+        r#"{"needs_evidence": ["Which scope?"]}"#,
+        "1",
+    );
+    let order = s.next("asked");
+    assert_eq!(order["step"], "choose", "{order}");
+    let asking = order["inputs"]["extra"].as_str().unwrap().to_owned();
+    s.submit("asked", "choose", "{\"expectation\": true}\n", "1");
+    let checked = s.results("asked", "choose")[1]["validation"][3].clone();
+    assert_eq!(
+        (first_line(&order), checked),
+        (format!("Extra: [{asking}]"), json!(asking))
+    );
+}
+
 /// `choose` holds the run with the block in its checked output. `record` reads `notes`, which
 /// `choose` doesn't read.
 const HELD: &str = r#"
@@ -3105,6 +3213,120 @@ fn pinned_step_reads_none_for_its_own_output() {
     assert_eq!(next["step"], "scenarios", "{next}");
     let prompt = fs::read_to_string(next["prompt"].as_str().unwrap()).unwrap();
     assert!(prompt.starts_with("Replace `none`."), "{prompt}");
+}
+
+/// `scope` routes back to `intake` when it needs evidence, and holds the run with its block when
+/// it says `held`. `build` routes back to `scope`, and only `build` reads `notes`.
+const ANSWER_HOLDS: &str = r#"
+name: answer-holds
+inputs: [request, notes]
+required_checks: [built]
+start: intake
+steps:
+  - id: intake
+    kind: agent
+    agent: Marin
+    inputs: [request]
+    output_schema: any.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: scope, failure: intake }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: scope
+    kind: agent
+    agent: Sage
+    inputs: [intake, request]
+    output_schema: scope.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: build
+      failure: scope
+      branches:
+        - when: /needs_evidence
+          to: intake
+          route_back: 2
+        - when: /held
+          to: blocked
+          hold: /block
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope, notes]
+    output_schema: build.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [built]
+    transitions:
+      success: complete
+      failure: build
+      branches:
+        - when: /needs_evidence
+          to: scope
+          route_back: 2
+    limits: { attempts: 4, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// An answer to a route back that a later walk reuses outside that route back takes the step's
+/// ordinary transition, which passes over route backs, and holds the run with the block of the
+/// branch that transition takes. Here `scope` answers the build with a question of its own and a
+/// hold. After `supply` of new `notes`, which only the build reads, the walk reuses that answer,
+/// and the run blocks with the hold and the input that resumes it.
+#[test]
+fn a_reused_answer_holds_with_the_branch_its_move_takes() {
+    let s = Scratch::new("route-back-hold");
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let asks = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("build.schema.json"), asks).unwrap();
+    let scope = json!({
+        "type": "object",
+        "properties": {
+            "needs_evidence": { "type": "array" },
+            "held": { "type": "boolean" },
+            "block": { "type": "object" },
+        },
+    });
+    fs::write(s.work.join("scope.schema.json"), scope.to_string()).unwrap();
+    fs::write(s.work.join("request.txt"), "widgets\n").unwrap();
+    fs::write(s.work.join("notes.txt"), "first\n").unwrap();
+    s.start(
+        "r",
+        ANSWER_HOLDS,
+        "9",
+        &["request=request.txt", "notes=notes.txt"],
+    );
+    let block = json!({
+        "cause": "The request names no outcome.",
+        "input": "request",
+        "clears": "One `Outcome:` line in the request.",
+    });
+    let answer = json!({ "needs_evidence": ["Which outcome?"], "held": true, "block": block });
+    let walk = [
+        ("intake", json!({})),
+        ("scope", json!({})),
+        (
+            "build",
+            json!({ "needs_evidence": ["What does the request ask?"] }),
+        ),
+        ("scope", answer),
+    ];
+    for (step, output) in walk {
+        let order = s.next("r");
+        assert_eq!(order["step"], step, "{order}");
+        s.submit("r", step, &output.to_string(), "1");
+    }
+    assert_eq!(s.status("r")["current"], "build");
+
+    fs::write(s.work.join("notes.txt"), "second\n").unwrap();
+    s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+    let blocked = s.next("r")["blocked"].clone();
+    assert_eq!(
+        (&blocked["step"], &blocked["resume_when"], &blocked["hold"]),
+        (&json!("scope"), &json!("a new `request` input"), &block),
+        "{blocked:#}"
+    );
+    assert_eq!(s.results("r", "scope").len(), 2);
 }
 
 /// A build whose ordinary success goes to discovery, the same step its route back goes to.

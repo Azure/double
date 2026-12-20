@@ -45,6 +45,18 @@
       "type": "object",
       "required": ["cause", "clears", "input"],
       "properties": { "input": { "enum": ["target-base", "select-scope"] } }
+    },
+    "fixed_read_input": {
+      "const": { "cause": "No outcome.", "clears": "An outcome.", "input": "versions" }
+    },
+    "fixed_unread_input": {
+      "const": { "cause": "No outcome.", "clears": "An outcome.", "input": "target-base" }
+    },
+    "listed_unread_inputs": {
+      "enum": [
+        { "cause": "No outcome.", "clears": "An outcome.", "input": "target-base" },
+        { "cause": "No outcome.", "clears": "An outcome.", "input": "select-scope" }
+      ]
     }
   }
 }
