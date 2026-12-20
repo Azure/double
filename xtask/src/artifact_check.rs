@@ -23,11 +23,13 @@ use serde_json::{Value, json};
 
 use crate::package::{self, PACKAGE, SUMS};
 use crate::release;
+use crate::version;
 use crate::workspace_root;
 
 mod image;
 
-const USAGE: &str = "Usage: cargo xtask artifact-check [--dir <directory>] [--version <version>]";
+const USAGE: &str =
+    "Usage: cargo xtask artifact-check [--dir <directory>] [--release | --version <version>]";
 /// The container engine the check runs.
 pub(crate) const ENGINE: &str = "podman";
 /// Azure Linux 4 core, tag `4-2026120601`, pinned by digest so every run starts from the same
@@ -53,9 +55,10 @@ const UNROUTED: &str = "azure-double-artifact-check/unrouted";
 type Check = Result<(), String>;
 
 /// Checks the release in `--dir`, or in `target/package` by default. The files and the installed
-/// CLI must have the version after `--version`, or the version of the `azure-double` package by
-/// default. A release passes the version it built, since its manifest may already name the next
-/// development version when the check runs again.
+/// CLI must have the version after `--version`, the version of the `azure-double` package with
+/// `--release`, or by default the checkout's [`version::identity`], as `cargo xtask package`
+/// gives them. A release passes the version it built, since its manifest may already name the
+/// next development version when the check runs again.
 ///
 /// # Errors
 ///
@@ -63,10 +66,17 @@ type Check = Result<(), String>;
 /// match `SHA256SUMS` or aren't this version's release, the container can't start, any check
 /// fails, or cleanup fails.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let Arguments { dir, version } = parse(args)?;
+    let Arguments {
+        dir,
+        version,
+        release,
+    } = parse(args)?;
     let metadata = package::metadata()?;
     let dir = dir.unwrap_or_else(|| package::default_out_dir(&metadata));
-    let version = version.unwrap_or_else(|| metadata.version.clone());
+    let version = match version {
+        Some(version) => version,
+        None => version::identity(workspace_root(), &metadata.version, release)?,
+    };
     let listing = read_listing(&dir, &version)?;
     let engine = ENGINE;
     if !Command::new(engine)
@@ -126,25 +136,32 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
 struct Arguments {
     dir: Option<PathBuf>,
     version: Option<String>,
+    release: bool,
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
     let mut parsed = Arguments {
         dir: None,
         version: None,
+        release: false,
     };
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
+        if flag == "--release" && !parsed.release && parsed.version.is_none() {
+            parsed.release = true;
+            continue;
+        }
         let value = args.next().ok_or(USAGE)?;
         if flag == "--dir" && parsed.dir.is_none() {
             parsed.dir = Some(PathBuf::from(value));
-        } else if flag == "--version" && parsed.version.is_none() {
+        } else if flag == "--version" && parsed.version.is_none() && !parsed.release {
             let version = value
                 .into_string()
                 .map_err(|value| format!("--version {} is not UTF-8. {USAGE}", value.display()))?;
-            if !release::is_version(&version) {
+            if !release::is_build_version(&version) {
                 return Err(format!(
-                    "--version must be a version such as 1.2.3 or 1.2.3-rc.1, not {version:?}. {USAGE}"
+                    "--version must be a version such as 1.2.3, 1.2.3-rc.1, or \
+                     1.2.3-dev+0123456789ab, not {version:?}. {USAGE}"
                 ));
             }
             parsed.version = Some(version);
@@ -1605,21 +1622,40 @@ mod tests {
             parse(args(&[])),
             Ok(Arguments {
                 dir: None,
-                version: None
+                version: None,
+                release: false
+            })
+        );
+        assert_eq!(
+            parse(args(&["--release", "--dir", "assets"])),
+            Ok(Arguments {
+                dir: Some(PathBuf::from("assets")),
+                version: None,
+                release: true
             })
         );
         assert_eq!(
             parse(args(&["--dir", "assets", "--version", "0.2.0"])),
             Ok(Arguments {
                 dir: Some(PathBuf::from("assets")),
-                version: Some("0.2.0".to_owned())
+                version: Some("0.2.0".to_owned()),
+                release: false
             })
         );
         assert_eq!(
             parse(args(&["--version", "0.2.0-next.14"])),
             Ok(Arguments {
                 dir: None,
-                version: Some("0.2.0-next.14".to_owned())
+                version: Some("0.2.0-next.14".to_owned()),
+                release: false
+            })
+        );
+        assert_eq!(
+            parse(args(&["--version", "0.2.0-dev+0123456789ab.dirty"])),
+            Ok(Arguments {
+                dir: None,
+                version: Some("0.2.0-dev+0123456789ab.dirty".to_owned()),
+                release: false
             })
         );
     }
@@ -1629,9 +1665,17 @@ mod tests {
         assert_eq!(
             parse(args(&["--version", "v0.2.0"])),
             Err(format!(
-                "--version must be a version such as 1.2.3 or 1.2.3-rc.1, not \"v0.2.0\". {USAGE}"
+                "--version must be a version such as 1.2.3, 1.2.3-rc.1, or \
+                 1.2.3-dev+0123456789ab, not \"v0.2.0\". {USAGE}"
             ))
         );
+        for both in [
+            &["--release", "--version", "0.2.0"][..],
+            &["--version", "0.2.0", "--release"],
+            &["--release", "--release"],
+        ] {
+            assert_eq!(parse(args(both)), Err(USAGE.to_owned()), "{both:?}");
+        }
         assert_eq!(parse(args(&["--version"])), Err(USAGE.to_owned()));
         assert_eq!(
             parse(args(&["--version", "0.2.0", "--version", "0.2.1"])),

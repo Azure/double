@@ -102,7 +102,7 @@ To run a published build in a container, follow [Installation](../README.md#inst
 
 ### Install on Linux
 
-1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs Rust 1.100.1, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path:
+1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs Rust 1.100.1, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path. A build from source names itself with a development version, such as `0.1.0-dev+3f2a9c1d4b5e`, which names the commit it built, so it is never mistaken for a release. [cargo xtask version](xtask.md#cargo-xtask-version) lists the forms:
 
    ```bash runnable build copy=target/package
    cargo xtask package
@@ -111,19 +111,19 @@ To run a published build in a container, follow [Installation](../README.md#inst
    ```console output
    ...
        Finished `release` profile [optimized] target(s) in [..]
-   [..]  azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
-   [..]  azure-double-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+   [..]  azure-double-0.1.0-dev[..]-x86_64-unknown-linux-gnu-install.sh
+   [..]  azure-double-0.1.0-dev[..]-x86_64-unknown-linux-gnu.tar.gz
    [..]/target/package
    ```
 
 2. Run the installer. It copies `azure-double` to `~/.local/bin`. No host-name or machine trust change is needed:
 
    ```bash runnable
-   sh target/package/azure-double-0.1.0-x86_64-unknown-linux-gnu-install.sh
+   sh target/package/azure-double-*-x86_64-unknown-linux-gnu-install.sh
    ```
 
    ```console output
-   Installed azure-double 0.1.0 in /home/dev/.local/bin/azure-double.
+   Installed azure-double 0.1.0-dev[..] in /home/dev/.local/bin/azure-double.
    ```
 
    If it says instead that `~/.local/bin` isn't on `PATH`, add that folder to `PATH` and run the installer again, as [Install the CLI](cli.md#install-the-cli) describes.
@@ -151,8 +151,10 @@ To run a published build in a container, follow [Installation](../README.md#inst
    ```
 
    ```console output
-   azure-double 0.1.0
+   azure-double 0.1.0-dev[..]
    ```
+
+   A build from source prints a development version. On Windows, `cargo install` doesn't read Git, so it prints `azure-double 0.1.0-dev`.
 
 ## Start Azure Double
 
@@ -194,7 +196,7 @@ To run a published build in a container, follow [Installation](../README.md#inst
    ```
 
    ```console output
-   {"status":"ready","version":"0.1.0","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
+   {"status":"ready","version":"0.1.0-dev[..]","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"]}
    ```
 
 ## Try it: check a group membership

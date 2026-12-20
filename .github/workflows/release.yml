@@ -143,25 +143,28 @@ jobs:
 
       # The pinned image is a multi-architecture index, so this arm64 runner runs its arm64
       # image. The task builds the static executable natively, with no cross compiler.
+      # --release here and in the image, artifact-check, and merge steps names the files and the
+      # executable with the manifest's version. A stable release builds before its tag exists,
+      # so without it the files would carry the development version of the commit.
       - name: Build the aarch64-unknown-linux-musl installer and archive
         run: |
           podman run --rm --volume "$GITHUB_WORKSPACE:/double" --volume "$RUNNER_TEMP:/runner-temp" \
             --workdir /double --env PORTAL=false "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
               bash xtask/ci/prepare.sh system tools musl
               export PATH="$HOME/.cargo/bin:$PATH"
-              cargo xtask package --target aarch64-unknown-linux-musl --out-dir /runner-temp/linux-arm64'
+              cargo xtask package --release --target aarch64-unknown-linux-musl --out-dir /runner-temp/linux-arm64'
 
       # The runner image includes Podman and rustup. The image task builds the arm64 container
       # image from container/Containerfile around the executable of the checked arm64 archive,
       # with no network, and adds the saved image to SHA256SUMS.
       - name: Build the Linux arm64 container image
-        run: cargo xtask image --dir "$RUNNER_TEMP/linux-arm64"
+        run: cargo xtask image --release --dir "$RUNNER_TEMP/linux-arm64"
 
       # artifact-check installs and runs the arm64 files with no network, in the arm64 images of
       # the pinned Azure Linux 4 image and of the images that xtask/ci/distribution-images pins.
       # It loads the arm64 container image and runs it read-only with no network.
       - name: Run cargo xtask artifact-check
-        run: cargo xtask artifact-check --dir "$RUNNER_TEMP/linux-arm64"
+        run: cargo xtask artifact-check --release --dir "$RUNNER_TEMP/linux-arm64"
 
       # The release-files job merges these files with the x86-64 files, and checks them against
       # this SHA256SUMS first.
@@ -208,26 +211,27 @@ jobs:
       # executable links musl statically, so it runs on other Linux distributions too. Both build
       # jobs build the same commit: the dispatched commit, whose version the release tool
       # releases because the workflow passes it no version, or the build commit of a channel
-      # build, whose version the workflow passes.
+      # build, whose version the workflow passes. --release names the files and the executable
+      # with the manifest's version, as in the arm64 job.
       - name: Build the x86_64-unknown-linux-musl installer and archive
         run: |
           podman run --rm --volume "$GITHUB_WORKSPACE:/double" --volume "$RUNNER_TEMP:/runner-temp" \
             --workdir /double --env PORTAL=false "$(cat "$IMAGE_FILE")" bash -euo pipefail -c '
               bash xtask/ci/prepare.sh system tools musl
               export PATH="$HOME/.cargo/bin:$PATH"
-              cargo xtask package --target x86_64-unknown-linux-musl --out-dir /runner-temp/linux-x86-64'
+              cargo xtask package --release --target x86_64-unknown-linux-musl --out-dir /runner-temp/linux-x86-64'
 
       # The runner image includes Podman and rustup. The image task builds the x86-64 container
       # image around the executable of the checked x86-64 archive, with no network, and adds it
       # to SHA256SUMS.
       - name: Build the Linux x86-64 container image
-        run: cargo xtask image --dir "$RUNNER_TEMP/linux-x86-64"
+        run: cargo xtask image --release --dir "$RUNNER_TEMP/linux-x86-64"
 
       # artifact-check installs and runs the Linux x86-64 files with no network, in the pinned
       # image and in the images that xtask/ci/distribution-images pins, and loads and runs the
       # x86-64 container image.
       - name: Run cargo xtask artifact-check
-        run: cargo xtask artifact-check --dir "$RUNNER_TEMP/linux-x86-64"
+        run: cargo xtask artifact-check --release --dir "$RUNNER_TEMP/linux-x86-64"
 
       # artifact-check runs the installed CLI, so this step also runs the one in the Linux archive.
       - name: Check that the archived Linux x86-64 azure-double prints the release version
@@ -299,7 +303,7 @@ jobs:
       # writes the files with one SHA256SUMS.
       - name: Merge the checked files of both builds
         run: |
-          cargo xtask package --merge "$RUNNER_TEMP/linux-x86-64" --merge "$RUNNER_TEMP/linux-arm64" \
+          cargo xtask package --release --merge "$RUNNER_TEMP/linux-x86-64" --merge "$RUNNER_TEMP/linux-arm64" \
             --out-dir "$RUNNER_TEMP/release-files"
 
       # The release job's package command downloads these files by name and attaches them

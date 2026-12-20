@@ -38,9 +38,10 @@ pub fn image_name(version: &str, target: &str) -> String {
 
 /// The name and tag the image file gives the image it loads, such as
 /// `localhost/azure-double:0.1.0`. Podman names a local image under `localhost`, and Docker
-/// loads it under the same name.
+/// loads it under the same name. An image tag can't hold `+`, so the `+` before a build's commit,
+/// as in `0.1.0-dev+0123456789ab`, becomes `-`.
 pub fn image_tag(version: &str) -> String {
-    format!("localhost/{PACKAGE}:{version}")
+    format!("localhost/{PACKAGE}:{}", version.replace('+', "-"))
 }
 
 /// Checks that `bytes`, the file `name`, is the image of `version` for `target` around
@@ -470,6 +471,10 @@ mod tests {
             ]
         );
         assert_eq!(image_tag("1.2.3"), "localhost/azure-double:1.2.3");
+        assert_eq!(
+            image_tag("1.2.3-dev+0123456789ab.dirty"),
+            "localhost/azure-double:1.2.3-dev-0123456789ab.dirty"
+        );
     }
 
     #[test]

@@ -283,7 +283,7 @@ impl Served {
 fn status(portal: &str, providers: &serde_json::Value) -> Response<Full<Bytes>> {
     let body = format!(
         "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}}}\n",
-        env!("CARGO_PKG_VERSION"),
+        cli::BUILD_VERSION,
         serde_json::Value::from(cli::CAPABILITIES),
     );
     let mut response = Response::new(Full::new(Bytes::from(body)));

@@ -1,5 +1,9 @@
 //! Exercises the CLI as a person or script running the executable.
 
+#[path = "support/build_version.rs"]
+mod build_version;
+
+use build_version::build_version;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -41,7 +45,7 @@ fn version_output_is_machine_readable() {
     assert_eq!(output.stderr, b"");
     assert_eq!(
         output.stdout,
-        format!("azure-double {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+        format!("azure-double {}\n", build_version()).as_bytes()
     );
 }
 
@@ -275,7 +279,7 @@ fn portal_rejects_invalid_arguments_with_group_help() {
 /// Checks that run the executable with its standard streams on a pseudo-terminal.
 #[cfg(target_os = "linux")]
 mod terminal {
-    use super::{Command, Stdio, run};
+    use super::{Command, Stdio, build_version, run};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -415,7 +419,7 @@ mod terminal {
         let terminal = show(r#""$AZURE_DOUBLE" --version"#, &[]);
         assert_eq!(
             terminal,
-            format!("azure-double {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+            format!("azure-double {}\n", build_version()).as_bytes()
         );
     }
 }

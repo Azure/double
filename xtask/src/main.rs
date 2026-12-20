@@ -23,6 +23,7 @@ mod release;
 #[cfg(test)]
 mod required_checks;
 mod run;
+mod version;
 mod workspace_lints;
 
 use std::env;
@@ -42,7 +43,7 @@ Tasks:
                  Podman and check the CLI and each listener, and check
                  every file against SHA256SUMS. It runs the Linux build
                  for the engine's architecture.
-                 --dir <directory>, --version <version>
+                 --dir <directory>, --release or --version <version>
   bench          Time the startup and requests of an optimized azure-double
                  and the state store's operations, and print a summary.
                  --exe <path> times another build, --samples <count> sets
@@ -76,7 +77,7 @@ Tasks:
   guide-check    Run each command in docs/building.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
-  image [--dir <directory>]
+  image [--release] [--dir <directory>]
                  Build the container image around the static Linux executable
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
@@ -110,11 +111,18 @@ Tasks:
                  target/package, or in --out-dir <directory>.
                  --merge <directory> --merge <directory> combines the
                  checked files of each static build into one release
-                 with one SHA256SUMS, without rebuilding
+                 with one SHA256SUMS, without rebuilding. --release names
+                 the files with the manifest's version, not the build's
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
-  run            Manage one worktree's hermetic run (cargo xtask run for usage)";
+  run            Manage one worktree's hermetic run (cargo xtask run for usage)
+  version [--release] [<root>]
+                 Print the version that package, image, and artifact-check give
+                 a build of this checkout, or of the one at <root>: exact for a
+                 stamped or tagged commit, <version>-dev+<commit> otherwise,
+                 with .dirty for tracked changes. --release prints the
+                 manifest's version";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
@@ -151,6 +159,7 @@ fn main() -> ExitCode {
         },
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
+        Some("version") => version::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

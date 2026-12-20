@@ -54,6 +54,24 @@ pub fn is_version(text: &str) -> bool {
         })
 }
 
+/// Whether `text` is a [release version](is_version), optionally followed by build metadata: `+`
+/// and dot-separated identifiers of ASCII letters, digits, and hyphens, such as the commit of a
+/// development build in `0.1.0-dev+0123456789ab.dirty`.
+pub fn is_build_version(text: &str) -> bool {
+    match text.split_once('+') {
+        Some((version, build)) => {
+            is_version(version)
+                && build.split('.').all(|identifier| {
+                    !identifier.is_empty()
+                        && identifier
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                })
+        }
+        None => is_version(text),
+    }
+}
+
 /// Whether `text` is a number without a leading zero, unless it is `0`.
 fn is_number(text: &str) -> bool {
     !text.is_empty()
@@ -63,7 +81,7 @@ fn is_number(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_version;
+    use super::{is_build_version, is_version};
 
     #[test]
     fn accepts_three_numbers_and_an_optional_pre_release() {
@@ -95,6 +113,16 @@ mod tests {
             "1.2-rc.1",
         ] {
             assert!(!is_version(text), "{text:?} is not a version");
+        }
+    }
+
+    #[test]
+    fn a_build_version_may_add_build_metadata() {
+        for version in ["0.1.0", "0.1.0-dev+0123456789ab", "0.1.0-next.3+0123456789ab.dirty"] {
+            assert!(is_build_version(version), "{version} is a build version");
+        }
+        for text in ["0.1.0+", "0.1.0+a..b", "0.1.0+a+b", "0.1.0+a_b", "01.1.0+a"] {
+            assert!(!is_build_version(text), "{text:?} is not a build version");
         }
     }
 }

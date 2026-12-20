@@ -15,11 +15,12 @@ use flate2::{Compression, GzBuilder};
 
 use crate::artifact_check::{self, ENGINE};
 use crate::package::{self, SUMS};
-use crate::{release, workspace_root};
+use crate::{release, version, workspace_root};
 
-const USAGE: &str = "Usage: cargo xtask image [--dir <directory>]";
+const USAGE: &str = "Usage: cargo xtask image [--release] [--dir <directory>]";
 
-/// Builds the image file for the release in `--dir`, or in `target/package` by default.
+/// Builds the image file for the release in `--dir`, or in `target/package` by default. The
+/// files carry this checkout's [`version::identity`], or with `--release` the manifest's version.
 ///
 /// # Errors
 ///
@@ -27,7 +28,7 @@ const USAGE: &str = "Usage: cargo xtask image [--dir <directory>]";
 /// archive doesn't match `SHA256SUMS` or isn't this version's, the directory already holds the
 /// image file, Podman already has an image with the image's tag, or a file can't be written.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let dir = parse(args)?;
+    let (dir, release) = parse(args)?;
     let arch = artifact_check::engine_arch(ENGINE)?;
     let target = release::STATIC_TARGETS
         .into_iter()
@@ -35,7 +36,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         .ok_or_else(|| format!("No static Linux target is for {arch}."))?;
     let metadata = package::metadata()?;
     let dir = dir.unwrap_or_else(|| package::default_out_dir(&metadata));
-    let version = &metadata.version;
+    let version = &version::identity(workspace_root(), &metadata.version, release)?;
     let executable = checked_executable(&dir, version, target)?;
     let name = package::image_name(version, target);
     let tag = package::image_tag(version);
@@ -75,13 +76,20 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     Ok(())
 }
 
-fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
+/// The directory after `--dir`, if any, and whether `--release` was given.
+fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(Option<PathBuf>, bool), String> {
+    let (mut dir, mut release) = (None, false);
     let mut args = args.into_iter();
-    match (args.next(), args.next(), args.next()) {
-        (None, ..) => Ok(None),
-        (Some(flag), Some(dir), None) if flag == "--dir" => Ok(Some(PathBuf::from(dir))),
-        _ => Err(USAGE.into()),
+    while let Some(flag) = args.next() {
+        if flag == "--release" && !release {
+            release = true;
+        } else if flag == "--dir" && dir.is_none() {
+            dir = Some(PathBuf::from(args.next().ok_or(USAGE)?));
+        } else {
+            return Err(USAGE.into());
+        }
     }
+    Ok((dir, release))
 }
 
 /// The executable in the archive of `version` for `target` in `dir`, after checking the archive
@@ -180,15 +188,20 @@ mod tests {
 
     #[test]
     fn parses_the_directory() {
-        assert_eq!(parse(args(&[])), Ok(None));
+        assert_eq!(parse(args(&[])), Ok((None, false)));
         assert_eq!(
             parse(args(&["--dir", "out"])),
-            Ok(Some(PathBuf::from("out")))
+            Ok((Some(PathBuf::from("out")), false))
+        );
+        assert_eq!(
+            parse(args(&["--release", "--dir", "out"])),
+            Ok((Some(PathBuf::from("out")), true))
         );
         for wrong in [
             &["--dir"][..],
             &["--out", "x"],
             &["--dir", "a", "--dir", "b"],
+            &["--release", "--release"],
         ] {
             assert_eq!(parse(args(wrong)), Err(USAGE.to_owned()), "{wrong:?}");
         }

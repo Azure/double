@@ -31,7 +31,7 @@ use flate2::{Compression, GzBuilder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{artifact_check, cargo, notices, release, workspace_root};
+use crate::{artifact_check, cargo, notices, release, version, workspace_root};
 
 /// The package whose executable a release ships.
 pub const PACKAGE: &str = release::PACKAGES[0];
@@ -40,12 +40,16 @@ pub const DEFAULT_TARGET: &str = release::LOCAL_TARGET;
 /// The checksum file beside the artifacts.
 pub const SUMS: &str = "SHA256SUMS";
 
-const USAGE: &str = "Usage: cargo xtask package [--out-dir <directory>] [--target <target>]\n       \
-                     cargo xtask package [--out-dir <directory>] --merge <directory> \
+const USAGE: &str = "Usage: cargo xtask package [--release] [--out-dir <directory>] \
+                     [--target <target>]\n       \
+                     cargo xtask package [--release] [--out-dir <directory>] --merge <directory> \
                      --merge <directory>";
 const LICENSE: &str = "share/doc/azure-double/LICENSE";
 const NOTICES: &str = "share/doc/azure-double/THIRD-PARTY-NOTICES.txt";
 const BLOCK: usize = 512;
+/// The variable that gives the executable the version it reports, which
+/// `crates/azure-double/src/cli.rs` reads.
+const VERSION_VARIABLE: &str = "AZURE_DOUBLE_VERSION";
 
 /// The product version and the directory Cargo builds into, as `cargo metadata` reports them.
 #[derive(Debug)]
@@ -279,12 +283,19 @@ struct Options {
     target: String,
     /// The directories whose checked files `--merge` combines. Empty builds `target`.
     merge: Vec<PathBuf>,
+    /// Whether the files carry the manifest's version, as a release does, rather than the
+    /// checkout's [`version::identity`].
+    release: bool,
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
-    let (mut out_dir, mut target, mut merge) = (None, None, Vec::new());
+    let (mut out_dir, mut target, mut merge, mut release) = (None, None, Vec::new(), false);
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
+        if flag == "--release" && !release {
+            release = true;
+            continue;
+        }
         let value = args.next().ok_or(USAGE)?;
         match flag.to_str() {
             Some("--out-dir") if out_dir.is_none() => out_dir = Some(PathBuf::from(value)),
@@ -321,6 +332,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
         out_dir,
         target,
         merge,
+        release,
     })
 }
 
@@ -336,11 +348,13 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         out_dir,
         target,
         merge,
+        release,
     } = parse(args)?;
     if !merge.is_empty() {
         let metadata = metadata()?;
+        let version = version::identity(workspace_root(), &metadata.version, release)?;
         let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&metadata));
-        return write_merged(&merge, &metadata.version, &out_dir);
+        return write_merged(&merge, &version, &out_dir);
     }
     let compiler = if is_static(&target) {
         Some(musl_compiler(
@@ -352,7 +366,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
         None
     };
     let metadata = metadata()?;
-    let version = &metadata.version;
+    let version = &version::identity(workspace_root(), &metadata.version, release)?;
     // The notices reader runs `cargo metadata` and `cargo tree` `--offline`, so a checkout
     // whose Cargo cache doesn't yet hold the workspace's dependencies needs them fetched first.
     // Fetching before the notices, rather than relying on the build to fetch them later, keeps
@@ -376,7 +390,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     // Stop before the build, so a stale file never sits beside a SHA256SUMS that omits it.
     others_in(&out_dir, &names)?;
     let binary = run_build(
-        target_build(&cargo(), &target, compiler.as_deref()),
+        target_build(&cargo(), &target, compiler.as_deref(), version),
         PACKAGE,
     )?;
     let executable = fs::read(&binary)
@@ -714,11 +728,13 @@ fn build_command(cargo: &OsStr, extra: &[&str]) -> Command {
     command
 }
 
-/// The Cargo command that builds the package for `target`. When `compiler` names the C compiler
-/// that the task checked, the command sets both spellings of `CC_<target>` to it. The `cc` crate
-/// reads those before `TARGET_CC` and `CC`, so the build compiles C code with that compiler.
-fn target_build(cargo: &OsStr, target: &str, compiler: Option<&str>) -> Command {
+/// The Cargo command that builds the package for `target`, with `AZURE_DOUBLE_VERSION` set to
+/// `version`, which the executable reports. When `compiler` names the C compiler that the task
+/// checked, the command sets both spellings of `CC_<target>` to it. The `cc` crate reads those
+/// before `TARGET_CC` and `CC`, so the build compiles C code with that compiler.
+fn target_build(cargo: &OsStr, target: &str, compiler: Option<&str>, version: &str) -> Command {
     let mut command = build_command(cargo, &["--target", target]);
+    command.env(VERSION_VARIABLE, version);
     if let Some(compiler) = compiler {
         for variable in compiler_variables(target) {
             command.env(variable, compiler);
@@ -1386,6 +1402,7 @@ mod tests {
             OsStr::new("cargo"),
             "x86_64-unknown-linux-musl",
             Some("ccache musl-gcc"),
+            "1.2.3-dev+0123456789ab",
         );
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
@@ -1403,6 +1420,10 @@ mod tests {
             command.get_envs().collect::<Vec<_>>(),
             [
                 (
+                    OsStr::new("AZURE_DOUBLE_VERSION"),
+                    Some(OsStr::new("1.2.3-dev+0123456789ab"))
+                ),
+                (
                     OsStr::new("CC_x86_64-unknown-linux-musl"),
                     Some(OsStr::new("ccache musl-gcc"))
                 ),
@@ -1412,8 +1433,14 @@ mod tests {
                 )
             ]
         );
-        let local = target_build(OsStr::new("cargo"), DEFAULT_TARGET, None);
-        assert_eq!(local.get_envs().count(), 0);
+        let local = target_build(OsStr::new("cargo"), DEFAULT_TARGET, None, "1.2.3");
+        assert_eq!(
+            local.get_envs().collect::<Vec<_>>(),
+            [(
+                OsStr::new("AZURE_DOUBLE_VERSION"),
+                Some(OsStr::new("1.2.3"))
+            )]
+        );
     }
 
     #[test]
@@ -1433,7 +1460,8 @@ mod tests {
             Ok(Options {
                 out_dir: None,
                 target: DEFAULT_TARGET.to_owned(),
-                merge: Vec::new()
+                merge: Vec::new(),
+                release: false
             })
         );
         assert_eq!(
@@ -1446,13 +1474,15 @@ mod tests {
             Ok(Options {
                 out_dir: Some(PathBuf::from("out")),
                 target: "aarch64-unknown-linux-musl".to_owned(),
-                merge: Vec::new()
+                merge: Vec::new(),
+                release: false
             })
         );
         assert_eq!(
             parse(args(&[
                 "--merge",
                 "x86-64",
+                "--release",
                 "--merge",
                 "arm64",
                 "--out-dir",
@@ -1461,7 +1491,8 @@ mod tests {
             Ok(Options {
                 out_dir: Some(PathBuf::from("out")),
                 target: DEFAULT_TARGET.to_owned(),
-                merge: vec![PathBuf::from("x86-64"), PathBuf::from("arm64")]
+                merge: vec![PathBuf::from("x86-64"), PathBuf::from("arm64")],
+                release: true
             })
         );
     }
@@ -1517,6 +1548,10 @@ mod tests {
                 "{flag} twice"
             );
         }
+        assert_eq!(
+            parse(args(&["--release", "--release"])),
+            Err(USAGE.to_owned())
+        );
     }
 
     #[test]

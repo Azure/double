@@ -58,7 +58,15 @@ Options:
 /// dispatch below, and add a command to both.
 pub(crate) const CAPABILITIES: &[&str] = &["directory check"];
 
-const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), "\n");
+/// The version that `--version` and the portal's `/api/status` report. `cargo xtask package`
+/// sets `AZURE_DOUBLE_VERSION` to the build's identity, as docs/xtask.md#cargo-xtask-version
+/// describes. Any other build, such as `cargo build`, has no commit to name, so it reports the
+/// manifest's version, with `-dev` unless a release stamped a pre-release such as `-next.3`.
+pub(crate) const BUILD_VERSION: &str = match option_env!("AZURE_DOUBLE_VERSION") {
+    Some(version) => version,
+    None if env!("CARGO_PKG_VERSION_PRE").is_empty() => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 const HELP_COMMAND: &str = "azure-double --help";
 
@@ -121,7 +129,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>, registry: Registry) -> io:
         show_banner()?;
         help_text(&groups, &catalog)
     } else {
-        VERSION.to_owned()
+        format!("{} {BUILD_VERSION}\n", env!("CARGO_PKG_NAME"))
     };
     io::stdout().lock().write_all(text.as_bytes())?;
     Ok(ExitCode::SUCCESS)

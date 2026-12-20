@@ -115,11 +115,11 @@ To keep a screen reader from reading the art, run `azure-double --help 2>/dev/nu
 
 ## Print the version
 
-The version line has two fields separated by one space, so a script can split it.
+The version line has two fields separated by one space, so a script can split it. A release prints its version, such as `0.1.0`. Any other build prints a development version, so it is never mistaken for a release: a `cargo build`, as here, prints `0.1.0-dev`, and a build from [cargo xtask package](xtask.md#cargo-xtask-package) also names its commit, as in `0.1.0-dev+3f2a9c1d4b5e`. [cargo xtask version](xtask.md#cargo-xtask-version) lists the forms. The `version` field of `/api/status` holds the same version.
 
 ```console
 $ ./target/debug/azure-double --version
-azure-double 0.1.0
+azure-double 0.1.0-dev
 $ echo "exit $?"
 exit 0
 ```

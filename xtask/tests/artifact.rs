@@ -165,6 +165,19 @@ fn succeeded(output: &Output, what: &str) -> String {
     text(&output.stdout)
 }
 
+/// The version that `cargo xtask version` prints for this checkout, with `args` such as
+/// `--release`. `package`, `image`, and `artifact-check` give the files the same version.
+fn identity(args: &[&str]) -> String {
+    let mut version = vec!["version"];
+    version.extend(args);
+    succeeded(&xtask(&version), "version").trim_end().to_owned()
+}
+
+/// The image tag of `version`: an image tag can't hold `+`, so it becomes `-`.
+fn image_tag(version: &str) -> String {
+    format!("localhost/azure-double:{}", version.replace('+', "-"))
+}
+
 /// The files a release writes, by name.
 struct Release {
     dir: PathBuf,
@@ -195,7 +208,8 @@ fn package(out: &Path) -> Release {
 }
 
 /// Runs `cargo xtask package --out-dir <out>`, with `--target <target>` unless it is the default,
-/// and reads the version from the files it wrote.
+/// reads the version from the files it wrote, and checks that it is the checkout's version, which
+/// `cargo xtask version` prints.
 fn package_for(out: &Path, target: &'static str) -> Release {
     let mut args = vec!["package", "--out-dir", utf8(out)];
     if target != LOCAL {
@@ -216,6 +230,7 @@ fn package_for(out: &Path, target: &'static str) -> Release {
                 .map(str::to_owned)
         })
         .expect("package wrote an archive");
+    assert_eq!(version, identity(&[]), "the files name the build");
     Release {
         dir: out.to_path_buf(),
         version,
@@ -579,11 +594,13 @@ fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Outp
     output
 }
 
-/// Writes a stand-in for Cargo that reports the version after `version` as the manifest's, as
-/// after a release, and runs the Cargo that runs the test for everything else. Returns its path
-/// and the next version.
+/// Writes a stand-in for Cargo that reports the version after the manifest's as the manifest's,
+/// as after a release, and runs the Cargo that runs the test for everything else. Returns its
+/// path and the version of `release` with the manifest's version replaced by the next one, which
+/// the checkout's files would have after that release.
 #[cfg(target_arch = "x86_64")]
-fn next_version_cargo(scratch: &Scratch, version: &str) -> (PathBuf, String) {
+fn next_version_cargo(scratch: &Scratch, release: &str) -> (PathBuf, String) {
+    let version = identity(&["--release"]);
     let (major_minor, patch) = version
         .rsplit_once('.')
         .expect("the version has a patch number");
@@ -606,7 +623,7 @@ fn next_version_cargo(scratch: &Scratch, version: &str) -> (PathBuf, String) {
     )
     .expect("the stand-in for Cargo is written");
     succeeded(&run("chmod", &["755", utf8(&cargo)], &scratch.0), "chmod");
-    (cargo, next)
+    (cargo, release.replacen(&version, &next, 1))
 }
 
 /// The x86-64 Linux release and the arm64 files that another machine built merge into one release
@@ -736,7 +753,7 @@ fn artifact_check_with_podman() {
 
     // The image task builds the image around the checked executable and lists it.
     let image = format!("azure-double-{}-linux-{IMAGE_ARCH}.tar.gz", release.version);
-    let tag = format!("localhost/azure-double:{}", release.version);
+    let tag = image_tag(&release.version);
     let built = succeeded(&xtask(&["image", "--dir", dir]), "image");
     let lines: Vec<&str> = built.lines().collect();
     assert_eq!(lines.len(), 3, "{built}");
@@ -906,8 +923,10 @@ fn assert_static_for_host(executable: &Path, dir: &Path) {
     );
 }
 
-/// `cargo xtask package --target <RELEASE>`, the static target for the host's architecture,
-/// writes the installer, the archive, and `SHA256SUMS` for that target. `readelf` finds the
+/// `cargo xtask package --release --target <RELEASE>`, the static target for the host's
+/// architecture, as the release workflow runs it, writes the installer, the archive, and
+/// `SHA256SUMS` for that target, named with the manifest's version whatever the commit, and the
+/// executable prints that version. `readelf` finds the
 /// host's CPU, no interpreter, and no needed library in the archived executable, and the
 /// installer, run as this account, installs an executable that runs
 /// and the notices with musl's copyright. The test must not run as root, which installs into
@@ -917,8 +936,15 @@ fn static_build_with_musl() {
     let scratch = Scratch::new("static");
     let out = scratch.path("out");
     let stdout = succeeded(
-        &xtask(&["package", "--target", RELEASE, "--out-dir", utf8(&out)]),
-        &format!("package --target {RELEASE}"),
+        &xtask(&[
+            "package",
+            "--release",
+            "--target",
+            RELEASE,
+            "--out-dir",
+            utf8(&out),
+        ]),
+        &format!("package --release --target {RELEASE}"),
     );
     assert_eq!(stdout.lines().last(), Some(utf8(&out)));
     let archive = names(&out)
@@ -934,6 +960,7 @@ fn static_build_with_musl() {
         .and_then(|rest| rest.strip_suffix(&format!("-{RELEASE}")))
         .expect("the archive names the version")
         .to_owned();
+    assert_eq!(version, identity(&["--release"]));
     let installer = format!("{stem}-install.sh");
     assert_eq!(
         names(&out),

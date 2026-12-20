@@ -1,5 +1,8 @@
 //! Starts the built CLI and exercises the live portal over loopback HTTP.
 
+#[path = "support/build_version.rs"]
+mod build_version;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
@@ -7,6 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use build_version::build_version;
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
@@ -123,7 +127,7 @@ fn built_cli_serves_portal_routes_and_live_status() {
     );
     let status: Value = serde_json::from_slice(&body).expect("status response is JSON");
     assert_eq!(status["status"], "ready");
-    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(status["version"], build_version());
     assert_eq!(status["portal"]["status"], "running");
     assert_eq!(
         status["portal"]["address"],
