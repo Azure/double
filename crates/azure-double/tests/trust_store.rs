@@ -1,5 +1,5 @@
 //! Runs `azure-double certificate trust`, `untrust`, and `rotate` against the system trust store
-//! of the container the tests run in, and `azure-double cloud status`, which reads that trust
+//! of the container the tests run in, and `azure-double status`, which reads that trust
 //! store and the container's name resolution. They change that trust store, so they build only
 //! with the `trust-store` feature, refuse to run outside a container or as a user other than
 //! root, and must run one at a time:
@@ -306,7 +306,7 @@ fn trust_stores_change_only_when_a_command_says_so() {
         (&["certificate", "rotate"], &[("SUDO_UID", "1000")]),
         (&["certificate", "trust", "--help"], &[]),
         (&["portal", "--help"], &[]),
-        (&["cloud", "status", "--portal", "http://127.0.0.1:1/"], &[]),
+        (&["status", "--portal", "http://127.0.0.1:1/"], &[]),
     ] {
         let output = claim.run(args, variables);
         assert!(
@@ -500,11 +500,11 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     assert_eq!(changes(&before, &trust_stores()), Vec::<String>::new());
 }
 
-/// Runs `azure-double cloud status` against the instance whose portal is at `portal` and
+/// Runs `azure-double status` against the instance whose portal is at `portal` and
 /// returns its exit code and its JSON report.
-fn cloud_status(claim: &TrustStoreClaim, portal: &str) -> (Option<i32>, Value) {
+fn status(claim: &TrustStoreClaim, portal: &str) -> (Option<i32>, Value) {
     let output = claim.run(
-        &["cloud", "status", "--portal", portal, "--output", "json"],
+        &["status", "--portal", portal, "--output", "json"],
         &[],
     );
     let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
@@ -568,13 +568,13 @@ fn start(claim: &TrustStoreClaim, extra: &[&str]) -> Instance {
 }
 
 #[test]
-fn cloud_status_names_the_trust_gap_until_trust_closes_it() {
+fn status_names_the_trust_gap_until_trust_closes_it() {
     let claim = TrustStoreClaim::new("status");
     let before = trust_stores();
     let instance = start(&claim, &[]);
     let portal = instance.endpoint("portal");
 
-    let (code, untrusted) = cloud_status(&claim, portal);
+    let (code, untrusted) = status(&claim, portal);
     assert_eq!(code, Some(1), "a gap fails the status: {untrusted}");
     assert_eq!(untrusted["ready"], false, "{untrusted}");
     assert_eq!(untrusted["addressing"], "localhost", "{untrusted}");
@@ -595,7 +595,7 @@ fn cloud_status_names_the_trust_gap_until_trust_closes_it() {
         ["instance", "root trust"],
         "the default serves only localhost, so no name needs resolving: {untrusted}"
     );
-    let output = claim.run(&["cloud", "status", "--portal", portal], &[]);
+    let output = claim.run(&["status", "--portal", portal], &[]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
         text(&output).contains("azure-double certificate trust"),
@@ -609,7 +609,7 @@ fn cloud_status_names_the_trust_gap_until_trust_closes_it() {
     );
 
     let trusted = Trusted::new(&claim);
-    let (code, ready) = cloud_status(&claim, portal);
+    let (code, ready) = status(&claim, portal);
     assert_eq!(code, Some(0), "{ready}");
     assert_eq!(ready["ready"], true, "{ready}");
     assert_eq!(
@@ -617,12 +617,12 @@ fn cloud_status_names_the_trust_gap_until_trust_closes_it() {
         Vec::new(),
         "a ready machine has no gaps: {ready}"
     );
-    let output = claim.run(&["cloud", "status", "--portal", portal], &[]);
+    let output = claim.run(&["status", "--portal", portal], &[]);
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output).contains("No gaps"), "{}", text(&output));
 
     drop(trusted);
-    let (code, again) = cloud_status(&claim, portal);
+    let (code, again) = status(&claim, portal);
     assert_eq!(code, Some(1), "{again}");
     assert_eq!(
         gaps(&again),
@@ -665,7 +665,7 @@ impl Drop for HostsFile {
 }
 
 #[test]
-fn cloud_status_names_each_served_name_that_does_not_resolve_to_loopback() {
+fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let claim = TrustStoreClaim::new("status-named");
     // A port option serves a service at 127.0.0.1, so each service gets an origin under the name
     // suffix, with port 0, as named addressing names it.
@@ -688,7 +688,7 @@ fn cloud_status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let _trusted = Trusted::new(&claim);
     let hosts = HostsFile::new();
 
-    let (code, unresolved) = cloud_status(&claim, portal);
+    let (code, unresolved) = status(&claim, portal);
     assert_eq!(code, Some(1), "{unresolved}");
     assert_eq!(unresolved["addressing"], "named", "{unresolved}");
     let fix = "azure-double start --addressing localhost".to_owned();
@@ -719,7 +719,7 @@ fn cloud_status_names_each_served_name_that_does_not_resolve_to_loopback() {
     );
 
     hosts.resolve(&looked_up);
-    let (code, resolved) = cloud_status(&claim, portal);
+    let (code, resolved) = status(&claim, portal);
     drop(hosts);
     assert_eq!(code, Some(0), "{resolved}");
     assert_eq!(resolved["ready"], true, "{resolved}");
@@ -727,7 +727,7 @@ fn cloud_status_names_each_served_name_that_does_not_resolve_to_loopback() {
 }
 
 #[test]
-fn cloud_status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() {
+fn status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() {
     let claim = TrustStoreClaim::new("status-vault");
     let vault = "contoso.vault.azure-double.localhost";
     let origin = format!("https://{vault}:0");
@@ -735,7 +735,7 @@ fn cloud_status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() 
     let portal = instance.endpoint("portal");
     let _trusted = Trusted::new(&claim);
 
-    let (code, report) = cloud_status(&claim, portal);
+    let (code, report) = status(&claim, portal);
     assert_eq!(code, Some(1), "{report}");
     assert_eq!(report["addressing"], "localhost", "{report}");
     assert_eq!(
@@ -746,9 +746,9 @@ fn cloud_status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() 
 }
 
 #[test]
-fn cloud_status_names_start_when_no_instance_answers() {
+fn status_names_start_when_no_instance_answers() {
     let claim = TrustStoreClaim::new("status-none");
-    let (code, report) = cloud_status(&claim, "http://127.0.0.1:1/");
+    let (code, report) = status(&claim, "http://127.0.0.1:1/");
     assert_eq!(code, Some(1), "{report}");
     assert_eq!(
         gaps(&report),

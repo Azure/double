@@ -234,6 +234,90 @@ fn start_rejects_invalid_arguments_with_its_help() {
 }
 
 #[test]
+fn status_reads_its_options_as_cloud_register_does() {
+    for (options, expected) in [
+        (
+            &[
+                "--portal",
+                "http://127.0.0.1:1/",
+                "--portal",
+                "http://127.0.0.1:2/",
+            ][..],
+            "Unexpected argument \"--portal\"",
+        ),
+        (
+            &["--portal", "--output", "json"],
+            "Missing a value for \"--portal\"",
+        ),
+        (
+            &["--output", "json", "--output", "json"],
+            "Unexpected argument \"--output\"",
+        ),
+        (&["--output", "xml"], "Unknown output format \"xml\""),
+        (
+            &["--portal", "http://example.com:7400/"],
+            "--portal must be a loopback http:// address, such as http://127.0.0.1:7400/, not \
+             \"http://example.com:7400/\"",
+        ),
+    ] {
+        for (command, help) in [
+            (&["status"][..], "azure-double status --help"),
+            (&["cloud", "register"], "azure-double cloud --help"),
+        ] {
+            let args: Vec<&str> = command.iter().chain(options).copied().collect();
+            let output = run(&args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert_eq!(output.stdout, b"", "{args:?}");
+            assert_eq!(
+                String::from_utf8(output.stderr).expect("error is UTF-8"),
+                format!("{expected}. Run '{help}' for usage.\n"),
+                "{args:?}"
+            );
+        }
+    }
+    for (args, expected) in [
+        (
+            &["status", "--client", "azure-cli"][..],
+            "Unexpected argument \"--client\". Run 'azure-double status --help' for usage.\n",
+        ),
+        (
+            &["cloud", "status"],
+            "Unknown cloud command or option \"status\". Run 'azure-double cloud --help' for \
+             usage.\n",
+        ),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).expect("error is UTF-8"),
+            expected,
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn help_lists_the_status_command_and_its_help_names_its_exit_code() {
+    let output = run(&["--help"]);
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+    assert!(
+        help.lines()
+            .any(|line| line.trim_start().starts_with("status ")
+                && line.contains("ready for the running Azure Double")),
+        "{help}"
+    );
+    let output = run(&["status", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, b"");
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+    assert!(help.starts_with("Usage: azure-double status"), "{help}");
+    assert!(
+        help.contains("Exits with 1 when any check isn't ready."),
+        "{help}"
+    );
+}
+
+#[test]
 fn portal_help_lists_start_options() {
     for args in [
         &["portal"][..],
