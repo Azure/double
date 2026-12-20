@@ -8,17 +8,17 @@ use crate::{
     Defect, defect,
     registry::Registry,
     scope::{items, matching, text},
-    sources::{normalize, repository},
+    sources::{at_commit, blob, normalize, page},
 };
 use serde_json::Value;
 
 /// The discovery arrays that record another service's operations.
 const RECORDS: [&str; 2] = ["external_operations", "dependencies"];
 
-/// The locations a dependency's documentation may live under, normalized: Microsoft Learn, and
-/// the REST specifications at a pinned commit.
-const LEARN: &str = "https://learn.microsoft.com/";
-const SPECS: &str = "https://github.com/azure/azure-rest-api-specs/blob/";
+/// Where a dependency's documentation may live: Microsoft Learn's host, and the REST
+/// specifications repository, at a pinned commit.
+const LEARN: &str = "learn.microsoft.com";
+const SPECS: &str = "Azure/azure-rest-api-specs";
 
 /// Every entry discovery records as another service's operation.
 pub(crate) fn entries(discovery: Option<&Value>) -> impl Iterator<Item = &Value> {
@@ -118,32 +118,19 @@ pub(crate) fn untraced(operation: &Value, discovery: &Value) -> Option<Defect> {
 /// Whether `source` is a released client file this discovery analyzed, at the commit it
 /// analyzed.
 fn client_file(source: &str, discovery: &Value) -> bool {
-    let source = normalize(source);
     items(discovery, "clients")
         .iter()
-        .filter(|client| {
-            !text(client, "repository").trim().is_empty()
-                && !text(client, "commit").trim().is_empty()
-        })
-        .any(|client| {
-            let base = repository(text(client, "repository"));
-            let commit = text(client, "commit").trim();
-            source.starts_with(&format!("{}/", normalize(&format!("{base}/blob/{commit}"))))
-        })
+        .any(|client| at_commit(source, text(client, "repository"), text(client, "commit")))
 }
 
-/// Whether `source` is Microsoft's documentation: a Learn page, or a REST specification file at
-/// a 40-digit commit.
+/// Whether `source` is Microsoft's documentation: a Learn page, with a path past the site root,
+/// or a REST specification file at a 40-digit commit.
 fn documentation(source: &str) -> bool {
-    let source = normalize(source);
-    if source.starts_with(LEARN) {
-        return true;
-    }
-    source.strip_prefix(SPECS).is_some_and(|rest| {
-        rest.split_once('/').is_some_and(|(commit, path)| {
-            commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()) && !path.is_empty()
+    page(source)
+        .is_some_and(|(host, path)| host == LEARN && path.iter().any(|part| !part.is_empty()))
+        || blob(source, SPECS).is_some_and(|(commit, _)| {
+            commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())
         })
-    })
 }
 
 /// Each recorded operation gives a registered service other than this one as its provider. A client's call

@@ -6,6 +6,11 @@
     "texts": { "type": "array", "items": { "$ref": "#/$defs/text" } },
     "cited": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
     "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "https_url": {
+      "description": "An https:// URL that names a host, such as `https://www.rfc-editor.org/rfc/rfc9293`.",
+      "type": "string",
+      "pattern": "^https://[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?([/?#]\\S*)?$"
+    },
     "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
     "count": { "type": "integer", "minimum": 0 },
     "evidence_question": {
@@ -52,6 +57,15 @@
       "description": "A dated or numbered API version, `beta` or `v1.0` for Microsoft Graph, or `none` when the protocol has no version parameter.",
       "type": "string",
       "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}(-[a-z0-9.]+)?|v?[0-9]+(\\.[0-9]+)+(-[a-z0-9.]+)?|beta|none)$"
+    },
+    "protocol": {
+      "description": "The protocol an operation speaks, by the name its published contract gives it, in lower case: for example `http`, `amqp`, `tds`, `smb`, `nfs`, `resp`, `mqtt`, `grpc`, `frame-rpc`, or `command`. The list is open, so a protocol no earlier run has seen needs no schema change. An operation that names no protocol speaks `http`, the only protocol identified by a method and path.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.+-]*$"
+    },
+    "interaction": {
+      "description": "How the client and the service exchange messages in the operation: `request-response`, one request and its answer; `stream`, a server stream the client reads until it ends; `session`, a long-lived connection or link with its own flow control, such as an AMQP link; `mount`, a file system the operating system mounts; or `block`, a block device.",
+      "enum": ["request-response", "stream", "session", "mount", "block"]
     },
     "source": {
       "type": "object",

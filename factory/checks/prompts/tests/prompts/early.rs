@@ -198,6 +198,88 @@ pub(crate) fn scenario_source_traces_to_discovery() {
         .names("write-and-validate-scenarios: untraced-source: rg-delete");
 }
 
+/// A client file discovery cites with a query, such as `?plain=1#L42`, is the same file a
+/// scenario cites without one, so the scenario's citation traces to discovery.
+pub(crate) fn client_file_query_traces_to_discovery() {
+    let tree = Tree::new("trace-query");
+    let file = "v2022_09_01/operations/_operations.py";
+    let discovery = fixture("discover-behavior").to_string();
+    let discovery: serde_json::Value =
+        serde_json::from_str(&discovery.replace(file, &format!("{file}?plain=1"))).unwrap();
+    tree.check("discover-behavior", &discovery)
+        .passes("discover-behavior");
+    let scenarios = fixture("write-and-validate-scenarios");
+    assert!(scenarios.to_string().contains(&format!("{file}#L")));
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &scenarios,
+        &[("discover-behavior", &discovery)],
+    )
+    .passes("write-and-validate-scenarios");
+}
+
+/// A call shape may cite a file at the root of its client's repository by a relative path with
+/// no directory or extension, such as `send#L42`. Discovery accepts that citation, so a scenario
+/// that cites the same file by its full URL traces to discovery.
+pub(crate) fn root_level_client_file_traces_to_discovery() {
+    let tree = Tree::new("trace-root-file");
+    let mut discovery = fixture("discover-behavior");
+    let client = &mut discovery["clients"][0];
+    let file = format!(
+        "{}/blob/{}/send#L42",
+        client["repository"].as_str().unwrap(),
+        client["commit"].as_str().unwrap()
+    );
+    client["call_shapes"][0]["source"] = json!("send#L42");
+    tree.check("discover-behavior", &discovery)
+        .passes("discover-behavior");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenario(&mut scenarios, "rg-delete")["case"]["source"]["location"] = json!(file);
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &scenarios,
+        &[("discover-behavior", &discovery)],
+    )
+    .passes("write-and-validate-scenarios");
+}
+
+/// Only a repository file citation drops its query: documentation pages that differ by query are
+/// different pages, so a scenario citing `?version=2` doesn't trace to a discovery that read only
+/// `?version=1`, while a client file cited with `?plain=1` still names the file discovery read.
+pub(crate) fn documentation_queries_stay_distinct() {
+    let tree = Tree::new("trace-doc-query");
+    let mut discovery = fixture("discover-behavior");
+    discovery["clients"][0]["documentation"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "location": "https://docs.example.com/blob?version=1",
+            "retrieved_on": "2026-12-11"
+        }));
+    tree.check("discover-behavior", &discovery)
+        .passes("discover-behavior");
+    let cite = |location: &str| {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["source"]["location"] = json!(location);
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("discover-behavior", &discovery)],
+        )
+    };
+    cite("https://docs.example.com/blob?version=2")
+        .names("write-and-validate-scenarios: untraced-source: rg-delete");
+    cite("https://docs.example.com/blob?version=1").passes("write-and-validate-scenarios");
+    let client = &discovery["clients"][0];
+    cite(&format!(
+        "{}/blob/{}/sdk/resources/azure-mgmt-resource/azure/mgmt/resource/resources/\
+         v2022_09_01/operations/_operations.py?plain=1#L2264",
+        client["repository"].as_str().unwrap(),
+        client["commit"].as_str().unwrap()
+    ))
+    .passes("write-and-validate-scenarios");
+}
+
 /// A case runs through a client discovery analyzed. A raw-protocol case names the tool that
 /// sends the request, at its exact version, and only a case whose source is a Learn page, which
 /// documents raw HTTP use, can name curl without analysis. The scope selects curl here, so the
