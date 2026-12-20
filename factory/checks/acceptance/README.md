@@ -111,7 +111,7 @@ accepted
 | Exit code | Meaning |
 |---|---|
 | 0 | Every required scenario traced to its specification and passed, and the environment showed no problem. |
-| 1 | Not accepted. The report's `reasons` list each scenario that doesn't trace, each failed, skipped, missing, or errored scenario, each environment problem, and each required scenario that passed under control. |
+| 1 | Not accepted. The report's `reasons` list each scenario that doesn't trace, each failed, skipped, missing, or errored scenario, each environment problem, and each required scenario without a recorded failure under control. |
 | 2 | The check couldn't run. The arguments, the suite file, or the specification pack are invalid, the harness couldn't start a run, or the report couldn't be written. Standard error names the problem. |
 
 When a required scenario doesn't trace, the check writes the report and stops before it starts a run, so there's no `Run ID` line:
@@ -142,7 +142,12 @@ Every container other than the version commands joins the product's namespace. T
 
 A test can pass without ever reaching the product: it might check a constant, catch its own connection error, or read a value it wrote itself. A runner's `passed` doesn't show that the product did anything. The control run checks the suite as well as the product. It starts only after the product's own run has no reasons, so a failing product isn't charged for it.
 
-The check starts the suite's `tools` image as the product, running `acceptance-tools control <ready port>`, a listener that accepts and immediately closes every connection on the product's `ready` port, on 127.0.0.1 and `::1`. The listener reports an address it can't bind on standard error, such as `::1` when the namespace has no IPv6, and stops only when it binds neither. Readiness succeeds, but no request gets an answer. Each required scenario that passes anyway adds the reason `required scenario <id> passed against a control product that closes every connection, so its test never reaches the product`. A control run in which no runner ran adds a reason too, because it shows nothing about the tests. The control runs as its own harness run with its own run ID.
+The check starts the suite's `tools` image as the product, running `acceptance-tools control <ready port>`, a listener that accepts and immediately closes every connection on the product's `ready` port, on 127.0.0.1 and `::1`. The listener reports an address it can't bind on standard error, such as `::1` when the namespace has no IPv6, and stops only when it binds neither. Readiness succeeds, but no request gets an answer. Each required scenario must fail under control, and a runner must record that failure with the outcome `failed`; its `detail` should say why, such as the product closing the connection. Any other outcome adds a reason:
+
+- A pass adds `required scenario <id> passed against a control product that closes every connection, so its test never reaches the product`.
+- A skip, an error, or no result adds `required scenario <id> was skipped`, `had an error`, or `has no result`, followed by `against a control product that closes every connection; only a recorded failure shows that its test needs the product`. None of them shows that the test depends on the product: a test that errors before it sends a request, or a runner that never reports the scenario, would look the same.
+
+A control session that stopped on an engine error keeps none of its runners' results, even those already read, and adds the single reason `the control session stopped before its runners finished, so none of its results count`, followed by the session's own reasons. A control session in which no runner gave results adds the single reason `no runner gave results against the control product`, followed by the session's own reasons, such as each runner's exit status. Either shows nothing about the tests, so it stands for the per-scenario reasons. The control runs as its own harness run with its own run ID.
 
 ## Suite file
 
@@ -209,12 +214,12 @@ The report is one JSON object with these fields:
 | `pack`, `trace` | The specification pack's path, and for each required scenario that has a case, its source, API version, client release, expected result, and evidence level from the validator. |
 | `images` | Each image reference and the image ID the check ran. |
 | `environment` | What each probe observed: local ports, external connections, the public name lookup, and its findings. |
-| `runners` | Each runner's exit code. |
+| `runners` | The exit code of each runner whose results the check read. A runner that left no readable results isn't listed; its reason, `<runner> gave no results (exit status <code>): <error>`, gives the exit code. |
 | `inventory` | Each container's mount destinations and environment variable names. Values aren't recorded. |
 | `destinations` | Each name the clients looked up, with its record type and the recorder's answer. Lookups the boundary probe made are left out. |
 | `required`, `passed`, `failed`, `skipped`, `errors`, `missing`, `excluded` | The scenario counts. Every report has them. When a required scenario doesn't trace, no client runs, so every required scenario counts as missing and the reasons name the trace failures. |
 | `scenarios` | Each required scenario with its outcome, detail, and the `tests` its runner reported, and each excluded scenario a runner reported, with its exclusion reason in `excluded`. For an observed result, `runner` records the reporting client's name, resolved image ID, and package versions verified in that image. A missing or duplicate required result has no `runner`. |
-| `control` | With `--control`, the control run's ID and each required scenario's outcome under control. Absent when the control didn't start, or when the product's run already had reasons. |
+| `control` | With `--control`, the control run's ID and each required scenario's outcome and detail under control. Absent when the control didn't start, or when the product's run already had reasons. |
 | `accepted`, `reasons` | The verdict and the reasons for it. |
 
 The service-build workflow's run-acceptance step checks this report against `factory/workflows/schemas/acceptance.schema.json`, which requires `product`, `clients`, the counts, `scenarios`, `accepted`, `reasons`, and `trace`, and allows the other fields. The step also compares each `trace` entry with the locked scenario and reports a defect when its source, client release, API version, or expected result differs, or when a scenario passed without a `trace` entry.
@@ -295,4 +300,4 @@ podman build --build-arg-file <(sh xtask/ci/build-args.sh) -t localhost/acceptan
 cargo test --locked -p factory-acceptance-check --features engine
 ```
 
-The container tests check the network boundary, the inventory, the client versions in each image, the scenario counts, the trace recorded for a passing run, that two concurrent runs leave each other and a third run's resources alone, and that the control run rejects a test that never reaches the product. With the `engine` feature, one run on Azure Linux 4 with Rust 1.100.1, on a virtual x86-64 machine with 16 logical CPUs and 15.6 GiB of memory, took about 2 minutes (135.80 seconds) for `tests/acceptance.rs` and about 35 seconds (35.48 seconds) for `tests/trace.rs`. The whole command took 179 seconds, including 8 seconds to compile.
+The container tests check the network boundary, the inventory, the client versions in each image, the scenario counts, the trace recorded for a passing run, that two concurrent runs leave each other and a third run's resources alone, that a runner whose results can't be read isn't recorded as run, and that the control run accepts only a recorded failure for each required scenario, rejecting a pass or an error, and rejects a control in which no runner gave results. With the `engine` feature, one run on Azure Linux 4 with Rust 1.100.1, on a virtual x86-64 machine with 16 logical CPUs and 15.6 GiB of memory, took about 2 minutes (135.80 seconds) for `tests/acceptance.rs` and about 35 seconds (35.48 seconds) for `tests/trace.rs`. The whole command took 179 seconds, including 8 seconds to compile.

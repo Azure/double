@@ -302,6 +302,36 @@ fn counts_must_match() {
     );
 }
 
+#[test]
+fn runner_without_results_is_not_recorded_as_run() {
+    // The runner exits 0 but leaves no file where the suite reads its results.
+    let absent = check(
+        &edited(
+            "pass.toml",
+            "absent.toml",
+            &[(
+                "results = \"/tmp/results.json\"",
+                "results = \"/tmp/absent.json\"",
+            )],
+        ),
+        "absent",
+    );
+    assert_eq!(absent.status.code(), Some(1), "{}", absent.stderr);
+    assert!(
+        absent.report["runners"].get("runner").is_none(),
+        "a runner whose results weren't read isn't listed: {:#}",
+        absent.report
+    );
+    assert!(
+        reasons(&absent.report)
+            .iter()
+            .any(|r| r.starts_with("runner gave no results (exit status 0): ")),
+        "{}",
+        absent.stderr
+    );
+    assert_eq!(absent.report["missing"], 3);
+}
+
 fn xtask(args: &[&str]) -> String {
     let output = Command::new("cargo")
         .args(["xtask", "run"])

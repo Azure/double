@@ -9,8 +9,9 @@
 //! with a cited source, a settled expected result, and a client release that the suite runs.
 //!
 //! Once the product passes, `--control` runs the suite again against a product that closes
-//! every connection. A required scenario that passes under control fails the check: it shows a
-//! test that doesn't exercise the product.
+//! every connection. Each required scenario must then fail with a recorded failure. A pass shows
+//! a test that doesn't exercise the product; a skip, an error, or no result shows nothing about
+//! whether it does, so each of them fails the check too.
 
 mod args;
 mod control;
