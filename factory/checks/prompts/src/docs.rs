@@ -1,5 +1,6 @@
 //! Rules for the service documentation step: the page, its generated coverage matrix, its Portal
-//! screenshots, the commands it shows, and its links.
+//! screenshots, the commands it shows, and its links, and the rules that compare the page's
+//! demonstrations with what the accepted build printed when they were replayed.
 //!
 //! The coverage matrix is generated from the step's inputs by [`matrix`], never written by hand.
 //! The page holds that exact text between the [`START`] and [`END`] markers, and the output
@@ -822,25 +823,150 @@ fn screenshots(
     defects
 }
 
-/// The text of each fenced `console` block in `page`, ending with a newline.
+/// The text of each fenced `console` block in `page`, ending with a newline. A fence indented
+/// to sit in a list item counts too, and its lines lose that indentation, as Markdown shows them.
 fn console_blocks(page: &str) -> Vec<String> {
     let mut blocks = Vec::new();
-    let mut open: Option<String> = None;
+    let mut open: Option<(usize, String)> = None;
     for line in page.lines() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
         match open.as_mut() {
-            None if line.trim_end() == "```console" => open = Some(String::new()),
+            None if line.trim() == "```console" => open = Some((indent, String::new())),
             None => {}
-            Some(block) if line.trim_end() == "```" => {
+            Some((_, block)) if line.trim() == "```" => {
                 blocks.push(std::mem::take(block));
                 open = None;
             }
-            Some(block) => {
-                block.push_str(line);
+            Some((fence, block)) => {
+                block.push_str(&line[indent.min(*fence)..]);
                 block.push('\n');
             }
         }
     }
     blocks
+}
+
+/// One demonstration a page shows: a command after `$ ` in a `console` block, and the lines after
+/// it up to the next command or the end of the block, which are the output the page shows. A
+/// command line that ends with ` \` continues on the next line, as it does in a shell.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Demonstration {
+    pub(crate) command: String,
+    pub(crate) output: Vec<String>,
+}
+
+impl Demonstration {
+    /// The command's first line, which names it in a defect.
+    fn title(&self) -> &str {
+        self.command.lines().next().unwrap_or_default()
+    }
+}
+
+/// The demonstrations in `page`'s `console` blocks, in page order.
+pub(crate) fn demonstrations(page: &str) -> Vec<Demonstration> {
+    let mut found: Vec<Demonstration> = Vec::new();
+    for block in console_blocks(page) {
+        let mut continued = false;
+        let mut current: Option<Demonstration> = None;
+        for line in block.lines() {
+            if continued {
+                if let Some(open) = current.as_mut() {
+                    open.command.push('\n');
+                    open.command.push_str(line);
+                }
+                continued = line.ends_with('\\');
+            } else if let Some(command) = line.strip_prefix("$ ") {
+                found.extend(current.take());
+                current = Some(Demonstration {
+                    command: command.to_owned(),
+                    output: Vec::new(),
+                });
+                continued = command.ends_with('\\');
+            } else if let Some(open) = current.as_mut() {
+                open.output.push(line.to_owned());
+            }
+        }
+        found.extend(current);
+    }
+    found
+}
+
+/// From contract 6, the page's demonstrations are what the accepted build printed, not what the
+/// docs step says it printed. The `replay-demonstrations` step runs the image the acceptance
+/// report accepted, with no network, runs the setup the docs output records, then runs each
+/// command the page shows, in page order, and records what each printed and its exit status.
+/// This check compares that transcript with the page: the replay ran the accepted image, under
+/// the recorded setup, without an environment finding, and each command the page shows ran,
+/// exited 0, and printed the output the page shows under it. In the shown output, a `...` line
+/// stands for any number of lines and `[..]` within a line for any text, such as a time that
+/// differs on every run.
+pub(crate) fn replayed(
+    transcript: &Value,
+    docs: &Value,
+    acceptance: &Value,
+    root: &Path,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let product = text(transcript, "product");
+    let accepted = text(acceptance, "product");
+    let image = |report: &Value| report["images"][accepted].as_str().map(str::to_owned);
+    let resolved = image(acceptance).zip(image(transcript));
+    if product != accepted || resolved.is_some_and(|(left, right)| left != right) {
+        defects.push(defect("replay-image-mismatch", product));
+    }
+    for reason in items(transcript, "reasons")
+        .iter()
+        .filter_map(Value::as_str)
+    {
+        defects.push(defect("replay-environment", reason));
+    }
+    let setup = &transcript["setup"];
+    let recorded = docs
+        .get("setup")
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    if setup["commands"] != recorded {
+        defects.push(defect(
+            "replay-setup-mismatch",
+            "the replay ran other setup commands than the docs output records",
+        ));
+    }
+    if let Some(status) = setup["status"].as_i64().filter(|status| *status != 0) {
+        defects.push(defect(
+            "demonstration-setup-failed",
+            format!("exit {status}"),
+        ));
+    }
+    let doc = text(docs, "doc");
+    let Some(page) = read(root, doc) else {
+        defects.push(defect("doc-missing", doc));
+        return defects;
+    };
+    let ran = items(transcript, "demonstrations");
+    for (index, shown) in demonstrations(&page).iter().enumerate() {
+        let entry = ran
+            .get(index)
+            .filter(|entry| text(entry, "command") == shown.command);
+        let Some(entry) = entry else {
+            defects.push(defect("demonstration-unreproduced", shown.title()));
+            continue;
+        };
+        match entry["status"].as_i64() {
+            Some(0) => {}
+            status => {
+                let status = status.map_or("no exit status".to_owned(), |s| format!("exit {s}"));
+                defects.push(defect(
+                    "demonstration-unreproduced",
+                    format!("{}: {status}", shown.title()),
+                ));
+                continue;
+            }
+        }
+        if !crate::shown::matches(&shown.output, text(entry, "output")) {
+            defects.push(defect("demonstration-output-mismatch", shown.title()));
+        }
+    }
+    defects
 }
 
 /// The words of a command, without the quotes around each.
@@ -905,8 +1031,8 @@ fn management_route<'n>(name: &'n str, management: Option<&str>) -> Option<(Stri
 /// calls a scope operation, or a platform management route [`MANAGEMENT`] documents, whose
 /// method fits its purpose; it names that method and sends a request path that the operation's
 /// path template, or the route's path, matches. A `console` block shows the command after `$ `
-/// followed by the output the entry lists. The check does not run a command, so it does not
-/// confirm that the output came from a run; it compares the page with the entry's text.
+/// followed by the output the entry lists. This check compares the page with the entry's text;
+/// [`replayed`] compares the page with what the accepted build printed.
 fn commands(docs: &Value, page: &str, scope: &Value, root: &Path) -> Vec<Defect> {
     let mut defects = Vec::new();
     let blocks = console_blocks(page);

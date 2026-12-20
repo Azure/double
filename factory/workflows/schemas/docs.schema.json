@@ -3,7 +3,8 @@
   "title": "The emulated service's user documentation and Portal screenshots",
   "type": "object",
   "additionalProperties": false,
-  "required": ["doc", "matrix_sha256", "screenshots", "commands", "links"],
+  "required": ["doc", "matrix_sha256", "screenshots", "commands", "links", "setup"],
+  "x-required-from-contract": { "6": ["setup"] },
   "properties": {
     "doc": {
       "description": "The service's root page, relative to the repository root.",
@@ -65,6 +66,11 @@
         }
       }
     },
+    "setup": {
+      "description": "The shell commands, in order, that prepare the page's demonstrations, such as `export ENDPOINT=http://127.0.0.1:8080`. From contract 6, the replay-demonstrations step runs them in one shell in the accepted build's image, then runs every command the page shows in its `console` blocks, in page order, in another shell that receives the environment variables the setup set. An empty list means the demonstrations need no setup.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "commands": {
       "description": "The commands the page shows in `console` blocks: at least one that writes data through the emulator and one that reads it back, each with the output it printed.",
       "type": "array",
@@ -88,7 +94,7 @@
             "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
           },
           "output": {
-            "description": "The output the page shows under the command. The check compares it with the page and does not run the command.",
+            "description": "The output the page shows under the command. The docs check compares it with the page; from contract 6, the replay-demonstrations step compares the page with what the accepted build printed.",
             "type": "string",
             "minLength": 1
           }
