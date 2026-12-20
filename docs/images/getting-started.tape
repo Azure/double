@@ -43,16 +43,30 @@ Hide
 Type "clear"
 Enter
 Show
-Type "# Usage: add a tenant, then sign in with the Azure CLI from Microsoft's image"
+Type "# Usage: add a tenant, start the Azure CLI from Microsoft's image, and sign in"
 Enter
 Type `podman exec double azure-double init --directory /tmp/seed`
 Enter
-Sleep 3s
+Wait@240s /\$$/
 Type `podman exec double azure-double tenant import --document /tmp/seed/tenant.json`
 Enter
-Sleep 3s
-Type `podman exec double azure-double certificate export | podman run --rm -i --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1 sh -c 'cat > /tmp/root.pem; az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery; az cloud set --name AzureDouble; az login --service-principal --username 33333333-3333-4333-8333-333333333333 --password not-a-real-secret --tenant 11111111-1111-4111-8111-111111111111 --output none; az account list --output table'`
+Wait@240s /\$$/
+Type `podman run --detach --replace --name az --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1 sleep infinity`
 Enter
-Sleep 1s
+Wait@240s /\$$/
+Type `podman exec double azure-double certificate export | podman exec -i az sh -c 'cat > /tmp/root.pem'`
+Enter
+Wait@240s /\$$/
+Type `podman exec az az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery`
+Enter
+Wait@240s /\$$/
+Type `podman exec az az cloud set --name AzureDouble`
+Enter
+Wait@240s /\$$/
+Type `podman exec az az login --service-principal --username 33333333-3333-4333-8333-333333333333 --password not-a-real-secret --tenant 11111111-1111-4111-8111-111111111111 --output none`
+Enter
+Wait@240s /\$$/
+Type `podman exec az az account list --output table`
+Enter
 Wait+Screen@240s /Contoso Test +AzureDouble/
 Sleep 6s
