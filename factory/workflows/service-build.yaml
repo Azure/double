@@ -65,7 +65,7 @@ steps:
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-and-validate-scenarios, --output, "{output}", --contract, "15", --input, references, "{input:references}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]
     checks: [scenarios]
     transitions:
-      success: build-the-fake
+      success: build-protocol-crates
       failure: write-and-validate-scenarios
       branches:
         - when: /awaiting_reference
@@ -79,7 +79,22 @@ steps:
     limits: { attempts: 3, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
 
-  # 4. Build the fake against the locked scenarios. A wrong expectation holds for scenario
+  # 4. Build the shared crate for each protocol other than HTTP that the discovered operations
+  # use, before the service, or name the existing crate that serves it. A missing protocol crate
+  # is built here and never stops the run. The step changes only the crates it lists and the
+  # workspace's Cargo.toml and Cargo.lock, starts from the target base, and reports each registry
+  # package its Cargo.lock adds, and `cargo xtask deny` passes at the returned commit.
+  - id: build-protocol-crates
+    kind: agent
+    agent: Rowan
+    inputs: [discover-behavior, target-base]
+    output_schema: schemas/protocol-crates.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-protocol-crates, --output, "{output}", --contract, "15", --input, discover-behavior, "{input:discover-behavior}", --input, target-base, "{input:target-base}"]
+    transitions: { success: build-the-fake, failure: build-protocol-crates }
+    limits: { attempts: 4, minutes: 240, spending: 60 }
+    after_interruption: { mode: rerun }
+
+  # 5. Build the fake against the locked scenarios. A wrong expectation holds for scenario
   # review; the build never edits an expectation. Information that scope or discovery should
   # have produced routes back to that step with the build's questions; when it answers, the
   # build runs again, and the steps between them don't. Three route backs in a run, then the
@@ -90,11 +105,11 @@ steps:
   - id: build-the-fake
     kind: agent
     agent: Rowan
-    inputs: [write-and-validate-scenarios, discover-behavior, select-scope, target-base]
+    inputs: [write-and-validate-scenarios, discover-behavior, select-scope, build-protocol-crates, target-base]
     # Contract 10: a check that exits 3 after the attempt committed asks once more for the scenario list.
     ask_again_after_commit: true
     output_schema: schemas/build.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "15", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock, --shared, crates/azure-double/tests/management.rs, --shared, docs/management-reference.md]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "15", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --input, build-protocol-crates, "{input:build-protocol-crates}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock, --shared, crates/azure-double/tests/management.rs, --shared, docs/management-reference.md]
     transitions:
       success: check-and-repair
       failure: build-the-fake
@@ -110,7 +125,7 @@ steps:
     limits: { attempts: 4, minutes: 240, spending: 60 }
     after_interruption: { mode: rerun }
 
-  # 5. Check and repair: independent evaluation with generated values.
+  # 6. Check and repair: independent evaluation with generated values.
   - id: check-and-repair
     kind: agent
     agent: Ellis
@@ -122,11 +137,11 @@ steps:
     limits: { attempts: 4, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
 
-  # 6. Run acceptance offline with unchanged released clients on the image and suite the
+  # 7. Run acceptance offline with unchanged released clients on the image and suite the
   # evaluation recorded, then on a control product that answers nothing. The suite must
   # require every locked required scenario, the report's trace must match each locked case, and
   # each implemented claim must pass its named tests against the product and not against the
-  # control. Any failure returns to step 5.
+  # control. Any failure returns to `check-and-repair`.
   - id: run-acceptance
     kind: command
     command: [prompts, --run-acceptance, --evaluation, "{input:check-and-repair}", --contract, "15"]
@@ -138,7 +153,7 @@ steps:
     limits: { attempts: 3, minutes: 90, spending: 0 }
     after_interruption: { mode: rerun }
 
-  # 7. Write the service's user documentation from the checked results: what it emulates, how
+  # 8. Write the service's user documentation from the checked results: what it emulates, how
   # each pinned client reaches it, the coverage matrix that `prompts --coverage-matrix` generates,
   # written into the page unchanged, and the Portal pages captured headless and offline in each
   # theme. A failure retries this step. Its demonstrations are replayed on the accepted build
@@ -153,11 +168,11 @@ steps:
     limits: { attempts: 3, minutes: 90, spending: 15 }
     after_interruption: { mode: rerun }
 
-  # 8. Replay the page's demonstrations offline on the image acceptance accepted: give a fresh
+  # 9. Replay the page's demonstrations offline on the image acceptance accepted: give a fresh
   # read-only container the variables the docs output's setup assigns, then run each command
   # the page shows in a `console` block, and record what each printed. The check compares the
   # page with that transcript, so the output a page shows comes from the accepted build and not
-  # from the step that wrote it. Any difference returns to step 7 with the transcript.
+  # from the step that wrote it. Any difference returns to `write-service-docs` with the transcript.
   - id: replay-demonstrations
     kind: command
     command: [prompts, --replay-demonstrations, --docs, "{input:write-service-docs}", --evaluation, "{input:check-and-repair}", --acceptance, "{input:run-acceptance}", --contract, "15"]
@@ -168,7 +183,7 @@ steps:
     limits: { attempts: 3, minutes: 30, spending: 0 }
     after_interruption: { mode: rerun }
 
-  # 9. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps,
+  # 10. Publish results for the caller: tested commit, versions, counts, outcomes, and gaps,
   # including each requirement the use case states that the build leaves unresolved.
   - id: publish-results
     kind: agent

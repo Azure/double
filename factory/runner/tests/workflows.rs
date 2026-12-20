@@ -21,6 +21,7 @@ const SERVICE_AGENTS: &[(&str, &str)] = &[
     ("select-scope", "Linden"),
     ("discover-behavior", "Marin"),
     ("write-and-validate-scenarios", "Sage"),
+    ("build-protocol-crates", "Rowan"),
     ("build-the-fake", "Rowan"),
     ("check-and-repair", "Ellis"),
     ("write-service-docs", "Iris"),
@@ -94,7 +95,7 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 10 steps\n"
+        "workflow `service-build` is valid: 11 steps\n"
     );
 
     // The passing walk follows the numbered steps, replays the page's demonstrations after the
@@ -121,6 +122,7 @@ fn service_build_validates() {
             "select-scope",
             "discover-behavior",
             "write-and-validate-scenarios",
+            "build-protocol-crates",
             "build-the-fake",
             "check-and-repair",
             "run-acceptance",
@@ -225,6 +227,10 @@ fn authorized_reference_holds_until_its_result() {
             "write-and-validate-scenarios",
             json!({ "awaiting_reference": false }),
         ),
+        (
+            "build-protocol-crates",
+            json!({ "step": "build-protocol-crates" }),
+        ),
         ("build-the-fake", json!({ "scenario_review": false })),
     ]);
     assert_eq!(order[0].1, "Sage");
@@ -243,7 +249,7 @@ fn authorized_reference_holds_until_its_result() {
 fn disputed_expectation_holds_for_scenario_review() {
     let walk = Walk::new("service-build", "service-review", &[], SERVICE_INPUTS);
     let agents = agent_outputs();
-    walk.dispatches(&agents[..3]);
+    walk.dispatches(&agents[..4]);
     walk.dispatches(&[("build-the-fake", json!({ "scenario_review": true }))]);
     let held = walk.next();
     assert_eq!(held["blocked"]["step"], "build-the-fake", "{held}");

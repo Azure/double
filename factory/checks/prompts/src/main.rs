@@ -157,6 +157,7 @@
 //!   to a file and to the heading its fragment names. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
 mod coverage;
+mod crates;
 #[path = "../../../runner/src/run/digest.rs"]
 mod digest;
 mod docs;
@@ -394,7 +395,8 @@ pub(crate) fn read_json(path: &Path) -> Result<Result<Value, String>, String> {
     Ok(serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
 }
 
-/// Reads each named input; an input that isn't JSON becomes a defect. The use case is text.
+/// Reads each named input; an input that isn't JSON becomes a defect. The use case and the
+/// target base are text.
 fn read_inputs(
     inputs: &[(String, PathBuf)],
     defects: &mut Vec<Defect>,
@@ -404,7 +406,7 @@ fn read_inputs(
         if path.as_os_str() == "none" {
             continue;
         }
-        if name == "use-case" {
+        if name == "use-case" || name == "target-base" {
             let text = fs::read_to_string(path)
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
             read.push((name.clone(), Value::String(text)));
@@ -465,23 +467,19 @@ fn check_step(
                 &output, workflow, contract, current, &input,
             )?);
         }
-        "build-the-fake" => {
-            defects.extend(late::build(
+        // The crate check reads Git and runs Cargo, so it runs only for a well-formed report
+        // with well-formed inputs.
+        "build-protocol-crates" if defects.is_empty() => {
+            defects.extend(crates::built(
                 &output,
-                input("write-and-validate-scenarios"),
                 input("discover-behavior"),
-                current,
+                input("target-base").and_then(Value::as_str),
+                &workflow::root(workflow),
             ));
-            if contract >= 4 {
-                defects.extend(late::owned(
-                    &output,
-                    input("write-and-validate-scenarios"),
-                    &Registry::load(workflow)?,
-                    &workflow::root(workflow),
-                    shared,
-                    operations::place(contract)?,
-                ));
-            }
+        }
+        "build-protocol-crates" => {}
+        "build-the-fake" => {
+            defects.extend(build_the_fake(&output, workflow, contract, &input, shared)?);
             if contract >= 10 {
                 let root = workflow::root(workflow);
                 defects.extend(late::unlisted(&output, &root, &defects));
@@ -623,6 +621,40 @@ fn discover<'v>(
         ));
     }
     defects.extend(scope::kept(output, input("discover-behavior")));
+    Ok(defects)
+}
+
+/// The build's defects: its base against the protocol crates, its scenarios against discovery,
+/// and from contract 4 the paths its commit changes.
+fn build_the_fake<'v>(
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+    shared: &[String],
+) -> Result<Vec<Defect>, String> {
+    let mut defects = crates::based(
+        output,
+        input("build-protocol-crates"),
+        &workflow::root(workflow),
+        contract >= 4,
+    );
+    defects.extend(late::build(
+        output,
+        input("write-and-validate-scenarios"),
+        input("discover-behavior"),
+        contract >= 2,
+    ));
+    if contract >= 4 {
+        defects.extend(late::owned(
+            output,
+            input("write-and-validate-scenarios"),
+            &Registry::load(workflow)?,
+            &workflow::root(workflow),
+            shared,
+            operations::place(contract)?,
+        ));
+    }
     Ok(defects)
 }
 

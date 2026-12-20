@@ -67,7 +67,7 @@ fn scenarios_for(build: &Value) -> Value {
     json!({ "service": "graph", "awaiting_reference": false, "unsupported": [], "scenarios": scenarios })
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args([
             "-c",
@@ -95,7 +95,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// Commits everything in `dir` and returns the commit's full ID.
-fn commit(dir: &Path, message: &str) -> String {
+pub(crate) fn commit(dir: &Path, message: &str) -> String {
     git(dir, &["add", "--all"]);
     git(
         dir,
@@ -180,6 +180,10 @@ fn validate_against(
     scenarios["service"] = json!(service);
     let scenarios = tree.write("input-write-and-validate-scenarios", &scenarios);
     let discovery = tree.write("input-discover-behavior", &json!({ "read": [READ] }));
+    let crates = tree.write(
+        "input-build-protocol-crates",
+        &json!({ "base": build["base"], "commit": build["base"], "crates": [] }),
+    );
     let mut args: Vec<String> = validation(tree)
         .into_iter()
         .map(|arg| match arg.as_str() {
@@ -187,6 +191,7 @@ fn validate_against(
             "{input:write-and-validate-scenarios}" => scenarios.display().to_string(),
             "{input:discover-behavior}" => discovery.display().to_string(),
             "{input:select-scope}" => "none".to_owned(),
+            "{input:build-protocol-crates}" => crates.display().to_string(),
             _ => arg,
         })
         .collect();

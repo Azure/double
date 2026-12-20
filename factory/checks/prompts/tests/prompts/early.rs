@@ -1,5 +1,8 @@
 //! Scope, discovery, and scenario outputs: what the first three steps must show.
-use crate::support::{Tree, WORKFLOW, authorized, fixture, scenario};
+use crate::{
+    owned::{commit, git},
+    support::{Tree, WORKFLOW, authorized, fixture, scenario},
+};
 use serde_json::json;
 use std::fs;
 
@@ -7,6 +10,7 @@ const STEPS: &[&str] = &[
     "select-scope",
     "discover-behavior",
     "write-and-validate-scenarios",
+    "build-protocol-crates",
     "build-the-fake",
     "check-and-repair",
     "run-acceptance",
@@ -21,7 +25,46 @@ const STEPS: &[&str] = &[
 pub(crate) fn every_step_fixture_passes() {
     let tree = Tree::new("pass");
     for step in STEPS {
-        tree.check(step, &fixture(step)).passes(step);
+        let mut output = fixture(step);
+        // The crate step's check reads the service worktree, so the copy is a Git repository at
+        // the commit the step returns.
+        // It also verifies the start, on the unchanged all-HTTP path too, so the workflow's
+        // target base is passed, and a check without one fails.
+        if *step == "build-protocol-crates" {
+            git(&tree.work(), &["init", "--quiet"]);
+            let head = commit(&tree.work(), "Base");
+            output["base"] = json!(head);
+            output["commit"] = json!(head);
+            let target = json!(head);
+            // Returning the start unchanged takes discovery that shows every operation uses HTTP.
+            let discovery = fixture("discover-behavior");
+            let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+            tree.check_with(step, &output, &inputs).passes(step);
+            let checked = tree.check(step, &output);
+            checked.names(&format!("{step}: target-base-unresolved: "));
+            assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+            let checked = tree.check_lacking(
+                Some("12"),
+                step,
+                &output,
+                &[("target-base", &target)],
+                &["discover-behavior"],
+            );
+            checked.names(&format!("{step}: discovery-missing: "));
+            assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+            for malformed in [
+                json!({ "contract": {} }),
+                json!({ "contract": { "operations": "none" } }),
+                json!({ "contract": { "operations": ["HEAD /"] } }),
+            ] {
+                let inputs = [("discover-behavior", &malformed), ("target-base", &target)];
+                let checked = tree.check_with(step, &output, &inputs);
+                checked.names(&format!("{step}: discovery-missing: "));
+                assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+            }
+            continue;
+        }
+        tree.check(step, &output).passes(step);
     }
 }
 
