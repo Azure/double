@@ -41,10 +41,19 @@ impl ReferenceStateMachine for Reference {
             Just(Precondition::Exists),
             (0..=state.issued + 1).prop_map(|number| Precondition::Matches(Version::new(number))),
         ];
+        let checked_keys = (select(KEYS), select(KEYS))
+            .prop_filter("the check reads a different key", |(key, other)| {
+                key != other
+            });
         let mut ops = vec![
             select(KEYS).prop_map(Op::Get).boxed(),
             (select(KEYS), any::<u8>(), precondition.clone())
                 .prop_map(|(key, value, precondition)| Op::Put(key, value, precondition))
+                .boxed(),
+            (checked_keys, any::<u8>(), precondition.clone())
+                .prop_map(|((key, other), value, precondition)| {
+                    Op::PutChecked(key, value, precondition, other)
+                })
                 .boxed(),
             (select(KEYS), precondition)
                 .prop_map(|(key, precondition)| Op::Delete(key, precondition))
@@ -65,7 +74,7 @@ impl ReferenceStateMachine for Reference {
 
     fn apply(mut state: Self, transition: &Op) -> Self {
         let outcome = state.model.apply(transition);
-        if let Outcome::Put(Ok(version)) = outcome {
+        if let Outcome::Put(Ok(version)) | Outcome::PutChecked(Ok(version)) = outcome {
             state.issued = version.get();
         }
         if matches!(transition, Op::Save) {
@@ -107,6 +116,13 @@ impl StateMachineTest for StoreMatchesModel {
     fn check_invariants(state: &System, ref_state: &Reference) {
         let actual = execute(&state.store, &mut Vec::new(), &Op::List);
         assert_eq!(actual, ref_state.model.clone().apply(&Op::List), "entries");
+    }
+
+    fn teardown(state: System, ref_state: Reference) {
+        // A final success exposes a skipped version even when the sequence ends in a refusal.
+        let next = Op::Put(KEYS[0], 0, Precondition::None);
+        let expected = Reference::apply(ref_state, &next);
+        Self::apply(state, &expected, next);
     }
 }
 

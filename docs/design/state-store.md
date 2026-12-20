@@ -169,22 +169,26 @@ The [`azure-double-state`](../../crates/azure-double-state) crate implements the
 
 ### Versions and preconditions
 
-Each successful put increments the store's version by exactly one, across all keys, and the first gets version 1. A put whose precondition fails, a delete, a restore, and a reset leave the version unchanged, so a later write never reissues a version that an earlier write in the same store used. A restore brings back each entry at the version it had when the snapshot was taken, so a version saved in the snapshot matches its entry again. A store restores only its own snapshots and returns `ForeignSnapshot` for another store's, because that store's versions come from another counter. A version maps to an HTTP `ETag`.
+The store assigns version 1 to the first successful put. Each successful `Store::put` or `Store::put_checked` advances the same counter by exactly one across all keys. An entry's version maps to an HTTP `ETag`.
 
-Every write carries a precondition on the entry's current version:
+On each put or delete attempt, [`Precondition::check`](../../crates/azure-double-state/src/lib.rs) tests the version `v` the store observes at the target key. An absent entry has no version, even if the caller supplies version 0.
 
-| Precondition | HTTP equivalent | Holds when |
-|---|---|---|
-| `None` | No condition header | Always |
-| `Absent` | `If-None-Match: *` | The entry is absent |
-| `Exists` | `If-Match: *` | The entry exists |
-| `Matches(version)` | `If-Match` with an `ETag` | The entry exists at that version |
+| Precondition | HTTP equivalent | Absent (`None`) | Present (`Some(v)`) |
+|---|---|---|---|
+| `Precondition::None` | No condition header | Pass | Pass |
+| `Precondition::Absent` | `If-None-Match: *` | Pass | Fail |
+| `Precondition::Exists` | `If-Match: *` | Fail | Pass |
+| `Precondition::Matches(expected)` | `If-Match` with an `ETag` | Fail | Pass only if `expected == v` |
 
-A write whose precondition fails returns `PreconditionFailed` with the entry's current version, and the store is unchanged. A delete of an absent entry whose precondition holds returns `false` and publishes nothing.
+When the precondition fails, `Store::put` and `Store::delete` return `PreconditionFailed`. Its `current` field holds the observed version `Some(v)` or `None` for an absent entry. A delete that passes removes the entry and returns `true`, or returns `false` without publishing if the entry is absent.
+
+`Store::put_checked` reports the same failure as `PutRefused::Precondition` and skips the caller's check on that attempt. When the precondition passes, the check sees a snapshot of the same state, including the other keys. For example, the directory checks whether [another tenant has the subscription](../management.md#subscriptions). If the check refuses the write, `PutRefused::Check` carries its reason. If the check accepts, the store publishes only if that state is still current. Otherwise it retries from the precondition on the new state.
+
+A refused write changes no entries and consumes no version. A delete, restore, or reset also leaves the store's counter unchanged. A restore brings back each entry at its saved version, so that version matches again. The next successful put still gets a fresh version. A store rejects another store's snapshot with `ForeignSnapshot` because the stores have separate counters.
 
 ### Concurrency
 
-The store follows [No locks](principles.md#p9-no-locks). A write never waits for another caller, so a paused or crashed caller can't stall it:
+The store follows [No locks](principles.md#p9-no-locks). A write never waits for another caller, so a paused or crashed caller can't stall it. The diagram shows how `Store::put` and `Store::delete` retry:
 
 ```mermaid
 flowchart TD
@@ -210,12 +214,12 @@ A store from `Store::with_yield_point` calls the given function at the two yield
 
 ### Tests
 
-The tests run the engine itself:
+The tests exercise the store, including the state it reads and publishes. A proof of `Precondition::check` alone would cover the decision in the table and the version a failure reports for every input. It would not establish which version the store reads, how a caller checks the snapshot, or what a write publishes. The tests sample operation sequences and thread schedules and do not cover counter exhaustion.
 
 - The example in the `Store` documentation runs as a doc test. It creates a store, writes with `Absent` and then `Matches`, reads the entry back, and checks that a write at the earlier version fails.
-- [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks that a write with a stale version fails with `PreconditionFailed` and leaves every entry and the version unchanged, so the next successful put gets the previous put's version plus one. It also checks that `Absent`, `Exists`, and `Matches` fail when they should, that a version discarded by a restore or reset never matches a later write, that a saved version matches immediately after its restore, that a store rejects another store's snapshot and stays unchanged, and that eight threads writing against one version produce exactly one winner.
-- [`reference_model`](../../crates/azure-double-state/tests/reference_model.rs) generates sequences of up to 39 operations with [`proptest-state-machine`](https://docs.rs/proptest-state-machine) and runs each sequence on a store and on a plain-Rust [model](../../crates/azure-double-state/tests/support/model.rs) of the same behavior. Operations are get, put and delete under each precondition, list, snapshot, restore of an earlier snapshot, and reset, over three keys. After every operation, the store's result and its entries must equal the model's. A failing sequence is reduced to a minimal one. The test runs 1024 sequences from a fixed seed, so every run checks the same sequences, and `PROPTEST_RNG_SEED` selects another seed. Failures aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
-- [`linearizability`](../../crates/azure-double-state/tests/linearizability.rs) runs two or three operations on each of three threads against one store under [`shuttle`](https://docs.rs/shuttle), which controls the thread schedule. Each test explores 2000 random schedules and 2000 schedules from the probabilistic concurrency testing scheduler at depth 3. Every run records when each operation starts and returns, then searches for an order of the operations that keeps every operation that returned before another started ahead of it and in which the reference model gives every recorded result. A save records the keys, values, and versions in the snapshot it took, so a snapshot that disagrees with the model fails the same way. A run with no such order fails. The three tests cover conditional writes against one version, unconditional writes to different keys, and restore and reset during writes.
+- [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition and verifies that a failed precondition skips the caller's check. It checks entries and the next version after refusals, saved and discarded versions after restore or reset, and rejection of a foreign snapshot. It also checks that eight writers competing for one version or for the only entry in the store produce exactly one winner.
+- [`reference_model`](../../crates/azure-double-state/tests/reference_model.rs) generates sequences of up to 39 operations with [`proptest-state-machine`](https://docs.rs/proptest-state-machine) and runs each sequence on a store and on a plain-Rust [model](../../crates/azure-double-state/tests/support/model.rs). It generates gets, puts, checked puts, deletes, lists, snapshots, restores, and resets over three keys. Puts and deletes can use any precondition. The generated check refuses a snapshot that contains a second key and reports that key's version. After every generated operation, the result and all entries must match the model's. A final unconditional put reveals a skipped version even if the sequence ends in a refusal. The test reduces a failing sequence to a minimal one. It runs 1024 sequences from a fixed seed, and `PROPTEST_RNG_SEED` selects another seed. Failures aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
+- [`linearizability`](../../crates/azure-double-state/tests/linearizability.rs) runs two or three operations on each of three threads against one store under [`shuttle`](https://docs.rs/shuttle), which controls the thread schedule. Each test explores 2000 random schedules and 2000 schedules from the probabilistic concurrency testing scheduler at depth 3. Every run records when each operation starts and returns, then searches for an order that gives every recorded result in the reference model. If one operation returns before another starts, it must come first in that order. A save records the keys, values, and versions in the snapshot it took. A run with no such order fails. The three tests cover conditional writes including a checked put that depends on another key, unconditional writes to different keys, and restore and reset during writes.
 
 The schedules come from a fixed seed, so every run checks the same ones. A failure prints the history and the one schedule that failed, as a hexadecimal string after `failing schedule:`. Run the tests again in one of two ways:
 
