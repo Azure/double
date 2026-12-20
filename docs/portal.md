@@ -43,7 +43,7 @@ exit 1
 
 ## Pages, navigation, and status
 
-The portal has seven pages: **Overview**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
+The portal has eight pages: **Overview**, **Services**, **Management**, **Directory**, **Faults**, **Feature flags**, **Azure DevOps**, and **About**. Each page has the same top bar, Workspace navigation, test-double notice, and live runtime status. Selecting a page loads its document. Direct requests to `/`, `/about`, and each page's file name, such as `/directory.html`, open the matching page. [Manage the emulated services](#manage-the-emulated-services) describes the management pages. See [Install and run Request Review](services/azure-devops/extensions.md) for local VSIX installation and the reviewer tab.
 
 The runtime status shows the product version, the loopback address, and available CLI capabilities. It comes from `GET /api/status`, which returns JSON with `status`, `version`, `portal.status`, `portal.address`, and `capabilities` fields. When Resource Manager, sign-in, and Microsoft Graph are running, a `cloud` field gives the cloud they make up: its `name`, the `resourceManager`, `authority`, and `graph` addresses the running instance serves, the `resourceManagerAudience`, and, when the Key Vault origin is a wildcard such as `https://*.vault.azure-double.localhost:7404/`, the `keyVaultDnsSuffix`. `azure-double cloud register` reads this field, so it registers the addresses of the instance that is running. The endpoint reports **ready** only after the listener accepts requests. It reports `directory check` as an available capability; it does not claim that a service emulator is running.
 
@@ -55,14 +55,14 @@ The screenshots show a 1280-pixel-wide window after the live status request succ
 
 To reproduce them, run `azure-double portal start --port 0`, open its reported URL, and wait for **Local runtime** to show **Ready**. Capture Overview, select **About** and capture it, then return to Overview, press Tab once, and capture the focused skip link. For the [Appearance](#appearance) screenshots, set the operating system to dark mode or a contrast theme, or start Microsoft Edge with `--force-dark-mode` or `--force-high-contrast`, and capture Overview again. The running executable supplies both the pages and `/api/status`.
 
-![Portal Overview page in the light theme, with callouts on the top bar link, navigation, notice, heading, Services, and runtime status.](images/portal-overview-light-1280.png)
+![Portal Overview page in the light theme, with callouts on the top bar link, navigation, notice, heading, management areas, and runtime status.](images/portal-overview-light-1280.png)
 
 1. **Azure Double** in the top bar returns to **Overview** from any page.
 2. **Workspace** labels the navigation, which lists every page.
 3. The current page has a tinted background and a bar on its left edge. Screen readers announce it as the current page.
 4. The **Test double** notice appears on every page. Screen readers announce it as a note named Test double.
 5. The heading names the page.
-6. **Services** lists the areas of the management operations the running instance declares, such as **Tenant** and **Fault**, each with its number of operations, and links to the [Management](#management) page. It says **No services installed** only when the instance declares no operation.
+6. **Management areas** lists the areas of the management operations the running instance declares, such as **Tenant** and **Fault**, each with its number of operations, and links to the [Management](#management) page. It says **No management areas** only when the instance declares no operation.
 7. **Local runtime** shows the responding version, loopback address, and available CLI capability.
 
 Select **About** to open the About page. The navigation marks **About** as the current page.
@@ -72,6 +72,18 @@ Select **About** to open the About page. The navigation marks **About** as the c
 1. **About** is now the current page.
 2. The heading and the sentence under it describe Azure Double.
 3. **Local runtime** displays the same status as Overview.
+
+## See what runs and why
+
+The **Services** page shows what the running instance of Azure Double runs and why. Azure Double always starts the platform core, then the services you ask for with `--service`, and then the services those need, as [the service registry](registry.md) describes. The page reads the `providers` field of `GET /api/status`, the same report `azure-double service show` prints, and shows it in three tables:
+
+| Section | What each row shows |
+|---|---|
+| **Running services** | The service, what it does, why it started, and the hosts it serves. **Platform core** marks a service that always runs. **Asked for** marks a service you named with `--service` or `AZURE_DOUBLE_SERVICES`, or, when you named none, one that runs because every service starts. **Needed by** names the service that needs it and shows the chain that pulled it in, such as `key-vault → directory`. **No listener of its own** marks a service with no host. Some listeners, such as App Configuration's, run only with their port or origin option, as [Start Azure Double](start-azure-double.md) lists; the page shows their hosts either way. |
+| **Integrations** | Each optional integration a running service declares: the service, the handle it looks for, whether the handle is **Present** or **Absent**, and the running service that offers it. |
+| **Services not running** | Each declared service that isn't running and the exact option that starts it, such as `--service graph`. A request to its listener or its management operations answers `503` with the `ServiceNotStarted` code. **Copy** copies the option so you can add it to your `azure-double start` command, and the page confirms the copy. |
+
+The platform core always runs, so **Running services** always has rows. **Integrations** says **No integrations** when no running service declares one, and **Services not running** says **Every service is running** when the instance runs every service, as it does with no `--service` option.
 
 ## Manage the emulated services
 
@@ -232,7 +244,7 @@ Each portal action sends the request in the **Request** column, which is the req
 | Feature flags | Open the page, or **Refresh** | `GET /api/management/flags` | `azure-double flag list` |
 | Feature flags | A flag's switch | `PUT /api/management/flags/{name}` with `If-Match` | `azure-double flag set --name <name> --on <true\|false> --if-match <version>` |
 
-The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Services**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
+The Directory commands use `users` and `user.json` as an example; the page fills in the chosen collection and the file name **Resource file** shows. Before any of these, each page reads the listing at `GET /api/management` to find the operations it uses, and Overview reads it to list them under **Management areas**. `azure-double management reference --output json` prints the same listing from the executable, without sending a request. After a change, the page reads its lists again with the list requests above.
 
 ## Service catalog
 
@@ -266,20 +278,20 @@ The portal follows the operating system's light or dark setting and has no theme
 
 In the dark theme, the page keeps the light theme's layout and markers on darker backgrounds.
 
-![Portal Overview page in the dark theme, with callouts on the current page, the test-double notice, and the Services section.](images/portal-overview-dark-1280.png)
+![Portal Overview page in the dark theme, with callouts on the current page, the test-double notice, and the Management areas section.](images/portal-overview-dark-1280.png)
 
 1. The current page keeps its tinted background and the bar on its left edge.
 2. The **Test double** notice has a dark blue background and a bright left border.
-3. **Services** lists the declared areas, and **Open Management** is underlined in the dark theme's link color.
+3. **Management areas** lists the declared areas, and **Open Management** is underlined in the dark theme's link color.
 
 In a contrast theme, the browser's forced-colors mode replaces every color with one the theme sets and removes the background tints. Borders take the tints' place, so each part still stands out.
 
-![Portal Overview page in a light contrast theme, with callouts on the top bar line, current page, notice, and Services section.](images/portal-overview-high-contrast-1280.png)
+![Portal Overview page in a light contrast theme, with callouts on the top bar line, current page, notice, and Management areas section.](images/portal-overview-high-contrast-1280.png)
 
 1. A line separates the top bar from the page.
 2. The bar on the current page's left edge uses the theme's highlight color.
 3. The **Test double** notice keeps its left border.
-4. **Services** lists the same areas, and **Open Management** is underlined in the theme's link color.
+4. **Management areas** lists the same areas, and **Open Management** is underlined in the theme's link color.
 
 Focus outlines are 2 pixels wide in every theme. In a contrast theme, the browser chooses their color.
 

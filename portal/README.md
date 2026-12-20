@@ -19,6 +19,8 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    exit 0
    $ ls dist
    about.html
+   devops.html
+   devops.js
    directory.html
    directory.js
    faults.html
@@ -31,6 +33,8 @@ The lockfile pins the [Fluent UI](https://github.com/microsoft/fluentui) web com
    navigation.js
    notices.txt
    portal.js
+   services.html
+   services.js
    shell.css
    $ echo "exit $?"
    exit 0

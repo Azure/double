@@ -33,14 +33,14 @@ const make = (name, properties = {}, ...children) => {
   return element;
 };
 
-// Overview's Services list: the areas of the running instance's management operations, grouped as
+// Overview's Management areas list: the areas of the running instance's management operations, grouped as
 // the Management page groups them, by the first word of each command's noun. The empty state shows
 // only when the instance declares no operation at all.
-async function showServices() {
-  const region = document.querySelector("#services-content");
+async function showAreas() {
+  const region = document.querySelector("#areas-content");
   if (!region) return;
   if (!["http:", "https:"].includes(location.protocol)) {
-    region.replaceChildren(make("p", {}, "Start the portal server to see the installed services."));
+    region.replaceChildren(make("p", {}, "Start the portal server to see the management areas."));
     return;
   }
   try {
@@ -49,7 +49,7 @@ async function showServices() {
     const { operations } = await response.json();
     if (operations.length === 0) {
       region.replaceChildren(make("div", { className: "empty" },
-        make("p", { className: "empty-title" }, "No services installed"), make("p", {}, "Installed services appear here.")));
+        make("p", { className: "empty-title" }, "No management areas"), make("p", {}, "The areas of the management operations appear here.")));
       return;
     }
     const areas = new Map();
@@ -62,9 +62,9 @@ async function showServices() {
     region.replaceChildren(make("p", {}, "The running instance declares management operations in these areas:"), make("ul", {}, ...items),
       make("p", {}, make("a", { href: "./management.html" }, "Open Management")));
   } catch {
-    region.replaceChildren(make("p", {}, "The installed services are unavailable."));
+    region.replaceChildren(make("p", {}, "The management areas are unavailable."));
   }
 }
 
 void showRuntimeStatus();
-void showServices();
+void showAreas();

@@ -21,8 +21,9 @@ macro_rules! asset {
     };
 }
 
-static ASSETS: [(&str, Asset); 16] = [
+static ASSETS: [(&str, Asset); 18] = [
     asset!("index.html", "text/html; charset=utf-8"),
+    asset!("services.html", "text/html; charset=utf-8"),
     asset!("about.html", "text/html; charset=utf-8"),
     asset!("management.html", "text/html; charset=utf-8"),
     asset!("directory.html", "text/html; charset=utf-8"),
@@ -37,6 +38,7 @@ static ASSETS: [(&str, Asset); 16] = [
     asset!("faults.js", "text/javascript; charset=utf-8"),
     asset!("flags.js", "text/javascript; charset=utf-8"),
     asset!("devops.js", "text/javascript; charset=utf-8"),
+    asset!("services.js", "text/javascript; charset=utf-8"),
     asset!("notices.txt", "text/plain; charset=utf-8"),
 ];
 
