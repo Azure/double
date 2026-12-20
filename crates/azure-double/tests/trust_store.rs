@@ -679,11 +679,26 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
             "https://graph.azure-double.localhost:0",
             "--key-vault-origin",
             "https://*.vault.azure-double.localhost:0",
+            "--blob-port",
+            "0",
+            "--app-configuration-port",
+            "0",
         ],
     );
     let portal = instance.endpoint("portal");
     let _trusted = Trusted::new(&claim);
     let hosts = HostsFile::new();
+    let endpoints = instance.call("GET", "/api/status", None, None).json()["endpoints"].clone();
+    for service in ["blob", "appConfiguration"] {
+        let origin = endpoints[service].as_str().unwrap_or_default();
+        assert!(
+            origin
+                .split_once("://")
+                .is_some_and(|(_, rest)| rest.starts_with("localhost:")),
+            "{service} keeps a localhost address under named addressing, so no name of it needs \
+             resolving: {endpoints}"
+        );
+    }
 
     let (code, unresolved) = status(&claim, portal);
     assert_eq!(code, Some(1), "{unresolved}");
