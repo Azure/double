@@ -276,7 +276,8 @@ pub(super) fn run(
 }
 
 /// Prints the names of the leaf `start` issues for its default origins under `addressing`, as
-/// lines or as a JSON array. The leaf of a run with origin options also names their hosts.
+/// lines or as a JSON array. The leaf of a run with origin options also names their hosts, and
+/// the Key Vault listener's leaf names `*.vault.<suffix>` whatever its origin.
 fn names(addressing: &AddressingOptions, json: bool) -> io::Result<ExitCode> {
     let cloud = match addressing.profile() {
         Ok(cloud) => cloud,

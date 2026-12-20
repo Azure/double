@@ -244,7 +244,7 @@ fn a_vault_created_through_resource_manager_is_named_under_the_name_suffix() {
     let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
     let vault = token(&trusts_root, authority, VAULT_APPLICATION);
 
-    let created = create_sample_vault(&trusts_root, management, &arm);
+    let created = create_sample_vault(&trusts_root, "management.team.localhost", management, &arm);
     let uri = format!("https://sample-vault.vault.team.localhost:{key_vault}/");
     assert_eq!(created["properties"]["vaultUri"], uri, "{created}");
 
@@ -282,6 +282,68 @@ fn a_vault_created_through_resource_manager_is_named_under_the_name_suffix() {
             .is_some_and(|id| id.starts_with(&format!("{uri}secrets/sample-secret/"))),
         "{secret}"
     );
+}
+
+/// A vault created through the Resource Manager is served at `<vault>.vault.<suffix>` on the Key
+/// Vault listener whatever its origin names, so that listener's leaf from the installation root
+/// covers `*.vault.<suffix>` even when the origin is a concrete name such as `localhost`, and a
+/// client that trusts only the root reaches the vault's `vaultUri`.
+#[test]
+fn a_created_vault_is_certified_on_a_key_vault_listener_with_a_concrete_origin() {
+    let state = StateHome::new("addressing-concrete-key-vault");
+    for (addressing, suffix, key_vault_origin) in [
+        (&[][..], "azure-double.localhost", "https://localhost:0"),
+        (
+            &["--addressing", "named", "--name-suffix", "team.localhost"][..],
+            "team.localhost",
+            "https://localhost:0",
+        ),
+        (
+            &["--addressing", "named", "--name-suffix", "team.localhost"][..],
+            "team.localhost",
+            "https://vault.team.localhost:0",
+        ),
+    ] {
+        let mut args = addressing.to_vec();
+        args.extend([
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-port",
+            "0",
+            "--key-vault-origin",
+            key_vault_origin,
+        ]);
+        let server = Server::start(&state, &args);
+        let (management, authority, key_vault) = (
+            port_of(&server, "resourceManager"),
+            port_of(&server, "authority"),
+            port_of(&server, "keyVault"),
+        );
+        let trusts_root = client(&export_root(BIN, &state));
+        import_signing_client(&server);
+        let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+
+        let created = create_sample_vault(&trusts_root, "localhost", management, &arm);
+        let host = format!("sample-vault.vault.{suffix}");
+        assert_eq!(
+            created["properties"]["vaultUri"],
+            format!("https://{host}:{key_vault}/"),
+            "{key_vault_origin} under {suffix}: {created}"
+        );
+        handshake_at(&trusts_root, &host, key_vault)
+            .unwrap_or_else(|error| panic!("{host}:{key_vault} with {key_vault_origin}: {error}"));
+        let (status, head, _) = exchange_at(
+            &trusts_root,
+            &host,
+            key_vault,
+            "/secrets/sample-secret?api-version=7.5",
+        );
+        assert_eq!(status, 401, "{key_vault_origin} under {suffix}: {head}");
+    }
 }
 
 #[test]
@@ -571,9 +633,13 @@ fn token(trusts_root: &Arc<ClientConfig>, authority: u16, resource: &str) -> Str
     format!("Bearer {token}")
 }
 
-/// Creates `sample-vault` through the Resource Manager at `management.team.localhost`, and
-/// returns the created vault.
-fn create_sample_vault(trusts_root: &Arc<ClientConfig>, management: u16, arm: &str) -> Value {
+/// Creates `sample-vault` through the Resource Manager at `host`, and returns the created vault.
+fn create_sample_vault(
+    trusts_root: &Arc<ClientConfig>,
+    host: &str,
+    management: u16,
+    arm: &str,
+) -> Value {
     let document = json!({
         "location": "eastus",
         "properties": {
@@ -587,7 +653,7 @@ fn create_sample_vault(trusts_root: &Arc<ClientConfig>, management: u16, arm: &s
     .to_string();
     let (status, head, body) = request_at(
         trusts_root,
-        "management.team.localhost",
+        host,
         management,
         "PUT",
         &format!(

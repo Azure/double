@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use azure_double_provider::authority::listener_host;
 use azure_double_provider::registry::{Registry, Roster};
 use azure_double_provider::{Host, usage_error};
 use azure_double_tls::{
@@ -863,8 +864,9 @@ impl Resolver {
     /// The resolver of the listener that serves `hosts` at the server names `names`: each
     /// operator's certificate for those names, and otherwise a new leaf from the installation
     /// root that names only these hosts, so a client that reaches the listener by another
-    /// listener's name rejects the handshake. A Key Vault host at `<vault>.vault.<suffix>` is
-    /// named by `*.vault.<suffix>` in the leaf, since its listener answers every vault there.
+    /// listener's name rejects the handshake. The leaf of a listener that serves Key Vault at
+    /// `<vault>.vault.<suffix>`, where a vault created through the Resource Manager is reached,
+    /// also names `*.vault.<suffix>`, whatever name its origin has.
     fn for_listener(
         &self,
         hosts: &[(Host, String)],
@@ -872,17 +874,24 @@ impl Resolver {
     ) -> Result<HostResolver, String> {
         let vaults = format!("*.vault.{}", self.suffix);
         let under_vaults = format!(".vault.{}", self.suffix);
-        let served = hosts.iter().map(|(host, name)| {
-            let vault = *host == Host::KeyVault
-                && name
-                    .strip_suffix(&under_vaults)
-                    .is_some_and(|name| !name.is_empty() && !name.contains('.'));
-            if vault {
-                vaults.as_str()
-            } else {
-                name.as_str()
-            }
-        });
+        let mut served: Vec<&str> = hosts
+            .iter()
+            .map(|(host, name)| {
+                let vault = *host == Host::KeyVault
+                    && name
+                        .strip_suffix(&under_vaults)
+                        .is_some_and(|name| !name.is_empty() && !name.contains('.'));
+                if vault {
+                    vaults.as_str()
+                } else {
+                    name.as_str()
+                }
+            })
+            .collect();
+        let created = format!("vault{under_vaults}");
+        if listener_host(hosts, Some(&created), Some(&created)) == Some(Host::KeyVault) {
+            served.push(&vaults);
+        }
         let leaf = self
             .root
             .issue_leaf(served, self.now)
