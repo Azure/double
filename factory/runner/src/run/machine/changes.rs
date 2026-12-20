@@ -40,7 +40,7 @@ impl Run {
                 }
             ));
         }
-        let bytes = read_input(&self.workflow, name, file)?;
+        let bytes = read_input(&self.workflow, &self.children, name, file)?;
         // Stamped before anything is written, so a refused command leaves nothing behind.
         let mut entry = invocation(command, None)?;
         let from = self.record.inputs.get(name).copied();

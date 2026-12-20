@@ -20,6 +20,7 @@ pub(crate) fn repo() -> PathBuf {
 /// Files the check and the runner read, relative to the repository root.
 const FILES: &[&str] = &[
     "factory/workflows/service-build.yaml",
+    "factory/workflows/official-integration.yaml",
     "factory/workflows/service-docs.yaml",
     "factory/schemas/pack.schema.json",
     "factory/schemas/matrix.schema.json",
