@@ -14,6 +14,9 @@
 
 #![cfg(target_os = "linux")]
 
+#[expect(dead_code, reason = "this test uses only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/instance.rs"]
 #[expect(dead_code, reason = "this test needs only the process and its portal")]
 mod instance;
@@ -25,7 +28,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
+use child::Child;
 use instance::Instance;
 use serde_json::{Value, json};
 
@@ -61,6 +66,10 @@ const OPT_OUTS: [(&str, &str); 4] = [
     ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
     ("POWERSHELL_UPDATECHECK", "Off"),
 ];
+
+/// Bounds each `azure-double` command the test runs. Register and unregister each start the
+/// clients several times, and PowerShell takes seconds to start.
+const COMMAND_LIMIT: Duration = Duration::from_secs(180);
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -101,7 +110,8 @@ impl Homes {
 
     /// Runs `program` with `args`, these homes, and `extra` variables. A client the test runs
     /// itself gets the opt-outs; Azure Double runs without them, so the clients it starts have
-    /// them only when it sets them.
+    /// them only when it sets them. Azure Double runs through the shared process helper, which
+    /// bounds the wait for it to exit.
     fn run(&self, program: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
         let mut command = Command::new(program);
         command
@@ -112,10 +122,16 @@ impl Homes {
             for (name, _) in OPT_OUTS {
                 command.env_remove(name);
             }
-        } else {
-            command.envs(OPT_OUTS);
+            command.envs(extra.iter().copied());
+            let (status, stdout, stderr) = Child::spawn(&mut command).exit_within(COMMAND_LIMIT);
+            return Output {
+                status,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            };
         }
         command
+            .envs(OPT_OUTS)
             .envs(extra.iter().copied())
             .stdin(Stdio::null())
             .output()
