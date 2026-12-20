@@ -520,7 +520,8 @@ fn checks(report: &Value) -> &Vec<Value> {
         .unwrap_or_else(|| panic!("a list of checks: {report}"))
 }
 
-/// Each check the report lists that isn't ready, as its subject and the command that closes it.
+/// Each check the report lists that isn't ready, as its subject and the command or resolver
+/// setting that closes it.
 fn gaps(report: &Value) -> Vec<(String, String)> {
     checks(report)
         .iter()
@@ -528,11 +529,22 @@ fn gaps(report: &Value) -> Vec<(String, String)> {
         .map(|check| {
             (
                 check["name"].as_str().unwrap_or_default().to_owned(),
-                check["command"].as_str().unwrap_or_default().to_owned(),
+                check["command"]
+                    .as_str()
+                    .or_else(|| check["setting"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
             )
         })
         .collect()
 }
+
+/// The vault names of the default, as `status` names them, and the sample name it looks up.
+const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
+const DEFAULT_VAULT_SAMPLE: &str = "azure-double-status.vault.azure-double.localhost";
+const RESOLVER_SETTING: &str = "hosts: files myhostname";
+const VAULTS_DOCS: &str =
+    "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
 
 /// The claim's installation root in the system trust store, which `certificate untrust` removes
 /// again when this is dropped, even when a step panics.
@@ -570,6 +582,8 @@ fn status_names_the_trust_gap_until_trust_closes_it() {
     let before = trust_stores();
     let instance = start(&claim, &[]);
     let portal = instance.endpoint("portal");
+    let hosts = HostsFile::new();
+    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
 
     let (code, untrusted) = status(&claim, portal);
     assert_eq!(code, Some(1), "a gap fails the status: {untrusted}");
@@ -589,8 +603,9 @@ fn status_names_the_trust_gap_until_trust_closes_it() {
         .collect();
     assert_eq!(
         names,
-        ["instance", "root trust"],
-        "the default serves only localhost, so no name needs resolving: {untrusted}"
+        ["instance", "root trust", DEFAULT_VAULTS],
+        "the default serves its listeners at localhost, and created vaults at names under \
+         vault.azure-double.localhost: {untrusted}"
     );
     let output = claim.run(&["status", "--portal", portal], &[]);
     assert_eq!(output.status.code(), Some(1));
@@ -629,6 +644,7 @@ fn status_names_the_trust_gap_until_trust_closes_it() {
         )],
         "{again}"
     );
+    drop(hosts);
 }
 
 /// Puts `/etc/hosts` back as it was when dropped, even when a step panics. Azure Double never
@@ -739,7 +755,7 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
 }
 
 #[test]
-fn status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() {
+fn status_checks_a_key_vault_origin_name_apart_from_the_vault_names() {
     let claim = TrustStoreClaim::new("status-vault");
     let vault = "contoso.vault.azure-double.localhost";
     let origin = format!("https://{vault}:0");
@@ -752,9 +768,57 @@ fn status_checks_a_key_vault_name_only_when_an_origin_option_serves_one() {
     assert_eq!(report["addressing"], "localhost", "{report}");
     assert_eq!(
         gaps(&report),
-        [(vault.to_owned(), "azure-double start".to_owned())],
-        "the default without the origin option serves no such name: {report}"
+        [
+            (vault.to_owned(), "azure-double start".to_owned()),
+            (DEFAULT_VAULTS.to_owned(), RESOLVER_SETTING.to_owned()),
+        ],
+        "the default without the origin option serves no such name, and serves created vaults \
+         at names under vault.azure-double.localhost either way: {report}"
     );
+}
+
+#[test]
+fn status_names_the_resolver_setting_when_vault_names_do_not_resolve_under_the_default() {
+    let claim = TrustStoreClaim::new("status-vault-default");
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+    let _trusted = Trusted::new(&claim);
+    let hosts = HostsFile::new();
+
+    let (code, unresolved) = status(&claim, portal);
+    assert_eq!(code, Some(1), "{unresolved}");
+    assert_eq!(unresolved["addressing"], "localhost", "{unresolved}");
+    assert_eq!(
+        gaps(&unresolved),
+        [(DEFAULT_VAULTS.to_owned(), RESOLVER_SETTING.to_owned())],
+        "this container's resolver doesn't apply RFC 6761 to names under localhost: {unresolved}"
+    );
+    let vaults = checks(&unresolved)
+        .iter()
+        .find(|check| check["name"] == DEFAULT_VAULTS)
+        .unwrap_or_else(|| panic!("a check of the vault names: {unresolved}"));
+    assert_eq!(vaults["lookup"], DEFAULT_VAULT_SAMPLE, "{unresolved}");
+    assert_eq!(vaults["docs"], VAULTS_DOCS, "{unresolved}");
+    assert_eq!(
+        vaults.get("command"),
+        None,
+        "no Azure Double command serves vault names elsewhere under the default: {unresolved}"
+    );
+    let output = claim.run(&["status", "--portal", portal], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    for line in [RESOLVER_SETTING, VAULTS_DOCS] {
+        assert!(
+            text(&output).contains(line),
+            "the text names {line}: {}",
+            text(&output)
+        );
+    }
+
+    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
+    let (code, resolved) = status(&claim, portal);
+    drop(hosts);
+    assert_eq!(code, Some(0), "{resolved}");
+    assert_eq!(gaps(&resolved), Vec::new(), "{resolved}");
 }
 
 #[test]
