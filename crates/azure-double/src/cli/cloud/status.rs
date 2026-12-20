@@ -314,7 +314,7 @@ fn resolution(name: &str, lookup: &str, fix: &'static str) -> Check {
     let looked_up = if lookup == name {
         String::new()
     } else {
-        format!(", looked up as {lookup},")
+        format!(", looked up as the sample name {lookup},")
     };
     if addresses.is_empty() {
         Check::gap(
