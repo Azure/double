@@ -49,6 +49,54 @@ pub(crate) fn unsourced_requirement_is_unresolved_not_built() {
         .names("build-the-fake: unresolved-implemented: rg-create-check-list: rg-delete");
 }
 
+/// A scenario that waits for an answer the build routed back to discovery may stay unimplemented,
+/// and the package may fail while it waits. Without the question, the same result fails.
+pub(crate) fn scenario_waiting_for_evidence_may_stay_unimplemented() {
+    let tree = Tree::new("needs-evidence");
+    let mut waiting = fixture("build-the-fake");
+    let sources = scenario(&mut waiting, "rg-created-vs-existing")["sources"].clone();
+    let entry = scenario(&mut waiting, "rg-delete");
+    entry["status"] = json!("not-implemented");
+    entry["tests"] = json!([]);
+    entry["reason"] = json!("What does a delete of a missing resource group return?");
+    entry["sources"] = sources;
+    waiting["package"]["result"] = json!("failed");
+    tree.check("build-the-fake", &waiting)
+        .names("build-the-fake: locked-not-implemented: rg-delete");
+
+    waiting["needs_evidence"] = json!({ "discover-behavior": [{
+        "question": "What does a delete of a missing resource group return?",
+        "scenarios": ["rg-delete"]
+    }] });
+    tree.check("build-the-fake", &waiting)
+        .passes("build-the-fake");
+}
+
+/// A failed package stands when no question waits on a scenario the build leaves not
+/// implemented: a question that names no scenario, only an unknown one, or only implemented ones.
+pub(crate) fn question_without_a_waiting_scenario_keeps_the_package_failure() {
+    let tree = Tree::new("needs-evidence-idle");
+    let mut failed = fixture("build-the-fake");
+    failed["package"]["result"] = json!("failed");
+    let question = "What does a delete of a missing resource group return?";
+    for scenarios in [
+        json!(null),
+        json!(["rg-missing"]),
+        json!(["rg-delete", "rg-list-follows-next-link"]),
+    ] {
+        let mut asked = json!({ "question": question });
+        if !scenarios.is_null() {
+            asked["scenarios"] = scenarios.clone();
+        }
+        failed["needs_evidence"] = json!({ "discover-behavior": [asked] });
+        let checked = tree.check("build-the-fake", &failed);
+        checked.names("build-the-fake: package-failed");
+        if scenarios == json!(["rg-missing"]) {
+            checked.names("build-the-fake: unknown-scenario: rg-missing");
+        }
+    }
+}
+
 /// A scenario the build leaves `not-implemented` says why, and cites sources that discovery read
 /// to show it. The open case is listed so the coverage matrix can report it, and its reason is
 /// what it reports.

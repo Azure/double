@@ -46,7 +46,9 @@ impl Run {
         }
     }
 
-    /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations.
+    /// Replaces `{output}` and `{input:NAME}` arguments with retained file locations. An
+    /// `{input:STEP}` that names a step routing back, or a step's own earlier output, with no
+    /// route back active, is `none`.
     pub(super) fn expand(
         &self,
         argv: &[String],
@@ -56,6 +58,13 @@ impl Run {
         argv.iter()
             .map(|arg| {
                 let cited = match cited_input(arg) {
+                    Some(name)
+                        if !inputs.contains_key(name)
+                            && (self.workflow.routes_back(name)
+                                || self.workflow.routed_to(name)) =>
+                    {
+                        return "none".to_owned();
+                    }
                     Some(name) => inputs.get(name).map(String::as_str),
                     None if arg == "{output}" => output,
                     None => None,

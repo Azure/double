@@ -10,6 +10,8 @@ Surfaces don't share one shape. An Azure control plane usually follows the Azure
 
 - The selected scope, with operations, API versions, and pinned clients: `{input:select-scope}`
 - The released client packages and versions: `{input:versions}`
+- The build's questions for this step, or `none` when the build hasn't routed back here: `{input:build-the-fake}`
+- This step's earlier result, which the build read, or `none` when the build hasn't routed back here: `{input:discover-behavior}`
 
 ## 1. Read the published service contract
 
@@ -72,10 +74,14 @@ For example, an Azure App Service build that emulates `az webapp deploy` records
 
 List each question the sources don't settle in `gaps`, such as a response the specification omits, sources that disagree, or a recording that doesn't match the pinned versions.
 
+## Questions from the build
+
+`{input:build-the-fake}` is `none` unless the build routed back to this step. When it isn't, read its `needs_evidence` entry for `discover-behavior`: each question names information the build needs that this step should have produced, and the scenarios that wait for it. Start from this step's earlier result in `{input:discover-behavior}` and return it unchanged except for `evidence_answers` and `gaps`, where you add entries and keep every earlier answer and gap: the scenarios and the build already rest on it, and the run returns straight to the build, so the check fails a reply that changes any other field or drops an earlier answer or gap. Research the questions, and answer every one in `evidence_answers` with the `question` exactly as the build wrote it, and either the `answer` with the `sources` that settle it, or a `gap` that says why no source settles it with the `sources` you read. Record each gap in `gaps` as well. The check fails a reply that leaves a question without an entry. When an answer shows the earlier result was wrong, such as a client version or operation that should change, say so in the `answer` instead of changing the result; a corrected run input reruns the steps from the start. The build then leaves the waiting scenarios unimplemented and reports what stays unsettled. The run returns to the build when this step passes, so the build reads your answers.
+
 ## Credentials
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, `gaps`, `credential_forms`, `external_operations` when a client calls another service, and `dependencies` when this service sends a request to another service. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.
+Return one JSON object that matches `factory/workflows/schemas/discovery.schema.json`: `service`, `contract`, `clients`, `observations`, `behavior`, `experiences`, `ambient`, `gaps`, `credential_forms`, `external_operations` when a client calls another service, and `dependencies` when this service sends a request to another service, and `evidence_answers` when the build routed back here. Key `ambient` by each condition's anchor in the Conditions table of `docs/design/ambient-conditions.md`, such as `time` or `identity-and-sign-in-conditions`; the check reads that table, so a condition added there is required here.

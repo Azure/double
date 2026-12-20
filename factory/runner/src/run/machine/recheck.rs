@@ -106,7 +106,7 @@ impl Run {
                 self.record.status = Status::Running;
                 self.record.blocked = None;
                 let from = self.record.results[index].step.clone();
-                self.advance(&from, next.clone(), false, false, None)?;
+                self.advance(&from, next.clone(), false, false, None, None)?;
                 return Ok((change, Some(next)));
             }
         }

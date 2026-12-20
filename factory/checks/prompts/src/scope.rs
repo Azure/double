@@ -1,6 +1,7 @@
 //! Rules for the scope and discovery outputs that compare them with each other and the design.
 use crate::{Defect, defect, external, registry::Registry};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 /// The array at `key`, or nothing.
@@ -11,6 +12,54 @@ pub(crate) fn items<'v>(value: &'v Value, key: &str) -> &'v [Value] {
 /// The text at `key`, or an empty string.
 pub(crate) fn text<'v>(value: &'v Value, key: &str) -> &'v str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// Each question the build routed back to `step` has an entry in `evidence_answers` with the
+/// question as the build wrote it: an answer, or a gap that says no source settles it, with the
+/// sources read. The schema requires the answer or gap and the sources.
+pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec<Defect> {
+    let Some(build) = build else {
+        return Vec::new();
+    };
+    let answers = items(output, "evidence_answers");
+    items(&build["needs_evidence"], step)
+        .iter()
+        .map(|question| text(question, "question"))
+        .filter(|question| {
+            !answers
+                .iter()
+                .any(|answer| text(answer, "question") == *question)
+        })
+        .map(|question| defect("question-unanswered", question))
+        .collect()
+}
+
+/// A reply to a route back keeps the step's earlier result, which the scenarios and the build
+/// already rest on, and adds only answers and gaps. Each other top-level field that differs from
+/// `earlier` is a defect, because the run returns straight to the build, and so is an earlier
+/// answer or gap the reply leaves out.
+pub(crate) fn kept(output: &Value, earlier: Option<&Value>) -> Vec<Defect> {
+    const ADDED: [&str; 2] = ["evidence_answers", "gaps"];
+    let Some(earlier) = earlier else {
+        return Vec::new();
+    };
+    let (Some(fields), Some(before)) = (output.as_object(), earlier.as_object()) else {
+        return Vec::new();
+    };
+    let keys: BTreeSet<&String> = fields.keys().chain(before.keys()).collect();
+    let changed = keys
+        .into_iter()
+        .filter(|key| !ADDED.contains(&key.as_str()))
+        .filter(|key| fields.get(*key) != before.get(*key));
+    let dropped = ADDED.iter().filter(|key| {
+        let now = items(output, key);
+        items(earlier, key).iter().any(|entry| !now.contains(entry))
+    });
+    changed
+        .map(String::as_str)
+        .chain(dropped.copied())
+        .map(|key| defect("changed-on-route-back", format!("`{key}`")))
+        .collect()
 }
 
 /// Choices that need the service's own behavior discovered before scenarios are written.

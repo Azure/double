@@ -7,8 +7,10 @@ You are Linden. You read service contracts and documentation. This step decides 
 - The service to build: `{input:service}`
 - The client use case, in the requester's words: `{input:use-case}`
 - The released client packages and versions the use case runs: `{input:versions}`
+- The build's questions for this step, or `none` when the build hasn't routed back here: `{input:build-the-fake}`
+- This step's earlier result, which the build read, or `none` when the build hasn't routed back here: `{input:select-scope}`
 
-Read all three files before you start.
+Read all three files, and the build's questions and this step's earlier result when there are any, before you start.
 
 ## What to do
 
@@ -74,10 +76,14 @@ When you can't tell whether a block puts something in scope, make it a requireme
 - Cite public sources only: Microsoft Learn, the `Azure/azure-rest-api-specs` repository, Microsoft Graph metadata, released SDK repositories, and package registries.
 - Record only what a source says. When sources disagree, record both in `gaps`.
 
+## Questions from the build
+
+`{input:build-the-fake}` is `none` unless the build routed back to this step. When it isn't, read its `needs_evidence` entry for `select-scope`: each question names information the build needs that this step should have produced, and the scenarios that wait for it. Start from this step's earlier result in `{input:select-scope}` and return it unchanged except for `evidence_answers` and `gaps`, where you add entries and keep every earlier answer and gap: the scenarios and the build already rest on it, and the run returns straight to the build, so the check fails a reply that changes any other field or drops an earlier answer or gap. Research the questions, and answer every one in `evidence_answers` with the `question` exactly as the build wrote it, and either the `answer` with the `sources` that settle it, or a `gap` that says why no source settles it with the `sources` you read. Record each gap in `gaps` as well. The check fails a reply that leaves a question without an entry. When an answer shows the earlier result was wrong, such as a client version or operation that should change, say so in the `answer` instead of changing the result; a corrected run input reruns the steps from the start. The build then leaves the waiting scenarios unimplemented and reports what stays unsettled. The run returns to the build when this step passes, so the build reads your answers.
+
 ## Credentials
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `requirements`, `set_aside`, `portal_pages`, `official_implementation`, `official_search`, `official` when one exists, and `gaps`.
+Return one JSON object that matches `factory/workflows/schemas/scope.schema.json`: `service`, `use_case`, `operations`, `clients`, `experiences`, `requirements`, `set_aside`, `portal_pages`, `official_implementation`, `official_search`, `official` when one exists, `gaps`, and `evidence_answers` when the build routed back here.

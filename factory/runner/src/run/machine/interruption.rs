@@ -91,6 +91,7 @@ impl Run {
             prompt_file: self.prompt_file(),
             interrupted: true,
             revalidated: None,
+            route: None,
         });
         self.record.pending = None;
         self.save()

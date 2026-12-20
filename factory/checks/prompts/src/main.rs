@@ -26,7 +26,13 @@
 //!   under contract 4 or earlier is not asked for either.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
-//!   JSON.
+//!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
+//!   that routes back when no route back is active. When build-the-fake routed back to
+//!   select-scope or discover-behavior, that step's check reads the build as
+//!   `--input build-the-fake FILE`, and its `evidence_answers` answer each question the build
+//!   asked it, or record a gap, with the sources read. The check also reads the step's earlier
+//!   result as `--input STEP FILE`, and fails a reply that changes any of its fields other than
+//!   `evidence_answers` and `gaps`.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --coverage-matrix --input NAME FILE... [--details ROW]...` prints a service page's
@@ -224,6 +230,9 @@ fn read_inputs(
 ) -> Result<Vec<(String, Value)>, String> {
     let mut read = Vec::new();
     for (name, path) in inputs {
+        if path.as_os_str() == "none" {
+            continue;
+        }
         if name == "use-case" {
             let text = fs::read_to_string(path)
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -267,6 +276,8 @@ fn check_step(
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
             let use_case = input("use-case").and_then(Value::as_str);
             defects.extend(usecase::account(&output, use_case, contract >= 3));
+            defects.extend(scope::answered(&output, input("build-the-fake"), step));
+            defects.extend(scope::kept(&output, input(step)));
         }
         "discover-behavior" => {
             let conditions = workflow::ambient_conditions(workflow)?;
@@ -276,6 +287,8 @@ fn check_step(
             if contract >= 5 {
                 defects.extend(forms::discovered(&output, scope, &registry));
             }
+            defects.extend(scope::answered(&output, input("build-the-fake"), step));
+            defects.extend(scope::kept(&output, input(step)));
         }
         "write-and-validate-scenarios" => {
             defects.extend(scenarios::check(

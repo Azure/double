@@ -123,6 +123,13 @@ fn step<'a>(workflow: &'a mut Value, id: &str) -> &'a mut Value {
         .unwrap()
 }
 
+fn reads(workflow: &mut Value, id: &str, input: &str) {
+    step(workflow, id)["inputs"]
+        .as_array_mut()
+        .unwrap()
+        .push(input.into());
+}
+
 fn rejected(output: &Output) -> String {
     assert!(
         !output.status.success(),
@@ -325,6 +332,93 @@ fn validate_rejects_unreachable_complete() {
     assert!(error.contains(path), "{error}");
     assert!(
         error.contains("package") && error.contains("acceptance"),
+        "{error}"
+    );
+}
+
+/// A route back returns to the step that took it, so a workflow whose only way to `complete`
+/// runs onward from a route back target is rejected: the build's own success blocks, and only
+/// its route back target goes on to complete. The build reads the target, so the route back itself
+/// is allowed and the path check has to find the problem.
+#[test]
+fn validate_rejects_completion_only_through_a_route_back() {
+    let mut workflow = service_build();
+    reads(&mut workflow, "build-the-fake", "check-and-repair");
+    step(&mut workflow, "official-integration")["transitions"]["success"] = "blocked".into();
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "blocked",
+        "failure": "build-the-fake",
+        "branches": [{"when": "/artifacts", "to": "check-and-repair", "route_back": 1}],
+    });
+    let error = rejected(&Scratch::new("route-back-onward").validate(&workflow));
+    assert!(
+        error.contains("no path from `select-scope` reaches complete"),
+        "{error}"
+    );
+}
+
+/// A route back skips the steps between its caller and its target, so the target's inputs must
+/// be produced before the caller can route back. Here the ordinary path runs `check-and-repair`
+/// before `run-acceptance`, but `build-the-fake` routes straight back to `run-acceptance`. The build
+/// reads its target, so the route back itself is allowed and the input check has to find the problem.
+#[test]
+fn validate_rejects_a_route_back_past_a_producer() {
+    let mut workflow = service_build();
+    reads(&mut workflow, "build-the-fake", "run-acceptance");
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "check-and-repair",
+        "failure": "build-the-fake",
+        "branches": [{"when": "/artifacts", "to": "run-acceptance", "route_back": 1}],
+    });
+    let error = rejected(&Scratch::new("route-back-producer").validate(&workflow));
+    assert!(
+        error.contains(
+            "step `run-acceptance` reads the output of `check-and-repair`, but a path from the \
+             start step reaches `run-acceptance` before `check-and-repair` passes"
+        ),
+        "{error}"
+    );
+}
+
+/// A route back goes only to a step the routing step reads, so the target has passed before the
+/// route back and the routing step reads its answer on return.
+#[test]
+fn validate_rejects_a_route_back_to_a_step_not_read() {
+    let mut workflow = service_build();
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "check-and-repair",
+        "failure": "build-the-fake",
+        "branches": [{"when": "/artifacts", "to": "discover-behavior", "route_back": 1}],
+    });
+    let error = rejected(&Scratch::new("route-back-unread").validate(&workflow));
+    assert!(
+        error.contains(
+            "a route back goes to a step this step reads, and `discover-behavior` isn't in its \
+             inputs"
+        ),
+        "{error}"
+    );
+}
+
+/// The route back limit belongs to the step, so its route back branches can't set different
+/// limits: with `1` on one and `3` on the other, a result asking both would let the first run
+/// again under the second's limit.
+#[test]
+fn validate_rejects_different_route_back_limits_on_one_step() {
+    let mut workflow = service_build();
+    reads(&mut workflow, "build-the-fake", "discover-behavior");
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "check-and-repair",
+        "failure": "build-the-fake",
+        "branches": [
+            {"when": "/artifacts", "to": "write-and-validate-scenarios", "route_back": 1},
+            {"when": "/artifacts", "to": "discover-behavior", "route_back": 3},
+        ],
+    });
+    let error = rejected(&Scratch::new("route-back-limits").validate(&workflow));
+    assert!(
+        error.contains("step `build-the-fake`")
+            && error.contains("its route backs share one limit, but set `route_back` to 1, 3"),
         "{error}"
     );
 }

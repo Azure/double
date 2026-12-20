@@ -73,6 +73,15 @@
         }
       }
     },
+    "needs_evidence": {
+      "description": "Questions the build can't settle from its inputs, by the earlier step that should have answered them. A non-empty list routes the run back to that step, and the build runs again with the answers.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "select-scope": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/evidence_question" } },
+        "discover-behavior": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/evidence_question" } }
+      }
+    },
     "documentation": { "$ref": "common.schema.json#/$defs/texts" },
     "package": {
       "type": "object",

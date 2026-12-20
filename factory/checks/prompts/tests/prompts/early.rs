@@ -430,3 +430,100 @@ pub(crate) fn open_case_states_its_question() {
     tree.check("write-and-validate-scenarios", &scenarios)
         .names("write-and-validate-scenarios: open-guessed: rg-created-vs-existing");
 }
+
+/// When the build routes back to scope or discovery, that step answers each question the build
+/// asked it: an answer, or a gap that says no source settles it, with the sources read. A reply
+/// that leaves a question out fails, and so does an entry with neither an answer nor a gap.
+pub(crate) fn routed_back_questions_need_an_answer_or_a_gap() {
+    let tree = Tree::new("evidence-answers");
+    let question = "What does the list return when the tenant has no subscriptions?";
+    for step in ["select-scope", "discover-behavior"] {
+        let mut build = fixture("build-the-fake");
+        let mut needs = json!({});
+        needs[step] = json!([{ "question": question }]);
+        build["needs_evidence"] = needs;
+        let routed = [("build-the-fake", &build)];
+        let mut reply = fixture(step);
+        tree.check_with(step, &reply, &routed)
+            .names(&format!("{step}: question-unanswered: {question}"));
+
+        reply["evidence_answers"] = json!([{
+            "question": question,
+            "gap": "No Microsoft source describes the list for a tenant with no subscriptions.",
+            "sources": ["https://learn.microsoft.com/rest/api/resources/subscriptions/list"]
+        }]);
+        tree.check_with(step, &reply, &routed).passes(step);
+
+        reply["evidence_answers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("gap");
+        let checked = tree.check_with(step, &reply, &routed);
+        checked.names(&format!("{step}: "));
+        assert!(
+            !checked.stderr.contains("question-unanswered"),
+            "{}",
+            checked.stderr
+        );
+    }
+}
+
+/// A reply to a route back keeps the step's earlier result, because the scenarios and the build
+/// already rest on it and the run returns straight to the build. Adding answers passes; changing
+/// the selected client version fails.
+pub(crate) fn routed_back_reply_keeps_the_earlier_result() {
+    let tree = Tree::new("route-back-kept");
+    let step = "select-scope";
+    let question = "Which API version lists subscriptions?";
+    let mut build = fixture("build-the-fake");
+    let mut needs = json!({});
+    needs[step] = json!([{ "question": question }]);
+    build["needs_evidence"] = needs;
+    let earlier = fixture(step);
+    let routed = [("build-the-fake", &build), (step, &earlier)];
+
+    let mut reply = earlier.clone();
+    reply["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The selected API version, 2022-12-01.",
+        "sources": ["https://learn.microsoft.com/rest/api/resources/subscriptions/list"]
+    }]);
+    tree.check_with(step, &reply, &routed).passes(step);
+
+    reply["clients"][0]["version"] = "23.0.0".into();
+    tree.check_with(step, &reply, &routed)
+        .names("select-scope: changed-on-route-back: `clients`");
+}
+
+/// A second route back adds answers and gaps to the earlier ones and keeps them all, so a reply
+/// that drops an earlier answer or gap fails.
+pub(crate) fn routed_back_reply_keeps_earlier_answers_and_gaps() {
+    let tree = Tree::new("route-back-kept-answers");
+    let step = "select-scope";
+    let (first, second) = (
+        "Which API version lists subscriptions?",
+        "Does the list filter by tenant?",
+    );
+    let sources = ["https://learn.microsoft.com/rest/api/resources/subscriptions/list"];
+    let mut build = fixture("build-the-fake");
+    let mut needs = json!({});
+    needs[step] = json!([{ "question": second }]);
+    build["needs_evidence"] = needs;
+    let mut earlier = fixture(step);
+    earlier["gaps"] = json!(["A"]);
+    earlier["evidence_answers"] =
+        json!([{ "question": first, "answer": "2022-12-01.", "sources": sources }]);
+    let routed = [("build-the-fake", &build), (step, &earlier)];
+    let answer =
+        json!({ "question": second, "answer": "Yes, the caller's tenant.", "sources": sources });
+
+    let mut reply = earlier.clone();
+    reply["evidence_answers"] = json!([earlier["evidence_answers"][0], answer]);
+    tree.check_with(step, &reply, &routed).passes(step);
+
+    reply["evidence_answers"] = json!([answer]);
+    reply["gaps"] = json!([]);
+    let result = tree.check_with(step, &reply, &routed);
+    result.names("select-scope: changed-on-route-back: `evidence_answers`");
+    result.names("select-scope: changed-on-route-back: `gaps`");
+}

@@ -115,6 +115,26 @@ const TESTS: &[harness::Test] = &[
         late::unsourced_requirement_is_unresolved_not_built,
     ),
     (
+        "scenario_waiting_for_evidence_may_stay_unimplemented",
+        late::scenario_waiting_for_evidence_may_stay_unimplemented,
+    ),
+    (
+        "question_without_a_waiting_scenario_keeps_the_package_failure",
+        late::question_without_a_waiting_scenario_keeps_the_package_failure,
+    ),
+    (
+        "routed_back_questions_need_an_answer_or_a_gap",
+        early::routed_back_questions_need_an_answer_or_a_gap,
+    ),
+    (
+        "routed_back_reply_keeps_the_earlier_result",
+        early::routed_back_reply_keeps_the_earlier_result,
+    ),
+    (
+        "routed_back_reply_keeps_earlier_answers_and_gaps",
+        early::routed_back_reply_keeps_earlier_answers_and_gaps,
+    ),
+    (
         "unimplemented_scenario_needs_a_reason",
         late::unimplemented_scenario_needs_a_reason,
     ),

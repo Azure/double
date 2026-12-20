@@ -114,7 +114,7 @@ fn names(workflow: &Workflow) -> Vec<String> {
 fn contract(workflow: &Workflow, step: &Step, dir: &Path) -> Vec<String> {
     let mut findings = performer(step);
     findings.extend(inputs(workflow, step));
-    findings.extend(placeholders(step));
+    findings.extend(placeholders(workflow, step));
     let schema = output_schema(step, dir, &mut findings);
     match &step.validation {
         None => findings.push("no validation command".into()),
@@ -184,9 +184,10 @@ fn inputs(workflow: &Workflow, step: &Step) -> Vec<String> {
         .collect()
 }
 
-/// Reports each `{input:NAME}` argument that names no input of the step. The runner leaves
-/// such an argument as it is written, so the program would receive the placeholder itself.
-fn placeholders(step: &Step) -> Vec<String> {
+/// Reports each `{input:NAME}` argument that names no input of the step and no step that routes
+/// back to it. The runner leaves such an argument as it is written, so the program would receive
+/// the placeholder itself.
+fn placeholders(workflow: &Workflow, step: &Step) -> Vec<String> {
     let Some(inputs) = &step.inputs else {
         return Vec::new();
     };
@@ -200,6 +201,12 @@ fn placeholders(step: &Step) -> Vec<String> {
         .flatten()
         .filter_map(|arg| cited_input(arg))
         .filter(|name| !inputs.iter().any(|input| input == name))
+        .filter(|name| {
+            !workflow
+                .routed_from(&step.id)
+                .any(|source| source.id == *name)
+        })
+        .filter(|name| !(*name == step.id && workflow.routed_to(&step.id)))
         .map(|name| format!("`{{input:{name}}}` names no input of the step"))
         .collect()
 }
@@ -238,14 +245,15 @@ fn target(workflow: &Workflow, to: &str) -> bool {
     [COMPLETE, BLOCKED].contains(&to) || workflow.steps.iter().any(|step| step.id == to)
 }
 
-/// Follows a JSON pointer through the schema's `properties` and reports whether it is boolean.
-fn boolean_property(schema: &Value, pointer: &str) -> bool {
+/// Follows a JSON pointer through the schema's `properties` and reports whether its `type` is
+/// `kind`.
+fn typed_property(schema: &Value, pointer: &str, kind: &str) -> bool {
     let Some(path) = pointer.strip_prefix('/') else {
         return false;
     };
     path.split('/')
         .try_fold(schema, |node, name| node.get("properties")?.get(name))
-        .is_some_and(|node| node.get("type") == Some(&Value::from("boolean")))
+        .is_some_and(|node| node.get("type") == Some(&Value::from(kind)))
 }
 
 fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<String> {
@@ -265,8 +273,47 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<
             findings.push(format!("transition to unknown step `{to}`"));
         }
     }
+    let limits: BTreeSet<u32> = rules.branches.iter().filter_map(|b| b.route_back).collect();
+    if limits.len() > 1 {
+        let limits: Vec<String> = limits.iter().map(u32::to_string).collect();
+        findings.push(format!(
+            "its route backs share one limit, but set `route_back` to {}",
+            limits.join(", ")
+        ));
+    }
     for branch in &rules.branches {
-        if schema.is_some_and(|schema| !boolean_property(schema, &branch.when)) {
+        if let Some(limit) = branch.route_back {
+            if limit == 0 {
+                findings.push(format!(
+                    "the route back to `{}` must allow at least 1",
+                    branch.to
+                ));
+            }
+            if [COMPLETE, BLOCKED].contains(&branch.to.as_str()) || branch.to == step.id {
+                findings.push(format!(
+                    "a route back goes to another step, not `{}`",
+                    branch.to
+                ));
+            } else if step
+                .inputs
+                .iter()
+                .flatten()
+                .all(|input| *input != branch.to)
+            {
+                // Reading the target means it has passed before the step runs, and the step
+                // reads the answer when the run returns.
+                findings.push(format!(
+                    "a route back goes to a step this step reads, and `{}` isn't in its inputs",
+                    branch.to
+                ));
+            }
+            if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "array")) {
+                findings.push(format!(
+                    "route back condition `{}` is not an array in the output schema",
+                    branch.when
+                ));
+            }
+        } else if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "boolean")) {
             findings.push(format!(
                 "branch condition `{}` is not a boolean in the output schema",
                 branch.when
@@ -303,7 +350,9 @@ struct Edge {
 /// A predecessor, ordered by outgoing edge index so equal-length routes can be compared.
 type Parent = (usize, usize);
 
-/// Checks ordinary reachability and finds the shortest route that skips any required check.
+/// Checks ordinary reachability and finds the shortest route that skips any required check. A
+/// route back leads nowhere new, because its target returns to the step that routed back when
+/// it passes, so only the target itself counts as reached through one.
 fn paths(workflow: &Workflow) -> Vec<String> {
     let complete = workflow.steps.len();
     let index: HashMap<&str, usize> = workflow
@@ -321,6 +370,7 @@ fn paths(workflow: &Workflow) -> Vec<String> {
         .iter()
         .map(|step| {
             let passed = check_bits(workflow, &step.checks);
+
             edges(step)
                 .filter_map(|(to, success)| {
                     // `blocked` has no onward edges and cannot lead to completion.
@@ -333,7 +383,14 @@ fn paths(workflow: &Workflow) -> Vec<String> {
         })
         .chain([Vec::new()])
         .collect();
-    let reached = reachable(&graph, start, 0);
+    let mut reached = reachable(&graph, start, 0);
+    for (position, step) in workflow.steps.iter().enumerate() {
+        if reached[position].is_some() {
+            for target in routes(workflow, step) {
+                reached[target].get_or_insert((0, position));
+            }
+        }
+    }
     let mut findings = Vec::new();
     if reached[complete].is_none() {
         findings.push(format!(
@@ -355,6 +412,20 @@ fn paths(workflow: &Workflow) -> Vec<String> {
         ));
     }
     findings
+}
+
+/// The position of each route back target of `step`.
+fn routes<'w>(workflow: &'w Workflow, step: &'w Step) -> impl Iterator<Item = usize> + 'w {
+    step.transitions
+        .branches
+        .iter()
+        .filter(|branch| branch.route_back.is_some())
+        .filter_map(|branch| {
+            workflow
+                .steps
+                .iter()
+                .position(|target| target.id == branch.to)
+        })
 }
 
 /// Visits each vertex once, ignoring all edges that pass the check being tested.
@@ -393,22 +464,31 @@ fn reads(workflow: &Workflow) -> Vec<String> {
 }
 
 /// Whether a path from the start step reaches `reader` without leaving `source` through `success`
-/// or a branch.
+/// or a branch. A route back is a path too: its target runs, and when it passes the run returns
+/// to the step that routed back, so each visit carries the step it returns to, if any.
 fn reaches_before_pass(workflow: &Workflow, source: &str, reader: &str) -> bool {
     let mut seen = BTreeSet::new();
-    let mut queue = VecDeque::from([workflow.start.as_str()]);
-    while let Some(id) = queue.pop_front() {
+    let mut queue = VecDeque::from([(workflow.start.as_str(), None::<&str>)]);
+    while let Some((id, returning)) = queue.pop_front() {
         if id == reader {
             return true;
         }
-        if !seen.insert(id) {
+        if !seen.insert((id, returning)) {
             continue;
         }
         let Some(step) = workflow.steps.iter().find(|step| step.id == id) else {
             continue;
         };
         let edges = edges(step).filter(|&(_, success)| !(success && id == source));
-        queue.extend(edges.map(|(to, _)| to));
+        queue.extend(edges.map(|(to, success)| match returning {
+            Some(caller) if success => (caller, None),
+            Some(_) if to == id => (to, returning),
+            _ => (to, None),
+        }));
+        // A step that routes back has passed, like one that takes `success`.
+        let back = step.transitions.branches.iter();
+        let back = back.filter(|branch| branch.route_back.is_some() && id != source);
+        queue.extend(back.map(|branch| (branch.to.as_str(), Some(id))));
     }
     false
 }
@@ -422,13 +502,12 @@ fn check_bits(workflow: &Workflow, checks: &[String]) -> u64 {
         .fold(0, |bits, (position, _)| bits | (1 << position))
 }
 
-/// Each transition target with whether taking it means the step's checks passed.
+/// Each transition target with whether taking it means the step's checks passed. A route back
+/// isn't one: the run returns from its target to the step, as `paths` models.
 fn edges(step: &Step) -> impl Iterator<Item = (&str, bool)> {
     let rules = &step.transitions;
-    let success = rules
-        .success
-        .iter()
-        .chain(rules.branches.iter().map(|b| &b.to));
+    let branches = rules.branches.iter().filter(|b| b.route_back.is_none());
+    let success = rules.success.iter().chain(branches.map(|b| &b.to));
     success
         .map(|to| (to.as_str(), true))
         .chain(rules.failure.iter().map(|to| (to.as_str(), false)))
