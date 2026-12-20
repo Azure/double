@@ -180,6 +180,7 @@ fn validate_against(
     scenarios["service"] = json!(service);
     let scenarios = tree.write("input-write-and-validate-scenarios", &scenarios);
     let discovery = tree.write("input-discover-behavior", &json!({ "read": [READ] }));
+    let scope = tree.write("input-select-scope", &json!({ "operations": [] }));
     let crates = tree.write(
         "input-build-protocol-crates",
         &json!({ "base": build["base"], "commit": build["base"], "crates": [] }),
@@ -190,7 +191,7 @@ fn validate_against(
             "{output}" => output.display().to_string(),
             "{input:write-and-validate-scenarios}" => scenarios.display().to_string(),
             "{input:discover-behavior}" => discovery.display().to_string(),
-            "{input:select-scope}" => "none".to_owned(),
+            "{input:select-scope}" => scope.display().to_string(),
             "{input:build-protocol-crates}" => crates.display().to_string(),
             _ => arg,
         })

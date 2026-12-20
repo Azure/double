@@ -314,6 +314,16 @@ pub(crate) fn production_run_completes_without_a_reference() {
         scope.contains("give the protocol's public contract as an `https://` URL"),
         "{scope}"
     );
+    let build = prompt("build-the-fake");
+    for line in [
+        "Choose a served transport for each non-HTTP protocol an implemented scenario uses.",
+        "Record its protocol, one listed port, and the service hostname.",
+        "Record each listener under `listeners`, with the fields `protocol`, `port`, `host` and `tls`.",
+        "Record the runner that has them in the scenario's `runner`",
+        "Also return a `runner` for each scenario whose tests need privileges, and `listeners` for each protocol",
+    ] {
+        assert!(build.contains(line), "{line} missing from {build}");
+    }
     let docs = prompt("write-service-docs");
     assert!(
         docs.contains(&format!("--coverage-matrix --contract {contract} ")),
@@ -386,7 +396,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"16\"", "")
+        .replace(", --contract, \"17\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
@@ -570,6 +580,35 @@ pub(crate) fn pinned_run_gets_its_contract_instructions() {
         discovery.contains("Record under `transports`"),
         "{discovery}"
     );
+}
+
+/// A run pinned to the contract 16 workflow dispatches the newer build prompt without the
+/// listener, privileged-test, and listener and runner output instructions its check doesn't
+/// apply, and with the rest of the build instructions.
+pub(crate) fn pinned_build_skips_listeners_and_runners() {
+    let walk = Walk::new("walk-contract-16", &fixture("references"), &[]);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let pinned = pinned_to(&current, 16);
+    fs::write(&workflow, &pinned).unwrap();
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Pin the contract 16 workflow",
+    ));
+    let out = checked(&walk.run("rg-8"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let build = orders
+        .iter()
+        .find(|order| order["step"] == "build-the-fake")
+        .unwrap();
+    let prompt = fs::read_to_string(build["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    for absent in ["listener", "Privileged tests", "`runner`"] {
+        assert!(!prompt.contains(absent), "{absent}: {prompt}");
+    }
+    assert!(prompt.contains("record its full SHA as `base`"), "{prompt}");
+    assert!(prompt.contains("Return one JSON object"), "{prompt}");
 }
 
 /// A run pinned to a workflow without the protocol crate step dispatches the newer build prompt

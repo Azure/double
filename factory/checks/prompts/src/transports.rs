@@ -259,6 +259,20 @@ impl<'v> Variant<'v> {
     }
 }
 
+/// The transports the analyzed clients list that `left_out` doesn't name: the ones the service
+/// serves for the protocols its scope operations use.
+pub(crate) fn served(discovery: &Value) -> Vec<&Value> {
+    let left_out: Vec<Variant<'_>> = items(discovery, "left_out")
+        .iter()
+        .map(Variant::of)
+        .collect();
+    items(discovery, "clients")
+        .iter()
+        .flat_map(|client| items(client, "transports"))
+        .filter(|transport| !left_out.contains(&Variant::of(transport)))
+        .collect()
+}
+
 /// Scope chooses the transports the service serves through its operations, and discovery
 /// records each variant scope doesn't select under `left_out`, keyed by the same identity. Every
 /// variant of an operation's protocol and plane that `left_out` doesn't name is selected, so the

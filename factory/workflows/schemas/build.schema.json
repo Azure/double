@@ -52,10 +52,40 @@
           "validator": {
             "description": "For a scenario in which the fake issues a token, the library its tests use to validate the token's signature against the keys at the fake's jwks_uri. It names one released version, and the discover-behavior step records it among the clients.",
             "$ref": "common.schema.json#/$defs/client"
+          },
+          "runner": {
+            "description": "For a scenario whose tests need privileges, such as mounting a file system or attaching a block device, the runner that has them. Acceptance doesn't select a runner from this record.",
+            "$ref": "common.schema.json#/$defs/text"
           }
         },
         "if": { "properties": { "status": { "const": "not-implemented" } } },
         "then": { "required": ["reason", "sources"], "x-required-from-contract": { "2": ["reason", "sources"] } }
+      }
+    },
+    "listeners": {
+      "description": "The listener the product opens for each protocol other than HTTP that an implemented scenario's operation speaks. A served transport is one discovery lists under transports and left_out doesn't name. If none of the served transports for a protocol lists a default network port, such as a local command, omit the listener.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["protocol", "port", "host", "tls"],
+        "properties": {
+          "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
+          "port": {
+            "description": "The protocol's standard port: one of the ports of a transport discovery lists for it and left_out doesn't name.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "host": {
+            "description": "The hostname the listener answers to: <service>.azure-double.localhost, or a hostname under it, where <service> is the service's short name in docs/services/services.yaml. Each dot-separated label has 1 to 63 letters, digits, or hyphens and doesn't start or end with a hyphen.",
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "tls": {
+            "description": "Whether the listener serves TLS with the development certificate, as the transport discovery lists on this port allows: true when its tls is required, false when its tls is none, and either when its tls is optional.",
+            "type": "boolean"
+          }
+        }
       }
     },
     "tests": { "$ref": "common.schema.json#/$defs/cited" },

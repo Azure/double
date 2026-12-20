@@ -769,6 +769,99 @@ pub(crate) fn local_command_lists_no_ports() {
     tree.check("select-scope", &scope).passes("select-scope");
     tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
         .passes("discover-behavior");
+
+    let step = "build-the-fake";
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(COMMAND.name));
+    let mut build = fixture(step);
+    assert!(build.get("listeners").is_none());
+    let crates = committed(&tree, &mut build);
+    tree.check_under(
+        Some("17"),
+        step,
+        &build,
+        &[
+            ("select-scope", &scope),
+            ("write-and-validate-scenarios", &scenarios),
+            ("discover-behavior", &discovery),
+            ("build-protocol-crates", &crates),
+        ],
+    )
+    .passes(step);
+
+    build["listeners"] = json!([{
+        "protocol": COMMAND.protocol,
+        "host": "arm.azure-double.localhost",
+        "port": 4433,
+        "tls": true
+    }]);
+    tree.check_under(
+        Some("17"),
+        step,
+        &build,
+        &[
+            ("select-scope", &scope),
+            ("write-and-validate-scenarios", &scenarios),
+            ("discover-behavior", &discovery),
+            ("build-protocol-crates", &crates),
+        ],
+    )
+    .names(&format!(
+        "{step}: listener-port: {}: port 4433 isn't a default port a client lists for it",
+        COMMAND.protocol
+    ));
+}
+
+/// A run on a contract before 16 is not asked for listeners: the same build without one passes
+/// under contracts 3 and 16 and fails under contract 17, as does a contract 17 check without
+/// scope or discovery. A contract 3 check doesn't read the service registry, so it passes without one.
+pub(crate) fn listeners_are_asked_from_contract_17() {
+    let step = "build-the-fake";
+    let tree = Tree::new("protocols-listener-contract");
+    let operation = &OPERATIONS[0];
+    let (scope, discovery) = adding(operation);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(operation.name));
+    let mut build = fixture(step);
+    let crates = committed(&tree, &mut build);
+    let inputs: &[(&str, &Value)] = &[
+        ("select-scope", &scope),
+        ("write-and-validate-scenarios", &scenarios),
+        ("discover-behavior", &discovery),
+        ("build-protocol-crates", &crates),
+    ];
+    tree.check_under(Some("3"), step, &build, inputs)
+        .passes(step);
+    tree.check_under(Some("16"), step, &build, inputs)
+        .passes(step);
+    tree.check_under(Some("17"), step, &build, inputs)
+        .names(&format!(
+            "{step}: listener-missing: {}: an implemented scenario speaks it",
+            operation.protocol
+        ));
+
+    // Under contract 17 the listener rules need scope and discovery, so a check without either
+    // fails.
+    let without: &[(&str, &Value)] = &[
+        ("write-and-validate-scenarios", &scenarios),
+        ("build-protocol-crates", &crates),
+    ];
+    for lacking in ["discover-behavior", "select-scope"] {
+        tree.check_lacking(Some("17"), step, &build, without, &[lacking])
+            .names(&format!("{step}: input-missing: {lacking}"));
+        tree.check_lacking(Some("16"), step, &build, without, &[lacking])
+            .passes(step);
+    }
+
+    fs::remove_file(tree.work().join("docs/services/services.yaml")).unwrap();
+    tree.check_under(Some("3"), step, &build, inputs)
+        .passes(step);
 }
 
 /// A transport's public contract is an https:// URL with a host, or `unknown`.
@@ -2546,6 +2639,271 @@ pub(crate) fn left_out_sources_are_citations() {
                     checked.stderr
                 );
             }
+        }
+    }
+}
+
+/// Makes the tree's copy a Git repository with a base commit and an empty build commit on it,
+/// records them in `build`, and returns the protocol crates' output the build starts from, so
+/// a build check from contract 4 can read the paths the build changed.
+fn committed(tree: &Tree, build: &mut Value) -> Value {
+    let work = tree.work();
+    if !work.join(".git").exists() {
+        git(&work, &["init", "--quiet"]);
+    }
+    let base = commit(&work, "Base");
+    git(
+        &work,
+        &[
+            "commit",
+            "--quiet",
+            "--no-verify",
+            "--allow-empty",
+            "--message",
+            "Build",
+        ],
+    );
+    build["base"] = json!(base);
+    build["commit"] = json!(git(&work, &["rev-parse", "HEAD"]));
+    json!({ "base": base, "commit": base, "crates": [] })
+}
+
+/// A listener's port and TLS setting match one served transport: with plain AMQP on 10001,
+/// AMQP over TLS on 10002, and AMQP with optional TLS on 10003, TLS on 10001 and plain on 10002
+/// are rejected, the matching settings pass, either setting passes on 10003, and a listener on a
+/// variant `left_out` names isn't serving anything the scope chose.
+pub(crate) fn listener_port_and_tls_match_one_transport() {
+    let step = "build-the-fake";
+    let tree = Tree::new("protocols-listener-tls");
+    let mut build = fixture(step);
+    let crates = committed(&tree, &mut build);
+    let operation = &OPERATIONS[0];
+    let (scope, mut discovery) = adding(operation);
+    let transports = discovery["clients"][1]["transports"]
+        .as_array_mut()
+        .unwrap();
+    transports[0]["ports"] = json!([10002]);
+    let mut plain = transports[0].clone();
+    plain["ports"] = json!([10001]);
+    plain["tls"] = json!("none");
+    plain["sni"] = json!(false);
+    plain["default"] = json!(false);
+    plain["switch"] = json!("use_tls=False");
+    let mut optional = plain.clone();
+    optional["ports"] = json!([10003]);
+    optional["tls"] = json!("optional");
+    optional["switch"] = json!("use_tls=None");
+    transports.push(plain);
+    transports.push(optional);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(operation.name));
+    let check = |port: u16, tls: bool, discovery: &Value| {
+        let mut served = build.clone();
+        served["listeners"] = json!([{
+            "protocol": operation.protocol,
+            "port": port,
+            "host": "arm.azure-double.localhost",
+            "tls": tls
+        }]);
+        tree.check_under(
+            Some("17"),
+            step,
+            &served,
+            &[
+                ("select-scope", &scope),
+                ("write-and-validate-scenarios", &scenarios),
+                ("discover-behavior", discovery),
+                ("build-protocol-crates", &crates),
+            ],
+        )
+    };
+    check(10001, true, &discovery).names(&format!(
+        "{step}: listener-tls: amqp: clients connect to port 10001 without TLS"
+    ));
+    check(10002, false, &discovery).names(&format!(
+        "{step}: listener-tls: amqp: clients require TLS on port 10002"
+    ));
+    check(10002, true, &discovery).passes(step);
+    check(10001, false, &discovery).passes(step);
+    check(10003, true, &discovery).passes(step);
+    check(10003, false, &discovery).passes(step);
+
+    discovery["left_out"] = json!([{
+        "protocol": "amqp",
+        "plane": "data",
+        "version": operation.speaks,
+        "ports": [10001],
+        "reason": "The emulator serves AMQP over TLS only.",
+        "sources": [operation.contract]
+    }]);
+    check(10001, false, &discovery).names(&format!(
+        "{step}: listener-port: amqp: port 10001 isn't a default port"
+    ));
+    check(10002, true, &discovery).passes(step);
+}
+
+/// The build's listener and runner records follow the scope operations a scenario covers, each
+/// joined to discovery as scope joins it: an HTTP operation whose scope name differs from its
+/// discovered ID still needs its runner, and an operation in another protocol that shares an
+/// HTTP operation's ID needs neither a listener nor a runner for the HTTP scenario.
+pub(crate) fn listener_follows_the_scope_operation() {
+    let step = "build-the-fake";
+    let tree = Tree::new("protocols-listener-scope");
+    let mut build = fixture(step);
+    let crates = committed(&tree, &mut build);
+    let check = |scope: &Value, discovery: &Value, scenarios: &Value| {
+        tree.check_under(
+            Some("17"),
+            step,
+            &build,
+            &[
+                ("select-scope", scope),
+                ("write-and-validate-scenarios", scenarios),
+                ("discover-behavior", discovery),
+                ("build-protocol-crates", &crates),
+            ],
+        )
+    };
+
+    let mut scope = fixture("select-scope");
+    for operation in scope["operations"].as_array_mut().unwrap() {
+        if operation["name"] == "ResourceGroups_List" {
+            operation["name"] = json!("List resource groups");
+        }
+    }
+    let mut discovery = fixture("discover-behavior");
+    for operation in discovery["contract"]["operations"].as_array_mut().unwrap() {
+        if operation["operation_id"] == "ResourceGroups_List" {
+            operation["interaction"] = json!("mount");
+        }
+    }
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    for scenario in scenarios["scenarios"].as_array_mut().unwrap() {
+        for covered in scenario["covers"].as_array_mut().unwrap() {
+            if *covered == "ResourceGroups_List" {
+                *covered = json!("List resource groups");
+            }
+        }
+    }
+    check(&scope, &discovery, &scenarios).names(&format!(
+        "{step}: privileged-runner-missing: rg-list-follows-next-link: `ResourceGroups_List` is a \
+         mount"
+    ));
+
+    for operation in &OPERATIONS {
+        let (scope, mut discovery) = adding(operation);
+        let added = discovery["contract"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        added["operation_id"] = json!("ResourceGroups_Delete");
+        added["interaction"] = json!("mount");
+        check(&scope, &discovery, &fixture("write-and-validate-scenarios")).passes(step);
+    }
+}
+
+/// The product serves each protocol an implemented scenario speaks on a port its clients list,
+/// under the service's name, and over TLS where a client uses TLS; a scenario over a mounted
+/// file system records the runner that has the privileges its tests need.
+pub(crate) fn listener_serves_each_protocol() {
+    let step = "build-the-fake";
+    let tree = Tree::new("protocols-listener");
+    let mut recorded = fixture(step);
+    let crates = committed(&tree, &mut recorded);
+    for operation in &OPERATIONS {
+        let (scope, mut discovery) = adding(operation);
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenarios["scenarios"][0]["covers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(operation.name));
+        let mut build = recorded.clone();
+        let check = |build: &Value, discovery: &Value| {
+            tree.check_under(
+                Some("17"),
+                step,
+                build,
+                &[
+                    ("select-scope", &scope),
+                    ("write-and-validate-scenarios", &scenarios),
+                    ("discover-behavior", discovery),
+                    ("build-protocol-crates", &crates),
+                ],
+            )
+        };
+        check(&build, &discovery).names(&format!(
+            "{step}: listener-missing: {}: an implemented scenario speaks it",
+            operation.protocol
+        ));
+
+        let listener = json!({
+            "protocol": operation.protocol,
+            "port": operation.port,
+            "host": "arm.azure-double.localhost",
+            "tls": operation.tls != "none"
+        });
+        build["listeners"] = json!([listener]);
+        check(&build, &discovery).passes(step);
+
+        build["listeners"][0]["port"] = json!(1);
+        check(&build, &discovery).names(&format!(
+            "{step}: listener-port: {}: port 1 isn't a default port",
+            operation.protocol
+        ));
+        build["listeners"][0] = listener.clone();
+        build["listeners"][0]["host"] = json!("localhost");
+        check(&build, &discovery).names(&format!(
+            "{step}: listener-host: {}: localhost isn't arm.azure-double.localhost",
+            operation.protocol
+        ));
+        for host in [
+            "bad name.arm.azure-double.localhost",
+            "-east.arm.azure-double.localhost",
+            "east..arm.azure-double.localhost",
+        ] {
+            build["listeners"][0]["host"] = json!(host);
+            check(&build, &discovery).names(&format!(
+                "{step}: listener-host: {}: {host} isn't a hostname",
+                operation.protocol
+            ));
+        }
+        build["listeners"][0]["host"] = json!("east-1.arm.azure-double.localhost");
+        check(&build, &discovery).passes(step);
+        build["listeners"][0] = listener.clone();
+        if operation.tls != "none" {
+            build["listeners"][0]["tls"] = json!(false);
+            check(&build, &discovery).names(&format!(
+                "{step}: listener-tls: {}: clients require TLS",
+                operation.protocol
+            ));
+            build["listeners"][0] = listener.clone();
+        }
+
+        let added = discovery["contract"]["operations"]
+            .as_array()
+            .unwrap()
+            .len()
+            - 1;
+        for interaction in ["mount", "block"] {
+            discovery["contract"]["operations"][added]["interaction"] = json!(interaction);
+            let mut unprivileged = build.clone();
+            unprivileged["scenarios"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("runner");
+            check(&unprivileged, &discovery).names(&format!(
+                "{step}: privileged-runner-missing: rg-create-or-update: `{}` is a {interaction}",
+                operation.name
+            ));
+            let mut privileged = build.clone();
+            privileged["scenarios"][0]["runner"] = json!(
+                "A Linux runner whose tests may mount file systems and attach block devices as root."
+            );
+            check(&privileged, &discovery).passes(step);
         }
     }
 }
