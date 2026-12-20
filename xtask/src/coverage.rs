@@ -1,15 +1,18 @@
-//! Checks the operations snapshot against each pinned REST specification, as
+//! Checks the operations snapshot and the routes against each pinned REST specification, as
 //! `cargo xtask coverage`.
 //!
 //! The service registry pins each service's specification: a commit of Azure/azure-rest-api-specs,
 //! the API version Azure Double emulates, and the specification files. The operations snapshot
 //! holds each pinned file's operations, so the check runs offline; `--refresh` reads the snapshot
-//! again from the specs repository. `--check` fails when the snapshot doesn't hold exactly one
-//! entry for each pin, read at the pin's commit, version, and files.
+//! again from the specs repository. A `Route` expression names its operation in its `operation`
+//! field, which the task reads from the Rust sources under each `src` folder in `crates`.
+//! `--check` fails when the snapshot doesn't hold exactly one entry for each pin, or a route's
+//! operation isn't in its service's entry with the route's method and path.
 
 mod check;
 mod pins;
 mod snapshot;
+mod sources;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -18,14 +21,18 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use self::check::{REGISTRY, SNAPSHOT};
+use self::sources::NamedRoute;
+use crate::rust_files::rust_files;
 use crate::workspace_root;
 
 const USAGE: &str = "Usage: cargo xtask coverage (--check | --refresh) [<root>]";
+/// The folder whose Rust sources hold the routes.
+const SOURCES: &str = "crates";
 
 /// What the task does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// Checks the snapshot.
+    /// Checks the snapshot and the routes.
     Check,
     /// Reads the snapshot again from the specs repository, then checks it.
     Refresh,
@@ -59,15 +66,27 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     } else {
         snapshot::from_text(&read(root, SNAPSHOT)?)?
     };
-    let findings = check::findings(&pins, &specs);
+    let findings = check::findings(&pins, &specs, &scan(root)?);
     if !findings.is_empty() {
         return Err(findings.join("\n").into());
     }
     writeln!(
         io::stdout(),
-        "The operations snapshot matches the spec pins."
+        "The operations snapshot matches the spec pins, and each route answers its operation."
     )?;
     Ok(())
+}
+
+/// The route expressions in each Rust source under a `src` folder, in path order.
+fn scan(root: &Path) -> Result<Vec<NamedRoute>, Box<dyn Error>> {
+    let mut routes = Vec::new();
+    for file in rust_files(root, Path::new(SOURCES), &[])? {
+        let folders: Vec<&str> = file.split('/').collect();
+        if folders.contains(&"src") && !folders.contains(&"tests") {
+            routes.extend(sources::routes_in(&file, &read(root, &file)?)?);
+        }
+    }
+    Ok(routes)
 }
 
 fn read(root: &Path, file: &str) -> Result<String, String> {

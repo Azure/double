@@ -7,12 +7,27 @@ use yaml_rust2::Yaml;
 pub(crate) struct Pin {
     /// The service's short name, which also names its folder under `docs/services/`.
     pub(crate) short: String,
+    /// The specification's name in the findings and on the page, such as `Key Vault secrets`.
+    pub(crate) name: String,
     /// The full commit of Azure/azure-rest-api-specs that the pin reads.
     pub(crate) commit: String,
     /// The API version Azure Double emulates.
     pub(crate) api_version: String,
     /// The specification files, relative to the specs repository.
     pub(crate) files: Vec<String>,
+    /// The operations whose final version capture a route may leave out, from `optional_version`.
+    pub(crate) optional_version: Vec<String>,
+    /// The path patterns of the service's own code: its registry `paths` and its provider crate.
+    pub(crate) owns: Vec<String>,
+}
+
+impl Pin {
+    /// Whether the service's own code contains `file`, a path relative to the workspace.
+    pub(crate) fn contains(&self, file: &str) -> bool {
+        self.owns
+            .iter()
+            .any(|pattern| azure_double_service_registry::matches(pattern, file))
+    }
 }
 
 /// Reads the pin of each service in `registry` that has a `spec` entry, in registry order.
@@ -33,29 +48,45 @@ pub(crate) fn read(registry: &str) -> Result<Vec<Pin>, String> {
                 "The spec pin of {short} gives the commit `{commit}`, which isn't a full commit hash."
             ));
         }
-        let files: Vec<String> = spec["files"]
-            .as_vec()
-            .map(|files| {
-                files
-                    .iter()
-                    .filter_map(Yaml::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let files = list(spec, "files", &short)?;
         if files.is_empty() {
             return Err(format!(
                 "The spec pin of {short} lists no `files`. List each specification file it reads."
             ));
         }
+        let invalid = |error| format!("The registry entry of {short} is invalid: {error}.");
+        let mut owns = azure_double_service_registry::paths(service).map_err(invalid)?;
+        if let Some(name) =
+            azure_double_service_registry::provider_crate(service).map_err(invalid)?
+        {
+            owns.push(format!("crates/{name}/**"));
+        }
         pins.push(Pin {
+            name: field("name")?,
             api_version: field("api_version")?,
+            optional_version: list(spec, "optional_version", &short)?,
             commit,
             files,
+            owns,
             short,
         });
     }
     Ok(pins)
+}
+
+/// The strings in the list at `key` in the `spec` entry of `short`, or none when it has no such
+/// list.
+fn list(spec: &Yaml, key: &str, short: &str) -> Result<Vec<String>, String> {
+    spec[key]
+        .as_vec()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|item| {
+            item.as_str().map(str::to_owned).ok_or_else(|| {
+                format!("The spec pin of {short} has an item in `{key}` that isn't a string.")
+            })
+        })
+        .collect()
 }
 
 /// The string at `key` in `entry`, or an error that names the field and its owner.
@@ -81,10 +112,12 @@ services:
       - docs/services/vault/**
       - crates/server/src/vault.rs
     spec:
+      name: Vault secrets
       commit: 0123456789abcdef0123456789abcdef01234567
       api_version: "7.5"
       files:
         - specification/vault/stable/7.5/secrets.json
+      optional_version: [GetSecret]
 "#;
 
     #[test]
@@ -93,10 +126,32 @@ services:
 
         assert_eq!(pins.len(), 1);
         assert_eq!(pins[0].short, "vault");
+        assert_eq!(pins[0].name, "Vault secrets");
         assert_eq!(pins[0].api_version, "7.5");
         assert_eq!(
             pins[0].files,
             ["specification/vault/stable/7.5/secrets.json"]
+        );
+    }
+
+    #[test]
+    fn a_pin_contains_its_crate_and_its_paths() {
+        let pin = &read(REGISTRY).unwrap()[0];
+
+        assert_eq!(pin.optional_version, ["GetSecret"]);
+        assert!(pin.contains("crates/vault-provider/src/routing.rs"));
+        assert!(pin.contains("crates/server/src/vault.rs"));
+        assert!(!pin.contains("crates/vault-provider-other/src/lib.rs"));
+        assert!(!pin.contains("crates/server/src/vault.rs.bak"));
+    }
+
+    #[test]
+    fn a_path_that_isnt_text_is_refused() {
+        let numeric = REGISTRY.replace("- crates/server/src/vault.rs", "- 7");
+
+        assert_eq!(
+            read(&numeric).unwrap_err(),
+            "The registry entry of vault is invalid: a path is text."
         );
     }
 

@@ -1,5 +1,5 @@
-//! Tests for `cargo xtask coverage`, which checks the operations snapshot against the pinned REST
-//! specifications. Each test runs the built task, offline, on a small workspace in the test run's
+//! Tests for `cargo xtask coverage`, which checks the operations snapshot and the routes against
+//! the pinned REST specifications. Each test runs the built task, offline, on a small workspace in the test run's
 //! temporary directory.
 
 use std::fs;
@@ -14,6 +14,7 @@ const REGISTRY: &str = r#"services:
     paths:
       - docs/services/vault/**
     spec:
+      name: Vault secrets
       commit: 0123456789abcdef0123456789abcdef01234567
       api_version: "7.5"
       files:
@@ -33,6 +34,11 @@ const SNAPSHOT: &str = r#"{
       "short": "vault"
     }
   ]
+}
+"#;
+
+const ROUTES: &str = r#"pub fn routes() -> Vec<Route> {
+    vec![Route { id: "set", host: Host::KeyVault, method: Method::PUT, path: "/secrets/{name}", operation: Some("SetSecret") }]
 }
 "#;
 
@@ -58,6 +64,7 @@ impl Scratch {
         let scratch = Self { dir };
         scratch.write("docs/services/services.yaml", REGISTRY);
         scratch.write("docs/services/specs.json", SNAPSHOT);
+        scratch.write("crates/vault-provider/src/lib.rs", ROUTES);
         scratch
     }
 
@@ -99,7 +106,7 @@ fn failed_check(scratch: &Scratch) -> String {
 }
 
 #[test]
-fn the_check_passes_when_the_snapshot_matches_its_pins() {
+fn the_check_passes_when_each_route_answers_its_operation() {
     let scratch = Scratch::new("pass");
 
     let checked = scratch.coverage(&["--check"]);
@@ -107,7 +114,7 @@ fn the_check_passes_when_the_snapshot_matches_its_pins() {
     assert_eq!(checked.status.code(), Some(0), "{}", stderr(&checked));
     assert_eq!(
         String::from_utf8_lossy(&checked.stdout),
-        "The operations snapshot matches the spec pins.\n"
+        "The operations snapshot matches the spec pins, and each route answers its operation.\n"
     );
     assert_eq!(scratch.read("docs/services/specs.json"), SNAPSHOT);
 }
@@ -183,6 +190,48 @@ fn an_operation_from_a_file_the_pin_doesnt_list_is_refused() {
     assert_eq!(
         failed_check(&scratch),
         "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\n"
+    );
+}
+
+#[test]
+fn a_route_that_answers_another_operation_is_refused() {
+    let scratch = Scratch::new("mismatch");
+    scratch.write(
+        "crates/vault-provider/src/lib.rs",
+        &ROUTES.replace("Method::PUT", "Method::GET"),
+    );
+
+    assert_eq!(
+        failed_check(&scratch),
+        "crates/vault-provider/src/lib.rs:2 answers `GET /secrets/{name}`, but the pinned specification defines SetSecret as `PUT /secrets/{name}`. Name the operation the route answers.\n"
+    );
+}
+
+#[test]
+fn a_route_outside_every_pinned_service_is_refused() {
+    let scratch = Scratch::new("unowned");
+    scratch.write(
+        "crates/other-provider/src/lib.rs",
+        &ROUTES.replace("Route {", "azure_double_provider::Route {"),
+    );
+
+    assert_eq!(
+        failed_check(&scratch),
+        "crates/other-provider/src/lib.rs:2 names the operation SetSecret, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification or set `operation: None`.\n"
+    );
+}
+
+#[test]
+fn a_route_template_with_a_query_is_refused() {
+    let scratch = Scratch::new("query");
+    scratch.write(
+        "crates/vault-provider/src/lib.rs",
+        &ROUTES.replace("/secrets/{name}", "/secrets/{name}?api-version=7.5"),
+    );
+
+    assert_eq!(
+        failed_check(&scratch),
+        "crates/vault-provider/src/lib.rs:2 has the path template `/secrets/{name}?api-version=7.5`, but the server matches only the URI path. Remove the query from the template.\n"
     );
 }
 

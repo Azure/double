@@ -19,6 +19,7 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::parse::Parser;
 use toml::Table;
 
+use crate::rust_files::rust_files;
 use crate::workspace_root;
 
 /// The manifest that holds the workspace version, relative to the workspace root.
@@ -155,36 +156,13 @@ fn read_flags(
     reads: &mut Vec<Read>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), Box<dyn Error>> {
-    let path = root.join(folder);
-    let mut entries = fs::read_dir(&path)
-        .and_then(|entries| {
-            entries
-                .map(|entry| entry.map(|entry| entry.file_name()))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|error| format!("can't read {}: {error}", path.display()))?;
-    entries.sort();
-    for name in entries {
-        let relative = folder.join(&name);
-        let path = root.join(&relative);
-        if path.is_dir() {
-            if relative != Path::new(DECLARATION) {
-                read_flags(root, &relative, reads, findings)?;
-            }
-        } else if relative
-            .extension()
-            .is_some_and(|extension| extension == "rs")
-        {
-            let source = fs::read_to_string(&path)
-                .map_err(|error| format!("can't read {}: {error}", path.display()))?;
-            let file: Vec<String> = relative
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                .collect();
-            match reads_in(&file.join("/"), &source) {
-                Ok(found) => reads.extend(found),
-                Err(finding) => findings.push(finding),
-            }
+    for file in rust_files(root, folder, &[Path::new(DECLARATION)])? {
+        let path = root.join(&file);
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("can't read {}: {error}", path.display()))?;
+        match reads_in(&file, &source) {
+            Ok(found) => reads.extend(found),
+            Err(finding) => findings.push(finding),
         }
     }
     Ok(())
@@ -225,7 +203,7 @@ fn add_reads(file: &str, tokens: TokenStream, reads: &mut Vec<Read>) {
 }
 
 /// The decoded name from a single string literal, with an optional trailing comma.
-fn literal_name(arguments: TokenStream) -> Option<String> {
+pub(crate) fn literal_name(arguments: TokenStream) -> Option<String> {
     let parse = |input: syn::parse::ParseStream<'_>| {
         let literal: syn::LitStr = input.parse()?;
         let _: Option<syn::Token![,]> = input.parse()?;
