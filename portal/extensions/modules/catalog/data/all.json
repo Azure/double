@@ -972,7 +972,7 @@
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 24,
+        "requiredScenarios": 27,
         "passedRecorded": 0,
         "clients": [
           "Azure.Security.KeyVault.Secrets 4.12.0",
@@ -1978,6 +1978,45 @@
           "service": "key-vault",
           "id": "https-authority-metadata",
           "name": "Https authority metadata",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "certificate-client-credentials",
+          "name": "Certificate client credentials",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "unregistered-certificate-refused",
+          "name": "Unregistered certificate refused",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-certificate-needs-instance-discovery",
+          "name": "Python certificate needs instance discovery",
           "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",

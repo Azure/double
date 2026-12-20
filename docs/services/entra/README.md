@@ -25,6 +25,19 @@ For certificate authentication, import only the public certificate in the applic
 
 A confidential client that redeems its code with a certificate over HTTPS uses two separate certificates. The listener's certificate, either the authority's leaf from the installation root or one supplied with `--host-certificate` as [Serve a listener over HTTPS](../../start-azure-double.md#serve-a-listener-over-https) describes, proves the authority's endpoint to the browser and the application, and both verify it. The application's certificate in `keyCredentials` proves the application to the token endpoint: the application signs the client assertion with its own private key, and the authority checks the signature with the registered public certificate. Keep the two keys separate. The [Contoso Expenses sample](../../samples/contoso-dotnet.md) runs the whole browser flow in a dev container and redeems the code with a client secret. To use a certificate instead, register its public certificate in `keyCredentials` and give the application the certificate and private key in place of the secret.
 
+## Certificate client credentials
+
+To exercise application sign-in with the .NET [ClientCertificateCredential](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.clientcertificatecredential), use the local HTTPS authority and a certificate generated in the test process. Keep the private key in that process.
+
+1. [Import a tenant](../../management.md#tenants) with the application's public certificate in `keyCredentials`. Set `type` to `AsymmetricX509Cert`, `usage` to `Verify`, and `key` to the base64-encoded DER certificate.
+2. Import a service principal for the application and one for the resource. Include the resource identifier in the resource's `servicePrincipalNames`.
+3. Start Azure Double with an HTTPS authority, such as `--authority-origin https://localhost:0`. If you limit the services with `--service`, include `authority`. Create the credential with the tenant ID, the application's `appId` and the test certificate. Set `ClientCertificateCredentialOptions.AuthorityHost` to `endpoints.authority`. Leave instance discovery on.
+4. Pass the credential to the resource client. The [Key Vault acceptance suite](../../../tests/acceptance/key-vault/README.md) uses the credential to set and read a secret. [Configure the vault](../key-vault/configure.md) with the local authority. Key Vault trusts the authority's certificate through the installation root, with no vault certificate setting.
+
+Azure.Identity 1.21.0 uses MSAL.NET 4.90.0. Its [instance discovery request](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.90.0/src/client/Microsoft.Identity.Client/Instance/Discovery/NetworkMetadataProvider.cs#L110-L123) gets no response because the suite permits only loopback connections. MSAL.NET [continues without network metadata](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.90.0/src/client/Microsoft.Identity.Client/Instance/Discovery/InstanceDiscoveryManager.cs#L186-L223). A successful secret request therefore doesn't establish authority validation. A certificate the application doesn't register gets HTTP 401 with `invalid_client` and [error code 700027](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes).
+
+With azure-identity 1.27.1 and MSAL for Python 1.40.0, the [Python certificate credential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.certificatecredential) gets no token offline. The suite refuses the nonlocal [instance discovery request](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/58efb896bd5d332d0afc5c74230a1682187a4087/msal/authority.py#L150-L195). With a local `/dstsv2` path, the client requests an OpenID Connect discovery document and receives HTTP 501. In both cases the client stops before it sends an authenticated request to the vault.
+
 ## Routes and state
 
 The [authorization-code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [client-credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow), and [OpenID Connect documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc) define the protocol fields.
@@ -164,6 +177,8 @@ The Rust fixtures exercise local endpoints. Separate browser runs use [Microsoft
 | ⚠️ MSAL for Python 1.40.0 with its documented options, Azure Identity for Python 1.27.1 and Azure Identity for .NET, and MSAL.NET 4.93.0 | Gap. Each reaches the authority only if the application's code turns off instance discovery and authority validation, which Azure Double doesn't ask for, as [Differences from Azure](#differences-from-azure) lists. |
 
 To run the instance discovery test, start an Azure Linux 4 container with only the loopback interface, `azure-double` on `PATH`, and the packages in [requirements.txt](../../../tests/acceptance/entra/requirements.txt) installed from your package index, then run `python3 tests/acceptance/entra/instance_discovery.py`. It starts Azure Double with an HTTPS authority and a generated tenant and secret, and prints no token.
+
+The [certificate client cases](#certificate-client-credentials) check application sign-in separately from browser sign-in and authorization-code redemption.
 
 ## Differences from Azure
 
