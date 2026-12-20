@@ -67,41 +67,7 @@ impl Run {
                     .map(|detail| (validation.clone(), detail))
             }
         };
-        let rules = &step.transitions;
-        let mut exhausted = None;
-        let next = if failure.is_some() {
-            rules.failure.clone()
-        } else if let Some(caller) = self.called_by(&pending.step) {
-            Some(caller)
-        } else {
-            let checked: Option<Value> = serde_json::from_slice(&bytes).ok();
-            let taken = rules.branches.iter().find(|branch| {
-                checked
-                    .as_ref()
-                    .and_then(|value| value.pointer(&branch.when))
-                    .is_some_and(chosen)
-            });
-            match taken {
-                Some(branch) => match branch.route_back {
-                    Some(limit) if self.routed_back(step) >= limit => {
-                        let asked = checked
-                            .as_ref()
-                            .and_then(|value| value.pointer(&branch.when))
-                            .map(questions)
-                            .unwrap_or_default();
-                        exhausted = Some(format!(
-                            "answers to what `{}` still needs from `{}` after {limit} route \
-                             backs: {asked}",
-                            pending.step, branch.to
-                        ));
-                        Some(BLOCKED.to_owned())
-                    }
-                    _ => Some(branch.to.clone()),
-                },
-                None => rules.success.clone(),
-            }
-        }
-        .unwrap_or_else(|| BLOCKED.to_owned());
+        let (next, exhausted) = self.next_step(step, &pending.step, failure.is_some(), &bytes);
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
             self.record.repairs.push(Repair {
@@ -144,6 +110,55 @@ impl Run {
             .map(|(_, detail)| detail)
             .filter(|detail| detail.starts_with(CANNOT_START));
         self.advance(&pending.step, next, passed, false, unstarted)
+    }
+
+    /// The step a settled result moves to, and, when a route back is over its limit, what the
+    /// blocked run waits for. A failure takes the failure transition, a step answering a route
+    /// back returns to its caller, and otherwise the first chosen branch or success applies.
+    fn next_step(
+        &self,
+        step: &Step,
+        id: &str,
+        failed: bool,
+        bytes: &[u8],
+    ) -> (String, Option<String>) {
+        let rules = &step.transitions;
+        let mut exhausted = None;
+        let next = if failed {
+            rules.failure.clone()
+        } else if let Some(caller) = self.called_by(id) {
+            Some(caller)
+        } else {
+            let checked: Option<Value> = serde_json::from_slice(bytes).ok();
+            let asked = |when: &str| {
+                checked
+                    .as_ref()
+                    .and_then(|value| value.pointer(when))
+                    .cloned()
+            };
+            let taken = rules
+                .branches
+                .iter()
+                .find(|branch| asked(&branch.when).is_some_and(|value| chosen(&value)));
+            match taken {
+                Some(branch) => match branch.route_back {
+                    Some(limit) if self.routed_back(step) >= limit => {
+                        let open = asked(&branch.when)
+                            .map(|value| questions(&value))
+                            .unwrap_or_default();
+                        exhausted = Some(format!(
+                            "answers to what `{id}` still needs from `{}` after {limit} route \
+                             backs: {open}",
+                            branch.to
+                        ));
+                        Some(BLOCKED.to_owned())
+                    }
+                    _ => Some(branch.to.clone()),
+                },
+                None => rules.success.clone(),
+            }
+        };
+        (next.unwrap_or_else(|| BLOCKED.to_owned()), exhausted)
     }
 
     /// The step that routed back to `id` when `id` runs to answer it: the latest transition into
