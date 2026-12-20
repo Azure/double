@@ -31,7 +31,7 @@ use flate2::{Compression, GzBuilder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{artifact_check, cargo, notices, release, workspace_root};
+use crate::{artifact_check, cargo, notices, release, version, workspace_root};
 
 /// The package whose executable a release ships.
 pub const PACKAGE: &str = release::PACKAGES[0];
@@ -47,18 +47,27 @@ const LICENSE: &str = "share/doc/azure-double/LICENSE";
 const NOTICES: &str = "share/doc/azure-double/THIRD-PARTY-NOTICES.txt";
 const BLOCK: usize = 512;
 
-/// The product version and the directory Cargo builds into, as `cargo metadata` reports them.
+/// The version of a build of this checkout, and the directory Cargo builds into.
 #[derive(Debug)]
 pub struct Metadata {
+    /// The version that [`version::resolve`] chooses from the version of [`PACKAGE`] that `cargo
+    /// metadata` reports, [`version::VARIABLE`], and Git. The executable that the package task
+    /// builds reports it too.
     pub version: String,
     pub target_dir: PathBuf,
 }
 
-/// Reads the version of [`PACKAGE`] and the target directory from `cargo metadata`.
+/// Reads the version of [`PACKAGE`] and the target directory from `cargo metadata`, and chooses
+/// the version of a build of this checkout.
 ///
 /// # Errors
 ///
-/// Returns an error when `cargo metadata` fails or doesn't list the package.
+/// Returns an error when `cargo metadata` fails or doesn't list the package, or when
+/// [`version::VARIABLE`] isn't a version that the package may have.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub fn metadata() -> Result<Metadata, Box<dyn Error>> {
     let output = Command::new(cargo())
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
@@ -80,8 +89,19 @@ pub fn metadata() -> Result<Metadata, Box<dyn Error>> {
     let target_dir = metadata["target_directory"]
         .as_str()
         .ok_or("cargo metadata does not report a target directory")?;
+    let overridden = match std::env::var(version::VARIABLE) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(format!(
+                "{} takes a version, and its value isn't Unicode",
+                version::VARIABLE
+            )
+            .into());
+        }
+    };
     Ok(Metadata {
-        version: version.to_owned(),
+        version: version::resolve(workspace_root(), version, overridden.as_deref())?,
         target_dir: PathBuf::from(target_dir),
     })
 }
@@ -379,10 +399,11 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error
     ];
     // Stop before the build, so a stale file never sits beside a SHA256SUMS that omits it.
     others_in(&out_dir, &names)?;
-    let binary = run_build(
-        target_build(&cargo(), &target, compiler.as_deref()),
-        PACKAGE,
-    )?;
+    // The build script reads the version from the variable, so the executable reports the
+    // version that names its files.
+    let mut build = target_build(&cargo(), &target, compiler.as_deref());
+    build.env(version::VARIABLE, version);
+    let binary = run_build(build, PACKAGE)?;
     let executable = fs::read(&binary)
         .map_err(|error| format!("could not read {}: {error}", binary.display()))?;
     if let Some(problem) = executable_problem(&binary.display().to_string(), &target, &executable) {

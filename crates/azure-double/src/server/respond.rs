@@ -294,7 +294,7 @@ fn status(
         .unwrap_or_default();
     let body = format!(
         "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}{cloud}}}\n",
-        env!("CARGO_PKG_VERSION"),
+        env!("AZURE_DOUBLE_BUILD_VERSION"),
         serde_json::Value::from(cli::CAPABILITIES),
     );
     let mut response = Response::new(Full::new(Bytes::from(body)));

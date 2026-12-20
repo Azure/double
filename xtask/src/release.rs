@@ -54,6 +54,25 @@ pub fn is_version(text: &str) -> bool {
         })
 }
 
+/// Whether `text` is the version of a build: a release version, as [`is_version`] reads it,
+/// optionally followed by build metadata, such as `0.1.0-dev+0123456789ab.dirty`. The build
+/// metadata is `+` and dot-separated identifiers of ASCII letters, digits, and hyphens.
+pub fn is_build_version(text: &str) -> bool {
+    let (version, metadata) = match text.split_once('+') {
+        Some((version, metadata)) => (version, Some(metadata)),
+        None => (text, None),
+    };
+    is_version(version)
+        && metadata.is_none_or(|metadata| {
+            metadata.split('.').all(|identifier| {
+                !identifier.is_empty()
+                    && identifier
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+        })
+}
+
 /// Whether `text` is a number without a leading zero, unless it is `0`.
 fn is_number(text: &str) -> bool {
     !text.is_empty()
@@ -63,7 +82,7 @@ fn is_number(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_version;
+    use super::{is_build_version, is_version};
 
     #[test]
     fn accepts_three_numbers_and_an_optional_pre_release() {
@@ -95,6 +114,31 @@ mod tests {
             "1.2-rc.1",
         ] {
             assert!(!is_version(text), "{text:?} is not a version");
+        }
+    }
+
+    #[test]
+    fn a_build_version_may_carry_build_metadata() {
+        for version in [
+            "0.1.0",
+            "0.1.0-next.14",
+            "0.1.0-dev",
+            "0.1.0-dev+0123456789ab",
+            "0.1.0-dev+0123456789ab.dirty",
+            "1.2.3+build-1.01",
+        ] {
+            assert!(is_build_version(version), "{version} is a build version");
+        }
+        for text in [
+            "",
+            "v0.1.0",
+            "0.1.0+",
+            "0.1.0-dev+abc..dirty",
+            "0.1.0-dev+abc+def",
+            "0.1.0-dev+abc_1",
+            "0.1+abc",
+        ] {
+            assert!(!is_build_version(text), "{text:?} is not a build version");
         }
     }
 }

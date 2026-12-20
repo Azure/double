@@ -4,6 +4,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/version.rs"]
+mod version;
+
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_azure-double"))
         .args(args)
@@ -41,7 +44,7 @@ fn version_output_is_machine_readable() {
     assert_eq!(output.stderr, b"");
     assert_eq!(
         output.stdout,
-        format!("azure-double {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+        format!("azure-double {}\n", version::expected()).as_bytes()
     );
 }
 
@@ -275,7 +278,7 @@ fn portal_rejects_invalid_arguments_with_group_help() {
 /// Checks that run the executable with its standard streams on a pseudo-terminal.
 #[cfg(target_os = "linux")]
 mod terminal {
-    use super::{Command, Stdio, run};
+    use super::{Command, Stdio, run, version};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -415,7 +418,7 @@ mod terminal {
         let terminal = show(r#""$AZURE_DOUBLE" --version"#, &[]);
         assert_eq!(
             terminal,
-            format!("azure-double {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+            format!("azure-double {}\n", version::expected()).as_bytes()
         );
     }
 }

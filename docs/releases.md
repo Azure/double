@@ -140,7 +140,7 @@ The release workflow runs five jobs. The two build jobs run at the same time, ea
 4. `Merge the release files` runs on an `ubuntu-24.04` runner after both build jobs pass. It downloads both artifacts and runs `cargo xtask package --merge <directory> --merge <directory>`, which doesn't rebuild Azure Double or run Podman. It checks each directory's files against the `SHA256SUMS` that its job checked, then checks the six files together with the file checks that `artifact-check` runs before it starts a container: each archive, installer, and image, and the same license and notices in both archives. It writes the six files unchanged with one `SHA256SUMS`, whose line for each file is the line its build job checked. The job uploads the seven files as a workflow artifact named `release-files`.
 5. `release` runs rust-crate-release in the Azure Linux 4 container. After it prepares the release source, it runs the `package-command` from the [release configuration](../rcr.toml). The command downloads `release-files` through the [GitHub REST API for artifacts](https://docs.github.com/en/rest/actions/artifacts), with the token that the release tool passes to it, into an empty `target/release-assets`. It builds nothing. Before the download, the command stops unless the release commit has the same Git tree as the commit that the files were built from: the dispatched commit, or for a next pre-release the build commit in the `build-source` artifact. So the tag holds the source of the files. The `assets` setting selects every file in that directory, and the release tool adds `azure-double-<version>.assets.json`, which lists their sizes and SHA-256 checksums. Its `artifact-check-command` checks that the files the release tool retained match `SHA256SUMS`, and that `SHA256SUMS` lists exactly the two installers, the two archives, and the two images of the release version.
 
-For a dispatch, the files come from the dispatched commit, and the release tool releases the manifest's version from the same commit, because the workflow passes it no version. For a next pre-release, they come from the build commit, and the workflow passes its version. When preparation changes a version line, the release job's check stops the release, since the file names carry the old version.
+Each build job and the merge job set `AZURE_DOUBLE_VERSION` to the manifest's version after checkout, so the files and the executable carry the release's exact version, though no release tag points at the commit when they build. Without it, they would carry the [build version](#build-versions) of an untagged commit. For a dispatch, the files come from the dispatched commit, and the release tool releases the manifest's version from the same commit, because the workflow passes it no version. For a next pre-release, they come from the build commit, and the workflow passes its version. When preparation changes a version line, the release job's check stops the release, since the file names carry the old version.
 
 If you rerun only `release`, it downloads the existing `release-files` artifact from that run. Rerunning the build jobs replaces their earlier uploads. A new dispatch builds and checks new files.
 
@@ -177,6 +177,27 @@ cd next && sha256sum --check --strict SHA256SUMS
 ```
 
 Replace `v0.1.0-next.3` with the tag that the first command prints. Every line must end in `OK`. Then load an image as [Run a release image](container-image.md#run-a-release-image) describes, with `version` set to the tag you downloaded without its leading `v`.
+
+## Build versions
+
+Every build reports one version, from one rule in [crates/azure-double/build/version.rs](../crates/azure-double/build/version.rs). `azure-double --version` prints it, `/api/status` reports it as `version`, and [cargo xtask package](xtask.md#cargo-xtask-package), [cargo xtask image](xtask.md#cargo-xtask-image), and [cargo xtask artifact-check](xtask.md#cargo-xtask-artifact-check) name the release files with it. [cargo xtask version](xtask.md#cargo-xtask-version) prints the version of a build of the checkout. A build of an unstamped manifest, with no matching release tag and no nonempty `AZURE_DOUBLE_VERSION`, says that no release names it, so it can't pass for the release of its manifest version. The stable-release build sets `AZURE_DOUBLE_VERSION` to the release version before its tag exists, and a stamped manifest keeps its exact version.
+
+The rule takes the first case that applies, where `0.1.0` stands for the version in `crates/azure-double/Cargo.toml`:
+
+| Build | Version |
+| --- | --- |
+| `AZURE_DOUBLE_VERSION` is set and not empty | Its value. It must be the manifest's version, or a development version of it, such as `0.1.0-dev+local`, or the build fails. |
+| The manifest's version has a pre-release, such as the `0.1.0-next.3` of a [next pre-release](#next-pre-releases) or a checked-out `v0.1.0-next.3` tag | The manifest's version, exactly. |
+| No Git commit, such as a source archive, a folder inside another repository, or a checkout that Git refuses to read | `0.1.0-dev` |
+| A commit with the tag `v0.1.0`, with no changed tracked file | `0.1.0` |
+| Any other commit, with no changed tracked file | `0.1.0-dev+<commit>`, such as `0.1.0-dev+3f2c9a1b4d5e` |
+| Any other commit, with a changed tracked file | `0.1.0-dev+<commit>.dirty`, such as `0.1.0-dev+3f2c9a1b4d5e.dirty` |
+
+`<commit>` is the first 12 hex digits of the checked-out commit. A clean commit of an unstamped manifest with no `v0.1.0` tag in either checkout gets the same version in every clone, shallow or full, on a laptop or in CI. The tag case depends on the clone: a shallow clone without the `v0.1.0` tag gives the tagged commit `0.1.0-dev+<commit>`, while a full clone that has the tag gives it `0.1.0`. A staged or unstaged change to a tracked file makes the build dirty. An untracked file doesn't. The `-dev` pre-release sorts before the release `0.1.0` and its `-next.<n>` builds.
+
+A container image tag can't hold `+`, so the image of a development version has the tag of its version with `-` in place of `+`, such as `localhost/azure-double:0.1.0-dev-3f2c9a1b4d5e`. The image file keeps the version, such as `azure-double-0.1.0-dev+3f2c9a1b4d5e-linux-amd64.tar.gz`.
+
+The executable's build script reads no Git, so it uses `AZURE_DOUBLE_VERSION` or the cases without a commit. `cargo xtask package` sets `AZURE_DOUBLE_VERSION` to the version that names its files, so the executable it packages reports the same version. Without a nonempty `AZURE_DOUBLE_VERSION`, a plain `cargo build`, `cargo run`, `cargo test`, or `cargo install` of an unstamped manifest reports `0.1.0-dev`, and of a stamped manifest, such as `0.1.0-next.3`, reports that version exactly.
 
 ## Recover a failed run
 

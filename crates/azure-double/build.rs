@@ -13,6 +13,14 @@
 //! `optional`, because an optional dependency may not be linked, and when a workspace crate has
 //! the key and `azure-double` doesn't depend on it, because that provider would silently never
 //! run. The generated `declarations()` function is included by `main.rs`.
+//!
+//! The script also sets `AZURE_DOUBLE_BUILD_VERSION`, the version that `azure-double --version`
+//! and `/api/status` report, by the rule in `build/version.rs`. It reads no Git, so a build
+//! without `AZURE_DOUBLE_VERSION` reports the version of a build without a commit, and `cargo
+//! xtask package` sets `AZURE_DOUBLE_VERSION` to the commit's version.
+
+#[path = "build/version.rs"]
+mod version;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -24,6 +32,15 @@ fn main() {
     let manifest_dir = cargo_directory("CARGO_MANIFEST_DIR");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build/version.rs");
+    println!("cargo:rerun-if-env-changed={}", version::VARIABLE);
+    let identity = version::identity(
+        &variable("CARGO_PKG_VERSION").expect("cargo sets it"),
+        variable(version::VARIABLE).as_deref(),
+        None,
+    )
+    .unwrap_or_else(|problem| panic!("{problem}"));
+    println!("cargo:rustc-env=AZURE_DOUBLE_BUILD_VERSION={identity}");
     let manifest = read(&manifest_dir.join("Cargo.toml"));
 
     let mut calls = Vec::new();
@@ -98,6 +115,19 @@ fn main() {
 )]
 fn cargo_directory(name: &str) -> PathBuf {
     PathBuf::from(env::var_os(name).expect("cargo sets it"))
+}
+
+/// The value of the environment variable `name`, or `None` when it isn't set.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Cargo and the person who builds declare a build's version in environment variables"
+)]
+fn variable(name: &str) -> Option<String> {
+    match env::var(name) {
+        Ok(value) => Some(value),
+        Err(env::VarError::NotPresent) => None,
+        Err(env::VarError::NotUnicode(value)) => panic!("{name} is not UTF-8: {}", value.display()),
+    }
 }
 
 /// Whether a manifest says its crate declares a provider.
