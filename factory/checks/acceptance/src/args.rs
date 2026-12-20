@@ -2,7 +2,8 @@
 //!
 //! `--image` and `--suite` name the product image and the suite file. `--evaluation` names a
 //! check-and-repair evaluation file instead, and the check reads the image and suite from its
-//! `package.image` and `package.suite` and turns on the control run.
+//! `package.image` and `package.suite` and turns on the control run. `--replay` names a file of
+//! demonstrations to replay on the image instead of running the suite's clients.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -23,6 +24,8 @@ pub struct Args {
     pub timeout: String,
     /// Whether to run the suite against a control product that answers nothing.
     pub control: bool,
+    /// The demonstrations to replay on the product instead of running the suite's clients.
+    pub replay: Option<PathBuf>,
 }
 
 /// Reads the arguments after the program name.
@@ -45,6 +48,10 @@ pub fn parse() -> Result<Args, String> {
         }
     }
     let evaluated = found.remove("--evaluation");
+    let replay = found.remove("--replay").map(PathBuf::from);
+    if replay.is_some() && (control || evaluated.is_some()) {
+        return Err("--replay runs no clients, so leave out --control and --evaluation".into());
+    }
     let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
     let report = take("--report")?;
     let report = (report != "-").then(|| PathBuf::from(&report));
@@ -80,6 +87,7 @@ pub fn parse() -> Result<Args, String> {
         report,
         timeout,
         control,
+        replay,
     })
 }
 
@@ -109,5 +117,6 @@ fn evaluation(path: &Path, report: Option<PathBuf>, timeout: String) -> Result<A
         report,
         timeout,
         control: true,
+        replay: None,
     })
 }
