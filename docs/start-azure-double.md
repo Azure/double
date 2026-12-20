@@ -252,7 +252,7 @@ The listener validates requests. Token issuance requires a provider route, which
 
 ## Choose the addressing
 
-`--addressing` chooses how `start` names the services that have neither a port option nor an origin option. Both setups serve HTTPS with a certificate that `start` issues from the [installation root](manage-installation-root.md) and keeps in Azure Double's own state.
+`--addressing` chooses how `start` names the services that have neither a port option nor an origin option. Both setups serve Resource Manager, the sign-in authority, and Microsoft Graph over HTTPS, and Azure Double's own cloud serves Key Vault over HTTPS too, with a certificate that `start` issues from the [installation root](manage-installation-root.md) and keeps in Azure Double's own state.
 
 | Setup | Option | Resource Manager | Sign-in authority | Microsoft Graph | Key Vault | Identities |
 |---|---|---|---|---|---|---|
@@ -311,6 +311,7 @@ $ azure-double certificate names --addressing named --name-suffix other.localhos
 ```
 
 A client trusts the root that issues the certificate with [`azure-double certificate env`, `export`, or `trust`](cli.md#manage-the-installation-root); until it does, it refuses the HTTPS listeners, as curl does with exit status `60`.
+
 ## Serve a listener over HTTPS
 
 Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
