@@ -4,11 +4,11 @@
 //!
 //! The operation is `Tenants_List` from `Microsoft.Resources` api-version 2022-12-01, where
 //! `TenantListResult` requires `value` and leaves `nextLink` optional, in
-//! [azure-rest-api-specs@66d4f18b](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
+//! [azure-rest-api-specs@66d4f18b](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
 //! It also answers api-version
-//! [2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json),
+//! [2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json),
 //! whose `TenantIdDescription` has the same properties, and
-//! [2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/66d4f18b07af5a38c8841c9e9494e97573f928b2/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json),
+//! [2016-06-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2016-06-01/subscriptions.json),
 //! whose `TenantIdDescription` has only `id` and `tenantId`. Azure PowerShell's Az.Accounts sends
 //! those two versions. The refusals are the ones the subscription reads give.
 

@@ -146,7 +146,7 @@ Each command starts the clients with their telemetry and update checks turned of
 
 On Windows, the command runs Azure PowerShell with `pwsh`. When `pwsh` isn't installed, or has no `Az.Accounts` module, it tries Windows PowerShell, `powershell`.
 
-To sign in, each client also needs to trust the [installation root](manage-installation-root.md#trust-the-root-in-one-shell), and the Azure CLI needs `AZURE_CORE_INSTANCE_DISCOVERY=false` in its environment. `Az.Accounts` 5.5.4 lists subscriptions at sign-in with API versions `2021-01-01` and `2016-06-01`, which Resource Manager doesn't serve: it answers `400` with "The api-version '2021-01-01' is invalid. The supported versions are '2022-12-01'." Sign in with `Connect-AzAccount -Environment AzureDouble -SkipContextPopulation`, and read the subscription with `Invoke-AzRestMethod` at API version `2022-12-01`.
+To sign in, each client also needs to trust the [installation root](manage-installation-root.md#trust-the-root-in-one-shell), and the Azure CLI needs `AZURE_CORE_INSTANCE_DISCOVERY=false` in its environment. `Az.Accounts` 5.5.4 signs in with `Connect-AzAccount -Environment AzureDouble` and needs no other switch: it [lists subscriptions](services/arm/README.md#list-subscriptions) and [tenants](services/arm/README.md#list-tenants) at API version `2021-01-01`, which Resource Manager serves, so the sign-in fills its context with the tenant's subscriptions, and `Get-AzTenant` returns the tenant. The [registration test](../crates/azure-double/tests/cloud_register.rs) runs that sign-in as a service principal that names its tenant with `-Tenant`, then reads the subscription with `Invoke-AzRestMethod`.
 
 ## Banner
 
