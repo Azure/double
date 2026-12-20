@@ -801,6 +801,81 @@ pub(crate) fn both_outcome_blocks_without_the_takeover() {
     );
 }
 
+/// Under the `both` outcome a required case the emulator failed, whose authorized reference run
+/// hasn't run, stays unchanged and unlocked, so the scenarios pass and the run holds before the
+/// build. Supplying the reference result runs the scenarios again, without redoing the steps
+/// before them; the case then locks from the reference run, and the run completes.
+pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
+    let official = fixture("integrate-before-double");
+    let step = "write-and-validate-scenarios";
+    let mut waiting = fixture(step);
+    waiting["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut waiting, "rg-delete");
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    let result = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": ["rg-delete"]
+    });
+    let mut locked = fixture(step);
+    let entry = scenario(&mut locked, "rg-delete");
+    entry["validation"] = json!({
+        "kind": "azure",
+        "authorization": "rg-reference-1",
+        "run_id": result["run_id"],
+        "executed_on": result["executed_on"],
+        "artifact": result["artifact"]
+    });
+    entry["azure_validated"] = json!(true);
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    for outcome in published["outcomes"].as_array_mut().unwrap() {
+        if outcome["id"] == "rg-delete" {
+            outcome["azure_validated"] = json!(true);
+        }
+    }
+    let open = published["azure_validated_open"].as_array_mut().unwrap();
+    open.retain(|id| id != "rg-delete");
+    let answers = [
+        ("select-scope", vec![both_scope()]),
+        ("integrate-before-double", vec![official]),
+        (step, vec![waiting, locked]),
+        ("publish-results", vec![published]),
+    ];
+    let references = authorized("rg-delete");
+    let walk = Walk::requesting("walk-both-reference", BOTH, &references, &answers);
+    let out = checked(&walk.run("rg-reference"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], step);
+    let held = [
+        "select-scope",
+        "integrate-before-double",
+        "discover-behavior",
+        step,
+    ];
+    assert_eq!(walk.steps(), held);
+
+    let mut ran = references;
+    ran["authorizations"][0]["result"] = result;
+    let file = walk.tree.write("references-run", &ran);
+    let supplied = format!("references={}", file.display());
+    walk.runner("rg-reference", "supply", &["--input", &supplied]);
+    let out = checked(&walk.resume("rg-reference"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-reference` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = held.to_vec();
+    expected.extend_from_slice(&AGENT_STEPS[2..]);
+    assert_eq!(walk.steps(), expected);
+}
+
 /// A run pinned to the workflow from before outcomes passes select-scope no request and routes
 /// by `official_implementation` alone. Under the current prompts and checks, its scope can't
 /// take an outcome that route can't honor, or hold the run for one: the check names the outcome

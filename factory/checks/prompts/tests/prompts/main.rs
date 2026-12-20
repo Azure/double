@@ -163,6 +163,10 @@ const TESTS: &[harness::Test] = &[
         early::both_outcome_takes_over_and_reports_the_official_side,
     ),
     (
+        "both_outcome_takes_over_an_unsettled_case_unlocked",
+        early::both_outcome_takes_over_an_unsettled_case_unlocked,
+    ),
+    (
         "missing_ambient_condition_is_named",
         early::missing_ambient_condition_is_named,
     ),
@@ -1076,6 +1080,10 @@ const TESTS: &[harness::Test] = &[
     (
         "both_outcome_blocks_without_the_takeover",
         walk::both_outcome_blocks_without_the_takeover,
+    ),
+    (
+        "both_outcome_holds_for_a_pending_reference_and_resumes",
+        walk::both_outcome_holds_for_a_pending_reference_and_resumes,
     ),
     (
         "both_outcome_blocks_when_both_sides_leave_an_operation_out",

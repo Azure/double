@@ -72,7 +72,14 @@ When the coverage should go, say why:
 <!-- if input integrate-before-double -->
 ## Take over what the official implementation missed
 
-Under the `both` outcome the double serves every scenario the official implementation doesn't. For each entry in `{input:integrate-before-double}`'s `outcomes` that is `required` and didn't pass, write a required scenario whose case is that scenario's entry in `cases`, copied unchanged, with the same `id`, `kind`, `initial_state`, `conditions`, `api_version`, `action`, `expected_result`, `comparison_rules`, `source`, and `client`, lock it, and leave it out of `unsupported`, so acceptance runs the same test against the double. For each operation of the scope that `{input:integrate-before-double}` lists in `unsupported`, write a required, locked scenario that covers the operation, and leave the operation out of the double's `unsupported`. A required scenario or selected operation the official implementation missed and the double doesn't take over fails the step.
+Under the `both` outcome the double serves every scenario the official implementation doesn't. For each entry in `{input:integrate-before-double}`'s `outcomes` that is `required` and didn't pass, write a required scenario whose case is that scenario's entry in `cases`, copied unchanged, with the same `id`, `kind`, `initial_state`, `conditions`, `api_version`, `action`, `expected_result`, `comparison_rules`, `source`, and `client`, and leave it out of `unsupported`. For each operation of the scope that `{input:integrate-before-double}` lists in `unsupported`, write a required scenario that covers the operation, and leave the operation out of the double's `unsupported`. A required scenario or selected operation the official implementation missed and the double doesn't take over fails the step.
+
+Validate each taken-over case as any other case below. It locks only when its expected result is settled: an authorized reference run passed it, a recording covers it, or the contract determines it. Then acceptance runs the same test against the double. In every other case it stays unlocked and still counts as taken over:
+
+- While its authorized reference run has no result, it stays `awaiting-reference`, unchanged, and the run holds until the result arrives.
+- When the reference run didn't pass it, the sources disagree, or the official case's `expected_result` is already a question, it stays `open`, and its question in `expected_result` is the only change to the copied case.
+
+The build implements only locked scenarios, so it leaves an open taken-over case out and reports it with its reason.
 
 <!-- end if -->
 ## Validate each case

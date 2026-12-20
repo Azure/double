@@ -266,11 +266,12 @@ pub(crate) fn missing_outcome_holds_the_run() {
 }
 
 /// Under the `both` outcome the double takes over each required scenario the official
-/// implementation didn't pass, as a required, locked scenario that isn't listed as unsupported,
-/// whose case is the official result's case unchanged, so a scenario that reuses the ID with
-/// another starting state, conditions, API version, action, expected result, comparison rules,
-/// kind, or client takes nothing over. The published result carries the official result
-/// unchanged beside the double's. A run that integrated nothing publishes no official result.
+/// implementation didn't pass, as a required scenario that isn't listed as unsupported, whose
+/// case is the official result's case unchanged, so a scenario that reuses the ID with another
+/// starting state, conditions, API version, action, expected result, comparison rules, kind, or
+/// client takes nothing over. A taken-over case whose contract settles it locks like any other.
+/// The published result carries the official result unchanged beside the double's. A run that
+/// integrated nothing publishes no official result.
 pub(crate) fn both_outcome_takes_over_and_reports_the_official_side() {
     let tree = Tree::new("outcome-takeover");
     let scope = both_scope();
@@ -296,8 +297,13 @@ pub(crate) fn both_outcome_takes_over_and_reports_the_official_side() {
         .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
     let mut unlocked = scenarios.clone();
     scenario(&mut unlocked, "rg-delete")["locked"] = json!(false);
-    check(&unlocked, &official)
-        .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    let refused = check(&unlocked, &official);
+    refused.names("write-and-validate-scenarios: lock-mismatch: rg-delete: ");
+    assert!(
+        !refused.stderr.contains("takeover-missing"),
+        "{}",
+        refused.stderr
+    );
     let mut listed = scenarios.clone();
     listed["unsupported"].as_array_mut().unwrap().push(json!({
         "item": "rg-delete",
@@ -343,6 +349,136 @@ pub(crate) fn both_outcome_takes_over_and_reports_the_official_side() {
         .names("publish-results: official-unfounded: ");
     published["official"]["passed"] = json!(2);
     reported(&published).names("publish-results: official-unreported: ");
+}
+
+/// The build can't implement case `rg-delete`, which `scenarios` keep open in `row`, and passes
+/// when it reports the case as not implemented, with its reason and the source at `location`.
+fn leaves_out_the_open_case(tree: &Tree, scenarios: &Value, row: &str, location: &Value) {
+    let mut build = fixture("build-the-fake");
+    let expected = scenarios["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["case"]["id"] == "rg-delete")
+        .unwrap()["case"]["expected_result"]
+        .clone();
+    scenario(&mut build, "rg-delete")["expected_result"] = expected;
+    let given = [("write-and-validate-scenarios", scenarios)];
+    tree.check_with("build-the-fake", &build, &given)
+        .names("build-the-fake: unlocked-implemented: rg-delete");
+    let entry = scenario(&mut build, "rg-delete");
+    entry["status"] = json!("not-implemented");
+    entry["tests"] = json!([]);
+    entry["reason"] = json!(format!("Open in the scenarios: {row}."));
+    entry["sources"] = json!([location]);
+    let checked = tree.check_with("build-the-fake", &build, &given);
+    assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+}
+
+/// Under the `both` outcome a taken-over case locks only when its expected result is settled.
+/// While its authorized reference run is pending it stays unchanged and unlocked, and the run
+/// holds. When that run didn't pass it, the sources disagree, or the official case's expected
+/// result is itself a question, it stays open, with the question as its only change. Each still
+/// counts as taken over, and the build leaves each out and reports it with its reason. A question
+/// in place of the expected result takes nothing over under any validation but `open`.
+pub(crate) fn both_outcome_takes_over_an_unsettled_case_unlocked() {
+    let tree = Tree::new("outcome-unsettled");
+    let scope = both_scope();
+    let official = fixture("integrate-before-double");
+    let step = "write-and-validate-scenarios";
+    let location = official["cases"][0]["source"]["location"].clone();
+    let question = |status: &str| {
+        let mut question = json!({ "status": status, "investigation": "rg-delete-poller" });
+        if status == "disputed" {
+            let other = &fixture(step)["scenarios"][0]["case"]["source"];
+            question["conflicting_sources"] = json!([other]);
+        }
+        question
+    };
+    let open = |question: Value, reason: &str| {
+        let mut scenarios = fixture(step);
+        let entry = scenario(&mut scenarios, "rg-delete");
+        entry["case"]["expected_result"] = question;
+        entry["validation"] =
+            json!({ "kind": "open", "investigation": "rg-delete-poller", "reason": reason });
+        entry["locked"] = json!(false);
+        scenarios
+    };
+    let mut pending = fixture(step);
+    pending["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut pending, "rg-delete");
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    let mut ran = authorized("rg-delete");
+    ran["authorizations"][0]["result"] = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": []
+    });
+    let mut asked = official.clone();
+    asked["cases"][0]["expected_result"] = question("undetermined");
+    let failed = open(
+        question("undetermined"),
+        "The reference run didn't pass the case.",
+    );
+    let mut moved = failed.clone();
+    let action = json!("check_existence(resource_group_name).");
+    scenario(&mut moved, "rg-delete")["case"]["action"] = action;
+    let mut unopened = failed.clone();
+    unopened["awaiting_reference"] = json!(true);
+    scenario(&mut unopened, "rg-delete")["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    let rows = [
+        ("pending", authorized("rg-delete"), &official, pending),
+        ("failed reference", ran.clone(), &official, failed),
+        (
+            "disputed",
+            fixture("references"),
+            &official,
+            open(question("disputed"), "The sources disagree."),
+        ),
+        (
+            "official question",
+            fixture("references"),
+            &asked,
+            open(question("undetermined"), "The official case is open."),
+        ),
+    ];
+    for (row, references, official, scenarios) in rows {
+        let checked = tree.check_with(
+            step,
+            &scenarios,
+            &[
+                ("references", &references),
+                ("select-scope", &scope),
+                ("integrate-before-double", official),
+            ],
+        );
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+        leaves_out_the_open_case(&tree, &scenarios, row, &location);
+    }
+    tree.check_with(
+        step,
+        &moved,
+        &[
+            ("references", &ran),
+            ("select-scope", &scope),
+            ("integrate-before-double", &official),
+        ],
+    )
+    .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    tree.check_with(
+        step,
+        &unopened,
+        &[
+            ("references", &authorized("rg-delete")),
+            ("select-scope", &scope),
+            ("integrate-before-double", &official),
+        ],
+    )
+    .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
 }
 
 pub(crate) fn missing_ambient_condition_is_named() {

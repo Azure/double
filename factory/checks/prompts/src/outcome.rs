@@ -245,11 +245,17 @@ fn pinned(scope: &Value) -> Option<Defect> {
 }
 
 /// Under the `both` outcome the double takes over what the official implementation misses, as
-/// required, locked scenarios that the double doesn't list as unsupported, so acceptance runs
-/// them against the double. A required scenario that didn't pass keeps, unchanged, the case the
-/// official result carries for it, so the double runs the same test: the same starting state,
-/// conditions, API version, action, expected result, comparison rules, kind, source, and client.
-/// A selected operation the official result lists as unsupported is covered by such a scenario.
+/// required scenarios that the double doesn't list as unsupported. A required scenario that
+/// didn't pass keeps, unchanged, the case the official result carries for it, so the double runs
+/// the same test: the same starting state, conditions, API version, action, expected result,
+/// comparison rules, kind, source, and client. The scenarios check locks it only when its
+/// expected result is settled, by a reference run that passed it, a recording, or the contract.
+/// Otherwise it stays unlocked and still counts as taken over: unchanged while its authorized
+/// reference run is pending, which holds the run, and `open`, with its question as the only
+/// change, when the reference run didn't pass it, the sources disagree, or the official case's
+/// expected result is itself a question. The build implements only locked scenarios and reports
+/// each open one with its reason. A selected operation the official result lists as unsupported
+/// is covered by such a scenario.
 pub(crate) fn takeover(
     scenarios: &Value,
     scope: Option<&Value>,
@@ -271,7 +277,7 @@ pub(crate) fn takeover(
         .collect();
     let taken: Vec<&Value> = items(scenarios, "scenarios")
         .iter()
-        .filter(|entry| entry["required"] == true && entry["locked"] == true)
+        .filter(|entry| entry["required"] == true)
         .filter(|entry| !unsupported.contains(text(&entry["case"], "id")))
         .collect();
     let cases: BTreeMap<&str, &Value> = items(official, "cases")
@@ -285,18 +291,17 @@ pub(crate) fn takeover(
         .map(|outcome| text(outcome, "id"));
     for id in missed {
         let same = |entry: &&Value| {
-            let ours = &entry["case"];
-            text(ours, "id") == id && cases.get(id).is_some_and(|case| ours == *case)
+            text(&entry["case"], "id") == id && cases.get(id).is_some_and(|case| kept(entry, case))
         };
         if !taken.iter().any(same) {
             defects.push(defect(
                 "takeover-missing",
                 format!(
                     "{id}: the official implementation didn't pass this required scenario, so \
-                     the double takes it over as a required, locked scenario whose case equals \
-                     the official result's case in every field, including its starting state, \
-                     conditions, API version, action, and expected result, and doesn't list it \
-                     as unsupported"
+                     the double takes it over as a required scenario whose case equals the \
+                     official result's case in every field, including its starting state, \
+                     conditions, API version, action, and expected result, which only an `open` \
+                     validation replaces with its question, and doesn't list it as unsupported"
                 ),
             ));
         }
@@ -322,13 +327,26 @@ pub(crate) fn takeover(
                 "takeover-missing",
                 format!(
                     "{item}: the official implementation doesn't serve this selected operation, \
-                     so a required, locked scenario of the double covers it, and the double \
-                     doesn't list it as unsupported"
+                     so a required scenario of the double covers it, and the double doesn't list \
+                     it as unsupported"
                 ),
             ));
         }
     }
     defects
+}
+
+/// Whether the double's scenario `entry` keeps the official result's `case`: unchanged, or, under
+/// an `open` validation, unchanged but for the question in place of its expected result.
+fn kept(entry: &Value, case: &Value) -> bool {
+    let ours = &entry["case"];
+    if ours == case {
+        return true;
+    }
+    let mut asked = case.clone();
+    asked["expected_result"] = ours["expected_result"].clone();
+    let open = text(&entry["validation"], "kind") == "open";
+    open && ours["expected_result"].is_object() && *ours == asked
 }
 
 /// The published result reports the official side's checked result as `official`, unchanged,
