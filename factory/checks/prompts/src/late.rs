@@ -1,4 +1,5 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
+use crate::pins;
 use crate::registry::{self, Registry};
 use crate::{
     Defect, defect,
@@ -477,26 +478,41 @@ fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String>
         .collect())
 }
 
-/// Reads a manifest from the starting commit. Only a successful tree lookup with no entry
-/// means the path is absent; failure to read an existing blob is an error.
-fn manifest_at(root: &Path, base: &str, path: &str) -> Result<Option<toml::Table>, String> {
+/// Reads a file's text at `commit`. Only a successful tree lookup with no entry means the
+/// path is absent; failure to read an existing blob is an error.
+fn text_at(root: &Path, commit: &str, path: &str) -> Result<Option<String>, String> {
     let listing = git(
         root,
-        &["ls-tree", "--full-tree", "--object-only", base, "--", path],
+        &[
+            "ls-tree",
+            "--full-tree",
+            "--object-only",
+            commit,
+            "--",
+            path,
+        ],
     )
-    .map_err(|error| format!("{path} at {base}: cannot look up manifest: {error}"))?;
+    .map_err(|error| format!("{path} at {commit}: cannot look up the file: {error}"))?;
     if listing.is_empty() {
         return Ok(None);
     }
     let object = str::from_utf8(&listing)
-        .map_err(|error| format!("{path} at {base}: invalid Git tree listing: {error}"))?;
+        .map_err(|error| format!("{path} at {commit}: invalid Git tree listing: {error}"))?;
     let blob = git(root, &["cat-file", "blob", object.trim()])
-        .map_err(|error| format!("{path} at {base}: cannot read manifest: {error}"))?;
-    let text = str::from_utf8(&blob)
-        .map_err(|error| format!("{path} at {base}: invalid UTF-8: {error}"))?;
-    text.parse()
+        .map_err(|error| format!("{path} at {commit}: cannot read the file: {error}"))?;
+    String::from_utf8(blob)
         .map(Some)
-        .map_err(|error| format!("{path} at {base}: invalid TOML: {error}"))
+        .map_err(|error| format!("{path} at {commit}: invalid UTF-8: {error}"))
+}
+
+/// Reads a manifest from the starting commit.
+fn manifest_at(root: &Path, base: &str, path: &str) -> Result<Option<toml::Table>, String> {
+    text_at(root, base, path)?
+        .map(|text| {
+            text.parse()
+                .map_err(|error| format!("{path} at {base}: invalid TOML: {error}"))
+        })
+        .transpose()
 }
 
 /// Whether the starting commit contains this package and the executable links it directly.
@@ -544,6 +560,38 @@ fn declared_crate(root: &Path, base: &str, directory: &str) -> Result<bool, Stri
     Ok(declared)
 }
 
+/// A defect for each change to the registry or the operations snapshot beyond the service's
+/// own `spec` pin and snapshot entry.
+fn pin_changes(
+    root: &Path,
+    base: &str,
+    commit: &str,
+    short: &str,
+    files: &[String],
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for path in [pins::REGISTRY, pins::SNAPSHOT] {
+        if !files.iter().any(|file| file == path) {
+            continue;
+        }
+        let texts =
+            text_at(root, base, path).and_then(|before| Ok((before, text_at(root, commit, path)?)));
+        let detail = match texts {
+            Err(error) => Some(error),
+            Ok((before, after)) if path == pins::REGISTRY => pins::registry_change(
+                short,
+                before.as_deref().unwrap_or_default(),
+                after.as_deref().unwrap_or_default(),
+            ),
+            Ok((before, after)) => {
+                pins::snapshot_change(short, before.as_deref(), after.as_deref())
+            }
+        };
+        defects.extend(detail.map(|detail| defect("pin-not-owned", detail)));
+    }
+    defects
+}
+
 /// The build changes only the files of the service the scenarios describe, its registered
 /// and declared crate, and the `shared` files every service build may change.
 pub(crate) fn owned(
@@ -573,8 +621,8 @@ pub(crate) fn owned(
         Ok(files) => files,
         Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
     };
+    let mut defects = pin_changes(root, base, commit, short, &files);
     let occupied = registry.paths(short);
-    let mut defects = Vec::new();
     let provider = registry.provider_crate(short).and_then(|directory| {
         let pattern = format!("crates/{directory}/**");
         if !files.iter().any(|file| registry::matches(&pattern, file)) {
@@ -594,13 +642,45 @@ pub(crate) fn owned(
         files
             .into_iter()
             .filter(|file| {
-                !occupied
-                    .iter()
-                    .chain(provider.iter())
-                    .chain(shared)
-                    .any(|pattern| registry::matches(pattern, file))
+                !matches!(file.as_str(), pins::REGISTRY | pins::SNAPSHOT)
+                    && !occupied
+                        .iter()
+                        .chain(provider.iter())
+                        .chain(shared)
+                        .any(|pattern| registry::matches(pattern, file))
             })
             .map(|file| defect("path-not-owned", file)),
     );
+    defects.extend(operations(root, commit, short));
     defects
+}
+
+/// The findings of `cargo xtask coverage --check` at the build commit when the service has a
+/// `spec` pin there. The check runs in the working directory, so that directory must be at the
+/// build commit.
+fn operations(root: &Path, commit: &str, short: &str) -> Vec<Defect> {
+    match text_at(root, commit, pins::REGISTRY) {
+        Err(error) => return vec![defect("operations-check", error)],
+        Ok(registry)
+            if !registry
+                .as_deref()
+                .is_some_and(|registry| pins::pinned(short, registry)) =>
+        {
+            return Vec::new();
+        }
+        Ok(_) => {}
+    }
+    match git(root, &["rev-parse", "HEAD"]) {
+        Ok(head) if String::from_utf8_lossy(&head).trim() == commit => {
+            crate::operations::build(root)
+        }
+        Ok(head) => vec![defect(
+            "operations-check",
+            format!(
+                "the working directory is at {}, not at the build commit {commit}, so `cargo xtask coverage --check` can't check the build",
+                String::from_utf8_lossy(&head).trim()
+            ),
+        )],
+        Err(error) => vec![defect("operations-check", error)],
+    }
 }

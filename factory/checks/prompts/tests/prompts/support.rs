@@ -143,6 +143,8 @@ impl Tree {
             }
         }
         copy_tree(&repo().join(DOCS), &tree.work().join("docs"));
+        // A build of a pinned service runs `cargo xtask coverage --check` in the work tree.
+        coverage_stand_in(&tree.work());
         for dir in ["files", "state"] {
             fs::create_dir_all(tree.root.join(dir)).unwrap();
         }
@@ -328,4 +330,45 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
         .iter_mut()
         .find(|entry| entry["case"]["id"] == id || entry["id"] == id)
         .unwrap()
+}
+
+/// The stand-in for `cargo xtask coverage --check`: it prints the text of a `findings` file to
+/// standard error, or of a `findings-on-stdout` file to standard output, and then fails.
+const COVERAGE_STAND_IN: &str = r#"fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    assert_eq!(args, ["coverage", "--check"]);
+    if let Ok(text) = std::fs::read_to_string("findings") {
+        eprint!("{text}");
+        std::process::exit(1);
+    }
+    if let Ok(text) = std::fs::read_to_string("findings-on-stdout") {
+        print!("{text}");
+        std::process::exit(1);
+    }
+}
+"#;
+
+/// Writes a small Cargo workspace into `work/xtask` whose `cargo xtask coverage --check` is the
+/// stand-in above, with a lockfile so that `--locked` passes. It is its own workspace, so a test
+/// that writes a root `Cargo.toml` of its own doesn't change it.
+pub(crate) fn coverage_stand_in(work: &Path) {
+    for (path, text) in [
+        (".gitignore", "target/\n"),
+        (
+            ".cargo/config.toml",
+            "[alias]\nxtask = \"run --quiet --manifest-path xtask/Cargo.toml --\"\n",
+        ),
+        (
+            "xtask/Cargo.toml",
+            "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        ),
+        (
+            "xtask/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"xtask\"\nversion = \"0.1.0\"\n",
+        ),
+        ("xtask/src/main.rs", COVERAGE_STAND_IN),
+    ] {
+        fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        fs::write(work.join(path), text).unwrap();
+    }
 }

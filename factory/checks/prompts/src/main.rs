@@ -53,6 +53,8 @@ mod forms;
 mod late;
 mod markdown;
 mod official;
+mod operations;
+mod pins;
 mod proof;
 mod record;
 mod registry;

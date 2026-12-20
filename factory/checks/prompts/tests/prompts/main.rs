@@ -339,6 +339,10 @@ const TESTS: &[harness::Test] = &[
         owned::build_within_its_service_files_passes,
     ),
     (
+        "build_may_change_only_its_own_spec_pin",
+        owned::build_may_change_only_its_own_spec_pin,
+    ),
+    (
         "earlier_contract_skips_the_path_check",
         owned::earlier_contract_skips_the_path_check,
     ),
@@ -405,6 +409,10 @@ const TESTS: &[harness::Test] = &[
     (
         "matrix_covers_every_scenario",
         docs::matrix_covers_every_scenario,
+    ),
+    (
+        "operations_table_must_be_current",
+        docs::operations_table_must_be_current,
     ),
     (
         "screenshots_match_their_record",

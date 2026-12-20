@@ -213,6 +213,101 @@ pub(crate) fn build_within_its_service_files_passes() {
     validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
 }
 
+/// A build may change its own service's `spec` pin and snapshot entry, and no other service's,
+/// and not its own entry's other fields. A build of a pinned service also passes
+/// `cargo xtask coverage --check`.
+pub(crate) fn build_may_change_only_its_own_spec_pin() {
+    const REGISTRY: &str = "docs/services/services.yaml";
+    const SNAPSHOT: &str = "docs/services/specs.json";
+    let tree = Tree::new("owned-spec-pin");
+    let (base, _) = history(&tree, &["docs/services/graph/routes.md"]);
+    let registry = fs::read_to_string(tree.work().join(REGISTRY)).unwrap();
+    let pinned = registry.replacen(
+        "      - tests/acceptance/graph/**\n",
+        "      - tests/acceptance/graph/**\n    spec:\n      name: Microsoft Graph\n",
+        1,
+    );
+    assert_ne!(
+        pinned, registry,
+        "the registry lists Graph's acceptance tests"
+    );
+    write(&tree, REGISTRY, &pinned);
+    write(
+        &tree,
+        SNAPSHOT,
+        "{\"services\": [{\"short\": \"graph\"}]}\n",
+    );
+    let own = commit(&tree.work(), "Pin Graph");
+    check(&tree, &base, &own, "graph").passes("build-the-fake");
+
+    fs::write(
+        tree.work().join("findings"),
+        "crates/azure-double/src/graph.rs:9 answers `GET /users`, but the pinned specification defines user_get as `GET /users/{id}`.\n",
+    )
+    .unwrap();
+    let result = check(&tree, &base, &own, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.trim(),
+        "build-the-fake: operations-check: crates/azure-double/src/graph.rs:9 answers `GET /users`, but the pinned specification defines user_get as `GET /users/{id}`."
+    );
+    fs::remove_file(tree.work().join("findings")).unwrap();
+
+    write(&tree, "docs/services/graph/routes.md", "later\n");
+    let later = commit(&tree.work(), "Change Graph's routes after the build");
+    let result = check(&tree, &base, &own, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.trim(),
+        format!(
+            "build-the-fake: operations-check: the working directory is at {later}, not at the build commit {own}, so `cargo xtask coverage --check` can't check the build"
+        )
+    );
+
+    write(
+        &tree,
+        SNAPSHOT,
+        "{\"services\": [{\"short\": \"graph\"}, {\"short\": \"arm\"}]}\n",
+    );
+    let other_entry = commit(&tree.work(), "Add an entry for Resource Manager");
+    let result = check(&tree, &base, &other_entry, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.trim(),
+        "build-the-fake: pin-not-owned: docs/services/specs.json: the build changes the entries of services other than graph"
+    );
+    write(
+        &tree,
+        SNAPSHOT,
+        "{\"services\": [{\"short\": \"graph\"}]}\n",
+    );
+
+    let paths = pinned.replacen(
+        "      - tests/acceptance/graph/**\n",
+        "      - tests/acceptance/graph/**\n      - crates/azure-double/src/server/**\n",
+        1,
+    );
+    write(&tree, REGISTRY, &paths);
+    let own_paths = commit(&tree.work(), "Widen Graph's paths");
+    let result = check(&tree, &base, &own_paths, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.trim(),
+        "build-the-fake: pin-not-owned: docs/services/services.yaml: the build changes more than the `spec` pin of graph"
+    );
+
+    let moved = pinned.replace("api_version: \"2026-04-01\"", "api_version: \"7.5\"");
+    assert_ne!(moved, pinned, "the registry pins Key Vault at 2026-04-01");
+    write(&tree, REGISTRY, &moved);
+    let other = commit(&tree.work(), "Move the Key Vault pin");
+    let result = check(&tree, &base, &other, "graph");
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert_eq!(
+        result.stderr.trim(),
+        "build-the-fake: pin-not-owned: docs/services/services.yaml: the build changes more than the `spec` pin of graph"
+    );
+}
+
 /// A run on a contract from before `base` returns no base, and its changed files aren't checked.
 pub(crate) fn earlier_contract_skips_the_path_check() {
     let tree = Tree::new("owned-earlier");

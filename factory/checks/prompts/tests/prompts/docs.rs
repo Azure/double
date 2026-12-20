@@ -1236,3 +1236,57 @@ pub(crate) fn coverage_matrix_needs_its_inputs() {
     let mixed = tree.prompts(&["--coverage-matrix", "--workflow", WORKFLOW]);
     assert_eq!(mixed.code, Some(2), "{}", mixed.stderr);
 }
+
+/// A page with an operations table passes only while `cargo xtask coverage --check` reports no
+/// finding about a page. A small workspace whose `xtask` prints given findings stands in for the
+/// task. The build-the-fake check reports the findings about routes and tests.
+pub(crate) fn operations_table_must_be_current() {
+    let tree = Tree::new("docs-operations");
+    let work = tree.work();
+    let page = fs::read_to_string(work.join(DOC)).unwrap();
+    fs::write(
+        work.join(DOC),
+        page.replace(
+            "## Point a client at the emulator\n",
+            "## Specification operations\n\n<!-- operations:start -->\n<!-- operations:end -->\n\n## Point a client at the emulator\n",
+        ),
+    )
+    .unwrap();
+    tree.check(STEP, &fixture(STEP)).passes(STEP);
+
+    fs::write(
+        work.join("findings"),
+        "crates/azure-double-arm/src/lib.rs:3 names the operation Tenants_List, but no test has a `// covers: arm Tenants_List` marker.\n",
+    )
+    .unwrap();
+    tree.check(STEP, &fixture(STEP)).passes(STEP);
+
+    fs::write(
+        work.join("findings"),
+        "docs/services/resource-groups/README.md has a stale operations table. Run `cargo xtask coverage`.\n",
+    )
+    .unwrap();
+    tree.check(STEP, &fixture(STEP)).names(
+        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table.",
+    );
+
+    fs::remove_file(work.join("findings")).unwrap();
+    fs::write(
+        work.join("findings-on-stdout"),
+        "docs/services/resource-groups/README.md doesn't exist.\n",
+    )
+    .unwrap();
+    tree.check(STEP, &fixture(STEP)).names(
+        "write-service-docs: operations-check: docs/services/resource-groups/README.md doesn't exist.",
+    );
+
+    fs::remove_file(work.join("findings-on-stdout")).unwrap();
+    fs::write(
+        work.join("findings"),
+        "The service registry holds more than one YAML document.\n",
+    )
+    .unwrap();
+    tree.check(STEP, &fixture(STEP)).names(
+        "write-service-docs: operations-check: The service registry holds more than one YAML document.",
+    );
+}
