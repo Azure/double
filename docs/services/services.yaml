@@ -102,3 +102,13 @@ services:
       - crates/azure-double/tests/storage/**
       - docs/services/storage/**
       - tests/acceptance/storage/**
+  - short: app-configuration
+    name: Azure App Configuration
+    source: https://learn.microsoft.com/en-us/azure/azure-app-configuration/overview
+    aliases: []
+    provider_crate: azure-double-app-configuration
+    paths:
+      - crates/azure-double/tests/app_configuration.rs
+      - crates/azure-double/tests/app_configuration/**
+      - docs/services/app-configuration/**
+      - tests/acceptance/app-configuration/**

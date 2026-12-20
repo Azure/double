@@ -30,6 +30,10 @@
       "title": "Azure Storage"
     },
     {
+      "id": "app-configuration",
+      "title": "Azure App Configuration"
+    },
+    {
       "id": "mail",
       "title": "Mail"
     },

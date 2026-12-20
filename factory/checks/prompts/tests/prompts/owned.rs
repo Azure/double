@@ -528,3 +528,49 @@ pub(crate) fn storage_files_pass_only_for_storage() {
     check(&tree, &base, &build, "Azure Storage").passes("build-the-fake");
     refuses(&check(&tree, &base, &build, "key-vault"), SOURCE);
 }
+
+/// Azure App Configuration's registered page, suite, executable test and provider crate pass a
+/// build of App Configuration, by its short or display name, and none of them passes a build of
+/// Key Vault.
+pub(crate) fn app_configuration_files_pass_only_for_app_configuration() {
+    const PAGE: &str = "docs/services/app-configuration/README.md";
+    const SUITE: &str = "tests/acceptance/app-configuration/suite.toml";
+    const EXECUTABLE_TEST: &str = "crates/azure-double/tests/app_configuration.rs";
+    const SOURCE: &str = "crates/azure-double-app-configuration/src/lib.rs";
+    let tree = Tree::new("owned-app-configuration");
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    write(
+        &tree,
+        "Cargo.toml",
+        &fs::read_to_string(repo().join("Cargo.toml")).unwrap(),
+    );
+    let empty = commit(&work, "Workspace manifest only");
+    write(&tree, PAGE, "# Azure App Configuration\n");
+    write(&tree, SUITE, "client = \"azure-cli\"\n");
+    write(&tree, EXECUTABLE_TEST, "//! App Configuration.\n");
+    let pages = commit(
+        &work,
+        "Add App Configuration's page, suite and executable test",
+    );
+    check(&tree, &empty, &pages, "app-configuration").passes("build-the-fake");
+
+    for path in [
+        "crates/azure-double/Cargo.toml",
+        "crates/azure-double-app-configuration/Cargo.toml",
+        SOURCE,
+    ] {
+        write(&tree, path, &fs::read_to_string(repo().join(path)).unwrap());
+    }
+    let base = commit(
+        &work,
+        "Registered App Configuration crate from the workspace",
+    );
+    let mut contents = fs::read_to_string(work.join(SOURCE)).unwrap();
+    contents.push('\n');
+    write(&tree, SOURCE, &contents);
+    let build = commit(&work, "Change only App Configuration's crate");
+    check(&tree, &base, &build, "app-configuration").passes("build-the-fake");
+    check(&tree, &base, &build, "Azure App Configuration").passes("build-the-fake");
+    refuses(&check(&tree, &base, &build, "key-vault"), SOURCE);
+}

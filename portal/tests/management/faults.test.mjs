@@ -122,8 +122,12 @@ test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
 
 // The Service list offers every listener a rule can answer, by the names azure-double start gives
 // its endpoints, so a listener the server adds can't be left out of the page unnoticed.
+// The list names every listener, running or not, so the test starts every opt-in listener.
 test("service_offers_every_listener", async (t) => {
-  const instance = await start(t, ["--managed-identity-origin", "http://127.0.0.1:0", "--devops-port", "0", "--blob-port", "0"]);
+  const instance = await start(t, [
+    "--managed-identity-origin", "http://127.0.0.1:0", "--devops-port", "0", "--blob-port", "0",
+    "--app-configuration-port", "0",
+  ]);
   const { page } = await openPage(t, instance.portal, "faults.html");
   const service = page.locator('form[data-command="azure-double fault set"]').getByLabel("Service", { exact: true });
   const offered = await service.locator("option").evaluateAll((options) => options.map((option) => option.value));

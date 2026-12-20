@@ -387,6 +387,10 @@ const TESTS: &[harness::Test] = &[
         owned::storage_files_pass_only_for_storage,
     ),
     (
+        "app_configuration_files_pass_only_for_app_configuration",
+        owned::app_configuration_files_pass_only_for_app_configuration,
+    ),
+    (
         "implemented_claim_names_its_test",
         proof::implemented_claim_names_its_test,
     ),
