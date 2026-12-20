@@ -282,7 +282,7 @@ impl Served {
 
 /// The status report of the hosts at `origins`. `addressing` says how they're named: `named` for
 /// Azure Double's own cloud, or `localhost` for the default. `endpoints` gives each running host's
-/// origin, as `start --output json` does, which `azure-double cloud status` reads to check that
+/// origin, as `start --output json` does, which `azure-double status` reads to check that
 /// each name resolves. `cloud` is the registration of the cloud the running hosts serve, when
 /// Resource Manager, the authority, and Microsoft Graph run, which `azure-double cloud register`
 /// reads.
@@ -293,14 +293,6 @@ fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Byt
     } else {
         "localhost"
     };
-    let endpoints: serde_json::Map<String, serde_json::Value> = Host::ALL
-        .iter()
-        .filter_map(|&host| {
-            origins
-                .get(host)
-                .map(|origin| (host.name().to_owned(), serde_json::Value::from(origin)))
-        })
-        .collect();
     let cloud = cli::Registration::of(origins)
         .map(|cloud| format!(",\"cloud\":{}", cloud.to_json()))
         .unwrap_or_default();
@@ -308,7 +300,7 @@ fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Byt
         "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers},\"addressing\":\"{addressing}\",\"endpoints\":{}{cloud}}}\n",
         env!("AZURE_DOUBLE_BUILD_VERSION"),
         serde_json::Value::from(cli::CAPABILITIES),
-        serde_json::Value::Object(endpoints),
+        serde_json::Value::Object(cli::endpoints(origins)),
     );
     let mut response = Response::new(Full::new(Bytes::from(body)));
     response

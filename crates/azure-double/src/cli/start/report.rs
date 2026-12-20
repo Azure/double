@@ -281,6 +281,19 @@ fn app_service_settings(origin: &str, secret: &str) -> [(&'static str, String); 
     ]
 }
 
+/// Each running host's origin by the host's name, such as `resourceManager`, as `start --output
+/// json` and the portal's `/api/status` report them in `endpoints`.
+pub(crate) fn endpoints(origins: &Origins) -> Map<String, Value> {
+    Host::ALL
+        .iter()
+        .filter_map(|&host| {
+            origins
+                .get(host)
+                .map(|origin| (host.name().to_owned(), Value::from(origin)))
+        })
+        .collect()
+}
+
 /// Readiness as one JSON object, such as
 /// `{"endpoints":{"authority":"http://localhost:7402/",...},"hosts":[...],"ready":true}`.
 /// `reach` has one entry for each service, in [`SERVICES`] order. `hosts` lists them, each as
@@ -298,14 +311,6 @@ pub(super) fn ready_json(
     managed_identity: Option<&ManagedIdentity<'_>>,
     seeding: &Seeding,
 ) -> String {
-    let mut endpoints: Map<String, Value> = SERVICES
-        .iter()
-        .filter_map(|service| {
-            origins
-                .get(service.host)
-                .map(|origin| (service.host.name().to_owned(), Value::from(origin)))
-        })
-        .collect();
     let mut hosts: Vec<Value> = SERVICES
         .iter()
         .zip(reach)
@@ -319,7 +324,6 @@ pub(super) fn ready_json(
     if let Some(managed_identity) = managed_identity {
         let key = Host::ManagedIdentity.name();
         let origin = endpoint(origins, Host::ManagedIdentity);
-        endpoints.insert(key.to_owned(), Value::from(origin));
         hosts.push(host_entry(key, &managed_identity.reach));
         let settings: Map<String, Value> = app_service_settings(origin, managed_identity.secret)
             .into_iter()
@@ -327,7 +331,7 @@ pub(super) fn ready_json(
             .collect();
         ready[key] = json!({ "appService": settings });
     }
-    ready["endpoints"] = Value::Object(endpoints);
+    ready["endpoints"] = Value::Object(endpoints(origins));
     ready["hosts"] = Value::from(hosts);
     if !seeding.tenants.is_empty() {
         ready["tenants"] = seed::json_tenants(seeding, endpoint(origins, Host::Authority));

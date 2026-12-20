@@ -22,6 +22,7 @@ mod portal;
 mod start;
 
 pub(crate) use cloud::Registration;
+pub(crate) use start::endpoints;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
