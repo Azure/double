@@ -18,13 +18,15 @@ mod unseeded;
 mod tls_client;
 
 use std::io::{BufRead as _, BufReader, Read as _};
+use std::net::TcpStream;
 use std::process::{Child, Output, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use rustls::ClientConfig;
+use rustls::pki_types::ServerName;
+use rustls::{CertificateError, ClientConfig, ClientConnection};
 use serde_json::{Value, json};
 use tls_client::{StateHome, client, exchange_at, export_root, get, get_at};
 
@@ -136,6 +138,66 @@ fn an_origin_under_the_name_suffix_is_certified_by_the_installation_root() {
         .unwrap_or_else(|| panic!("{} reports the Graph origin", server.ready));
     let trusts_root = client(&export_root(BIN, &state));
     reaches(&trusts_root, "graph.azure-double.localhost", port);
+}
+
+/// Each HTTPS listener presents a leaf from the installation root for its own names only, so a
+/// client that reaches one listener by another listener's name rejects the handshake instead of
+/// reaching the wrong service.
+#[test]
+fn each_listener_presents_a_leaf_only_for_its_own_names() {
+    let state = StateHome::new("addressing-listener-leaves");
+    let server = Server::start(
+        &state,
+        &[
+            "--addressing",
+            "named",
+            "--name-suffix",
+            "leaves.localhost",
+            "--portal-port",
+            "0",
+            "--resource-manager-port",
+            "0",
+            "--authority-port",
+            "0",
+            "--graph-origin",
+            "https://graph.leaves.localhost:0",
+            "--key-vault-origin",
+            "https://*.vault.leaves.localhost:0",
+        ],
+    );
+    let port = |endpoint: &str| {
+        let url = server.ready["endpoints"][endpoint].as_str().unwrap_or("");
+        url.trim_end_matches('/')
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse::<u16>().ok())
+            .unwrap_or_else(|| panic!("{} reports the {endpoint} origin", server.ready))
+    };
+    let (graph, key_vault) = (port("graph"), port("keyVault"));
+    assert_ne!(graph, key_vault, "{}", server.ready);
+    let trusts_root = client(&export_root(BIN, &state));
+    for (name, port) in [
+        ("graph.leaves.localhost", graph),
+        ("contoso.vault.leaves.localhost", key_vault),
+    ] {
+        handshake_at(&trusts_root, name, port)
+            .unwrap_or_else(|error| panic!("{name}:{port}: {error}"));
+    }
+    for (name, port) in [
+        ("graph.leaves.localhost", key_vault),
+        ("contoso.vault.leaves.localhost", graph),
+    ] {
+        let refused = handshake_at(&trusts_root, name, port);
+        assert!(
+            matches!(
+                refused,
+                Err(rustls::Error::InvalidCertificate(
+                    CertificateError::NotValidForName
+                        | CertificateError::NotValidForNameContext { .. }
+                ))
+            ),
+            "{name}:{port}: {refused:?}"
+        );
+    }
 }
 
 #[test]
@@ -308,6 +370,33 @@ fn reaches(trusts_root: &Arc<ClientConfig>, name: &str, port: u16) {
         "{name}:{port} answers: {status} {}",
         String::from_utf8_lossy(&body)
     );
+}
+
+/// Completes a TLS handshake for `name` with the listener on `port` of 127.0.0.1, as a client that
+/// resolves `name` to loopback does, and returns the client's verdict on the listener's
+/// certificate.
+fn handshake_at(
+    trusts_root: &Arc<ClientConfig>,
+    name: &str,
+    port: u16,
+) -> Result<(), rustls::Error> {
+    let server_name = ServerName::try_from(name.to_owned()).expect("a server name");
+    let mut connection =
+        ClientConnection::new(Arc::clone(trusts_root), server_name).expect("a client connection");
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+    socket
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    while connection.is_handshaking() {
+        if let Err(error) = connection.complete_io(&mut socket) {
+            return Err(error
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+                .cloned()
+                .unwrap_or_else(|| panic!("{name}:{port}: the handshake failed in I/O: {error}")));
+        }
+    }
+    Ok(())
 }
 
 /// Imports a tenant and configures the vault through `server`'s portal with the management
