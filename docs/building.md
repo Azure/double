@@ -102,9 +102,10 @@ To run a published build in a container, follow [Installation](../README.md#inst
 
 ### Install on Linux
 
-1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs the Rust version in `rust-toolchain.toml`, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path. Each file name carries the [build version](releases.md#build-versions), which names the checked-out commit, such as `0.1.0-dev+3f2c9a1b4d5e`, because no release names it:
+1. Build the installer. `cargo xtask package` builds Azure Double and writes the installer to `target/package`. The first run installs the Rust version in `rust-toolchain.toml`, with two `warn:` lines saying that rustup auto-installed it, downloads the libraries, and takes several minutes. The task ends with the checksum of each file it wrote and the folder's path. Each file name carries the [build version](releases.md#build-versions), which names the checked-out commit, such as `0.1.0-dev+3f2c9a1b4d5e`, because no release names it. The task refuses a folder that holds files it doesn't write, and the name changes with every commit and every change to a tracked file, so the step first removes the files of an earlier build:
 
    ```bash runnable build copy=target/package
+   rm -rf target/package
    cargo xtask package
    ```
 

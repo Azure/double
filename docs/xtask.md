@@ -510,9 +510,9 @@ $ cargo xtask guide-check
 run 1f92008dc8753ba3-aa7ea2835cae9f9e
 guide docs/building.md
 image mcr.microsoft.com/azurelinux/core:4-2026120601@sha256:a240a9f782f535099cbf4d60d0e5876914c225d17d5953928cd0b32e826644d5
-ok docs/building.md:108 $ cargo xtask package
+ok docs/building.md:108 $ rm -rf target/package
 ok copy target/package: SHA256SUMS azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu-install.sh azure-double-0.1.0-dev+3f2c9a1b4d5e-x86_64-unknown-linux-gnu.tar.gz
-ok docs/building.md:122 $ sh target/package/azure-double-*-x86_64-unknown-linux-gnu-install.sh
+ok docs/building.md:123 $ sh target/package/azure-double-*-x86_64-unknown-linux-gnu-install.sh
 skip docs/building.md:136 windows
 ok docs/building.md:151 $ azure-double --version
 ok docs/building.md:163 $ azure-double start (running)
@@ -665,7 +665,7 @@ This task builds the release profile of `azure-double`, the package that [xtask/
 
 The task runs in this order: it fetches the workspace's locked dependencies with `cargo fetch --locked`, reads the notices, offline, from the dependency graph that fetch just populated, and only then builds the release. Fetching first means the task works on a fresh checkout whose Cargo cache holds none of the workspace's crates, since [cargo xtask notices](#cargo-xtask-notices) reads `cargo metadata` and `cargo tree` with `--offline` and fails without a populated cache. When the task can't read a line of the build's output, or can't parse it as a Cargo message, it stops Cargo, waits for it to exit, and fails with `could not read cargo's messages while building azure-double: <error>`, where `<error>` is the reason the line couldn't be read or parsed.
 
-The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. Use a new or empty `--out-dir` for another version, another target, or `--merge`. The files carry the [build version](releases.md#build-versions) of the checkout, which [cargo xtask version](#cargo-xtask-version) prints, such as `0.1.0-dev+3f2c9a1b4d5e` for a commit that no release tag names. The task builds the executable with `AZURE_DOUBLE_VERSION` set to that version, so `azure-double --version` in the files prints it too. The task prints `SHA256SUMS`, then the output directory:
+The release ships `LICENSE.TXT` as `LICENSE`, and the text that [cargo xtask notices](#cargo-xtask-notices) writes as `THIRD-PARTY-NOTICES.txt`, with LF line endings. The task stops before the build when the committed notices are stale. Every archive entry is owned by root with time 0, so building the same commit again gives the same bytes. The task stops before the build when the output directory holds any file that this run doesn't write, such as an earlier version's archive, and names the files. It removes nothing. Building again into the same directory with the same version and options works. The version of an unreleased checkout changes with every commit and every change to a tracked file, so remove the earlier files, or use a new or empty `--out-dir`, for another version, another target, or `--merge`. The files carry the [build version](releases.md#build-versions) of the checkout, which [cargo xtask version](#cargo-xtask-version) prints, such as `0.1.0-dev+3f2c9a1b4d5e` for a commit that no release tag names. The task builds the executable with `AZURE_DOUBLE_VERSION` set to that version, so `azure-double --version` in the files prints it too. The task prints `SHA256SUMS`, then the output directory:
 
 ```console
 $ cargo xtask package --out-dir target/package
