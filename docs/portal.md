@@ -53,7 +53,7 @@ The portal's origin also serves the [management API](management.md) under `/api/
 
 The screenshots show a 1280-pixel-wide window after the live status request succeeds. The port in each portal address is an example; each run picks a free port.
 
-To reproduce them, run `azure-double portal start --port 0`, open its reported URL, and wait for **Local runtime** to show **Ready**. Capture Overview, select **About** and capture it, then return to Overview, press Tab once, and capture the focused skip link. For the [Appearance](#appearance) screenshots, set the operating system to dark mode or a contrast theme, or start Microsoft Edge with `--force-dark-mode` or `--force-high-contrast`, and capture Overview again. The running executable supplies both the pages and `/api/status`.
+To reproduce them, run `azure-double portal start --port 0`, open its reported URL, and wait for **Local runtime** to show **Ready**. Capture Overview, select **About** and capture it, then return to Overview, press Tab once, and capture the focused skip link. For the [Appearance](#appearance) screenshots, set the operating system to dark mode or a contrast theme, or start Microsoft Edge with `--force-dark-mode` or `--force-high-contrast`, and capture Overview again. The running executable supplies both the pages and `/api/status`. [`capture-docs-screenshots.mjs`](../portal/scripts/capture-docs-screenshots.mjs) takes these five screenshots and draws the numbered callouts that the lists under them describe.
 
 ![Portal Overview page in the light theme, with callouts on the top bar link, navigation, notice, heading, management areas, and runtime status.](images/portal-overview-light-1280.png)
 
