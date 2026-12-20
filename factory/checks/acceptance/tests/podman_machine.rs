@@ -27,6 +27,10 @@ const PROGRAMS: &[&str] = &[
 struct Scratch(PathBuf);
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(name: &str) -> Self {
         let base = std::env::temp_dir();
         for attempt in 0.. {
@@ -49,6 +53,10 @@ impl Scratch {
         self.0.join(name)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn link_programs(&self) {
         let programs = self.path("programs");
         fs::create_dir(&programs).expect("the program folder is created");

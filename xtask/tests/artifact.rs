@@ -529,6 +529,10 @@ fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
 /// for Cargo and Podman that fail anything but `cargo metadata`, so the merge provably builds
 /// nothing and runs no container.
 #[cfg(target_arch = "x86_64")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Output {
     // The stand-ins record each call, so the test sees a call whose failure the merge ignores.
     // `CARGO` names the stand-in for Cargo, and so does `cargo` on `PATH`. It runs the Cargo that
