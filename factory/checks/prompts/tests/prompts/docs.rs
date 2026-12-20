@@ -797,10 +797,10 @@ pub(crate) fn screenshots_match_their_record() {
     elsewhere.edit(
         DOC,
         "## Differences from Azure",
-        "![Reused](../../features.md)\n\n![Remote](https://example.com/page.png)\n\n## Differences from Azure",
+        "![Reused](../../services.md)\n\n![Remote](https://example.com/page.png)\n\n## Differences from Azure",
     );
     let mut docs = fixture(STEP);
-    for target in ["../../features.md", "https://example.com/page.png"] {
+    for target in ["../../services.md", "https://example.com/page.png"] {
         let kind = if target.contains("://") {
             "external"
         } else {
@@ -812,7 +812,7 @@ pub(crate) fn screenshots_match_their_record() {
             .push(json!({ "target": target, "kind": kind }));
     }
     let checked = elsewhere.check(STEP, &docs);
-    checked.names("write-service-docs: image-unlisted: docs/features.md");
+    checked.names("write-service-docs: image-unlisted: docs/services.md");
     checked.names("write-service-docs: image-unlisted: https://example.com/page.png");
 
     let mut unrecorded = fixture(STEP);
@@ -1033,13 +1033,13 @@ pub(crate) fn commands_may_call_documented_management_routes() {
 }
 
 /// Every relative link resolves inside the repository, every link is recorded as checked, and
-/// the features page links the page.
+/// the services page links the page.
 pub(crate) fn links_resolve() {
     let tree = Tree::new("docs-links");
     tree.edit(
         DOC,
-        "The [features page](../../features.md)",
-        "The [features page](../../features.md) and [the portal](../portal.md#pages)",
+        "The [services page](../../services.md)",
+        "The [services page](../../services.md) and [the portal](../portal.md#pages)",
     );
     let mut docs = fixture(STEP);
     docs["links"]
@@ -1054,18 +1054,18 @@ pub(crate) fn links_resolve() {
     docs["links"]
         .as_array_mut()
         .unwrap()
-        .retain(|link| link["target"] != "../../features.md");
+        .retain(|link| link["target"] != "../../services.md");
     tree.check(STEP, &docs)
-        .names("write-service-docs: link-unchecked: ../../features.md");
+        .names("write-service-docs: link-unchecked: ../../services.md");
 
     let tree = Tree::new("docs-features");
     tree.edit(
-        "docs/features.md",
+        "docs/services.md",
         "- [Resource groups](services/resource-groups/README.md)\n",
         "",
     );
     tree.check(STEP, &fixture(STEP))
-        .names("write-service-docs: features-unlinked: docs/services/resource-groups/README.md");
+        .names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
 }
 
 /// The page links Microsoft's documentation for each operation in scope and names each pinned

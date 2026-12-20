@@ -1,6 +1,6 @@
 # Simulation depth
 
-This proposal describes how a test selects what Azure Double simulates and how the [service catalog](../features.md) and test results report what ran. A test can check how an application handles a failed virtual machine extension without starting a virtual machine.
+This proposal describes how a test selects what Azure Double simulates and how the [service catalog](../services.md) and test results report what ran. A test can check how an application handles a failed virtual machine extension without starting a virtual machine.
 
 ## Choose a depth
 
