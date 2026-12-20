@@ -6,7 +6,6 @@
 //! may change.
 use crate::{Defect, defect};
 use std::{collections::BTreeMap, fs, path::Path};
-use yaml_rust2::{Yaml, YamlLoader};
 
 /// The registry's path from the repository root.
 pub(crate) const PATH: &str = "docs/services/services.yaml";
@@ -26,34 +25,8 @@ pub(crate) struct Registry {
     services: Vec<Service>,
 }
 
-/// Whether `pattern` is a repository-relative path pattern: an exact file path, or a directory
-/// followed by `/**` for every file under it. No other wildcard is accepted.
-pub(crate) fn pattern(pattern: &str) -> Result<(), String> {
-    let exact = pattern.strip_suffix("/**").unwrap_or(pattern);
-    let valid = !exact.is_empty()
-        && !exact.contains(['*', '\\', '?', '['])
-        && !exact.starts_with('/')
-        && exact
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..");
-    if valid {
-        Ok(())
-    } else {
-        Err(format!(
-            "`{pattern}` isn't a repository-relative file path or `<directory>/**`"
-        ))
-    }
-}
-
-/// Whether `path`, relative to the repository and separated by `/`, matches `pattern`.
-pub(crate) fn matches(pattern: &str, path: &str) -> bool {
-    match pattern.strip_suffix("/**") {
-        Some(directory) => path
-            .strip_prefix(directory)
-            .is_some_and(|rest| rest.starts_with('/')),
-        None => path == pattern,
-    }
-}
+/// The path pattern rules and matching, shared with `cargo xtask coverage`.
+pub(crate) use azure_double_service_registry::{matches, pattern};
 
 /// `name` in the form registry entries are compared in.
 fn folded(name: &str) -> String {
@@ -71,15 +44,10 @@ impl Registry {
     pub(crate) fn read(file: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(file)
             .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-        let docs = YamlLoader::load_from_str(&text)
-            .map_err(|error| format!("{} isn't YAML: {error}", file.display()))?;
-        let entries = docs
-            .first()
-            .and_then(|doc| doc["services"].as_vec())
-            .filter(|entries| !entries.is_empty())
-            .ok_or_else(|| format!("{} lists no services", file.display()))?;
+        let entries = azure_double_service_registry::services(&text)
+            .map_err(|error| format!("{} {error}", file.display()))?;
         let mut services = Vec::new();
-        for entry in entries {
+        for entry in &entries {
             let (Some(short), Some(name)) = (entry["short"].as_str(), entry["name"].as_str())
             else {
                 return Err(format!(
@@ -93,31 +61,10 @@ impl Registry {
                 .chain(aliases.iter().filter_map(|alias| alias.as_str()))
                 .map(folded)
                 .collect();
-            let mut paths = Vec::new();
-            for path in entry["paths"].as_vec().map_or(&[][..], Vec::as_slice) {
-                let path = path
-                    .as_str()
-                    .ok_or_else(|| format!("{}: {short}: a path is text", file.display()))?;
-                pattern(path).map_err(|error| format!("{}: {short}: {error}", file.display()))?;
-                paths.push(path.to_owned());
-            }
-            let provider_crate = match &entry["provider_crate"] {
-                Yaml::BadValue => None,
-                Yaml::String(directory)
-                    if !directory.is_empty()
-                        && directory.bytes().all(|byte| {
-                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
-                        }) =>
-                {
-                    Some(directory.clone())
-                }
-                _ => {
-                    return Err(format!(
-                        "{}: {short}: `provider_crate` must be a crate directory name",
-                        file.display()
-                    ));
-                }
-            };
+            let at = |error: String| format!("{}: {short}: {error}", file.display());
+            let paths = azure_double_service_registry::paths(entry).map_err(at)?;
+            let provider_crate =
+                azure_double_service_registry::provider_crate(entry).map_err(at)?;
             services.push(Service {
                 short: short.trim().to_owned(),
                 name: name.trim().to_owned(),

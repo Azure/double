@@ -38,7 +38,7 @@ struct Step {
     lint: bool,
 }
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
@@ -86,6 +86,11 @@ const STEPS: [Step; 11] = [
     Step {
         name: "content",
         args: &["xtask", "lint-content"],
+        lint: true,
+    },
+    Step {
+        name: "coverage",
+        args: &["xtask", "coverage", "--check"],
         lint: true,
     },
     Step {
@@ -312,7 +317,7 @@ mod tests {
             assert_eq!(
                 error,
                 format!(
-                    "DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, deny, portal-assets, notices; not '{unknown}'"
+                    "DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not '{unknown}'"
                 )
             );
         }

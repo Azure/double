@@ -6,13 +6,14 @@
 
 use std::process::{Command, Output};
 
-const LINT_STEPS: [&str; 7] = [
+const LINT_STEPS: [&str; 8] = [
     "fmt",
     "clippy",
     "doc",
     "lint-fixtures",
     "lint-map",
     "content",
+    "coverage",
     "deny",
 ];
 
@@ -47,7 +48,7 @@ fn lint_runs_only_the_lint_steps_in_order() {
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
         stderr.contains(
-            "7 of 7 steps failed: fmt, clippy, doc, lint-fixtures, lint-map, content, deny"
+            "8 of 8 steps failed: fmt, clippy, doc, lint-fixtures, lint-map, content, coverage, deny"
         ),
         "{stderr}"
     );
@@ -58,7 +59,7 @@ fn lint_runs_each_step_with_the_command_ci_runs() {
     let ci = step_lines(&xtask(&["ci"]));
     let lint = step_lines(&xtask(&["lint"]));
 
-    assert_eq!(ci.len(), 11, "{ci:?}");
+    assert_eq!(ci.len(), 12, "{ci:?}");
     assert_eq!(lint.len(), LINT_STEPS.len(), "{lint:?}");
     let shared: Vec<&String> = ci.iter().filter(|line| lint.contains(line)).collect();
     assert_eq!(shared, lint.iter().collect::<Vec<_>>());

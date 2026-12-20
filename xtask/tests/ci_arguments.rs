@@ -59,7 +59,7 @@ fn ci_runs_only_the_named_steps_and_says_how_many() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
     assert!(
-        stdout.starts_with("Runs 1 of 11 steps.\n==> fmt: cargo fmt --all -- --check\n"),
+        stdout.starts_with("Runs 1 of 12 steps.\n==> fmt: cargo fmt --all -- --check\n"),
         "{stdout}"
     );
     assert!(stdout.ends_with("ok fmt\nthe 1 step passed\n"), "{stdout}");
@@ -83,10 +83,10 @@ fn a_plain_run_ignores_the_test_variable_and_runs_every_step() {
             .lines()
             .filter(|line| line.starts_with("==> "))
             .count(),
-        11,
+        12,
         "{stdout}"
     );
-    assert!(stdout.ends_with("all 11 steps passed\n"), "{stdout}");
+    assert!(stdout.ends_with("all 12 steps passed\n"), "{stdout}");
 }
 
 #[cfg(unix)]
@@ -125,7 +125,7 @@ fn an_unknown_step_name_starts_no_isolated_run() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, deny, portal-assets, notices; not 'docs'"),
+        stderr.contains("from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not 'docs'"),
         "{stderr}"
     );
     // A run prints its ID first, so empty output means no run started.

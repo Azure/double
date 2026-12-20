@@ -50,6 +50,7 @@ required-features = ["engine"]
 
 [dependencies]
 azure-double-flags = { version = "0.1.0", path = "../crates/azure-double-flags" }
+azure-double-service-registry = { version = "0.1.0", path = "../crates/azure-double-service-registry" }
 flate2 = "1.1.11"
 # Tokenizes Rust sources for the feature flag check, so a comment or a string isn't a flag read.
 # serde_derive already builds it, so it adds no crate, and it saves writing a Rust lexer.

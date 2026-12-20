@@ -1,0 +1,157 @@
+{
+  "services": [
+    {
+      "api_version": "2022-12-01",
+      "commit": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
+      "files": [
+        "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json"
+      ],
+      "operations": [
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "checkResourceName",
+          "line": 55,
+          "method": "POST",
+          "path": "/providers/Microsoft.Resources/checkResourceName"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "Operations_List",
+          "line": 98,
+          "method": "GET",
+          "path": "/providers/Microsoft.Resources/operations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "Subscriptions_List",
+          "line": 129,
+          "method": "GET",
+          "path": "/subscriptions"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "Subscriptions_Get",
+          "line": 165,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "Subscriptions_ListLocations",
+          "line": 201,
+          "method": "GET",
+          "path": "/subscriptions/{subscriptionId}/locations"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "Subscriptions_CheckZonePeers",
+          "line": 251,
+          "method": "POST",
+          "path": "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/checkZonePeers/"
+        },
+        {
+          "file": "specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json",
+          "id": "Tenants_List",
+          "line": 296,
+          "method": "GET",
+          "path": "/tenants"
+        }
+      ],
+      "short": "arm"
+    },
+    {
+      "api_version": "2026-04-01",
+      "commit": "fa06e2af4f58983b56fcafb486e902eb36601b8d",
+      "files": [
+        "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json"
+      ],
+      "operations": [
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "GetDeletedSecrets",
+          "line": 57,
+          "method": "GET",
+          "path": "/deletedsecrets"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "GetDeletedSecret",
+          "line": 101,
+          "method": "GET",
+          "path": "/deletedsecrets/{secret-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "PurgeDeletedSecret",
+          "line": 138,
+          "method": "DELETE",
+          "path": "/deletedsecrets/{secret-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "RecoverDeletedSecret",
+          "line": 174,
+          "method": "POST",
+          "path": "/deletedsecrets/{secret-name}/recover"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "GetSecrets",
+          "line": 213,
+          "method": "GET",
+          "path": "/secrets"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "SetSecret",
+          "line": 257,
+          "method": "PUT",
+          "path": "/secrets/{secret-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "DeleteSecret",
+          "line": 305,
+          "method": "DELETE",
+          "path": "/secrets/{secret-name}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "GetSecret",
+          "line": 344,
+          "method": "GET",
+          "path": "/secrets/{secret-name}/{secret-version}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "UpdateSecret",
+          "line": 416,
+          "method": "PATCH",
+          "path": "/secrets/{secret-name}/{secret-version}"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "BackupSecret",
+          "line": 473,
+          "method": "POST",
+          "path": "/secrets/{secret-name}/backup"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "GetSecretVersions",
+          "line": 512,
+          "method": "GET",
+          "path": "/secrets/{secret-name}/versions"
+        },
+        {
+          "file": "specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "id": "RestoreSecret",
+          "line": 564,
+          "method": "POST",
+          "path": "/secrets/restore"
+        }
+      ],
+      "short": "key-vault"
+    }
+  ]
+}

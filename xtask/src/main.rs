@@ -7,6 +7,7 @@ mod ci;
 mod client_endpoints;
 mod content;
 mod contoso_sample;
+mod coverage;
 mod deny;
 mod dev_container;
 mod flags;
@@ -62,6 +63,10 @@ Tasks:
                  Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
+  coverage (--check | --refresh) [<root>]
+                 Check that the operations snapshot matches the spec pins in
+                 docs/services/services.yaml; --refresh first reads the
+                 snapshot again from the specs repository
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
@@ -91,8 +96,8 @@ Tasks:
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
                  no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
-                 and deny. --staged runs only the content rules, on the files
-                 staged for the next commit
+                 coverage, and deny. --staged runs only the content rules,
+                 on the files staged for the next commit
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
                  documentation, and that each script is on the allowed list,
@@ -135,6 +140,7 @@ fn main() -> ExitCode {
             return client_endpoints::run(args).unwrap_or_else(|error| fail(&*error));
         }
         Some("contoso-sample") => return contoso_sample::run(args),
+        Some("coverage") => coverage::run(args),
         Some("deny") => deny::run(args),
         Some("image") => image::run(args),
         Some("input-cache") => input_cache::run(args),
