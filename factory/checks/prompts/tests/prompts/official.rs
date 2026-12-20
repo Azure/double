@@ -5,9 +5,9 @@ use crate::{
     support::{Checked, Tree, checked, repo},
     walk::build_runner,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
-    fs,
+    env, fs,
     process::{Command, Stdio},
 };
 
@@ -137,6 +137,98 @@ pub(crate) fn official_integration_workflow_is_valid() {
         out.stdout,
         "workflow `official-integration` is valid: 4 steps\n"
     );
+}
+
+/// The runner runs the workflow to completion with the stand-in dispatch program answering
+/// each step with its passing fixture. Each work order carries the step's rendered prompt,
+/// which names the retained file of every input the order lists and leaves no `{input:`
+/// placeholder, so a missing template or an unresolved input fails here.
+pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
+    const STEPS: [&str; 4] = [
+        "select-package",
+        "expose-controls",
+        "test-client-view",
+        "return-result",
+    ];
+    let tree = tree("official-run");
+    let prompts = "factory/prompts/official-integration";
+    fs::create_dir_all(tree.work().join(prompts)).unwrap();
+    for entry in fs::read_dir(repo().join(prompts)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(
+            entry.path(),
+            tree.work().join(prompts).join(entry.file_name()),
+        )
+        .unwrap();
+    }
+    let answers: Map<String, Value> = STEPS
+        .iter()
+        .map(|step| ((*step).to_owned(), json!([fixture(step)])))
+        .collect();
+    let script = tree.write("answers", &Value::Object(answers));
+    let base = repo().join("factory/fixtures/workflows/official-integration/files/target-base.txt");
+    let mut inputs = vec![format!("target-base={}", base.display())];
+    for name in ["select-scope", "package-decisions", "test-decisions"] {
+        inputs.push(format!(
+            "{name}={}",
+            tree.write(name, &fixture(name)).display()
+        ));
+    }
+    let versions = tree.write("versions", &fixture("files/versions"));
+    inputs.push(format!("versions={}", versions.display()));
+    let mut command = Command::new(build_runner());
+    command
+        .args(["run", "--state"])
+        .arg(tree.root.join("state"))
+        .args(["--run", "oi-1", "--workflow", WORKFLOW, "--budget", "100"])
+        .arg("--workdir")
+        .arg(tree.work());
+    for input in &inputs {
+        command.args(["--input", input]);
+    }
+    let out = command
+        .arg("--")
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&script)
+        .env("PATH", tree.path())
+        .env("HOME", &tree.root)
+        .env("USERPROFILE", &tree.root)
+        .env_remove("FACTORY_RUNNER_MINUTE")
+        .current_dir(tree.work())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let out = checked(&out);
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `oi-1` is complete"),
+        "{}",
+        out.stdout
+    );
+    let orders: Vec<Value> = fs::read_to_string(script.with_extension("json.log"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let steps: Vec<&str> = orders.iter().map(|o| o["step"].as_str().unwrap()).collect();
+    assert_eq!(steps, STEPS);
+    for order in &orders {
+        let Some(prompt) = order["prompt"].as_str() else {
+            panic!("no rendered prompt in {order}");
+        };
+        let text = fs::read_to_string(prompt).unwrap();
+        assert!(!text.contains("{input:"), "unresolved input in {prompt}");
+        let inputs = order["inputs"].as_object().unwrap();
+        assert!(!inputs.is_empty(), "{order}");
+        for (name, path) in inputs {
+            let path = path.as_str().unwrap();
+            assert!(
+                text.contains(path),
+                "{prompt} doesn't name `{name}` at {path}"
+            );
+        }
+    }
 }
 
 /// The service build's call step checks what the workflow returns: the result that passes

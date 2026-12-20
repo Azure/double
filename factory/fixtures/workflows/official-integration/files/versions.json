@@ -1,0 +1,8 @@
+{
+  "api": [
+    "2023-11-01"
+  ],
+  "clients": {
+    "azure-appconfiguration": "1.7.1"
+  }
+}
