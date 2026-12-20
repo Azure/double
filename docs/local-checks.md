@@ -2,6 +2,40 @@
 
 `cargo xtask ci` runs the standard CI suite, as the [contribution guide](../CONTRIBUTING.md#build-and-check-the-rust-workspace) describes. This page covers the tests that need a program outside the Rust toolchain, some of which the suite compiles for Clippy but doesn't run. It also covers how the factory prompt-check tests run, and the pre-commit hook. The [dependency policy](dependency-policy.md#run-the-check) covers `cargo xtask deny`, and [Development tasks](xtask.md) covers every other task.
 
+## Verify the state store precondition
+
+[Verus](https://github.com/verus-lang/verus) proves the [precondition decision](design/state-store.md#precondition-proof) in the Rust code the store runs. The [proof manifest](../crates/azure-double-state/verus/Cargo.toml) points at the store's `src/lib.rs`. Its default `verus` feature enables only attributes on the input and error types and on `Precondition::check`. The [store build](../crates/azure-double-state/build.rs) tells Rust to recognize that feature name without enabling it.
+
+The proof has its own [lockfile](../crates/azure-double-state/verus/Cargo.lock). The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
+
+**Prepare with network access.** Use Bash as `dev` in a fresh x86-64 [dev container](dev-container.md) with `unzip`. Start at the repository root with the workspace crates and advisory database ready. Set `version` and `checksum` to the `version` and `x86-linux-sha256` values in [the verifier pins](../xtask/ci/verus.toml). The [download helper](../xtask/ci/prepare.sh) checks the archive before extraction. The archive includes the [Z3 solver](https://github.com/Z3Prover/z3).
+
+```bash
+source xtask/ci/prepare.sh
+archive="verus-$version-x86-linux.zip"
+download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum" && unzip -q "$HOME/$archive" -d "$HOME"
+cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
+```
+
+**Check offline.** Keep the prepared home and checkout, then run with `--network none`. Compare the three version reports with the pins. The verifier uses the [workspace Rust toolchain](../rust-toolchain.toml). Start with an empty target directory so Cargo cannot reuse a previous result.
+
+```bash
+export CARGO_NET_OFFLINE=true
+export PATH="$HOME/verus-x86-linux:$PATH" VERUS_Z3_PATH="$HOME/verus-x86-linux/z3"
+rustc --version
+verus --version
+"$VERUS_Z3_PATH" -version
+cargo xtask deny --manifest-path crates/azure-double-state/verus/Cargo.toml
+target=$(mktemp -d)
+time cargo verus verify --manifest-path crates/azure-double-state/verus/Cargo.toml --locked --offline --check-toolchain --target-dir "$target" --fwd-verus-args-to roots -- --no-cheating --output-json --time
+```
+
+[`--fwd-verus-args-to roots`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/cargo_verus.md) applies [`--no-cheating`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/tcb.md#no-cheating-mode) to the proof package. Verus rejects that flag when building `vstd` itself. The proof relies on the verifier, the solver and the library's specifications of Rust operations.
+
+Require exit status 0 and read the JSON after the separate `vstd` summary. Under `verification-results`, check for `success: true`, a positive `verified` count and zero `errors`. In the solver's `function-breakdown`, look for `azure_double_state::Precondition::check` with `success: true`. A count alone can include generated methods even when the decision is missing. In a disposable copy, change `found.0 == version.0` to `found.0 != version.0` and rerun with a fresh target. The command must fail at the success clause.
+
+One offline run on six virtual CPUs took 136.661 seconds with a fresh target, including dependencies. Verus reported 1,001 milliseconds for the proof package and 2,919 microseconds of solver time for `Precondition::check`. Of 15 verified functions, 14 were generated methods. These are verification costs, not request timings. When changing the verifier, check the required Rust and Z3 versions, update the archive checksum and matching `vstd` pin and lockfile, and repeat both checks.
+
 ## Terminal tests
 
 On Linux, the [CLI tests](../crates/azure-double/tests/cli.rs) whose names start with `terminal::` run the executable on a pseudo-terminal to check the help banner. They create the pseudo-terminal with the `script` command from util-linux. Before you run them, check that `script --version` prints a line that starts with `script from util-linux`. To run only these tests, run `cargo test --locked -p azure-double --test cli terminal::`.

@@ -186,6 +186,14 @@ When the precondition fails, `Store::put` and `Store::delete` return `Preconditi
 
 A refused write changes no entries and consumes no version. A delete, restore, or reset also leaves the store's counter unchanged. A restore brings back each entry at its saved version, so that version matches again. The next successful put still gets a fresh version. A store rejects another store's snapshot with `ForeignSnapshot` because the stores have separate counters.
 
+### Precondition proof
+
+[Verus](https://github.com/verus-lang/verus) checks the [executable `Precondition::check` method](../../crates/azure-double-state/src/lib.rs) against the [table](#versions-and-preconditions). Its `ensures` clauses state what the method must return. They describe success by the table's two columns, while the code branches by row. Success must match the table in both directions. Every error must carry the input `current` unchanged. The proof assumes nothing about the caller: it covers every precondition and every `Option<Version>`, including absence, zero and `u64::MAX`.
+
+These are Azure Double's rules. For example, the [service clock test](../../crates/azure-double/tests/time.rs) stops the clock and tries to change it with the old `ETag`. The proof covers the decision given the two versions. The test checks that the server returns HTTP 412, the CLI refuses the change and the clock keeps its time and version.
+
+The proof does not cover which entry the store reads, the caller's check, retries, compare-and-swap, publication, counter exhaustion or agreement with Azure. [Run the proof](../local-checks.md#verify-the-state-store-precondition) separately from the [store tests](#tests) and released-client checks.
+
 ### Concurrency
 
 The store follows [No locks](principles.md#p9-no-locks). A write never waits for another caller, so a paused or crashed caller can't stall it. The diagram shows how `Store::put` and `Store::delete` retry:
@@ -214,8 +222,9 @@ A store from `Store::with_yield_point` calls the given function at the two yield
 
 ### Tests
 
-The tests exercise the store, including the state it reads and publishes. A proof of `Precondition::check` alone would cover the decision in the table and the version a failure reports for every input. It would not establish which version the store reads, how a caller checks the snapshot, or what a write publishes. The tests sample operation sequences and thread schedules and do not cover counter exhaustion.
+The tests exercise the store, including the state it reads and publishes. They sample operation sequences and thread schedules and do not cover counter exhaustion.
 
+- The [unit test](../../crates/azure-double-state/src/lib.rs) calls the decision directly with versions that short store histories cannot produce. It checks exact matches at both ends of the `u64` range, absence and mismatches in the highest and lowest bits.
 - The example in the `Store` documentation runs as a doc test. It creates a store, writes with `Absent` and then `Matches`, reads the entry back, and checks that a write at the earlier version fails.
 - [`state_conditional_write`](../../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition and verifies that a failed precondition skips the caller's check. It checks entries and the next version after refusals, saved and discarded versions after restore or reset, and rejection of a foreign snapshot. It also checks that eight writers competing for one version or for the only entry in the store produce exactly one winner.
 - [`reference_model`](../../crates/azure-double-state/tests/reference_model.rs) generates sequences of up to 39 operations with [`proptest-state-machine`](https://docs.rs/proptest-state-machine) and runs each sequence on a store and on a plain-Rust [model](../../crates/azure-double-state/tests/support/model.rs). It generates gets, puts, checked puts, deletes, lists, snapshots, restores, and resets over three keys. Puts and deletes can use any precondition. Each checked put selects one key other than the target. If the selected key exists in the snapshot, the check refuses the write and reports that key's version. After every generated operation, the result and all entries must match the model's. A final unconditional put reveals a skipped version even if the sequence ends in a refusal. The test reduces a failing sequence to a minimal one. It runs 1024 sequences from a fixed seed, and `PROPTEST_RNG_SEED` selects another seed. Failures aren't saved to a file, so an earlier failure can't change which sequences a later run checks.
