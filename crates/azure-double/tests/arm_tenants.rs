@@ -1,6 +1,6 @@
 //! Resource Manager's `Tenants_List`, through a running instance: a token from the instance's own
 //! sign-in authority lists its own tenant, described from the tenant store, and a request without
-//! a valid token or the one supported `api-version` is refused before any tenant is read.
+//! a valid token or a supported `api-version` is refused before any tenant is read.
 //!
 //! The operation is `Tenants_List` from `Microsoft.Resources` api-version 2022-12-01, where
 //! `TenantListResult` requires `value` and leaves `nextLink` optional, in
@@ -27,9 +27,9 @@ mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use authority::{Answer, form, random, send};
+use authority::{Answer, decode, form, random, send};
 use instance::Instance;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -224,7 +224,7 @@ fn the_oldest_version_gives_only_the_ids() {
 /// The list checks the api-version like the subscription reads: a missing one, another version
 /// and a repeated one are refused at the gateway after the token check.
 #[test]
-fn the_list_needs_the_one_api_version() {
+fn the_list_needs_a_supported_api_version() {
     let server = Server::start();
     let token = server.token_in(TENANT, CLIENT);
 
@@ -306,6 +306,48 @@ fn a_list_without_a_valid_token_is_challenged_at_common() {
     );
 }
 
+/// A token the instance issued is refused once the service clock is an hour past its `exp`,
+/// with the subscription reads' expiry answer and a challenge at `common`.
+#[test]
+fn an_expired_token_is_challenged_at_common() {
+    let server = Server::start();
+    let token = server.token_in(TENANT, CLIENT);
+    let payload = token.split('.').nth(1).expect("a JWS payload");
+    let claims: Value = serde_json::from_slice(&decode(payload)).expect("claims");
+    let exp = claims["exp"].as_i64().expect("an exp claim");
+    server.instance.run_json(&["time", "stop"]);
+    server
+        .instance
+        .run_json(&["time", "set", "--instant", instant(exp + 3600).as_str()]);
+
+    let expired = server.get(&format!("/tenants?{VERSION}"), Some(&token));
+    assert_eq!(expired.status, 401, "{}", expired.body);
+    assert_eq!(expired.header("x-ms-failure-cause"), Some("gateway"));
+    assert_eq!(
+        expired.json()["error"]["code"],
+        "ExpiredAuthenticationToken",
+        "{}",
+        expired.body
+    );
+    assert_eq!(
+        challenge(expired.header("www-authenticate")),
+        [
+            (
+                "authorization_uri".to_owned(),
+                format!(
+                    "{}/common",
+                    server.instance.endpoint("authority").trim_end_matches('/')
+                )
+            ),
+            ("error".to_owned(), "invalid_token".to_owned()),
+            (
+                "error_description".to_owned(),
+                "The access token has expired.".to_owned()
+            ),
+        ]
+    );
+}
+
 /// Another method on the list's path gets `405`, since the path is a route.
 #[test]
 fn another_method_on_the_list_path_gets_405() {
@@ -318,4 +360,25 @@ fn another_method_on_the_list_path_gets_405() {
         &[],
     );
     assert_eq!(refused.status, 405, "{}", refused.body);
+}
+
+/// A Unix time as an RFC 3339 UTC instant.
+fn instant(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let of_day = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
 }
