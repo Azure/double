@@ -1,5 +1,5 @@
-//! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get` and
-//! `ResourceGroups_CheckExistence` from `Microsoft.Resources` at api-version 2024-11-01, in
+//! Resource groups in a subscription: `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
+//! `ResourceGroups_CheckExistence` and `ResourceGroups_List` from `Microsoft.Resources` at api-version 2024-11-01, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
 //!
 //! Each request first passes [`admit`]: the api-version, the gateway's token check, the
@@ -27,7 +27,7 @@ use azure_double_provider::{
 use azure_double_state::{Precondition, Store};
 use serde_json::{Map, Value, json};
 
-use crate::{api_versions, challenge, gateway, holder, json_response, wrong_tenant};
+use crate::{api_versions, challenge, fields, gateway, holder, json_response, wrong_tenant};
 
 /// The one api-version the resource-group operations accept: the version Azure CLI 2.94.1 sends
 /// for them (`MGMT_RESOURCE_RESOURCES` in its `profiles/_shared.py`) and the version of every
@@ -43,6 +43,7 @@ const VERSION: &str = "2024-11-01";
 const LOCATIONS: [&str; 2] = ["westus", "westindia"];
 
 const GROUP: &str = "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}";
+const GROUPS: &str = "/subscriptions/{subscriptionId}/resourcegroups";
 
 /// The routes this module answers. Resource Manager matches literal segments in any case, so
 /// `resourcegroups` also matches the specification's `resourceGroups`. They name no operation:
@@ -53,6 +54,7 @@ pub(crate) fn routes() -> Vec<Route> {
         ("group-create", Method::PUT, GROUP),
         ("group-get", Method::GET, GROUP),
         ("group-check", Method::HEAD, GROUP),
+        ("group-list", Method::GET, GROUPS),
     ]
     .into_iter()
     .map(|(id, method, path)| Route {
@@ -96,6 +98,14 @@ impl Groups {
         clock: &ServiceClock,
     ) -> Response {
         let subscription = call.param("subscriptionId").unwrap_or_default();
+        if call.route == "group-list" {
+            // A list reads the subscription's groups, so it asks at the subscription's scope.
+            let scope = format!("/subscriptions/{subscription}");
+            return match admit(call, directory, clock, &scope) {
+                Ok(()) => self.list(call, subscription),
+                Err(refused) => refused,
+            };
+        }
         let name = decode(call.param("resourceGroupName").unwrap_or_default());
         let scope = format!("/subscriptions/{subscription}/resourceGroups/{name}");
         if let Err(refused) = admit(call, directory, clock, &scope) {
@@ -229,6 +239,58 @@ impl Groups {
             );
         }
         response
+    }
+
+    /// `ResourceGroups_List`: `200` with `value`, the subscription's groups in one page, sorted
+    /// by name. The order is Azure Double's own: the specification defines none.
+    /// `az group list --tag` sends one of two `$filter` forms, as the
+    /// [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L337-L430)
+    /// shows, and [`tag_filter`] reads them. The tag name matches in any case and the value
+    /// exactly, as the
+    /// [tag documentation](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources#limitations)
+    /// describes tags.
+    ///
+    /// No published response shows Azure's answer to another `$filter`, an empty or repeated one,
+    /// or a percent-encoded field name, so those get Azure Double's `501`. Paging isn't emulated,
+    /// so `$top` and `$skiptoken` get it too.
+    fn list(&self, call: &Call<'_>, subscription: &str) -> Response {
+        let query = call.request.uri().query().unwrap_or_default();
+        let known = ["$filter", "$top", "$skiptoken"];
+        if query.split('&').any(|field| {
+            let name = field.split_once('=').map_or(field, |(name, _)| name);
+            name != decode(name) && known.contains(&decode(name).as_str())
+        }) {
+            return not_emulated(call, "with a percent-encoded query field name");
+        }
+        for paging in ["$top", "$skiptoken"] {
+            if !fields(query, paging).is_empty() {
+                return not_emulated(call, &format!("with {paging}"));
+            }
+        }
+        let tag = match fields(query, "$filter").as_slice() {
+            [] => None,
+            [filter] => match tag_filter(&decode(filter)) {
+                Some(tag) => Some(tag),
+                None => {
+                    return not_emulated(
+                        call,
+                        "with a $filter other than tagName eq '<name>', optionally followed by \
+                         and tagValue eq '<value>', with no quote in either literal",
+                    );
+                }
+            },
+            _ => return not_emulated(call, "with more than one $filter"),
+        };
+        let prefix = key(subscription, "");
+        let page: Vec<Value> = self
+            .store
+            .snapshot()
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .filter(|(_, stored)| tag.as_ref().is_none_or(|tag| tag.selects(&stored.value)))
+            .map(|(_, stored)| Value::Object(Map::clone(&stored.value)))
+            .collect();
+        json_response(StatusCode::OK, &json!({"value": page}))
     }
 
     /// `ResourceGroups_Get`: `200` with the group, or `404 ResourceGroupNotFound`.
@@ -453,6 +515,67 @@ fn refused(response: Response, owner: Option<&str>) -> Verdict {
         stage: Stage::Authentication,
         accept_all: owner.map(|owner| Principal::accept_all(Some(owner.to_owned()))),
     })
+}
+
+/// The groups a list's `$filter` selects: those with a tag named `name`, in any case, and, if
+/// `value` is given, exactly that value.
+#[derive(Debug, PartialEq, Eq)]
+struct Tag {
+    name: String,
+    value: Option<String>,
+}
+
+impl Tag {
+    fn selects(&self, group: &Map<String, Value>) -> bool {
+        group
+            .get("tags")
+            .and_then(Value::as_object)
+            .is_some_and(|tags| {
+                tags.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case(&self.name)
+                        && self
+                            .value
+                            .as_deref()
+                            .is_none_or(|expected| value.as_str() == Some(expected))
+                })
+            })
+    }
+}
+
+/// The tag a decoded `$filter` selects, if it's one of the two forms the Azure CLI sends:
+/// `tagname eq '<name>'`, or that followed by ` and tagvalue eq '<value>'`, with single spaces, the
+/// property names in lowercase or as the REST reference spells them (`tagName`, `tagValue`), a
+/// nonempty name, a nonempty value if one is given, and no quote in either literal. No recording
+/// shows what Azure answers for an empty value, so it gets Azure Double's `501`. Each literal is read to its closing quote
+/// before the rest of the filter, so a value may contain ` and `.
+fn tag_filter(filter: &str) -> Option<Tag> {
+    let (name, rest) = literal(filter, ["tagname", "tagName"])?;
+    if name.is_empty() {
+        return None;
+    }
+    if rest.is_empty() {
+        return Some(Tag {
+            name: name.to_owned(),
+            value: None,
+        });
+    }
+    let (value, rest) = literal(rest.strip_prefix(" and ")?, ["tagvalue", "tagValue"])?;
+    (rest.is_empty() && !value.is_empty()).then(|| Tag {
+        name: name.to_owned(),
+        value: Some(value.to_owned()),
+    })
+}
+
+/// Reads `<property> eq '<literal>'` from the start of `text`, where `<property>` is one of
+/// `spellings`, and returns the literal and the text after its closing quote. A literal with a
+/// quote in it, such as a doubled `''`, isn't read.
+fn literal<'a>(text: &'a str, spellings: [&str; 2]) -> Option<(&'a str, &'a str)> {
+    let rest = spellings
+        .iter()
+        .find_map(|property| text.strip_prefix(property))?
+        .strip_prefix(" eq '")?;
+    let (value, rest) = rest.split_once('\'')?;
+    (!rest.starts_with('\'')).then_some((value, rest))
 }
 
 /// The stored form of a new group in `subscription`, before the request's other fields are
@@ -859,5 +982,80 @@ mod tests {
         assert!(present.headers().get("x-ms-failure-cause").is_none());
         assert!(present.headers().get("content-type").is_none());
         assert!(present.body().is_empty());
+    }
+
+    /// Lists the groups of the subscription with `query` after the version, through `gate`.
+    fn list(groups: &Groups, gate: &Gate, query: &str) -> Response {
+        let params = [("subscriptionId", SUB.to_owned())];
+        let request: Request = azure_double_provider::http::Request::builder()
+            .uri(format!(
+                "/subscriptions/{SUB}/resourcegroups?{VERSION}{query}"
+            ))
+            .body(Vec::new().into())
+            .expect("a valid request");
+        let origins = origins();
+        let call = Call::new("group-list", &params, &request, &origins, gate);
+        groups.handle(&call, &directory("Enabled"), &ServiceClock::new())
+    }
+
+    /// A list asks to read groups at the subscription's scope, not at a group's, and a refusing
+    /// authorization point's answer is the list's answer.
+    #[test]
+    fn a_list_asks_to_read_groups_on_the_subscription() {
+        let groups = Groups::default();
+        let (sender, asked) = mpsc::channel();
+        let listed = list(&groups, &Gate::new(Arc::new(Records(sender))), "");
+        assert_eq!(listed.status(), StatusCode::OK);
+        assert_eq!(body(&listed), json!({"value": []}));
+        assert_eq!(
+            asked.try_iter().collect::<Vec<_>>(),
+            [(
+                "Microsoft.Resources/subscriptions/resourceGroups/read".to_owned(),
+                format!("/subscriptions/{SUB}")
+            )]
+        );
+        let refused = list(&groups, &Gate::new(Arc::new(RefusesEverything)), "");
+        assert_eq!(refused.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(&**refused.body(), b"the core's answer");
+    }
+
+    /// The filter reads each quoted literal to its closing quote before the rest, so a value may
+    /// contain ` and `; any form the Azure CLI doesn't send is unread.
+    #[test]
+    fn a_filter_is_read_literal_by_literal() {
+        let tag = |name: &str, value: Option<&str>| {
+            Some(super::Tag {
+                name: name.to_owned(),
+                value: value.map(str::to_owned),
+            })
+        };
+        for (filter, expected) in [
+            ("tagname eq 'a'", tag("a", None)),
+            ("tagName eq 'a'", tag("a", None)),
+            ("tagname eq 'a' and tagvalue eq 'b'", tag("a", Some("b"))),
+            ("tagName eq 'a' and tagValue eq 'b'", tag("a", Some("b"))),
+            (
+                "tagname eq 'team' and tagvalue eq 'research and development'",
+                tag("team", Some("research and development")),
+            ),
+            (
+                "tagname eq 'x and tagvalue eq y'",
+                tag("x and tagvalue eq y", None),
+            ),
+            ("tagname eq ''", None),
+            ("TAGNAME eq 'a'", None),
+            ("tagname  eq 'a'", None),
+            ("tagname eq a", None),
+            ("tagname eq 'it''s'", None),
+            ("tagname eq 'a' or tagvalue eq 'b'", None),
+            (
+                "tagname eq 'a' and tagvalue eq 'b' and tagvalue eq 'c'",
+                None,
+            ),
+            ("tagvalue eq 'b'", None),
+            ("", None),
+        ] {
+            assert_eq!(super::tag_filter(filter), expected, "{filter:?}");
+        }
     }
 }

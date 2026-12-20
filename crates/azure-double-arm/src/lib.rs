@@ -1,6 +1,6 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
 //! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
-//! the tenant list, `Tenants_List`, and the creation, reading and existence check of resource groups.
+//! the tenant list, `Tenants_List`, and the creation, reading, existence check and listing of resource groups.
 
 mod resource_groups;
 
@@ -364,16 +364,22 @@ fn check_version(call: &Call<'_>) -> Result<&'static str, Response> {
         })
 }
 
-/// The values of the `api-version` fields in `query`, in the order sent. A field named
-/// `api-version` counts with or without a value: `api-version` alone sends an empty one. Every
-/// Resource Manager operation reads its version this way and decides for itself what a missing,
-/// repeated or unsupported version gets.
+/// The values of the `api-version` fields in `query`, in the order sent, as [`fields`] reads
+/// them. Every Resource Manager operation reads its version this way and decides for itself what
+/// a missing, repeated or unsupported version gets.
 fn api_versions(query: &str) -> Vec<&str> {
+    fields(query, "api-version")
+}
+
+/// The raw values of the fields named `name` in `query`, in the order sent. A field counts
+/// with or without a value: `name` alone sends an empty one. Only the literal name counts, so a
+/// field whose name is percent-encoded isn't one of them.
+fn fields<'a>(query: &'a str, name: &str) -> Vec<&'a str> {
     query
         .split('&')
         .filter_map(|field| match field.split_once('=') {
-            Some(("api-version", value)) => Some(value),
-            None if field == "api-version" => Some(""),
+            Some((key, value)) if key == name => Some(value),
+            None if field == name => Some(""),
             _ => None,
         })
         .collect()
