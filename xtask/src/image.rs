@@ -109,7 +109,7 @@ fn checked_executable(dir: &Path, version: &str, target: &str) -> Result<Vec<u8>
 
 /// Builds the image in `context` with `tag`, around `executable`, for the architecture of
 /// `target`, and returns the docker-archive that `podman save` writes for it. The build copies
-/// the executable into the base image and runs nothing, so it needs no network.
+/// the executable into an empty image and runs nothing, so it needs no network.
 fn build_and_save(
     context: &Path,
     executable: &[u8],
@@ -120,7 +120,6 @@ fn build_and_save(
     fs::write(context.join("azure-double"), executable)?;
     let containerfile = workspace_root().join("container/Containerfile");
     let platform = format!("linux/{}", package::image_arch(target));
-    let base = format!("AZURE_LINUX_IMAGE={}", crate::azure_linux_image());
     let saved = context.join("image.tar");
     let (Some(containerfile), Some(context_path), Some(saved_path)) =
         (containerfile.to_str(), context.to_str(), saved.to_str())
@@ -133,8 +132,6 @@ fn build_and_save(
         "none",
         "--platform",
         &platform,
-        "--build-arg",
-        &base,
         "--file",
         containerfile,
         "--tag",

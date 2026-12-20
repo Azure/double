@@ -1,5 +1,9 @@
 //! Loads the release's container image for the engine's architecture and runs it as a user of
-//! the image would, with a read-only root file system and no network.
+//! the image would, with a read-only root file system and no network. The image holds only the
+//! executable, with no shell or other tool, so the checks read the engine's metadata, run
+//! `azure-double` with `podman exec`, and send requests from a helper container: the pinned Azure
+//! Linux image, which has `curl`, joined to the container's network with `--network container:`.
+//! That works through a remote engine's socket too, where the host's loopback isn't the engine's.
 
 use std::error::Error;
 use std::io::Write as _;
@@ -134,12 +138,12 @@ fn load(
     ))
 }
 
-/// Runs the image's default command with a read-only root file system and no network, waits
-/// until `/api/status` reports ready with the release version, and checks that each service
-/// listener answers a path no provider serves with `501` over HTTPS, sent from inside the
-/// container and verified against the root that `certificate export` prints there, and
-/// that `/proc/net/tcp` shows the portal and each service listening on every address, which
-/// `podman run --publish` needs.
+/// Runs the image's default command with a read-only root file system and no network, waits until
+/// `/api/status` reports ready with the release version, and checks that each service listener
+/// answers a path no provider serves with `501` over HTTPS, verified against the root that
+/// `certificate export` prints in the container. The requests come from a helper container on
+/// the container's network, so each listener answers on its own loopback address, and the listeners
+/// must listen on every address, which `podman run --publish` needs.
 fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
     let label = format!("{LABEL}={}", run.id);
     run.engine_ok(&[
@@ -168,7 +172,7 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
                 text(&logs.stderr).trim()
             ));
         }
-        let probe = request(run, container, portal, "/api/status")?;
+        let probe = request(run, container, &status_url, None)?;
         last.clone_from(&probe.1);
         let report: Value = serde_json::from_str(&probe.1).unwrap_or_default();
         if probe.0 == "200" && report["status"] == "ready" {
@@ -187,17 +191,29 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
             "GET {status_url} did not report ready after {READY_ATTEMPTS} attempts: {last}"
         ));
     }
-    let mut ports = vec![portal];
+    let export = run.engine_ok(&["exec", container, PACKAGE, "certificate", "export"])?;
     for (key, _, port) in &ENDPOINTS[1..] {
         let url = format!("https://localhost:{port}/{UNROUTED}");
-        let (status, body) = https_request(run, container, *port, &format!("/{UNROUTED}"))?;
+        let (status, body) = request(run, container, &url, Some(&export.stdout))?;
         if status != "501" {
             return Err(format!("GET {url} ({key}) gave {status} {body:?}, not 501"));
         }
-        ports.push(*port);
     }
-    let sockets = run.engine(&["exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6"])?;
-    for port in ports {
+    // The helper shares the container's network, so its `/proc/net/tcp` lists the container's
+    // sockets. A published port reaches a listener only when it listens on every address.
+    let network = format!("container:{container}");
+    let sockets = run.engine_ok(&[
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network",
+        &network,
+        crate::azure_linux_image(),
+        "cat",
+        "/proc/net/tcp",
+        "/proc/net/tcp6",
+    ])?;
+    for (_, _, port) in ENDPOINTS {
         let addresses = listening(&text(&sockets.stdout), port);
         if !addresses
             .iter()
@@ -212,60 +228,42 @@ fn start(run: &Run, container: &str, tag: &str, version: &str) -> Check {
     Ok(())
 }
 
-/// A plain-HTTP `GET` request to a port in the container, sent from inside it through the
-/// shell's `/dev/tcp`, as docs/container-image.md shows. The portal readiness probe uses it.
-/// `timeout` ends each request, from connecting to reading the answer, within 5 seconds, so a
-/// listener that accepts a connection and never answers fails the check rather than stopping it.
-const REQUEST: &str = "exec 3<>\"/dev/tcp/127.0.0.1/$1\" && \
-    printf 'GET %s HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' \"$2\" >&3 && cat <&3";
+/// Runs `curl` in the helper container, which shares `container`'s network, and sends `root`, a
+/// PEM certificate, on its standard input when there is one. `--disable` skips any curl
+/// configuration file and `--noproxy '*'` any proxy setting that Podman passes in, so the
+/// request goes to the listener. `--max-time` ends each request within 5 seconds. `--cacert`
+/// makes `curl` validate the certificate for `localhost` against `root`.
+const CURL: &str = "if [ \"$1\" = tls ]; then cat > /tmp/root.pem; set -- --cacert /tmp/root.pem \"$2\"; \
+    else set -- \"$2\"; fi; \
+    exec curl --disable --noproxy '*' -sS --max-time 5 -w '\\n%{http_code}' \"$@\"";
 
-/// The status code and body of `GET path` on `port`, sent from inside `container`. The status
-/// is empty when the request fails, such as before the listener accepts connections.
-fn request(run: &Run, container: &str, port: u16, path: &str) -> Result<(String, String), String> {
-    let port = port.to_string();
-    let output = run.engine(&[
-        "exec", container, "timeout", "5", "bash", "-c", REQUEST, "bash", &port, path,
-    ])?;
-    let response = text(&output.stdout);
-    let (head, body) = response.split_once("\r\n\r\n").unwrap_or_default();
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .filter(|_| output.status.success() && head.starts_with("HTTP/1."))
-        .unwrap_or_default();
-    if status.is_empty() {
-        return Ok((String::new(), text(&output.stderr).trim().to_owned()));
-    }
-    Ok((status.to_owned(), body.to_owned()))
-}
-
-/// A `GET` request over HTTPS to a port in the container, sent from inside it with the `curl`
-/// of the image's base, which validates the certificate for `localhost` against the root that
-/// `certificate export` prints in the container. `--disable` skips any curl configuration file
-/// and `--noproxy '*'` any proxy setting that Podman passes in, so the request goes to the
-/// listener. `--max-time` ends each request within 5 seconds.
-const HTTPS_REQUEST: &str = "azure-double certificate export > /tmp/artifact-check-root.pem && \
-    curl --disable --noproxy '*' -sS --max-time 5 --cacert /tmp/artifact-check-root.pem -w '\\n%{http_code}' \
-    \"https://localhost:$1$2\"";
-
-/// The status code and body of `GET path` over HTTPS on `port`, sent from inside `container`.
-fn https_request(
+/// The status code and body of `GET url`, sent from the helper container. The status is empty,
+/// and the body says why, when the request fails, such as before the listener accepts
+/// connections.
+fn request(
     run: &Run,
     container: &str,
-    port: u16,
-    path: &str,
+    url: &str,
+    root: Option<&[u8]>,
 ) -> Result<(String, String), String> {
-    let port = port.to_string();
-    let output = run.engine(&[
-        "exec",
-        container,
-        "bash",
-        "-c",
-        HTTPS_REQUEST,
-        "bash",
-        &port,
-        path,
-    ])?;
+    let network = format!("container:{container}");
+    let mode = if root.is_some() { "tls" } else { "plain" };
+    let mut child = Command::new(run.engine)
+        .args(["run", "--rm", "-i", "--pull=never", "--network", &network])
+        .arg(crate::azure_linux_image())
+        .args(["sh", "-c", CURL, "sh", mode, url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("could not start {}: {error}", run.engine))?;
+    let mut stdin = child.stdin.take().ok_or("no standard input")?;
+    // A helper that exits before it reads its input closes the pipe, which isn't an error here.
+    let _ = stdin.write_all(root.unwrap_or_default());
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("could not read from {}: {error}", run.engine))?;
     let response = text(&output.stdout);
     match response.rsplit_once('\n') {
         Some((body, status)) if output.status.success() => Ok((status.to_owned(), body.to_owned())),
@@ -284,94 +282,62 @@ fn version(run: &Run, container: &str, version: &str) -> Check {
     )
 }
 
-/// The server, process 1, runs as the image's user, which isn't root.
+/// The server, process 1, runs as the image's user, which isn't root: the engine records that
+/// user for the image, and `podman top` lists the user and group of the container's processes.
 fn user(run: &Run, container: &str) -> Check {
-    let (uid, gid) = package::IMAGE_USER.split_once(':').unwrap_or_default();
-    // `/proc/<pid>/status` lists the real, effective, saved, and file-system IDs.
-    let listed = |id: &str| [id; 4].join("\t");
-    let output = run.engine(&["exec", container, "cat", "/proc/1/status"])?;
-    let status = text(&output.stdout);
-    let ids = |key: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .map(str::to_owned)
-    };
+    let configured = run.engine(&["inspect", "--format", "{{.Config.User}}", container])?;
     expect(
-        output.status.success()
-            && ids("Uid:\t") == Some(listed(uid))
-            && ids("Gid:\t") == Some(listed(gid)),
+        configured.status.success() && text(&configured.stdout).trim() == package::IMAGE_USER,
         &format!(
-            "process 1 does not run as {}, not root",
+            "the container's user is not {}, not root",
             package::IMAGE_USER
         ),
-        &output,
+        &configured,
+    )?;
+    let (uid, gid) = package::IMAGE_USER.split_once(':').unwrap_or_default();
+    let top = run.engine(&["top", container, "user", "group"])?;
+    let listing = text(&top.stdout);
+    let rows: Vec<Vec<&str>> = listing
+        .lines()
+        .skip(1)
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    expect(
+        top.status.success() && !rows.is_empty() && rows.iter().all(|row| row == &[uid, gid]),
+        &format!(
+            "a process of the container does not run as {}, not root",
+            package::IMAGE_USER
+        ),
+        &top,
     )
 }
 
-/// The root file system is mounted read-only and refuses a write for that reason, and the server
-/// keeps its state under `XDG_STATE_HOME`, `/tmp`, which Podman mounts writable:
-/// `certificate export` prints the root from the installation root there, which HTTPS startup
-/// created, readable only by the image's user.
+/// The root file system is mounted read-only, the server keeps its state under
+/// `XDG_STATE_HOME`, `/tmp`, which Podman mounts writable, and `certificate export` prints the
+/// root from the installation root there, which HTTPS startup created.
 fn read_only(run: &Run, container: &str) -> Check {
-    let mounts = run.engine(&["exec", container, "cat", "/proc/self/mounts"])?;
+    let readonly = run.engine(&[
+        "inspect",
+        "--format",
+        "{{.HostConfig.ReadonlyRootfs}}",
+        container,
+    ])?;
     expect(
-        mounts.status.success() && root_is_read_only(&text(&mounts.stdout)),
+        readonly.status.success() && text(&readonly.stdout).trim() == "true",
         "the root file system is not mounted read-only",
-        &mounts,
+        &readonly,
     )?;
-    let write = run.engine(&["exec", container, "touch", "/usr/local/bin/changed"])?;
+    let environment = run.engine(&["inspect", "--format", "{{json .Config.Env}}", container])?;
     expect(
-        !write.status.success() && text(&write.stderr).contains("Read-only file system"),
-        "a write to the root file system did not fail as read-only",
-        &write,
+        environment.status.success()
+            && text(&environment.stdout).contains("\"XDG_STATE_HOME=/tmp\""),
+        "XDG_STATE_HOME in the container is not /tmp",
+        &environment,
     )?;
     let export = run.engine(&["exec", container, PACKAGE, "certificate", "export"])?;
     expect(
         export.status.success() && text(&export.stdout).starts_with("-----BEGIN CERTIFICATE-----"),
         "certificate export did not print a PEM certificate",
         &export,
-    )?;
-    let state = run.engine(&[
-        "exec",
-        container,
-        "stat",
-        "-c",
-        "%u:%g %a",
-        "/tmp/azure-double",
-    ])?;
-    expect(
-        state.status.success() && text(&state.stdout) == format!("{} 700\n", package::IMAGE_USER),
-        "the state directory is not /tmp/azure-double, owned by the image's user with mode 700",
-        &state,
     )
-}
-
-/// Whether `mounts`, the text of `/proc/self/mounts`, mounts `/` with the `ro` option.
-fn root_is_read_only(mounts: &str) -> bool {
-    mounts.lines().any(|line| {
-        let fields: Vec<&str> = line.split(' ').collect();
-        fields.get(1) == Some(&"/")
-            && fields
-                .get(3)
-                .is_some_and(|options| options.split(',').any(|option| option == "ro"))
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn root_is_read_only_reads_the_options_of_the_root_mount() {
-        let read_only = "proc /proc proc rw,nosuid 0 0\n\
-                         overlay / overlay ro,relatime,lowerdir=/a 0 0\n\
-                         tmpfs /tmp tmpfs rw,nosuid 0 0\n";
-        assert!(root_is_read_only(read_only));
-        let writable = read_only.replace(" ro,", " rw,");
-        assert!(!root_is_read_only(&writable));
-        let only_tmp = "tmpfs /tmp tmpfs ro,nosuid 0 0\n";
-        assert!(!root_is_read_only(only_tmp));
-        assert!(!root_is_read_only("overlay / overlay rw,errors=ro 0 0\n"));
-    }
 }

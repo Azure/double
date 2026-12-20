@@ -854,7 +854,7 @@ fn artifact_check_with_podman() {
     let sums = fs::read_to_string(release.dir.join("SHA256SUMS")).expect("the sums");
     assert!(sums.ends_with(&format!("{}\n", lines[0])), "{sums}");
     assert_no_image(&tag, &scratch, "the image task");
-    assert_built_on_the_pinned_image(&scratch, &release.dir.join(&image), &tag);
+    assert_built_on_nothing(&scratch, &release.dir.join(&image), &tag);
     let again = xtask(&["image", "--dir", dir]);
     assert_eq!(again.status.code(), Some(1));
     assert!(
@@ -899,13 +899,9 @@ fn layers(image: &str, scratch: &Scratch) -> Vec<String> {
     .collect()
 }
 
-/// Loads the image file that `cargo xtask image` saved, and asserts that it starts with every layer
-/// of the image that `xtask/ci/azure-linux-image` names and adds one, the executable. Removes the
-/// loaded image afterwards.
-fn assert_built_on_the_pinned_image(scratch: &Scratch, file: &Path, tag: &str) {
-    let pinned = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
-        .expect("the pinned image");
-    let pinned = pinned.trim();
+/// Loads the image file that `cargo xtask image` saved, and asserts that it has one layer, the
+/// executable, and no base image under it. Removes the loaded image afterwards.
+fn assert_built_on_nothing(scratch: &Scratch, file: &Path, tag: &str) {
     succeeded(
         &run(
             "podman",
@@ -916,18 +912,12 @@ fn assert_built_on_the_pinned_image(scratch: &Scratch, file: &Path, tag: &str) {
     );
     let built = layers(tag, scratch);
     let _ = run("podman", &["rmi", "--no-prune", tag], &scratch.0);
-    let base = layers(pinned, scratch);
     assert_eq!(
         built.len(),
-        base.len() + 1,
-        "the image adds more than one layer to {pinned}: {built:?}"
+        1,
+        "the image holds more than the executable's layer: {built:?}"
     );
-    assert_eq!(
-        built[..base.len()],
-        base[..],
-        "the image isn't built on {pinned}"
-    );
-    assert_no_image(tag, scratch, "the base check");
+    assert_no_image(tag, scratch, "the layer check");
 }
 
 /// Asserts that Podman has no image named `tag` after `what` ran: `podman image exists` exits with
