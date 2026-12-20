@@ -1,0 +1,123 @@
+{
+  "description": "The client test fails a scenario because the integration started the emulator without anonymous access. The repair task goes to the integration's agent, expose-controls runs again, and the client test passes.",
+  "budget": 100,
+  "inputs": {
+    "select-scope": "../../prompts/official-integration/inputs/select-scope.json",
+    "target-base": "files/target-base.txt",
+    "versions": "files/versions.json",
+    "package-decisions": "../../prompts/official-integration/inputs/decisions.json",
+    "test-decisions": "../../prompts/official-integration/inputs/decisions.json"
+  },
+  "actions": [
+    {
+      "next": {
+        "dispatch": {
+          "step": "select-package",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "submit": {
+        "step": "select-package",
+        "output": "../../prompts/official-integration/returned/select-package.json",
+        "spent": 1,
+        "passed": true
+      }
+    },
+    {
+      "next": {
+        "dispatch": {
+          "step": "expose-controls",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "submit": {
+        "step": "expose-controls",
+        "output": "../../prompts/official-integration/returned/expose-controls.json",
+        "spent": 1,
+        "passed": true
+      }
+    },
+    {
+      "next": {
+        "dispatch": {
+          "step": "test-client-view",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "submit": {
+        "step": "test-client-view",
+        "output": "files/test-client-view-unauthorized.json",
+        "spent": 1,
+        "passed": false
+      }
+    },
+    {
+      "next": {
+        "dispatch": {
+          "step": "expose-controls",
+          "attempt": 2
+        }
+      }
+    },
+    {
+      "submit": {
+        "step": "expose-controls",
+        "output": "../../prompts/official-integration/returned/expose-controls.json",
+        "spent": 1,
+        "passed": true
+      }
+    },
+    {
+      "next": {
+        "dispatch": {
+          "step": "test-client-view",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "submit": {
+        "step": "test-client-view",
+        "output": "../../prompts/official-integration/returned/test-client-view.json",
+        "spent": 1,
+        "passed": true
+      }
+    },
+    {
+      "next": {
+        "dispatch": {
+          "step": "return-result",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "submit": {
+        "step": "return-result",
+        "output": "../../prompts/official-integration/returned/return-result.json",
+        "spent": 1,
+        "passed": true
+      }
+    },
+    {
+      "next": "complete"
+    }
+  ],
+  "transitions": [
+    "select-package -> expose-controls",
+    "expose-controls -> test-client-view",
+    "test-client-view -> expose-controls (failed)",
+    "expose-controls -> test-client-view",
+    "test-client-view -> return-result",
+    "return-result -> complete"
+  ],
+  "repairs": [
+    "test-client-view#1 -> Rowan"
+  ]
+}

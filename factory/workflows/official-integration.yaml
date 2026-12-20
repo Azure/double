@@ -1,6 +1,7 @@
 # Integrates an official emulator or local runtime: docs/factory/workflows/official-integration.md.
 # The runner resolves programs on PATH from the service worktree root. `prompts` is the
 # factory/checks/prompts binary.
+# Each agent step's prompt is factory/prompts/official-integration/<step id>.md.
 #
 # Inputs: `select-scope` is the service build's checked scope (schemas/scope.schema.json), with
 # the official implementation scope selection found; `target-base` and `versions` are the

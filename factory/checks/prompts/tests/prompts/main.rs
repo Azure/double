@@ -515,6 +515,10 @@ const TESTS: &[harness::Test] = &[
         official::official_integration_workflow_is_valid,
     ),
     (
+        "runner_dispatches_each_step_with_its_prompt",
+        official::runner_dispatches_each_step_with_its_prompt,
+    ),
+    (
         "call_step_takes_the_returned_result",
         official::call_step_takes_the_returned_result,
     ),

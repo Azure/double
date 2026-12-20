@@ -21,6 +21,16 @@ const CASES: [&str; 9] = [
     "unknown-outcome",
 ];
 
+/// The official-integration cases, by file name.
+const OFFICIAL_CASES: [&str; 6] = [
+    "azure-gap",
+    "limitation",
+    "outside-scope",
+    "repair",
+    "repair-limit",
+    "success",
+];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -394,4 +404,66 @@ fn with_refuses_links_that_leave_the_current_directory() {
             "{link}: {stderr}"
         );
     }
+}
+
+/// Plays the official-integration workflow from the repository with the real `prompts` check on
+/// `PATH`, as its validations call it. `--with` copies the workflow, its schemas, the shared
+/// schemas, and its prompts into each case's working directory.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn official_integration_cases_pass() {
+    let prompts = build(&["-p", "factory-prompts-check", "--bin", "prompts"]);
+    let mut path = vec![prompts.parent().unwrap().to_path_buf()];
+    path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+    let out = Command::new(env!("CARGO_BIN_EXE_workflows"))
+        .current_dir(root())
+        .args([
+            "--workflow",
+            "factory/workflows/official-integration.yaml",
+            "--fixtures",
+            "factory/fixtures/workflows/official-integration",
+        ])
+        .args(["--with", "factory/workflows/official-integration.yaml"])
+        .args(["--with", "factory/workflows/schemas"])
+        .args(["--with", "factory/schemas/matrix.schema.json"])
+        .args(["--with", "factory/schemas/pack.schema.json"])
+        .args(["--with", "factory/prompts/official-integration"])
+        .arg("--runner")
+        .arg(runner())
+        .env("PATH", env::join_paths(path).unwrap())
+        .env_remove("FACTORY_RUNNER_MINUTE")
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}\n{report:#}");
+    for name in OFFICIAL_CASES {
+        assert_eq!(case(&report, name)["passed"], true, "{report:#}");
+    }
+    assert_eq!(
+        (report["passed"].as_u64(), report["failed"].as_u64()),
+        (Some(6), Some(0))
+    );
+
+    // Clearing a block reuses each passed step whose inputs didn't change.
+    let resumed = json!([
+        { "step": "select-package", "attempt": 1, "spent": 1 },
+        { "step": "expose-controls", "attempt": 1, "spent": 1 }
+    ]);
+    assert_eq!(case(&report, "limitation")["reused"], resumed);
+    let exhausted = &case(&report, "repair-limit")["reused"];
+    assert_eq!(exhausted[0], resumed[0], "{exhausted:#}");
+    assert_eq!(exhausted[1]["step"], "expose-controls", "{exhausted:#}");
+    assert_eq!(exhausted[1]["attempt"], 3, "{exhausted:#}");
+
+    // A package decision is an input of package selection, so that step runs again.
+    let gap = case(&report, "azure-gap");
+    assert_eq!(gap["reused"], json!([]), "{gap:#}");
+    assert_eq!(
+        gap["transitions"][0], "select-package -> blocked",
+        "{gap:#}"
+    );
 }
