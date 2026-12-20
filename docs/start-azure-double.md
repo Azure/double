@@ -261,6 +261,8 @@ The listener validates requests. Token issuance requires a provider route, which
 
 `--name-suffix <suffix>` chooses the suffix of Azure Double's own cloud. It defaults to `azure-double.localhost` and must end in `.localhost`. Each suffix names its own cloud, so two instances with different suffixes register as different clouds. The suffix also bounds the [origin options](#serve-a-listener-over-https): every origin uses `localhost`, `127.0.0.1`, or a name under the suffix.
 
+`--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage and App Configuration are named per resource, such as `<account>.blob.core.windows.net` and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
+
 Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, or a trust store; a client without native `*.localhost` resolution uses the default.
 
 In this run, `start --addressing named` serves Azure Double's own cloud under `azure-double.localhost`, and `GET /metadata/endpoints` publishes its name, audience, and Key Vault suffix:
