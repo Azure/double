@@ -4,7 +4,7 @@ A *provider* is a crate that emulates one Azure service. It implements the `Prov
 
 ## Providers in the executable
 
-Each provider's pages for test authors are its [service guide](overview.md#services), in its folder under `docs/services/`.
+Each provider's pages for test authors are its [service guide](features.md#services), in its folder under `docs/services/`.
 
 | Service | Code | In the `azure-double` executable | What it does |
 |---|---|---|---|

@@ -40,11 +40,26 @@ That said, The [factory workflow](factory/workflows/official-integration.md) exp
 
 The hard part is keeping a fake accurate as the service and its clients change. An API specification can describe a request and its response without telling you how a released client reacts to a particular error or what a second request observes after the first changes a resource.
 
-The [factory](overview.md#the-factory) turns those questions into executable scenarios. Contributors can check a scenario against Azure, then run it against the local fake with a released client. When the results differ, the scenario gives contributors a way to reproduce the difference and check a fix. Coding agents can repeat that work across operations. Generating more code alone can't tell them which result is right.
+The [factory](../CONTRIBUTING.md#the-factory) turns those questions into executable scenarios. Contributors can check a scenario against Azure, then run it against the local fake with a released client. When the results differ, the scenario gives contributors a way to reproduce the difference and check a fix. Coding agents can repeat that work across operations. Generating more code alone can't tell them which result is right.
 
 To judge whether the factory approach scales, compare the effort to add an operation, detect a change in service behavior, and restore fidelity after a change. Those measures complement the time it takes a developer to get useful feedback from a local test.
 
-A passing local test and a comparison with Azure answer different questions. The first shows what the application does against the fake. The second checks whether the fake reproduces the Azure behavior the test depends on. See [Support only proven behavior](design/principles.md#p3-support-only-proven-behavior) for how Azure Double handles unsupported operations. Start with [supported functionality](supported-functionality.md) and check the [service guides](overview.md#services) for evidence and differences before deciding which tests to run locally.
+A passing local test and a comparison with Azure answer different questions. The first shows what the application does against the fake. The second checks whether the fake reproduces the Azure behavior the test depends on. See [Support only proven behavior](design/principles.md#p3-support-only-proven-behavior) for how Azure Double handles unsupported operations. Start with the [features](features.md) and check the [service guides](features.md#services) for evidence and differences before deciding which tests to run locally.
+
+## What Azure Double Covers
+
+An emulator is a stateful local fake of one Azure service. Tests reach it through local endpoints with unmodified published Azure clients, without external network access, and a test controls each input the emulator reads from its surroundings, such as the current time or the caller's location.
+
+The project's plan has two parts:
+
+- A local environment with one CLI and management experience for Azure control-plane and data-plane fakes.
+- An installable Copilot plugin to help contributors research service contracts, build additional emulators, and verify them with real clients.
+
+The compatibility goals are unmodified published [Azure SDKs](https://azure.github.io/azure-sdk/), [custom cloud registration](https://learn.microsoft.com/en-us/cli/azure/cloud#az-cloud-register) through [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/what-is-azure-cli), HTTP where the client's security checks allow it and HTTPS where required, and operation without external network access.
+
+The initial service focus is the required subsets of [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) providers, [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/fundamentals/whatis), [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview), [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview), and [managed identities for Azure resources](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview), where the [Azure Instance Metadata Service](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux) issues tokens for a managed identity.
+
+When Microsoft provides a local runtime, the factory is designed to integrate it, such as the local host for Azure Functions. When Microsoft provides an official emulator, such as [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite) for Azure Storage, the person running the factory picks whether the factory integrates it, builds a double, or does both.
 
 ## Prior art
 

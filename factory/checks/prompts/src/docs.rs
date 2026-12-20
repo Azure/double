@@ -460,12 +460,12 @@ pub(crate) fn check<'v>(
     defects.extend(screenshots(docs, root, doc, &page_links, inputs[0]));
     defects.extend(link_rules(docs, root, doc, &page_links, registry));
     defects.extend(crate::operations::page(root, &page));
-    let overview = read(root, "docs/overview.md").unwrap_or_default();
-    if !links(&overview)
+    let features = read(root, "docs/features.md").unwrap_or_default();
+    if !links(&features)
         .iter()
         .any(|link| resolve("docs", &link.target).as_deref() == Some(doc))
     {
-        defects.push(defect("overview-unlinked", doc));
+        defects.push(defect("features-unlinked", doc));
     }
     defects
 }

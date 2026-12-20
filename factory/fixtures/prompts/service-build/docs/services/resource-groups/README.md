@@ -1,6 +1,6 @@
 # Resource groups
 
-Azure Double emulates [resource groups](https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python) in the Azure Resource Manager control plane at api-version 2022-09-01. A test creates, checks, lists, and deletes resource groups in a subscription that exists only in the emulator. The [overview](../../overview.md) describes the rest of Azure Double.
+Azure Double emulates [resource groups](https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python) in the Azure Resource Manager control plane at api-version 2022-09-01. A test creates, checks, lists, and deletes resource groups in a subscription that exists only in the emulator. The [features page](../../features.md) describes the rest of Azure Double.
 
 ## Operations
 
