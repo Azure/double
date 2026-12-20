@@ -1204,6 +1204,39 @@ fn an_optional_input_reads_a_result_reused_on_the_current_walk() {
     assert_eq!(s.results("r", "write")[1]["validation"][3], extra);
 }
 
+/// A walk that reuses every step up to `complete` leaves the next walk free to reuse them again:
+/// each `supply` of a new `notes`, which only `extra` reads and this path skips, completes the run
+/// again with no new work, charge, or attempt.
+#[test]
+fn a_walk_reused_to_complete_is_reused_again_on_each_later_walk() {
+    let s = Scratch::new("optional-again");
+    fs::write(s.work.join("notes.txt"), "0\n").unwrap();
+    let workflow = OPTIONAL
+        .replace("\ninputs: [scope]\n", "\ninputs: [scope, notes]\n")
+        .replace(
+            "Rowan\n    inputs: [scope]",
+            "Rowan\n    inputs: [scope, notes]",
+        );
+    s.start("r", &workflow, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.next("r");
+    s.submit("r", "choose", "{\"expectation\": false}\n", "1");
+    assert_eq!(s.next("r")["step"], "write");
+    s.submit("r", "write", "{}\n", "1");
+    assert_eq!(s.next("r"), "run `r` is complete");
+    let budget = s.status("r")["budget"].clone();
+    for walk in 1..=3 {
+        fs::write(s.work.join("notes.txt"), format!("{walk}\n")).unwrap();
+        s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+        assert_eq!(s.next("r"), "run `r` is complete", "walk {walk}");
+        assert_eq!(s.status("r")["budget"], budget, "walk {walk}");
+        let results = (
+            s.results("r", "choose").len(),
+            s.results("r", "write").len(),
+        );
+        assert_eq!(results, (1, 1), "walk {walk}");
+    }
+}
+
 /// `choose` holds the run with the block in its checked output. `record` reads `notes`, which
 /// `choose` doesn't read.
 const HELD: &str = r#"
@@ -1422,6 +1455,33 @@ fn a_held_branch_repeats_a_null_input_as_written() {
             expected,
             "{run}"
         );
+    }
+}
+
+/// Each `supply` of a new `notes`, which `choose` doesn't read, walks the run again and reuses
+/// the hold once more: a walk that ended on a reused hold doesn't make the next walk dispatch the
+/// start step again, charge it, or use up its attempts.
+#[test]
+fn a_reused_hold_is_reused_again_on_each_later_walk() {
+    let s = Scratch::new("held-again");
+    fs::write(s.work.join("held.schema.json"), HELD_SCHEMA).unwrap();
+    fs::write(s.work.join("notes.txt"), "0\n").unwrap();
+    s.start("r", HELD, "9", &["scope=scope.txt", "notes=notes.txt"]);
+    s.next("r");
+    let block = json!({ "cause": "No outcome.", "input": "scope", "clears": "An outcome." });
+    let output = json!({ "held": true, "block": block }).to_string();
+    s.submit("r", "choose", &output, "1");
+    let blocked = s.next("r")["blocked"].clone();
+    assert_eq!(blocked["hold"], block);
+    let budget = s.status("r")["budget"].clone();
+    for walk in 1..=3 {
+        fs::write(s.work.join("notes.txt"), format!("{walk}\n")).unwrap();
+        s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+        assert_eq!(s.next("r")["blocked"], blocked, "walk {walk}");
+        let status = s.status("r");
+        let after = (&status["budget"], &status["pending"]);
+        assert_eq!(after, (&budget, &Value::Null), "walk {walk}");
+        assert_eq!(s.results("r", "choose").len(), 1, "walk {walk}");
     }
 }
 
