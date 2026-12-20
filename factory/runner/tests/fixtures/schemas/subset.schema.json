@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope whose blocks use keywords inside and outside the subset a hold reads",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operations", "clients", "official_implementation"],
+  "properties": {
+    "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "official_implementation": { "type": "boolean" },
+    "unevaluated": { "type": "object", "unevaluatedProperties": false },
+    "patterned": { "type": "object", "patternProperties": { "^c": { "type": "integer" } } },
+    "named": { "type": "object", "propertyNames": { "maxLength": 1 } },
+    "counted": { "type": "object", "maxProperties": 1 },
+    "extended": { "type": "object", "additionalProperties": { "type": "integer" } },
+    "combined": { "allOf": [{ "type": "integer" }] },
+    "either": { "type": "object", "properties": { "cause": { "anyOf": [{ "type": "integer" }] } } },
+    "one": { "oneOf": [{ "type": "object" }] },
+    "negated": { "type": "object", "not": { "required": ["cause"] } },
+    "conditional": { "type": "object", "if": { "required": ["input"] }, "then": { "properties": { "cause": { "const": 1 } } } },
+    "typed": { "type": "object", "properties": { "cause": { "$ref": "#/$defs/text", "type": "integer" } } },
+    "opened": { "$ref": "#/$defs/block", "additionalProperties": { "type": "integer" } },
+    "result": { "$ref": "#/$defs/wrapper" },
+    "anchored": { "$ref": "#blk" },
+    "encoded": { "$ref": "#/$defs/a%20block" },
+    "constant": { "const": { "cause": 1, "clears": "One `Outcome:` line in the scope." } },
+    "listed": { "enum": [{ "cause": "The request names no outcome." }, { "clears": 2 }] },
+    "nested": {
+      "type": "object",
+      "allOf": [{ "properties": { "block": { "type": "integer" } } }],
+      "properties": { "block": { "type": "object" } }
+    },
+    "guarded": {
+      "type": "object",
+      "if": { "required": ["flag"], "properties": { "flag": { "const": true } } },
+      "then": { "required": ["block"] },
+      "else": { "not": { "required": ["block"] } },
+      "properties": { "flag": { "type": "boolean" }, "block": { "$ref": "#/$defs/block" } }
+    },
+    "referenced": { "$ref": "#/$defs/block", "description": "The block.", "x-note": "Annotated." }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "minLength": 1 },
+    "block": {
+      "title": "Block",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears"],
+      "properties": {
+        "cause": { "$ref": "#/$defs/text", "x-source": "The scope." },
+        "clears": { "$ref": "#/$defs/text" },
+        "input": { "description": "The input to supply.", "enum": [null, "scope"] }
+      }
+    },
+    "wrapper": { "type": "object", "properties": { "block": { "$ref": "#/$defs/block" } } },
+    "a block": { "$anchor": "blk", "type": "object" }
+  }
+}

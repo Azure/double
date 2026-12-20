@@ -1,4 +1,5 @@
 //! Checks a workflow definition before the runner executes it.
+use crate::run::record::Hold;
 use crate::schema::{
     workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow, cited_input},
     yaml,
@@ -274,33 +275,240 @@ fn target(workflow: &Workflow, to: &str) -> bool {
     [COMPLETE, BLOCKED].contains(&to) || workflow.steps.iter().any(|step| step.id == to)
 }
 
-/// Follows a JSON pointer through the schema's `properties` to the property it names. Each token
-/// decodes `~1` to `/` and then `~0` to `~`, as JSON Pointer does.
+/// Follows a JSON pointer through the schema's `properties` to the property it names.
 fn property<'a>(schema: &'a Value, pointer: &str) -> Option<&'a Value> {
-    crate::pointer::tokens(pointer)
-        .filter(|_| pointer.starts_with('/'))?
-        .iter()
-        .try_fold(schema, |node, name| node.get("properties")?.get(name))
+    decoded(pointer)?
+        .into_iter()
+        .try_fold(schema, |node, name| node.get("properties")?.get(&name))
 }
 
-/// Follows the node's `$ref` chain, within the schema or to a schema file relative to `base`,
-/// up to eight references deep. Returns the node with the schema and the directory that its
-/// own references are relative to. `None` when a reference doesn't resolve.
-fn resolved(schema: &Value, base: &Path, node: &Value) -> Option<(Value, PathBuf, Value)> {
-    let (mut root, mut base, mut node) = (schema.clone(), base.to_path_buf(), node.clone());
-    for _ in 0..8 {
-        let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
-            return Some((root, base, node));
-        };
-        let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
-        if !file.is_empty() {
-            let path = base.join(file);
-            root = serde_json::from_str(&fs::read_to_string(&path).ok()?).ok()?;
-            base = path.parent()?.to_path_buf();
-        }
-        node = root.pointer(fragment)?.clone();
+/// The property names in a JSON pointer, each decoding `~1` to `/` and then `~0` to `~`, as JSON
+/// Pointer does. `None` when the pointer doesn't start with `/`.
+fn decoded(pointer: &str) -> Option<Vec<String>> {
+    crate::pointer::tokens(pointer).filter(|_| pointer.starts_with('/'))
+}
+
+/// The keywords of JSON Schema 2020-12, and of the drafts before it, that constrain a value or
+/// decide where a reference leads. Any other keyword, such as `title`, `$defs`, `format`, or one
+/// JSON Schema doesn't define, only annotates.
+const CONSTRAINING: &[&str] = &[
+    "$id",
+    "$ref",
+    "$dynamicRef",
+    "$recursiveRef",
+    "type",
+    "const",
+    "enum",
+    "properties",
+    "required",
+    "additionalProperties",
+    "patternProperties",
+    "propertyNames",
+    "unevaluatedProperties",
+    "dependentSchemas",
+    "dependentRequired",
+    "dependencies",
+    "maxProperties",
+    "minProperties",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "prefixItems",
+    "items",
+    "additionalItems",
+    "contains",
+    "unevaluatedItems",
+    "maxItems",
+    "minItems",
+    "uniqueItems",
+    "maxContains",
+    "minContains",
+    "multipleOf",
+    "maximum",
+    "exclusiveMaximum",
+    "minimum",
+    "exclusiveMinimum",
+    "maxLength",
+    "minLength",
+    "pattern",
+];
+
+/// The keywords that combine or condition subschemas.
+const APPLICATORS: &[&str] = &["allOf", "anyOf", "oneOf", "not", "if", "then", "else"];
+
+/// The subset of JSON Schema that the hold check reads, as each finding outside it lists it.
+const SUBSET: &str = "this check reads only `type`, `properties`, `required`, \
+                      `additionalProperties` as a boolean, and annotations such as `title` and \
+                      `$defs` on the way to the block and in it; `const`, `enum`, and a `$ref` \
+                      with only annotations beside it, to a JSON pointer in the file or in a file \
+                      beside it, in the block and in its `cause`, `clears`, and `input`; \
+                      `pattern`, `minLength`, and `maxLength` in those fields; and, on the way \
+                      to the block, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, and `else` \
+                      that name the next property only in `required`";
+
+const NOT_A_PROPERTY: &str = "is not a property in the output schema";
+const OBJECTS: &str = "a hold reads only object properties on the way to its block, as JSON \
+                       Schema applies `properties` only to objects, so each schema on that way \
+                       has a `type` that allows `object` and not `array`";
+const UNRESOLVED: &str = "names a schema reference that doesn't resolve";
+const CANT_HOLD: &str =
+    "names a property that can't hold a block: an object with `cause` and `clears`";
+
+/// What a schema node is to a hold: a schema on the way to the block, the block, or one of its
+/// `cause`, `clears`, and `input`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Path,
+    Block,
+    Field,
+}
+
+/// Whether the hold check reads `keyword`, with `value`, in a node of `role`.
+fn checks(role: Role, keyword: &str, value: &Value) -> bool {
+    match keyword {
+        "type" => true,
+        "properties" | "required" => role != Role::Field,
+        "additionalProperties" => role != Role::Field && value.is_boolean(),
+        "const" | "enum" | "$ref" => role != Role::Path,
+        "pattern" | "minLength" | "maxLength" => role == Role::Field,
+        _ => false,
     }
-    None
+}
+
+/// A schema node a hold reaches: the schema file it sits in, as the workflow or a reference
+/// names it and as read, the output schema's directory, where every file a reference names
+/// sits, the node, and where it is, as `FILE#POINTER`.
+#[derive(Clone)]
+struct Located {
+    file: String,
+    root: Value,
+    base: PathBuf,
+    node: Value,
+    at: String,
+}
+
+impl Located {
+    /// `node`, the schema of this node's property `name`.
+    fn property(&self, name: &str, node: &Value) -> Self {
+        let token = name.replace('~', "~0").replace('/', "~1");
+        let at = format!("{}/properties/{token}", self.at);
+        let node = node.clone();
+        Self {
+            node,
+            at,
+            ..self.clone()
+        }
+    }
+}
+
+/// A finding for a keyword outside the subset the hold check reads.
+fn outside(what: &str) -> String {
+    format!("uses {what}; {SUBSET}")
+}
+
+/// The first keyword at `here` that the hold check doesn't read in a node of `role`, as the
+/// finding names it. `next` is the property the pointer reads next on its way to the block.
+fn unread(here: &Located, role: Role, next: &str) -> Option<String> {
+    let (object, at) = (here.node.as_object()?, &here.at);
+    let referenced = object.contains_key("$ref");
+    if role == Role::Path && referenced {
+        return Some(format!("`$ref` at `{at}`, before the end of the pointer"));
+    }
+    object.iter().find_map(|(keyword, value)| {
+        let keyword = keyword.as_str();
+        if !CONSTRAINING.contains(&keyword) || keyword == "$ref" {
+            None
+        } else if referenced {
+            Some(format!("`{keyword}` beside `$ref` at `{at}`"))
+        } else if role == Role::Path && APPLICATORS.contains(&keyword) {
+            beside(value, &format!("{at}/{keyword}"), next)
+        } else if checks(role, keyword, value) {
+            None
+        } else {
+            Some(format!("`{keyword}` at `{at}`"))
+        }
+    })
+}
+
+/// Where a subschema of an applicator on the way to the block uses a keyword other than
+/// `required`, nested applicators, and `properties` that don't name `next`, as the finding names
+/// it. Such a subschema decides only which properties are present, never what `next` holds.
+fn beside(value: &Value, at: &str, next: &str) -> Option<String> {
+    if let Some(list) = value.as_array() {
+        let mut items = list.iter().enumerate();
+        return items.find_map(|(index, item)| beside(item, &format!("{at}/{index}"), next));
+    }
+    value.as_object()?.iter().find_map(|(keyword, value)| {
+        let (keyword, at) = (keyword.as_str(), format!("{at}/{keyword}"));
+        match keyword {
+            "required" => None,
+            "properties" => value
+                .get(next)
+                .map(|_| format!("`properties` naming `{next}` at `{at}`")),
+            _ if APPLICATORS.contains(&keyword) => beside(value, &at, next),
+            _ if CONSTRAINING.contains(&keyword) => Some(format!("`{keyword}` at `{at}`")),
+            _ => None,
+        }
+    })
+}
+
+/// Follows the `$ref` chain from `here`, within the schema or to a schema file beside the output
+/// schema, up to eight references deep, and checks each node it meets as a node of `role`. A
+/// reference whose fragment isn't a JSON pointer, such as an anchor or a percent-encoded name,
+/// isn't followed. A file reference is read only when it names a file alone, with no root,
+/// drive, server, `.`, `..`, or separator, and that file, its links resolved, is in the output
+/// schema's directory.
+fn follow(mut here: Located, role: Role) -> Result<Located, String> {
+    for _ in 0..8 {
+        if let Some(found) = unread(&here, role, "") {
+            return Err(outside(&found));
+        }
+        let Some(Value::String(reference)) = here.node.get("$ref").cloned() else {
+            return Ok(here);
+        };
+        let (file, fragment) = reference.split_once('#').unwrap_or((&*reference, ""));
+        if !(fragment.is_empty() || fragment.starts_with('/')) || fragment.contains('%') {
+            let at = &here.at;
+            let what =
+                format!("`$ref` to `{reference}` at `{at}`, whose fragment isn't a JSON pointer");
+            return Err(outside(&what));
+        }
+        if !file.is_empty() {
+            let at = &here.at;
+            let escapes = format!(
+                "names a schema reference, `{reference}` at `{at}`, to a file outside the \
+                 directory of its output schema"
+            );
+            let mut parts = Path::new(file).components();
+            let alone = matches!(
+                (parts.next(), parts.next()),
+                (Some(Component::Normal(_)), None)
+            );
+            if !alone || file.contains(['/', '\\', ':']) {
+                return Err(escapes);
+            }
+            let base = if here.base.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                here.base.as_path()
+            };
+            let dir = base.canonicalize().ok().ok_or(UNRESOLVED)?;
+            let path = dir.join(file).canonicalize().ok().ok_or(UNRESOLVED)?;
+            if path.parent() != Some(dir.as_path()) {
+                return Err(escapes);
+            }
+            let text = fs::read_to_string(&path).ok().ok_or(UNRESOLVED)?;
+            here.root = serde_json::from_str(&text).ok().ok_or(UNRESOLVED)?;
+            file.clone_into(&mut here.file);
+        }
+        here.node = here.root.pointer(fragment).ok_or(UNRESOLVED)?.clone();
+        here.at = format!("{}#{fragment}", here.file);
+    }
+    Err(UNRESOLVED.into())
 }
 
 /// The JSON Schema type of a value.
@@ -316,8 +524,8 @@ fn type_of(value: &Value) -> &'static str {
 }
 
 /// Whether a schema node admits a value of one of `kinds`: its `type` allows that kind and, when
-/// it has a `const` or an `enum`, one of the values they allow is of that kind.
-fn admits(node: &Value, kinds: &[&str]) -> bool {
+/// it has a `const` or an `enum`, one of the values they allow is of that kind and `readable`.
+fn admits(node: &Value, kinds: &[&str], readable: impl Fn(&Value) -> bool) -> bool {
     let typed = |kind: &str| match node.get("type") {
         None => node != &Value::Bool(false),
         Some(Value::String(named)) => named == kind,
@@ -332,23 +540,77 @@ fn admits(node: &Value, kinds: &[&str]) -> bool {
     let allowed = |value: &&Value| {
         only.is_none_or(|only| only == *value) && listed.is_none_or(|all| all.contains(value))
     };
-    let fits = |value: &Value| kinds.contains(&type_of(value)) && typed(type_of(value));
+    let fits =
+        |value: &Value| kinds.contains(&type_of(value)) && typed(type_of(value)) && readable(value);
     let values = only.into_iter().chain(listed.into_iter().flatten());
     values.filter(allowed).any(fits)
 }
 
-/// Why a schema node, resolved within `schema` relative to `base`, can't hold a block, or `None`
-/// when it can. A block is an object that, when its properties are closed, declares `cause` and
-/// `clears`. Each of those it declares admits the string the runner reads, and an `input` it
-/// declares admits a string or null.
-fn unfit_block(schema: &Value, base: &Path, node: &Value) -> Option<String> {
+/// How a schema on the way to a block differs from an object, as a finding names it: it allows
+/// an array, whose items a hold never reads through `properties`, or it can't be an object.
+/// `None` when its `type` allows `object` and not `array`.
+fn unlike_object(node: &Value) -> Option<&'static str> {
+    if admits(node, &["array"], |_| true) {
+        Some("allows an array")
+    } else if admits(node, &["object"], |_| true) {
+        None
+    } else {
+        Some("can't be an object")
+    }
+}
+
+/// Why the hold `pointer`, followed through `schema`, the output schema at `file` in the directory
+/// `base`, where every file its references name sits, doesn't name a block the runner can read,
+/// or `None` when it does. The schemas on the way, the block, and its fields use only the
+/// keywords this check reads.
+fn unfit_hold(schema: &Value, file: &str, base: &Path, pointer: &str) -> Option<String> {
+    let Some(tokens) = decoded(pointer) else {
+        return Some(NOT_A_PROPERTY.into());
+    };
+    let (root, base) = (schema.clone(), base.to_path_buf());
+    let (file, at) = (file.to_owned(), format!("{file}#"));
+    let node = schema.clone();
+    let mut here = Located {
+        file,
+        root,
+        base,
+        node,
+        at,
+    };
+    for token in &tokens {
+        if let Some(found) = unread(&here, Role::Path, token) {
+            return Some(outside(&found));
+        }
+        if let Some(kind) = unlike_object(&here.node) {
+            return Some(format!(
+                "passes through `{}`, which {kind}; {OBJECTS}",
+                here.at
+            ));
+        }
+        let Some(node) = here.node.get("properties").and_then(|all| all.get(token)) else {
+            return Some(NOT_A_PROPERTY.into());
+        };
+        let next = here.property(token, node);
+        here = next;
+    }
+    match follow(here, Role::Block) {
+        Err(problem) => Some(problem),
+        Ok(block) => unfit_block(&block),
+    }
+}
+
+/// Why the block at `block` can't hold the run, or `None` when it can. A block is an object
+/// that, when its properties are closed, declares `cause` and `clears`, and a `const` or an
+/// `enum` on it lists such an object that a hold can read. Each of `cause` and `clears` that it
+/// declares admits the string the runner reads, and an `input` it declares admits a string or
+/// null.
+fn unfit_block(block: &Located) -> Option<String> {
+    let node = &block.node;
     let declared = |name: &str| node.get("properties").and_then(|p| p.get(name));
     let closed = node.get("additionalProperties") == Some(&Value::Bool(false));
     let lacks = closed && (declared("cause").is_none() || declared("clears").is_none());
-    if !admits(node, &["object"]) || lacks {
-        return Some(
-            "names a property that can't hold a block: an object with `cause` and `clears`".into(),
-        );
+    if !admits(node, &["object"], |value| Hold::read(value).is_ok()) || lacks {
+        return Some(CANT_HOLD.into());
     }
     let fields: [(&str, &[&str]); 3] = [
         ("cause", &["string"]),
@@ -356,14 +618,14 @@ fn unfit_block(schema: &Value, base: &Path, node: &Value) -> Option<String> {
         ("input", &["string", "null"]),
     ];
     fields.into_iter().find_map(|(field, kinds)| {
-        let field_node = declared(field)?;
-        match resolved(schema, base, field_node) {
-            None => Some("names a schema reference that doesn't resolve".into()),
-            Some((_, _, field_node)) if !admits(&field_node, kinds) => {
+        let here = block.property(field, declared(field)?);
+        match follow(here, Role::Field) {
+            Err(problem) => Some(problem),
+            Ok(here) if !admits(&here.node, kinds, |_| true) => {
                 let kinds = kinds.join(" or ");
                 Some(format!("names a block whose `{field}` can't be a {kinds}"))
             }
-            Some(_) => None,
+            Ok(_) => None,
         }
     })
 }
@@ -451,18 +713,9 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<(&Value, &Path)>
         let Some((schema, base)) = schema else {
             continue;
         };
-        match property(schema, hold).map(|node| resolved(schema, base, node)) {
-            None => findings.push(format!(
-                "branch hold `{hold}` is not a property in the output schema"
-            )),
-            Some(None) => findings.push(format!(
-                "branch hold `{hold}` names a schema reference that doesn't resolve"
-            )),
-            Some(Some((root, base, node))) => {
-                if let Some(problem) = unfit_block(&root, &base, &node) {
-                    findings.push(format!("branch hold `{hold}` {problem}"));
-                }
-            }
+        let file = step.output_schema.as_deref().unwrap_or_default();
+        if let Some(problem) = unfit_hold(schema, file, base, hold) {
+            findings.push(format!("branch hold `{hold}` {problem}"));
         }
     }
     findings

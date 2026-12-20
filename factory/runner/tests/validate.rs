@@ -1282,6 +1282,127 @@ fn validate_reports_each_broken_contract() {
     }
 }
 
+/// Holds on the blocks of `subset.schema.json`, each with what `runner validate` reports about
+/// it, or `None` for a block whose schema stays inside the subset of JSON Schema the check reads.
+const SUBSET: &[(&str, Option<&str>)] = &[
+    (
+        "/unevaluated",
+        Some(
+            "uses `unevaluatedProperties` at `schemas/subset.schema.json#/properties/unevaluated`",
+        ),
+    ),
+    (
+        "/patterned",
+        Some("uses `patternProperties` at `schemas/subset.schema.json#/properties/patterned`"),
+    ),
+    (
+        "/named",
+        Some("uses `propertyNames` at `schemas/subset.schema.json#/properties/named`"),
+    ),
+    (
+        "/counted",
+        Some("uses `maxProperties` at `schemas/subset.schema.json#/properties/counted`"),
+    ),
+    (
+        "/extended",
+        Some("uses `additionalProperties` at `schemas/subset.schema.json#/properties/extended`"),
+    ),
+    (
+        "/combined",
+        Some("uses `allOf` at `schemas/subset.schema.json#/properties/combined`"),
+    ),
+    (
+        "/either",
+        Some("uses `anyOf` at `schemas/subset.schema.json#/properties/either/properties/cause`"),
+    ),
+    (
+        "/one",
+        Some("uses `oneOf` at `schemas/subset.schema.json#/properties/one`"),
+    ),
+    (
+        "/negated",
+        Some("uses `not` at `schemas/subset.schema.json#/properties/negated`"),
+    ),
+    (
+        "/conditional",
+        Some("uses `if` at `schemas/subset.schema.json#/properties/conditional`"),
+    ),
+    (
+        "/typed",
+        Some(
+            "uses `type` beside `$ref` at \
+             `schemas/subset.schema.json#/properties/typed/properties/cause`",
+        ),
+    ),
+    (
+        "/opened",
+        Some(
+            "uses `additionalProperties` beside `$ref` at \
+             `schemas/subset.schema.json#/properties/opened`",
+        ),
+    ),
+    (
+        "/result/block",
+        Some(
+            "uses `$ref` at `schemas/subset.schema.json#/properties/result`, before the end of \
+             the pointer",
+        ),
+    ),
+    (
+        "/anchored",
+        Some(
+            "uses `$ref` to `#blk` at `schemas/subset.schema.json#/properties/anchored`, whose \
+             fragment isn't a JSON pointer",
+        ),
+    ),
+    (
+        "/encoded",
+        Some(
+            "uses `$ref` to `#/$defs/a%20block` at \
+             `schemas/subset.schema.json#/properties/encoded`, whose fragment isn't a JSON \
+             pointer",
+        ),
+    ),
+    (
+        "/nested/block",
+        Some(
+            "uses `properties` naming `block` at \
+             `schemas/subset.schema.json#/properties/nested/allOf/0/properties`",
+        ),
+    ),
+    (
+        "/constant",
+        Some("names a property that can't hold a block"),
+    ),
+    ("/listed", Some("names a property that can't hold a block")),
+    ("/guarded/block", None),
+    ("/referenced", None),
+];
+
+#[test]
+fn validate_reads_only_a_stated_subset_of_json_schema_for_a_hold() {
+    let scratch = Scratch::new("subset");
+    for (hold, finding) in SUBSET {
+        let mut workflow = service_build();
+        holds(&mut workflow, "subset.schema.json", hold);
+        let output = scratch.validate(&workflow);
+        let Some(finding) = finding else {
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{hold}: {error}");
+            continue;
+        };
+        let error = rejected(&output);
+        let expected = format!("step `select-scope`: branch hold `{hold}` {finding}");
+        assert!(error.contains(&expected), "{hold}: {error}");
+        let subset = "; this check reads only `type`, `properties`, `required`";
+        assert_eq!(
+            finding.starts_with("uses"),
+            error.contains(subset),
+            "{hold}: {error}"
+        );
+    }
+}
+
 /// On Windows, `C:x` resolves against drive C's current directory, not the workflow.
 #[cfg(windows)]
 #[test]
