@@ -26,10 +26,12 @@ pub(crate) enum Variable {
     Seed,
     /// The Azure CLI's configuration directory, when it isn't the default.
     AzureConfigDir,
+    /// The services to start when no `--service` names any.
+    Services,
 }
 
 impl Variable {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::NoColor,
         Self::SudoUid,
         Self::XdgStateHome,
@@ -40,9 +42,10 @@ impl Variable {
         Self::NodeExtraCaCerts,
         Self::Seed,
         Self::AzureConfigDir,
+        Self::Services,
     ];
 
-    const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::NoColor => "NO_COLOR",
             Self::SudoUid => "SUDO_UID",
@@ -54,6 +57,7 @@ impl Variable {
             Self::NodeExtraCaCerts => "NODE_EXTRA_CA_CERTS",
             Self::Seed => "AZURE_DOUBLE_SEED",
             Self::AzureConfigDir => "AZURE_CONFIG_DIR",
+            Self::Services => "AZURE_DOUBLE_SERVICES",
         }
     }
 }

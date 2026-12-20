@@ -193,6 +193,23 @@ struct Arguments {
     seeds: Vec<PathBuf>,
 }
 
+/// The services `--service` names in `options`, or, when it names none, those that `variable`, the
+/// value of `AZURE_DOUBLE_SERVICES`, lists separated by commas, and whether the variable chose
+/// them. The command line replaces the variable instead of adding to it. Spaces around a name and
+/// empty entries are ignored, so an empty variable starts every service, as no `--service` does.
+fn selection<'a>(options: &'a [String], variable: Option<&'a str>) -> (Vec<&'a str>, bool) {
+    match variable {
+        Some(list) if options.is_empty() => (
+            list.split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .collect(),
+            true,
+        ),
+        _ => (options.iter().map(String::as_str).collect(), false),
+    }
+}
+
 /// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
 /// before any listener binds, so a plan that can't run fails with its reason and no port taken.
 fn assemble(
@@ -200,8 +217,21 @@ fn assemble(
     plan: &Plan,
     environment: &Environment,
 ) -> Result<(Assembly, seed::Seeding), String> {
-    let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
-    let assembly = Assembly::new(registry, &selection, true)?;
+    let variable = environment
+        .get(Variable::Services)
+        .map(OsStr::to_string_lossy);
+    let (selection, from_variable) = selection(&plan.services, variable.as_deref());
+    let assembly = Assembly::new(registry, &selection, true).map_err(|error| {
+        if from_variable {
+            format!(
+                "{error} {} chose the services: {}.",
+                Variable::Services.name(),
+                selection.join(", ")
+            )
+        } else {
+            error
+        }
+    })?;
     let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
     let seeding = seed::Seeding {
         tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
