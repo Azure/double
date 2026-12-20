@@ -248,19 +248,13 @@ impl KeyVault {
     /// on, derived from `call.origins` rather than any fixed string, so the bearer challenge's
     /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
     /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds). A vault
-    /// under the cloud profile's suffix (`DEFAULT_SUFFIX` under the public profile) challenges for
-    /// the suffix's origin instead.
+    /// under `DEFAULT_SUFFIX` challenges for the suffix's origin instead.
     pub(crate) fn audience(call: &Call<'_>) -> String {
         let origin: azure_double_provider::http::Uri = Self::origin(call)
             .parse()
             .expect("the vault's own configured/bound origin is a valid URI");
         let host = origin.host().unwrap_or("localhost");
-        let suffix = call
-            .origins
-            .cloud()
-            .suffix
-            .as_deref()
-            .unwrap_or(azure_double_provider::cloud::DEFAULT_SUFFIX);
+        let suffix = azure_double_provider::cloud::DEFAULT_SUFFIX;
         if host
             .strip_suffix(suffix)
             .is_some_and(|name| name.ends_with('.'))

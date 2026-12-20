@@ -8,7 +8,6 @@ use std::time::{Duration, SystemTime};
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
 use azure_double_keyvault::KeyVault;
-use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::header::WWW_AUTHENTICATE;
 use azure_double_provider::{
     Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Provider, Reason, Refusal,
@@ -185,48 +184,6 @@ fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() 
         read.status(),
         http::StatusCode::NOT_FOUND,
         "nothing was set"
-    );
-}
-
-/// Under Azure Double's own cloud with a suffix other than the default, a vault reached at
-/// `<vault>.vault.<suffix>` challenges for the suffix's origin, as a vault under the default
-/// suffix challenges for `https://azure-double.localhost:<port>`.
-#[test]
-fn a_vault_under_another_suffix_challenges_for_that_suffix() {
-    let vault = vault();
-    let gate = Gate::standard();
-    let origins = Origins::new(vec![(
-        Host::KeyVault,
-        "https://*.vault.other.localhost:7404/".to_owned(),
-    )])
-    .with_cloud(CloudProfile::azure_double("other.localhost").expect("a valid suffix"));
-    let request = http::Request::builder()
-        .method(http::Method::GET)
-        .uri("/secrets/s1?api-version=7.5")
-        .header("host", "contoso.vault.other.localhost:7404")
-        .body(Bytes::new())
-        .expect("a valid request");
-
-    let response = vault.handle(&Call::new(
-        "get-secret",
-        &[("name", "s1".to_owned())],
-        &request,
-        &origins,
-        &gate,
-    ));
-
-    assert_eq!(response.status(), http::StatusCode::UNAUTHORIZED);
-    let challenge = response
-        .headers()
-        .get(WWW_AUTHENTICATE)
-        .expect("a challenge")
-        .to_str()
-        .expect("text");
-    assert!(
-        challenge.contains(
-            r#"resource="https://other.localhost:7404", scope="https://other.localhost:7404/.default""#
-        ),
-        "{challenge}"
     );
 }
 
