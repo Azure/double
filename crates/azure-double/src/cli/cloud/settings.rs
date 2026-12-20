@@ -6,13 +6,14 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use azure_double_keyvault::vault_host;
 use azure_double_tls::CERTIFICATE_FILE_NAME;
 use serde_json::{Map, Value, json};
 
 use super::super::certificate::state_directory;
 use super::super::client::azure_cli_environment;
 use super::super::management::DEFAULT_PORTAL;
-use super::{Registration, Request, running_cloud};
+use super::{Registration, Request, cloud_profile, running_cloud};
 use crate::environment::Environment;
 
 /// The command that prints the root trust settings for one shell.
@@ -83,6 +84,7 @@ pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<Ex
         cloud: status["cloud"].clone(),
         endpoints: status["endpoints"].as_object().cloned().unwrap_or_default(),
         registration: &registration,
+        key_vault_dns_suffix: key_vault_dns_suffix(&status),
         root_bundle,
     };
     let mut stdout = io::stdout().lock();
@@ -95,6 +97,25 @@ pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<Ex
     Ok(ExitCode::SUCCESS)
 }
 
+/// The Key Vault DNS suffix of the instance whose status is `status`: the parent of the host the
+/// Key Vault provider serves each vault at, from its own [`vault_host`], with the Key Vault
+/// listener's port.
+fn key_vault_dns_suffix(status: &Value) -> Option<String> {
+    let cloud = cloud_profile(status)?;
+    let origin = status["endpoints"]["keyVault"].as_str()?;
+    let host = vault_host(&cloud, "");
+    let parent = host.strip_prefix('.').unwrap_or(&host);
+    let authority = origin
+        .split_once("://")
+        .map_or(origin, |(_, rest)| rest)
+        .split('/')
+        .next()?;
+    Some(match authority.rsplit_once(':') {
+        Some((_, port)) if port.parse::<u16>().is_ok() => format!("{parent}:{port}"),
+        _ => parent.to_owned(),
+    })
+}
+
 /// What the running instance serves, and where the installation root's certificate is.
 struct Settings<'a> {
     portal: &'a str,
@@ -103,6 +124,9 @@ struct Settings<'a> {
     cloud: Value,
     endpoints: Map<String, Value>,
     registration: &'a Registration,
+    /// The name every vault created through Resource Manager is a label under, with the Key Vault
+    /// listener's port.
+    key_vault_dns_suffix: Option<String>,
     /// The file `certificate env` publishes the root certificate in, when Azure Double has a
     /// state directory.
     root_bundle: Option<String>,
@@ -236,6 +260,7 @@ impl Settings<'_> {
             "addressing": self.addressing,
             "cloud": self.cloud,
             "endpoints": self.endpoints,
+            "keyVaultDnsSuffix": self.key_vault_dns_suffix,
             "environment": variables(self.environment()),
             "rootTrust": { "command": ROOT_TRUST, "shell": ROOT_TRUST_SHELL },
             "clients": clients,
@@ -270,7 +295,7 @@ impl Settings<'_> {
             .iter()
             .map(|(service, origin)| format!("{service}: {}", origin.as_str().unwrap_or_default()))
             .collect();
-        if let Some(suffix) = &self.registration.key_vault_suffix {
+        if let Some(suffix) = &self.key_vault_dns_suffix {
             services.push(format!("Key Vault DNS suffix: {suffix}"));
         }
         section("Service addresses:", &services);
