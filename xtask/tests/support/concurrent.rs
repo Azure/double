@@ -25,7 +25,7 @@ pub(crate) const LABEL: &str = "org.azure.double.run";
 
 /// The step lines each side prints: it runs exactly `fmt`, then `doc`.
 pub(crate) const STEPS: [&str; 4] = [
-    "Runs 2 of 11 steps.",
+    "Runs 2 of 12 steps.",
     "==> fmt",
     "==> doc",
     "all 2 steps passed",

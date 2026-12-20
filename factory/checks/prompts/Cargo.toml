@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 boon = "0.6.1"
+azure-double-service-registry = { version = "0.1.0", path = "../../../crates/azure-double-service-registry" }
 factory-schemas = { path = "../../schemas" }
 serde_json = "1.0.157"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }

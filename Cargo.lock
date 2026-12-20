@@ -302,6 +302,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-service-registry"
+version = "0.1.0"
+dependencies = [
+ "yaml-rust2",
+]
+
+[[package]]
 name = "azure-double-state"
 version = "0.1.0"
 dependencies = [
@@ -708,6 +715,7 @@ dependencies = [
 name = "factory-prompts-check"
 version = "0.1.0"
 dependencies = [
+ "azure-double-service-registry",
  "boon",
  "factory-schemas",
  "serde_json",
@@ -2334,6 +2342,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "azure-double-flags",
+ "azure-double-service-registry",
  "flate2",
  "proc-macro2",
  "rustix",

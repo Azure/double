@@ -39,6 +39,10 @@ Tasks:
                  Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
+  coverage (--check | --refresh) [<root>]
+                 Check that the operations snapshot matches the spec pins in
+                 docs/services/services.yaml; --refresh first reads the
+                 snapshot again from the specs repository
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
                  --manifest-path <Cargo.toml> checks another manifest
@@ -68,8 +72,8 @@ Tasks:
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
                  no test: fmt, clippy, doc, lint-fixtures, lint-map, content,
-                 and deny. --staged runs only the content rules, on the files
-                 staged for the next commit
+                 coverage, and deny. --staged runs only the content rules,
+                 on the files staged for the next commit
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
                  documentation, and that each script is on the allowed list,
@@ -283,7 +287,7 @@ The `test` step runs the [concurrent check's engine-free tests](hermetic-runs.md
 
 Every step runs with `CARGO_BUILD_WARNINGS=deny`, so a compiler, Clippy, or rustdoc warning fails its step. The task runs every step even after one fails, so one run reports every failure. Before each step, it prints `==> <step>: <command>`. After the step's own output, it prints `ok <step>`, or `FAILED <step>: <exit status>`. To run one step alone, run the command it prints.
 
-The suite includes both `portal-assets` and `notices`. When all eleven steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
+The suite includes both `portal-assets` and `notices`. When all twelve steps pass, the task exits with status 0. This output is shortened after the first step and before the summary:
 
 ```console
 $ cargo xtask ci
@@ -339,7 +343,7 @@ The tests of the [isolated workspace checks](hermetic-runs.md#isolated-workspace
 $ cargo xtask ci --steps fmt,doc
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.56s
      Running `target/debug/xtask ci --steps fmt,doc`
-Runs 2 of 11 steps.
+Runs 2 of 12 steps.
 ==> fmt: cargo fmt --all -- --check
 ok fmt
 ==> doc: cargo doc --workspace --no-deps --locked
@@ -349,7 +353,7 @@ all 2 steps passed
 $ DOUBLE_TEST_CI_STEPS=docs cargo xtask ci --runtime podman
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/xtask ci --runtime podman`
-DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, deny, portal-assets, notices; not 'docs'
+DOUBLE_TEST_CI_STEPS takes step names separated by commas, from fmt, build, test, clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices; not 'docs'
 $ echo "exit $?"
 exit 1
 ```
@@ -379,6 +383,41 @@ cargo xtask contoso-sample --browser-image <image> --sample-image <image> [--out
 ```
 
 Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-directory`, which defaults to the system temporary directory, so two runs never read each other's readiness or exit files. A relative `--output-directory` is resolved to an absolute path before Podman mounts it. The task exits with status 0 when every check passes and Podman confirms that the run's pods and volume are gone. It exits with 1 (`FAIL`) when a check fails and Podman confirms the cleanup. It exits with 2 (`ERROR`) when it can't verify the result, including when `podman run` exits with a status other than the one the browser checks recorded, or when Podman doesn't confirm the cleanup; if a check also failed, the `ERROR` line gives both reasons. `cargo xtask ci` runs the runner's [unit tests](../xtask/src/contoso_sample.rs), which need no images, but not the browser or startup checks.
+
+## cargo xtask coverage
+
+This task checks the operations snapshot of each service whose entry in the [service registry](services/services.yaml) has a `spec` pin: a commit of [azure-rest-api-specs](https://github.com/Azure/azure-rest-api-specs), the API version Azure Double emulates, and the specification files. When a provider emulates several API versions, the pin names the newest one. The Key Vault pin names `2026-04-01`, and the provider also serves `7.4` and `7.5`. [xtask/src/coverage.rs](../xtask/src/coverage.rs) holds the task.
+
+The operations of each pinned file live in [docs/services/specs.json](services/specs.json), so `--check` needs no network. Each entry there holds the service's `short` name, the `commit`, `api_version`, and `files` it was read at, and its `operations`, each with its `id`, `method`, `path`, `file`, and the `line` of its `operationId`. `--check` compares the `short`, `commit`, `api_version`, and `files` with the pin, and each operation's `file` with the pin's files. With `--refresh`, the task first reads each pinned file at its commit from `raw.githubusercontent.com` with `curl`, and writes the snapshot again. Run `--refresh` after adding or changing a pin, and commit the snapshot with the pin.
+
+With `--check`, the task writes nothing and fails with one line for each finding. A finding is one of these:
+
+- The snapshot has no entry for a pin, or more than one.
+- The snapshot's entry was read at another commit, API version, or set of files than its pin.
+- An operation in the entry comes from a file the pin doesn't list.
+- The snapshot holds a service without a pin.
+
+[cargo xtask lint](#cargo-xtask-lint) runs the check.
+
+```console
+$ cargo xtask coverage --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask coverage --check`
+The operations snapshot matches the spec pins.
+```
+
+This run follows a change that moves the Resource Manager pin to another API version without running `--refresh`:
+
+```console
+$ cargo xtask coverage --check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask coverage --check`
+docs/services/specs.json doesn't match the spec pin of arm in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.
+$ echo "exit $?"
+exit 1
+```
+
+The task takes the workspace root as an optional last argument, which the [coverage tests](../xtask/tests/coverage.rs) use to run it on a small workspace.
 
 ## cargo xtask deny
 
@@ -507,9 +546,9 @@ This task fills the input cache that `DOUBLE_INPUT_CACHE` names for [isolated wo
 
 ## cargo xtask lint
 
-This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
+This task runs the lint steps of the [standard CI suite](#cargo-xtask-ci): `fmt`, `clippy`, `doc`, `lint-fixtures`, `lint-map`, `content`, `coverage`, and `deny`, in that order. A step is a lint step when its entry in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs) sets `lint` to `true`. The lint steps build no executable, run no test, and need neither Node.js nor the portal's packages, so the task finishes sooner than `cargo xtask ci`. Use it for a quick check while editing. It doesn't replace `cargo xtask ci` before a commit, because it skips the build, the tests, and the `portal-assets` and `notices` steps.
 
-The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all seven steps pass, the last line is `all 7 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
+The task runs each step with the command that `cargo xtask ci` runs and prints the same lines before and after it. It runs every step even after one fails. When all eight steps pass, the last line is `all 8 steps passed` and the task exits with status 0. When a step fails, the last line names each failed step and the task exits with status 1.
 
 `cargo xtask lint --staged` runs only the rules of [cargo xtask lint-content](#cargo-xtask-lint-content), on the files staged for the next commit. It skips the other lint steps. The [pre-commit hook](../CONTRIBUTING.md#check-each-commit) runs it.
 

@@ -34,12 +34,14 @@ graph LR
         guid["azure-double-guid<br/>GUID text format"]
         tls["azure-double-tls<br/>installation root and TLS configuration"]
         portalext["azure-double-portal-extension<br/>what providers add to the portal"]
+        serviceregistry["azure-double-service-registry<br/>service registry reader"]
     end
     fixtures["tests/lint-fixtures<br/>excluded from the workspace"]
     portal["portal<br/>static pages, built with Node.js"]
     policy["Cargo.toml and clippy.toml<br/>lint policy"]
     xtask -- "runs Clippy on" --> fixtures
     xtask -- "builds" --> portal
+    xtask -- "reads the service registry with" --> serviceregistry
     cli --> server
     cli -- "resolves the selected services and their needs with the registry in" --> contract
     server -- "dispatches routes through" --> contract
@@ -111,6 +113,7 @@ graph LR
 | `azure-double-guid` | [crates/azure-double-guid](../crates/azure-double-guid) | The shipped crates' one parser and formatter of the GUID text that Azure uses for object, tenant, and correlation identifiers: 32 hexadecimal digits in groups of 8, 4, 4, 4, and 12, separated by hyphens. `Guid` reads either case, writes lowercase, and converts to and from `u128`. It has no dependencies. The directory import reads tenant, object, and key IDs with it, the request log reads correlation IDs with it, the monitor writes correlation IDs and the Activity Log's event and fallback correlation IDs with it, and `Randomness` in `azure-double-ambient` generates values of its type. Test fixtures and the `xtask` benchmark still write a few fixed GUIDs as literal text. |
 | `azure-double-state` | [crates/azure-double-state](../crates/azure-double-state) | The versioned state engine: one environment's entries, written under HTTP-style preconditions without locks. The [state engine](#state-engine) section below describes it. |
 | `azure-double-flags` | [crates/azure-double-flags](../crates/azure-double-flags) | The one declaration of every [feature flag](design/feature-flags.md), with its description, versions, and remove-by version, and `Flags`, which holds whether each flag is on in one instance and keeps each flag in an `azure-double-state` store. [cargo xtask flags](xtask.md#cargo-xtask-flags) checks the declaration against the workspace version and the code that reads each flag. |
+| `azure-double-service-registry` | [crates/azure-double-service-registry](../crates/azure-double-service-registry) | Reads the [service registry](services/services.yaml): its list of services, and each service's `paths` and `provider_crate`, with whether a file matches them. The factory's `prompts` check and [cargo xtask coverage](xtask.md#cargo-xtask-coverage) read the registry with it, so both accept the same file and patterns and match a file the same way. No shipped crate depends on it. |
 | `xtask` | [xtask](../xtask) | Development tasks, run as `cargo xtask <task>`. The [xtask page](xtask.md) describes each task. [src/ci.rs](../xtask/src/ci.rs) runs the standard CI suite, which the [CI workflow](../.github/workflows/ci.yml) runs on every pull request. [src/run.rs](../xtask/src/run.rs) gives each check a [hermetic run](hermetic-runs.md) whose Podman resources and directories cleanup removes without touching anything else. |
 | `lint-fixtures` | [tests/lint-fixtures](../tests/lint-fixtures) | Deliberately incorrect code that proves each lint in the policy fires. |
 
@@ -138,6 +141,7 @@ A row that names an issue has a second way to do its job in the code, and the is
 | Read the location, the Azure region, or the caller's network address | `Space` in [azure-double-ambient/src/space.rs](../crates/azure-double-ambient/src/space.rs) | |
 | Keep state that a write changes under a precondition | `Store` in [azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs), as [State engine](#state-engine) describes | [clippy.toml](../clippy.toml) disallows `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock`. |
 | Declare and read a feature flag | [azure-double-flags/src/lib.rs](../crates/azure-double-flags/src/lib.rs) | [cargo xtask flags](xtask.md#cargo-xtask-flags) |
+| Pin the REST specification of a service | The `spec` pins in [services.yaml](services/services.yaml), which `cargo xtask coverage` and the factory read with [azure-double-service-registry](../crates/azure-double-service-registry/src/lib.rs), and the operations snapshot in [specs.json](services/specs.json) | [cargo xtask coverage](xtask.md#cargo-xtask-coverage) |
 | Hold Microsoft Entra tenants | `Directory` in [azure-double-directory/src/lib.rs](../crates/azure-double-directory/src/lib.rs) | |
 | Deliver an email | `Mailbox` in [azure-double-mail/src/mailbox.rs](../crates/azure-double-mail/src/mailbox.rs) | |
 | Create or select a certificate for HTTPS | [azure-double-tls](../crates/azure-double-tls): [src/root.rs](../crates/azure-double-tls/src/root.rs) for the installation root and [src/resolver.rs](../crates/azure-double-tls/src/resolver.rs) for each handshake | |
