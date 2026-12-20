@@ -24,7 +24,9 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Starts `bin` with every listener on a free port, then `extra`.
+    /// Starts `bin` with every listener on a free port, then `extra`. When `extra` names
+    /// `--authority-origin`, that origin replaces the authority's free plain HTTP port, as `start`
+    /// takes one or the other.
     pub fn start(bin: &'static str, extra: &[&str]) -> Self {
         Self::start_with(bin, extra, &[])
     }
@@ -32,6 +34,7 @@ impl Instance {
     /// Starts `bin` as [`Instance::start`] does, with the environment variables `variables` set.
     pub fn start_with(bin: &'static str, extra: &[&str], variables: &[(&str, &OsStr)]) -> Self {
         let mut args = vec!["start"];
+        let authority_origin = extra.contains(&"--authority-origin");
         for option in [
             "--portal-port",
             "--resource-manager-port",
@@ -39,6 +42,9 @@ impl Instance {
             "--graph-port",
             "--key-vault-port",
         ] {
+            if option == "--authority-port" && authority_origin {
+                continue;
+            }
             args.extend([option, "0"]);
         }
         args.extend(extra);
