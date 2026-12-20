@@ -197,8 +197,9 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
 /// Why the origin options can't serve their services, if they can't: an origin option and a port
 /// option both set one listener, a host certificate has no HTTPS listener to serve it on, or an
 /// origin names a host that no certificate covers. Only the Key Vault origin may be a wildcard,
-/// such as `https://*.vault.azure-double.localhost`, since each vault has its own name, as each has its own
-/// name under `vault.azure.net` in the public cloud.
+/// such as `https://*.vault.azure-double.localhost`, under which the vault answers at the name its
+/// configuration gives it, as each vault has its own name under `vault.azure.net` in the public
+/// cloud.
 fn origin_problem(
     ports: &[Option<u16>],
     origin_options: &[Option<&'static str>],

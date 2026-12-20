@@ -107,7 +107,7 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     assert_eq!(status, 200, "{head}");
     assert_eq!(body, host.as_bytes());
 
-    // A Key Vault client reaches each vault at its own name under vault.azure-double.localhost.
+    // The listener's certificate covers every name under vault.azure-double.localhost.
     for vault in ["contoso", "fabrikam"] {
         let name = format!("{vault}.vault.azure-double.localhost");
         let host = format!("{name}:{key_vault}");
@@ -297,7 +297,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     assert_eq!(body, host.as_bytes());
 }
 
-/// An operator's certificate for the wildcard `*.vault.azure-double.localhost` serves every vault under the
+/// An operator's certificate for the wildcard `*.vault.azure-double.localhost` covers every name under the
 /// wildcard Key Vault origin, in place of the installation root's leaf, which also lists that
 /// wildcard.
 #[test]

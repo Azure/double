@@ -1,8 +1,43 @@
-//! The authority a request targets, shared by routing and providers that render links.
+//! The authority a request targets, shared by routing and providers that render links, and the
+//! 421 answer to a request for a name that isn't served.
 
-use http::Request;
-use http::header::HOST;
+use http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use http::uri::Authority;
+use http::{Request, StatusCode};
+
+use crate::{Bytes, Response};
+
+/// The 421 (Misdirected Request) answer, whose plain-text body names the requested `host`.
+///
+/// A listener, or the service behind it, gives it to a request for a name it doesn't serve. The
+/// client may retry the request on a different connection (RFC 9110, sections 7.4 and 15.5.20).
+/// The body says only that the request was misdirected when the request names no host.
+#[must_use]
+pub fn misdirected(host: Option<&str>) -> Response {
+    misdirected_with(host.map_or_else(
+        || "Misdirected request.\n".to_owned(),
+        |host| format!("Misdirected request: this listener doesn't serve {host}.\n"),
+    ))
+}
+
+/// The [`misdirected`] 421 for a request to `host` that also names `served`, the host the
+/// listener does serve, so the client knows which URL to use instead.
+#[must_use]
+pub fn misdirected_serving(host: &str, served: &str) -> Response {
+    misdirected_with(format!(
+        "Misdirected request: this listener doesn't serve {host}. It serves {served}.\n"
+    ))
+}
+
+fn misdirected_with(body: String) -> Response {
+    let mut response = http::Response::new(Bytes::from(body));
+    *response.status_mut() = StatusCode::MISDIRECTED_REQUEST;
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
 
 /// The host name a request targets, in lowercase and without its port or a trailing dot.
 ///

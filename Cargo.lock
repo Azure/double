@@ -231,6 +231,7 @@ version = "0.1.0"
 name = "azure-double-keyvault"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "azure-double-ambient",
  "azure-double-directory",
  "azure-double-provider",

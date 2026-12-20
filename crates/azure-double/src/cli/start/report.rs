@@ -53,9 +53,9 @@ address and --output json gives it as null.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
-may also be a wildcard such as *.vault.azure-double.localhost, which serves each vault at its
-own name. The installation root covers localhost, 127.0.0.1, and names one label below
-vault.azure-double.localhost.
+may also be a wildcard such as *.vault.azure-double.localhost, under which the vault the Key Vault
+configuration names with vaultName answers, such as contoso.vault.azure-double.localhost.
+The installation root covers localhost, 127.0.0.1, and names one label below vault.azure-double.localhost.
 Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
 Use --host-certificate for other concrete local DNS names or a local wildcard. By default localhost HTTPS origins
 also bind ::1 when available. HTTPS origins with the same port
@@ -447,8 +447,8 @@ mod tests {
         assert!(!text.contains("--suffix-keyvault-dns"), "{text}");
     }
 
-    // A wildcard origin serves each vault at its own name, so the command registers the suffix
-    // that the cloud metadata publishes for it.
+    // A wildcard origin locates its configured vault by name under a suffix, so the command
+    // registers the suffix that the cloud metadata publishes for it.
     #[test]
     fn a_wildcard_key_vault_origin_registers_its_dns_suffix() {
         let text = banner_of(&origins("https://*.vault.azure-double.localhost:7404/"));

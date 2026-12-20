@@ -31,8 +31,8 @@ macro_rules! default_suffix {
 /// The DNS suffix under which Azure Double names its own hosts, such as each vault's.
 pub const DEFAULT_SUFFIX: &str = default_suffix!();
 
-/// The wildcard name that covers every vault under [`DEFAULT_SUFFIX`], each at `<vault>.vault.azure-double.localhost`, as each public vault is at
-/// `<vault>.vault.azure.net`.
+/// The wildcard name under [`DEFAULT_SUFFIX`] whose `*` the configured vault name replaces, giving
+/// `<vault>.vault.azure-double.localhost`, as each public vault is at `<vault>.vault.azure.net`.
 pub const KEY_VAULT_WILDCARD: &str = concat!("*.vault.", default_suffix!());
 
 /// The name under which Azure Double publishes its cloud metadata and the printed command

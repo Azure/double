@@ -240,7 +240,11 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
             https_request(&client, port, server_name, host, "/example/v1.0/host")
                 .unwrap_or_else(|error| panic!("{server_name} {host}: {error}"));
         assert_eq!(status, 421, "{server_name} {host}: {head}");
-        assert_eq!(body, b"Misdirected request.\n");
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            format!("Misdirected request: this listener doesn't serve {host}.\n"),
+            "{server_name} {host}: the answer names the requested host"
+        );
     }
 
     // Neither unconfigured name is covered by this listener.
