@@ -1292,6 +1292,10 @@ const TESTS: &[harness::Test] = &[
         "both_outcome_reports_each_unsupported_package_operation",
         official::both_outcome_reports_each_unsupported_package_operation,
     ),
+    (
+        "passing_scenario_is_no_limitation",
+        official::passing_scenario_is_no_limitation,
+    ),
 ];
 
 #[expect(

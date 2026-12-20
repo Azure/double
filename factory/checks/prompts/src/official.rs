@@ -322,8 +322,8 @@ fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
 /// tells limitations from defects, and holds the run for each required limitation no decision
 /// settles. A released-client operation outside the scope is a limitation outside the required
 /// set: it is reported and never holds the run. Each operation select-package marks
-/// unsupported is a cited limitation, so no passing scenario can claim it. Under the `both`
-/// outcome a limitation holds nothing, but it is still cited.
+/// unsupported is a cited limitation. A scenario that passed is no limitation and covers none.
+/// Under the `both` outcome a limitation holds nothing, but it is still cited.
 fn client_view(
     output: &Value,
     scope: &Value,
@@ -364,6 +364,7 @@ fn client_view(
             defects.push(defect("scenario-failed", format!("{id}: {outcome}")));
         }
     }
+    passed_unlimited(output, &limited, &mut defects);
     let operations = names(scope, "operations", "name");
     if !scope.is_null() {
         client_scope(output, scope, &operations, &limited, &mut defects);
@@ -410,6 +411,30 @@ fn client_view(
         .collect();
     held(output, &holding, Some("test-decisions"), &mut defects);
     defects
+}
+
+/// A scenario that passed shows the official implementation serves what it tests, so it is
+/// never listed as a limitation, and it covers no item listed as one, whatever the reason.
+fn passed_unlimited(output: &Value, limited: &BTreeSet<&str>, defects: &mut Vec<Defect>) {
+    let passed = items(output, "scenarios")
+        .iter()
+        .filter(|scenario| text(scenario, "outcome") == "passed");
+    for scenario in passed {
+        let id = text(&scenario["case"], "id");
+        if limited.contains(id) {
+            defects.push(defect(
+                "limitation-passed",
+                format!("{id}: the scenario passed, so it isn't a limitation"),
+            ));
+        }
+        let covers = items(scenario, "covers").iter().filter_map(Value::as_str);
+        for item in covers.filter(|item| limited.contains(item)) {
+            defects.push(defect(
+                "limitation-covered",
+                format!("{id}: passed, but covers {item}, which is listed as a limitation"),
+            ));
+        }
+    }
 }
 
 /// Every scope operation is covered by a required scenario or is a limitation. Every scenario

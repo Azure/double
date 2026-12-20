@@ -692,8 +692,8 @@ pub(crate) fn both_outcome_leaves_limitations_to_the_double() {
 /// Under the `both` outcome an operation select-package marks unsupported holds nothing, so the
 /// client test and the returned result still report it: the client test as a cited limitation,
 /// and the result in `unsupported`, where the service build's double takes it over. A client
-/// test that claims a passing scenario covers the operation instead, and a result that leaves it
-/// out of `unsupported`, fail their checks.
+/// test that claims a passing scenario covers the operation, instead of or beside the
+/// limitation, and a result that leaves it out of `unsupported`, fail their checks.
 pub(crate) fn both_outcome_reports_each_unsupported_package_operation() {
     let tree = tree("official-both-unsupported");
     let item = "ConfigurationStores_Create";
@@ -719,6 +719,14 @@ pub(crate) fn both_outcome_reports_each_unsupported_package_operation() {
     let given = [("select-scope", &scope), ("select-package", &package)];
     check(&tree, step, &view, &given).passes(step);
     check(&tree, step, &claimed, &given).names(&format!("{step}: package-unsupported: {item}"));
+    let mut both_claims = view.clone();
+    let covers = both_claims["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap();
+    covers.push(json!(item));
+    let refused = check(&tree, step, &both_claims, &given);
+    refused.names(&format!("{step}: limitation-covered: appconfig-set-get: "));
+    assert!(refused.stderr.contains(item), "{}", refused.stderr);
 
     let step = "return-result";
     let listed = fixture("files/return-result-control-plane");
@@ -738,4 +746,44 @@ pub(crate) fn both_outcome_reports_each_unsupported_package_operation() {
         ("test-client-view", &claimed),
     ];
     check(&tree, step, &omitted, &given).names(&format!("{step}: package-unsupported: {item}"));
+}
+
+/// A scenario that passed shows the official implementation serves what it tests. Under the
+/// `both` outcome, where a limitation holds nothing, a client test that also lists that scenario
+/// as a limitation, or lists an operation the scenario covers as one for any reason, such as a
+/// Microsoft Learn page, fails its check.
+pub(crate) fn passing_scenario_is_no_limitation() {
+    let tree = tree("official-passed-limited");
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let mut package = fixture("files/select-package-control-plane");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    let given = [("select-scope", &scope), ("select-package", &package)];
+    let step = "test-client-view";
+    let view = fixture("files/test-client-view-control-plane");
+    check(&tree, step, &view, &given).passes(step);
+    let limitation = |item: &str| {
+        json!({
+            "item": item,
+            "required": true,
+            "reason": "The emulator answers this differently from Azure.",
+            "sources": [LEARN]
+        })
+    };
+    let mut listed = view.clone();
+    let limitations = listed["limitations"].as_array_mut().unwrap();
+    limitations.push(limitation("appconfig-list"));
+    check(&tree, step, &listed, &given)
+        .names(&format!("{step}: limitation-passed: appconfig-list"));
+    let mut covered = view;
+    let limitations = covered["limitations"].as_array_mut().unwrap();
+    limitations.push(limitation("GetKeyValues"));
+    let refused = check(&tree, step, &covered, &given);
+    refused.names(&format!("{step}: limitation-covered: appconfig-list: "));
+    assert!(
+        refused.stderr.contains("GetKeyValues"),
+        "{}",
+        refused.stderr
+    );
 }
