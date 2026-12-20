@@ -2,15 +2,20 @@
 //! `continuation` offsets and the `nextLink` the published REST spec's examples carry.
 
 use azure_double_provider::{Call, Response, http::StatusCode};
+use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
 use crate::{KeyVault, SecretState};
 
-fn query(call: &Call<'_>, name: &str) -> Option<String> {
+/// The value of the query parameter `name`, percent-decoded. The parameter's name is decoded before
+/// it's compared and its value is decoded once, as RFC 3986, section 6.2.2.2, makes `%2D` and `-`
+/// equivalent, so `api%2Dversion=7%2E5` is `api-version=7.5`.
+pub(crate) fn query(call: &Call<'_>, name: &str) -> Option<String> {
+    let decode = |text: &str| percent_decode_str(text).decode_utf8_lossy().into_owned();
     call.request.uri().query().and_then(|query| {
         query.split('&').find_map(|part| {
             let (key, value) = part.split_once('=')?;
-            (key == name).then(|| value.to_owned())
+            (decode(key) == name).then(|| decode(value))
         })
     })
 }

@@ -236,6 +236,7 @@ dependencies = [
  "azure-double-provider",
  "azure-double-state",
  "base64 0.23.1",
+ "percent-encoding",
  "ring",
  "serde_json",
 ]

@@ -129,6 +129,8 @@ static partial class Tests
         await test_dotnet_disabled_secret_transition(client); break;
       case "test_dotnet_malformed_backup_error":
         await test_dotnet_malformed_backup_error(client); break;
+      case "test_dotnet_unsupported_api_version_error":
+        await test_dotnet_unsupported_api_version_error(client, server, credential, http); break;
       case "test_dotnet_key_vault_audience_alias":
         await test_dotnet_key_vault_audience_alias(client, server, http, issuer); break;
       case "test_dotnet_token_validation":

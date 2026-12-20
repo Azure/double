@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { generate, parseDocument, parseSuite } from "../catalog/generate.mjs";
-import { validateCatalog } from "../catalog/model.js";
+import { applyCaseVersions, generate, parseDocument, parseSuite } from "../catalog/generate.mjs";
+import { selectRows, validateCatalog } from "../catalog/model.js";
 
 const DOC = [
   "# Fictional",
@@ -51,6 +51,9 @@ const SUITE = [
   'name = "additional"',
   'versions = { "Fictional.Sdk" = "2.0.0", "Fictional.Other" = "3.0.0" }',
 ].join("\n");
+
+// The one recorded pass, `read-things`, declares two versions, so it becomes two rows.
+const PACK = { scenarios: [{ case: { id: "read-things", api_version: "v9.0, v9.1" } }] };
 
 const RULES = { rules: [{ pattern: "^throttle", surface: "external-trigger" }, { pattern: "sign-in authority", surface: "cross-cutting" }] };
 
@@ -169,6 +172,37 @@ describe("reading a service document", () => {
   test("a document with no coverage matrix and no operations table yields nothing", () => {
     assert.equal(parseDocument("# Nothing here\n", RULES).entries.length, 0);
   });
+
+  test("a served operation gets a row at each API version the page serves, with no client result", () => {
+    const doc = [
+      "Serves API versions `7.4`, `7.5` and `2026-04-01`. A request at API version `7.1` gets 400.",
+      "",
+      "<!-- operations-matrix:start -->",
+      "| Operation | Plane | Source | Status | Evidence |",
+      "|---|---|---|---|---|",
+      "| `PUT /secrets/{secret-name}` (`SetSecret`) | Data | https://example.test/set | Implemented | Tested. |",
+      "| `PUT /vaults/{vault-name}` (`Vaults_CreateOrUpdate`) | Control | https://example.test/vault | Not implemented | Out of scope. |",
+      "<!-- operations-matrix:end -->",
+    ].join("\n");
+    const entries = parseDocument(doc, RULES).entries;
+    const set = entries.filter((entry) => entry.name === "SetSecret");
+    assert.deepEqual(set.map((entry) => entry.apiVersion), ["7.4", "7.5", "2026-04-01"]);
+    for (const row of set) assert.deepEqual(row.acceptance, { result: "not-recorded", clients: [] });
+    assert.deepEqual(entries.filter((entry) => entry.name === "Vaults_CreateOrUpdate").map((entry) => entry.apiVersion), [null]);
+  });
+  test("a served operation's row at one version links that version's source, or none", () => {
+    const doc = [
+      "Serves API versions `7.4`, `7.5` and `2026-04-01`.","","<!-- operations-matrix:start -->","| Operation | Plane | Source | Status | Evidence |","|---|---|---|---|---|",
+      "| `PUT /secrets/{secret-name}` (`SetSecret`) | Data | https://example.test/sdk/_generated/v7_4/operations.py#L43, [Published specification](https://example.test/specs/stable/7.5/secrets.json) | Implemented | Tested. |",
+      "<!-- operations-matrix:end -->",
+    ].join("\n");
+    const sources = Object.fromEntries(parseDocument(doc, RULES).entries.map((entry) => [entry.apiVersion, entry.source]));
+    assert.deepEqual(sources, {
+      "7.4": "https://example.test/sdk/_generated/v7_4/operations.py#L43",
+      "7.5": "https://example.test/specs/stable/7.5/secrets.json",
+      "2026-04-01": null,
+    });
+  });
 });
 
 describe("reading a suite", () => {
@@ -177,6 +211,55 @@ describe("reading a suite", () => {
     assert.deepEqual(suite.required, ["read-things", "throttle-things", "write-things"]);
     assert.deepEqual(suite.clients, ["Fictional.Sdk 2.0.0", "Fictional.Other 3.0.0"]);
     assert.deepEqual(Object.keys(suite.excluded), ["page-things"]);
+  });
+});
+
+describe("labeling rows with their cases' API versions", () => {
+  const doc = [
+    "The Python client sets `api_version` to `7.1`. Another client sends API version `7.1`.",
+    "",
+    "<!-- coverage-matrix:start -->",
+    "| Behavior | Status | Evidence or reason |",
+    "|---|---|---|",
+    "| `old-version-error` | Supported | Required. Acceptance: not run. |",
+    "| `write-things` | Supported | Required. Acceptance: not run. |",
+    "| `page-things` | Supported | Required. Acceptance: not run. |",
+    "| `omit-version` | Not implemented | No client omits it. |",
+    "| `unlisted` | Supported | Required. Acceptance: not run. |",
+    "<!-- coverage-matrix:end -->",
+  ].join("\n");
+  const pack = {
+    scenarios: [
+      { case: { id: "old-version-error", api_version: "7.1" } },
+      { case: { id: "write-things", api_version: "2026-04-01" } },
+      { case: { id: "page-things", api_version: "2026-04-01, 7.5" } },
+      { case: { id: "omit-version", api_version: "omitted" } },
+    ],
+  };
+  const entries = applyCaseVersions(parseDocument(doc, RULES).entries, pack);
+  const version = (id) => entries.find((entry) => entry.id === id)?.apiVersion;
+
+  test("a version that the page mentions for one case doesn't label the other cases", () => {
+    assert.equal(version("old-version-error"), "7.1");
+    assert.equal(version("write-things"), "2026-04-01");
+  });
+
+  test("a case with several versions becomes one row per version", () => {
+    assert.equal(version("page-things"), undefined);
+    assert.equal(version("page-things@2026-04-01"), "2026-04-01");
+    assert.equal(version("page-things@7.5"), "7.5");
+  });
+
+  test("a case that omits the version, and a row with no case, keep what the page gives", () => {
+    assert.equal(version("omit-version"), null);
+    assert.equal(version("unlisted"), "7.1");
+  });
+
+  test("a pass that names its clients but no API version doesn't credit the one version a case declares", () => {
+    const single = { scenarios: [{ case: { id: "read-things", api_version: "v9.1" } }] };
+    const row = applyCaseVersions(parseDocument(DOC, RULES).entries, single).find((entry) => entry.id === "read-things");
+    assert.equal(row.apiVersion, "v9.1");
+    assert.deepEqual(row.acceptance, { result: "scenario-only", clients: [] });
   });
 });
 
@@ -190,7 +273,8 @@ describe("generating the files", () => {
     await mkdir(join(root, "docs/providers/fictional"), { recursive: true });
     await writeFile(join(root, "docs/providers/fictional/README.md"), "# Fictional\n\nSee the service page for coverage.\n");
     await writeFile(join(root, "docs/services/bare.md"), "# Bare\n");
-    await writeFile(join(root, "tests/acceptance/fictional/suite.toml"), SUITE);
+    await writeFile(join(root, "tests/acceptance/fictional/suite.toml"), `pack = "pack.json"\n${SUITE}`);
+    await writeFile(join(root, "tests/acceptance/fictional/pack.json"), JSON.stringify(PACK));
     await mkdir(join(root, "docs/providers/absent"), { recursive: true });
     await writeFile(join(root, "docs/providers/absent/README.md"), "# Absent\n");
     await writeFile(join(root, "surfaces.json"), JSON.stringify({ fictional: RULES }));
@@ -224,7 +308,15 @@ describe("generating the files", () => {
       passedRecorded: 1,
       clients: ["Fictional.Sdk 2.0.0", "Fictional.Other 3.0.0"],
     });
-    assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 4);
+    assert.deepEqual(
+      catalog.entries.filter((entry) => entry.id.startsWith("read-things")).map((entry) => [entry.id, entry.acceptance]),
+      [
+        ["read-things@v9.0", { result: "scenario-only", clients: [] }],
+        ["read-things@v9.1", { result: "scenario-only", clients: [] }],
+      ],
+      "a scenario-level pass names no version, so no version row claims it",
+    );
+    assert.equal(catalog.entries.filter((entry) => entry.state === "emulated").length, 5);
   });
 
   test("a service with only a folder guide contributes its coverage", async (t) => {
@@ -296,8 +388,8 @@ describe("this repository's services", () => {
   test("every row of the Key Vault matrix becomes a record with its status", async () => {
     const page = await readPage("docs/services/key-vault/README.md");
     assertEveryRow(page);
-    assert.equal(page.coverage.length, 46);
-    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 20);
+    assert.equal(page.coverage.length, 48);
+    assert.equal(page.coverage.filter((entry) => entry.state === "emulated").length, 22);
     const provided = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Microsoft Entra ID."));
     assert.deepEqual(provided.map((entry) => entry.name), ["POST /{tenant}/oauth2/v2.0/token", "GET /{tenant}/v2.0/.well-known/openid-configuration", "GET /{tenant}/.well-known/openid-configuration"]);
     const resourceManager = page.coverage.filter((entry) => entry.reason?.startsWith("Provided by Azure Resource Manager."));
@@ -327,10 +419,31 @@ describe("this repository's services", () => {
     const { records } = JSON.parse(await readFile(join(out, "all.json"), "utf8"));
     const { required } = parseSuite(await readFile(join(repoRoot, "tests/acceptance/key-vault/suite.toml"), "utf8"));
     const vault = records["key-vault"];
-    assert.equal(vault.acceptance.requiredScenarios, 20);
+    assert.equal(vault.acceptance.requiredScenarios, 22);
     assert.equal(vault.acceptance.passedRecorded, 0);
+    const pack = JSON.parse(await readFile(join(repoRoot, "tests/acceptance/key-vault/pack.json"), "utf8"));
     for (const id of required) {
-      assert.equal(vault.entries.find((entry) => entry.id === id)?.acceptance.result, "not-recorded", id);
+      const rows = vault.entries.filter((entry) => entry.id === id || entry.id.startsWith(`${id}@`));
+      const declared = pack.scenarios.find(({ case: item }) => item.id === id).case.api_version;
+      assert.deepEqual(rows.map((entry) => entry.apiVersion), declared.split(",").map((value) => value.trim()), id);
+      for (const row of rows) assert.equal(row.acceptance.result, "not-recorded", id);
     }
+  });
+
+  test("Key Vault's version filter shows Set Secret at each served version, with that version's source, and not at 7.1", async (t) => {
+    const out = await mkdtemp(join(tmpdir(), "catalog-vault-filter-"));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    await generate({ root: repoRoot, out });
+    const { catalog } = validateCatalog(JSON.parse(await readFile(join(out, "all.json"), "utf8")).records["key-vault"]);
+    const served = (version) => selectRows(catalog, { kind: "api", value: version }).filter((row) => row.request && row.state === "emulated");
+    for (const version of ["7.4", "7.5", "2026-04-01"]) {
+      const rows = served(version);
+      assert.equal(rows.length, 12, version);
+      const set = rows.find((row) => row.name === "SetSecret");
+      assert.ok(set, version);
+      assert.deepEqual(set.acceptance, { result: "not-recorded", clients: [] }, version);
+      assert.ok(set.source.includes(`/stable/${version}/`) || set.source.includes(`/v${version.replace(/[.-]/g, "_")}/`), `${version}: ${set.source}`);
+    }
+    assert.deepEqual(served("7.1"), []);
   });
 });

@@ -972,7 +972,7 @@
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 20,
+        "requiredScenarios": 22,
         "passedRecorded": 0,
         "clients": [
           "Azure.Security.KeyVault.Secrets 4.12.0",
@@ -986,10 +986,10 @@
       "entries": [
         {
           "service": "key-vault",
-          "id": "SetSecret",
+          "id": "SetSecret@7.4",
           "name": "SetSecret",
           "request": "PUT /secrets/{secret-name}",
-          "apiVersion": null,
+          "apiVersion": "7.4",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py#L43",
@@ -1000,13 +1000,13 @@
         },
         {
           "service": "key-vault",
-          "id": "GetSecret",
-          "name": "GetSecret",
-          "request": "GET /secrets/{secret-name}/{secret-version}",
-          "apiVersion": null,
+          "id": "SetSecret@7.5",
+          "name": "SetSecret",
+          "request": "PUT /secrets/{secret-name}",
+          "apiVersion": "7.5",
           "surface": "data-plane",
           "state": "emulated",
-          "source": "https://github.com/Azure/azure-sdk-for-net/blob/fb1d070c608ad8b8696470024a2bb100e3565142/sdk/keyvault/Azure.Security.KeyVault.Secrets/src/Generated/KeyVaultSecretsClient.RestClient.cs#L86",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
           "acceptance": {
             "result": "not-recorded",
             "clients": []
@@ -1014,10 +1014,66 @@
         },
         {
           "service": "key-vault",
-          "id": "GetSecrets",
+          "id": "SetSecret@2026-04-01",
+          "name": "SetSecret",
+          "request": "PUT /secrets/{secret-name}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecret@7.4",
+          "name": "GetSecret",
+          "request": "GET /secrets/{secret-name}/{secret-version}",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py#L122",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecret@7.5",
+          "name": "GetSecret",
+          "request": "GET /secrets/{secret-name}/{secret-version}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecret@2026-04-01",
+          "name": "GetSecret",
+          "request": "GET /secrets/{secret-name}/{secret-version}",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecrets@7.4",
           "name": "GetSecrets",
           "request": "GET /secrets",
-          "apiVersion": null,
+          "apiVersion": "7.4",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-sdk-for-python/blob/365232a9df78dbe84911fb717e0687d4363495b2/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py#L147",
@@ -1028,10 +1084,66 @@
         },
         {
           "service": "key-vault",
-          "id": "GetSecretVersions",
+          "id": "GetSecrets@7.5",
+          "name": "GetSecrets",
+          "request": "GET /secrets",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecrets@2026-04-01",
+          "name": "GetSecrets",
+          "request": "GET /secrets",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecretVersions@7.4",
           "name": "GetSecretVersions",
           "request": "GET /secrets/{secret-name}/versions",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecretVersions@7.5",
+          "name": "GetSecretVersions",
+          "request": "GET /secrets/{secret-name}/versions",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetSecretVersions@2026-04-01",
+          "name": "GetSecretVersions",
+          "request": "GET /secrets/{secret-name}/versions",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1042,10 +1154,38 @@
         },
         {
           "service": "key-vault",
-          "id": "UpdateSecret",
+          "id": "UpdateSecret@7.4",
           "name": "UpdateSecret",
           "request": "PATCH /secrets/{secret-name}/{secret-version}",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "UpdateSecret@7.5",
+          "name": "UpdateSecret",
+          "request": "PATCH /secrets/{secret-name}/{secret-version}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "UpdateSecret@2026-04-01",
+          "name": "UpdateSecret",
+          "request": "PATCH /secrets/{secret-name}/{secret-version}",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1056,10 +1196,38 @@
         },
         {
           "service": "key-vault",
-          "id": "DeleteSecret",
+          "id": "DeleteSecret@7.4",
           "name": "DeleteSecret",
           "request": "DELETE /secrets/{secret-name}",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "DeleteSecret@7.5",
+          "name": "DeleteSecret",
+          "request": "DELETE /secrets/{secret-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "DeleteSecret@2026-04-01",
+          "name": "DeleteSecret",
+          "request": "DELETE /secrets/{secret-name}",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1070,10 +1238,38 @@
         },
         {
           "service": "key-vault",
-          "id": "GetDeletedSecrets",
+          "id": "GetDeletedSecrets@7.4",
           "name": "GetDeletedSecrets",
           "request": "GET /deletedsecrets",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedSecrets@7.5",
+          "name": "GetDeletedSecrets",
+          "request": "GET /deletedsecrets",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedSecrets@2026-04-01",
+          "name": "GetDeletedSecrets",
+          "request": "GET /deletedsecrets",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1084,10 +1280,38 @@
         },
         {
           "service": "key-vault",
-          "id": "GetDeletedSecret",
+          "id": "GetDeletedSecret@7.4",
           "name": "GetDeletedSecret",
           "request": "GET /deletedsecrets/{secret-name}",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedSecret@7.5",
+          "name": "GetDeletedSecret",
+          "request": "GET /deletedsecrets/{secret-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "GetDeletedSecret@2026-04-01",
+          "name": "GetDeletedSecret",
+          "request": "GET /deletedsecrets/{secret-name}",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1098,10 +1322,38 @@
         },
         {
           "service": "key-vault",
-          "id": "RecoverDeletedSecret",
+          "id": "RecoverDeletedSecret@7.4",
           "name": "RecoverDeletedSecret",
           "request": "POST /deletedsecrets/{secret-name}/recover",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RecoverDeletedSecret@7.5",
+          "name": "RecoverDeletedSecret",
+          "request": "POST /deletedsecrets/{secret-name}/recover",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RecoverDeletedSecret@2026-04-01",
+          "name": "RecoverDeletedSecret",
+          "request": "POST /deletedsecrets/{secret-name}/recover",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1112,10 +1364,38 @@
         },
         {
           "service": "key-vault",
-          "id": "PurgeDeletedSecret",
+          "id": "PurgeDeletedSecret@7.4",
           "name": "PurgeDeletedSecret",
           "request": "DELETE /deletedsecrets/{secret-name}",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "PurgeDeletedSecret@7.5",
+          "name": "PurgeDeletedSecret",
+          "request": "DELETE /deletedsecrets/{secret-name}",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "PurgeDeletedSecret@2026-04-01",
+          "name": "PurgeDeletedSecret",
+          "request": "DELETE /deletedsecrets/{secret-name}",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1126,10 +1406,38 @@
         },
         {
           "service": "key-vault",
-          "id": "BackupSecret",
+          "id": "BackupSecret@7.4",
           "name": "BackupSecret",
           "request": "POST /secrets/{secret-name}/backup",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "BackupSecret@7.5",
+          "name": "BackupSecret",
+          "request": "POST /secrets/{secret-name}/backup",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "BackupSecret@2026-04-01",
+          "name": "BackupSecret",
+          "request": "POST /secrets/{secret-name}/backup",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1140,10 +1448,38 @@
         },
         {
           "service": "key-vault",
-          "id": "RestoreSecret",
+          "id": "RestoreSecret@7.4",
           "name": "RestoreSecret",
           "request": "POST /secrets/restore",
-          "apiVersion": null,
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-sdk-for-python/blob/azure-keyvault-secrets_4.7.0/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_generated/v7_4/operations/_key_vault_client_operations.py",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RestoreSecret@7.5",
+          "name": "RestoreSecret",
+          "request": "POST /secrets/restore",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json",
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "RestoreSecret@2026-04-01",
+          "name": "RestoreSecret",
+          "request": "POST /secrets/restore",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": "https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json",
@@ -1289,9 +1625,35 @@
         },
         {
           "service": "key-vault",
-          "id": "secret-version-lifecycle",
+          "id": "secret-version-lifecycle@2026-04-01",
           "name": "Secret version lifecycle",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "secret-version-lifecycle@7.5",
+          "name": "Secret version lifecycle",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "secret-version-lifecycle@7.4",
+          "name": "Secret version lifecycle",
+          "apiVersion": "7.4",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1304,7 +1666,7 @@
           "service": "key-vault",
           "id": "python-latest-property-update",
           "name": "Python latest property update",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1315,9 +1677,35 @@
         },
         {
           "service": "key-vault",
-          "id": "enumerate-secret-pages",
+          "id": "enumerate-secret-pages@2026-04-01",
           "name": "Enumerate secret pages",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "enumerate-secret-pages@7.5",
+          "name": "Enumerate secret pages",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "enumerate-secret-pages@7.4",
+          "name": "Enumerate secret pages",
+          "apiVersion": "7.4",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1330,7 +1718,7 @@
           "service": "key-vault",
           "id": "python-enumerate-secret-pages",
           "name": "Python enumerate secret pages",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1341,9 +1729,9 @@
         },
         {
           "service": "key-vault",
-          "id": "delete-recover-purge",
+          "id": "delete-recover-purge@2026-04-01",
           "name": "Delete recover purge",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1354,9 +1742,61 @@
         },
         {
           "service": "key-vault",
-          "id": "backup-restore-versions",
+          "id": "delete-recover-purge@7.5",
+          "name": "Delete recover purge",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "delete-recover-purge@7.4",
+          "name": "Delete recover purge",
+          "apiVersion": "7.4",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "backup-restore-versions@2026-04-01",
           "name": "Backup restore versions",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "backup-restore-versions@7.5",
+          "name": "Backup restore versions",
+          "apiVersion": "7.5",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "backup-restore-versions@7.4",
+          "name": "Backup restore versions",
+          "apiVersion": "7.4",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1369,7 +1809,7 @@
           "service": "key-vault",
           "id": "disabled-secret-transition",
           "name": "Disabled secret transition",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1382,7 +1822,7 @@
           "service": "key-vault",
           "id": "read-outside-validity-window",
           "name": "Read outside validity window",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1395,7 +1835,7 @@
           "service": "key-vault",
           "id": "permission-isolation",
           "name": "Permission isolation",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1408,7 +1848,7 @@
           "service": "key-vault",
           "id": "https-bearer-challenge",
           "name": "Https bearer challenge",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1421,7 +1861,7 @@
           "service": "key-vault",
           "id": "v1-v2-token-validation",
           "name": "V1 v2 token validation",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1434,7 +1874,7 @@
           "service": "key-vault",
           "id": "key-vault-audience-alias",
           "name": "Key vault audience alias",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1447,7 +1887,7 @@
           "service": "key-vault",
           "id": "missing-secret-error-and-request-id",
           "name": "Missing secret error and request id",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1460,7 +1900,7 @@
           "service": "key-vault",
           "id": "malformed-backup-error",
           "name": "Malformed backup error",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1473,7 +1913,7 @@
           "service": "key-vault",
           "id": "retry-read-without-mutation",
           "name": "Retry read without mutation",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1486,7 +1926,7 @@
           "service": "key-vault",
           "id": "python-retry-read-without-mutation",
           "name": "Python retry read without mutation",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1499,7 +1939,7 @@
           "service": "key-vault",
           "id": "dotnet-refuses-http-authentication",
           "name": "Dotnet refuses http authentication",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1512,7 +1952,7 @@
           "service": "key-vault",
           "id": "python-https-and-http-authentication",
           "name": "Python https and http authentication",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1525,7 +1965,7 @@
           "service": "key-vault",
           "id": "purge-protection-preserves-recovery",
           "name": "Purge protection preserves recovery",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1538,7 +1978,7 @@
           "service": "key-vault",
           "id": "https-authority-metadata",
           "name": "Https authority metadata",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,
@@ -1551,7 +1991,7 @@
           "service": "key-vault",
           "id": "advanced-authorization-evidence",
           "name": "Advanced authorization evidence",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
           "reason": "Nested groups, group overage, inherited role-based access control and their propagation through the shared directory have no documented, testable contract for this provider to reproduce; the vault authorizes only the users, service principals and direct-member groups its grants list, as the \"Differences from Azure\" section below states.",
@@ -1568,7 +2008,7 @@
           "apiVersion": null,
           "surface": "data-plane",
           "state": "discovered",
-          "reason": "An omitted or unsupported api-version has no documented, testable error contract; the vault accepts the request instead of inventing an error, as the \"Unknown behavior\" section below states.",
+          "reason": "No pinned released client can omit api-version, so no required scenario covers it; the vault answers a request without it with Azure Double's own 400 BadParameter error before any operation runs.",
           "source": null,
           "acceptance": {
             "result": "none",
@@ -1577,9 +2017,35 @@
         },
         {
           "service": "key-vault",
+          "id": "unsupported-api-version-error",
+          "name": "Unsupported api version error",
+          "apiVersion": "7.1",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-unsupported-api-version-error",
+          "name": "Python unsupported api version error",
+          "apiVersion": "7.1",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
           "id": "authority-key-selection-and-audience-alias",
           "name": "Authority key selection and audience alias",
-          "apiVersion": null,
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "discovered",
           "reason": "General Microsoft token-validation guidance does not establish Azure Key Vault's own metadata-selection algorithm for v1 tokens, so the vault validates tokens against the configured authority's discovery metadata and signing keys instead of reproducing it. Acceptance of the listener-derived audience and the application ID alias cfa8b339-82a2-471a-a3c9-0fc0be7a4093 is tested in key-vault-audience-alias.",
