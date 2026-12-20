@@ -4,10 +4,12 @@
 # Each input is the finished run's last accepted output of the step with the same name. The
 # workflow shares the service-build name so the runner dispatches the production prompt,
 # factory/prompts/service-build/write-service-docs.md, and the step's validation is the
-# production one, so the page passes the same check either way.
+# production one, so the page passes the same check either way. The page's demonstrations are
+# then replayed on the image the finished run accepted, as in the production workflow, so
+# check-and-repair is an input too: it names the suite that starts the product.
 name: service-build
-inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, run-acceptance]
-required_checks: [docs]
+inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, check-and-repair, run-acceptance]
+required_checks: [docs, demonstrations]
 start: write-service-docs
 steps:
   - id: write-service-docs
@@ -17,6 +19,17 @@ steps:
     output_schema: schemas/docs.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "3", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
     checks: [docs]
-    transitions: { success: complete, failure: write-service-docs }
+    transitions: { success: replay-demonstrations, failure: write-service-docs }
     limits: { attempts: 3, minutes: 90, spending: 15 }
+    after_interruption: { mode: rerun }
+
+  - id: replay-demonstrations
+    kind: command
+    command: [prompts, --replay-demonstrations, --docs, "{input:write-service-docs}", --evaluation, "{input:check-and-repair}", --acceptance, "{input:run-acceptance}"]
+    inputs: [write-service-docs, check-and-repair, run-acceptance]
+    output_schema: schemas/demonstrations.schema.json
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, replay-demonstrations, --output, "{output}", --contract, "6", --input, write-service-docs, "{input:write-service-docs}", --input, run-acceptance, "{input:run-acceptance}"]
+    checks: [demonstrations]
+    transitions: { success: complete, failure: write-service-docs }
+    limits: { attempts: 3, minutes: 30, spending: 0 }
     after_interruption: { mode: rerun }
