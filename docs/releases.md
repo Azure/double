@@ -180,7 +180,7 @@ Replace `v0.1.0-next.3` with the tag that the first command prints. Every line m
 
 ## Build versions
 
-Every build reports one version, from one rule in [crates/azure-double/build/version.rs](../crates/azure-double/build/version.rs). `azure-double --version` prints it, `/api/status` reports it as `version`, and [cargo xtask package](xtask.md#cargo-xtask-package), [cargo xtask image](xtask.md#cargo-xtask-image), and [cargo xtask artifact-check](xtask.md#cargo-xtask-artifact-check) name the release files with it. [cargo xtask version](xtask.md#cargo-xtask-version) prints the version of a build of the checkout. A build that no release names says so, so it can't pass for the release of its manifest version.
+Every build reports one version, from one rule in [crates/azure-double/build/version.rs](../crates/azure-double/build/version.rs). `azure-double --version` prints it, `/api/status` reports it as `version`, and [cargo xtask package](xtask.md#cargo-xtask-package), [cargo xtask image](xtask.md#cargo-xtask-image), and [cargo xtask artifact-check](xtask.md#cargo-xtask-artifact-check) name the release files with it. [cargo xtask version](xtask.md#cargo-xtask-version) prints the version of a build of the checkout. A build of an unstamped manifest, with no matching release tag and no nonempty `AZURE_DOUBLE_VERSION`, says that no release names it, so it can't pass for the release of its manifest version. The stable-release build sets `AZURE_DOUBLE_VERSION` to the release version before its tag exists, and a stamped manifest keeps its exact version.
 
 The rule takes the first case that applies, where `0.1.0` stands for the version in `crates/azure-double/Cargo.toml`:
 
