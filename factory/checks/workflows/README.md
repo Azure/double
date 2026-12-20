@@ -17,7 +17,7 @@ A workflow whose steps run other programs, such as the `prompts` check, needs fi
 
 ```powershell
 cargo build --locked -p factory-prompts-check --bin prompts
-$env:PATH = "$PWD/target/debug;$env:PATH"
+$env:PATH = "$PWD/target/debug$([IO.Path]::PathSeparator)$env:PATH"
 target/debug/workflows --workflow factory/workflows/official-integration.yaml --fixtures factory/fixtures/workflows/official-integration --with factory/workflows/official-integration.yaml --with factory/workflows/schemas --with factory/schemas/matrix.schema.json --with factory/schemas/pack.schema.json --with factory/prompts/official-integration
 ```
 
