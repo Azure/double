@@ -2,8 +2,8 @@
 # Prints the build arguments that the repository's Containerfiles take, one NAME=value line each,
 # read from the files that pin them:
 #
-#   AZURE_LINUX_IMAGE  the Azure Linux base image in xtask/ci/azure-linux-image, which every
-#                      Containerfile takes
+#   AZURE_LINUX_IMAGE  the Azure Linux base image in xtask/ci/azure-linux-image, which the
+#                      Containerfiles that build on Azure Linux take
 #   RUST_TOOLCHAIN     toolchain.channel in rust-toolchain.toml, which the Containerfiles that
 #                      install Rust take
 #
@@ -26,8 +26,48 @@ trim() {
     printf '%s' "${1%"${1##*[!$blank]}"}"
 }
 
+nl='
+'
+
+# Prints a bare, quoted, or dotted TOML key one part per line, or fails when the key is not one.
+key_path() {
+    rest=$(trim "$1") path= separator=
+    while :; do
+        case $rest in
+            \"*) quote='"' ;;
+            \'*) quote="'" ;;
+            *) quote= ;;
+        esac
+        if [ -n "$quote" ]; then
+            rest=${rest#"$quote"}
+            case $rest in
+                *"$quote"*) ;;
+                *) return 1 ;;
+            esac
+            part=${rest%%"$quote"*}
+            case $part in *\\*) return 1 ;; esac
+            rest=${rest#*"$quote"}
+        else
+            case $rest in
+                *.*) part=${rest%%.*} rest=.${rest#*.} ;;
+                *) part=$rest rest= ;;
+            esac
+            part=$(trim "$part")
+            case $part in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+        fi
+        path=$path$separator$part separator=$nl
+        rest=$(trim "$rest")
+        case $rest in
+            '') printf '%s' "$path" && return 0 ;;
+            .*) rest=$(trim "${rest#.}") ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
 # The channel is a one-line basic or literal string, as rustup writes it, in the [toolchain]
-# table or as the dotted key toolchain.channel, with an optional comment after it.
+# table or as the dotted key toolchain.channel, with an optional comment after it. Keys may be
+# bare or quoted.
 quoted() {
     quote=$1 value=$2
     rest=${value#"$quote"}
@@ -46,19 +86,21 @@ table=
 while IFS= read -r line || [ -n "$line" ]; do
     line=$(trim "${line%"$cr"}")
     case $line in
+        '[['*)
+            table=' array'
+            continue
+            ;;
         '['*)
             table=${line#\[}
-            table=$(trim "${table%%]*}")
+            table=$(key_path "${table%%]*}") || table=' invalid'
             continue
             ;;
         *=*) ;;
         *) continue ;;
     esac
-    key=$(trim "${line%%=*}")
-    case $table:$key in
-        toolchain:channel | :toolchain.channel) ;;
-        *) continue ;;
-    esac
+    key=$(key_path "${line%%=*}") || continue
+    [ -z "$table" ] || key=$table$nl$key
+    [ "$key" = "toolchain${nl}channel" ] || continue
     value=$(trim "${line#*=}")
     case $value in
         \"*) channel=$(quoted '"' "$value") || channel= ;;

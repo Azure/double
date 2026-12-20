@@ -104,7 +104,12 @@ fn reads_a_channel_written_any_way_rust_toolchain_toml_allows_for_one_line() {
         "[toolchain] # the pinned toolchain\r\nchannel='1.2.3'\r\n",
         "toolchain.channel = \"1.2.3\"\n",
         "[other]\nchannel = \"9.9.9\"\n\n[toolchain]\nprofile = \"minimal\"\nchannel = \"1.2.3\"\n",
+        "[toolchain]\n\"channel\" = \"1.2.3\"\n",
+        "[ 'toolchain' ] \nchannel = \"1.2.3\"\n",
+        "\"toolchain\" . 'channel' = \"1.2.3\"\n",
     ] {
+        let parsed: toml::Table = toolchain.parse().expect("the form is valid TOML");
+        assert_eq!(parsed["toolchain"]["channel"].as_str(), Some("1.2.3"));
         pins(&checkout, toolchain, &format!("{IMAGE}\n"));
         let output = read(&scratch, &checkout);
         assert!(
@@ -132,6 +137,16 @@ fn fails_without_a_channel_or_an_image() {
         ),
         (
             "[other]\nchannel = \"1.2.3\"\n",
+            IMAGE,
+            "sets no toolchain.channel",
+        ),
+        (
+            "\"toolchain.channel\" = \"1.2.3\"\n",
+            IMAGE,
+            "sets no toolchain.channel",
+        ),
+        (
+            "[toolchain.other]\nchannel = \"1.2.3\"\n",
             IMAGE,
             "sets no toolchain.channel",
         ),
