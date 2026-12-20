@@ -14,7 +14,7 @@ You are Harper. This step prepares the released candidate client to run against 
 3. List in `scenarios` every scenario `{input:tested}` required and every scenario `{input:compare-versions}` names as affected. Don't drop one to make the run pass.
 4. Copy the candidate API versions and clients from `{input:compare-versions}`.
 
-The next step runs `acceptance` on this image and suite, and on a control product that answers nothing. A scenario that passes on the control never reached the product.
+The next step runs `acceptance` on this image and suite, and on a control product that answers nothing. Each required scenario must fail on the control with a recorded failure; a pass, a skip, an error, or no result there isn't evidence that its test reached the product.
 
 ## Credentials
 
