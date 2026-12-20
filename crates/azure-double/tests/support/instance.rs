@@ -2,24 +2,19 @@
 //! management API, the generated commands, and a listener's routes.
 
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+use super::child_process::{ChildProcess, HANG_LIMIT};
 use super::unseeded;
-
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-pub const HANG_LIMIT: Duration = Duration::from_secs(10);
 
 /// A running instance, stopped when dropped.
 pub struct Instance {
     bin: &'static str,
-    child: Child,
+    _process: ChildProcess,
     pub ready: Value,
 }
 
@@ -43,36 +38,19 @@ impl Instance {
         }
         args.extend(extra);
         args.extend(["--output", "json"]);
-        let mut child = unseeded::command(bin)
-            .args(&args)
-            .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
-            .envs(variables.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
+        let mut process = ChildProcess::spawn(
+            unseeded::command(bin)
+                .args(&args)
+                .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
+                .envs(variables.iter().copied()),
+        );
+        let line = process.line();
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { bin, child, ready }
+        Self {
+            bin,
+            _process: process,
+            ready,
+        }
     }
 
     /// The endpoint `azure-double start` reports for `host`.
@@ -142,13 +120,6 @@ impl Instance {
         );
         serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
-    }
-}
-
-impl Drop for Instance {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

@@ -7,6 +7,9 @@
 //! follow the host again. Every provider reads the one clock, so a fault rule's Microsoft Graph
 //! throttling error is dated in service time.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/instance.rs"]
 mod instance;
 #[path = "support/unseeded.rs"]

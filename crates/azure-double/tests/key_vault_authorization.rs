@@ -6,6 +6,9 @@
 //!
 //! Tokens come from the product's own authority.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/instance.rs"]
 #[expect(
     dead_code,

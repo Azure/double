@@ -4,6 +4,9 @@
 //! Every surface reads the one declaration, `FLAGS` in `azure-double-flags`, and the instance's one
 //! flag state, so a flag turned on through one surface reads back as on through the others.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/instance.rs"]
 mod instance;
 #[path = "support/unseeded.rs"]

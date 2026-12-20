@@ -5,16 +5,19 @@
 //! Every test sets each port option to 0, so the operating system picks free ports and the tests
 //! never collide with each other or with an Azure Double someone is running.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests don't reach the process handle")]
+mod child_process;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::Duration;
 
+use child_process::{ChildProcess, HANG_LIMIT};
 use serde_json::Value;
 
 #[cfg(target_os = "linux")]
@@ -22,14 +25,10 @@ use serde_json::Value;
 mod listeners;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// The server drains open connections for at most 1 s after a stop request, so it exits well
 /// within this limit.
 #[cfg(unix)]
 const STOP_LIMIT: Duration = Duration::from_secs(3);
-/// How often a test checks whether a child process has exited.
-const POLL: Duration = Duration::from_millis(10);
 /// The endpoint names in `--output json`, in the order the tests list them.
 const ENDPOINTS: [&str; 5] = [
     "portal",
@@ -324,22 +323,19 @@ fn a_port_in_use_is_explained_with_the_option_that_changes_it() {
         .expect("a bound address")
         .port()
         .to_string();
-    let child = unseeded::command(BIN)
-        .args([
-            "start",
-            "--portal-port",
-            "0",
-            "--resource-manager-port",
-            "0",
-        ])
-        .args(["--authority-port", "0", "--graph-port", "0"])
-        .args(["--key-vault-port", &port])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("azure-double starts");
-    let (status, stdout, stderr) = finish(child, HANG_LIMIT);
+    let (status, stdout, stderr) = ChildProcess::spawn(
+        unseeded::command(BIN)
+            .args([
+                "start",
+                "--portal-port",
+                "0",
+                "--resource-manager-port",
+                "0",
+            ])
+            .args(["--authority-port", "0", "--graph-port", "0"])
+            .args(["--key-vault-port", &port]),
+    )
+    .finish();
 
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
@@ -715,19 +711,12 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
 /// Runs `start` with `args` and every listener's port option that `args` doesn't replace set to
 /// 0, for a command that's expected to stop before it's ready.
 fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    finish(
-        start_command(args).spawn().expect("azure-double starts"),
-        HANG_LIMIT,
-    )
+    ChildProcess::spawn(&mut start_command(args)).finish()
 }
 
 /// [`run_start`], with `state` as the state directory that holds the installation root.
 fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, String) {
-    let child = start_command(args)
-        .env("XDG_STATE_HOME", state)
-        .spawn()
-        .expect("azure-double starts");
-    finish(child, HANG_LIMIT)
+    ChildProcess::spawn(start_command(args).env("XDG_STATE_HOME", state)).finish()
 }
 
 fn start_command(args: &[&str]) -> Command {
@@ -746,11 +735,7 @@ fn start_command(args: &[&str]) -> Command {
             command.args([port, "0"]);
         }
     }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     command
 }
 
@@ -775,7 +760,7 @@ fn interrupt_stops_start_and_releases_every_port() {
         .status()
         .expect("sh runs");
     assert!(sent.success());
-    let (status, _, stderr) = finish(server.take(), STOP_LIMIT);
+    let (status, _, stderr) = server.0.finish_within(STOP_LIMIT);
     assert_eq!(status.code(), Some(0), "{stderr}");
     drop(idle);
     #[cfg(target_os = "linux")]
@@ -788,107 +773,34 @@ fn interrupt_stops_start_and_releases_every_port() {
 }
 
 /// A server started by a test. Dropping it kills and reaps the process.
-struct Server {
-    child: Option<Child>,
-    lines: Receiver<String>,
-}
+struct Server(ChildProcess);
 
 impl Server {
     fn start(output: &[&str]) -> Self {
-        let mut child = unseeded::command(BIN)
-            .args([
-                "start",
-                "--portal-port",
-                "0",
-                "--resource-manager-port",
-                "0",
-            ])
-            .args(["--authority-port", "0", "--graph-port", "0"])
-            .args(["--key-vault-port", "0"])
-            .args(output)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Self {
-            child: Some(child),
-            lines,
-        }
+        Self(ChildProcess::spawn(
+            unseeded::command(BIN)
+                .args([
+                    "start",
+                    "--portal-port",
+                    "0",
+                    "--resource-manager-port",
+                    "0",
+                ])
+                .args(["--authority-port", "0", "--graph-port", "0"])
+                .args(["--key-vault-port", "0"])
+                .args(output),
+        ))
     }
 
     /// The next line of standard output. Panics with standard error if none arrives in time.
     fn next_line(&mut self) -> String {
-        if let Ok(line) = self.lines.recv_timeout(HANG_LIMIT) {
-            return line;
-        }
-        let mut child = self.take();
-        let _ = child.kill();
-        let (_, _, stderr) = finish(child, HANG_LIMIT);
-        panic!("azure-double printed no line in time; standard error: {stderr}");
-    }
-
-    fn take(&mut self) -> Child {
-        self.child.take().expect("the server is still running")
+        self.0.line()
     }
 
     #[cfg(unix)]
     fn id(&self) -> u32 {
-        self.child
-            .as_ref()
-            .expect("the server is still running")
-            .id()
+        self.0.id()
     }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Waits up to `limit` for `child` to exit and returns its status, standard output, and standard
-/// error. Kills it and panics if it doesn't exit in time.
-fn finish(mut child: Child, limit: Duration) -> (ExitStatus, String, String) {
-    let polls = limit.as_millis() / POLL.as_millis();
-    for _ in 0..polls {
-        if let Some(status) = child.try_wait().expect("the exit status is readable") {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                pipe.read_to_string(&mut stdout)
-                    .expect("standard output is UTF-8");
-            }
-            if let Some(mut pipe) = child.stderr.take() {
-                pipe.read_to_string(&mut stderr)
-                    .expect("standard error is UTF-8");
-            }
-            return (status, stdout, stderr);
-        }
-        thread::sleep(POLL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    panic!("azure-double did not exit within {limit:?}");
 }
 
 fn keys(value: &Value) -> Vec<&str> {

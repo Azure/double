@@ -1,16 +1,19 @@
 //! Public HTTP tests for the Key Vault provider's secret state and its local backup codec. Tokens
 //! come from the product's own authority.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use child_process::ChildProcess;
 use serde_json::{Value, json};
 
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
@@ -19,7 +22,7 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 
 struct Server {
-    _child: Running,
+    _process: ChildProcess,
     address: String,
     portal: String,
     authority: String,
@@ -29,54 +32,29 @@ struct Server {
 
 static SERVER_NUMBER: AtomicUsize = AtomicUsize::new(0);
 
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self
-            .0
-            .try_wait()
-            .expect("inspect this test's child")
-            .is_none()
-        {
-            self.0.kill().expect("stop this test's child");
-        }
-        self.0.wait().expect("reap this test's child");
-    }
-}
-
 impl Server {
     fn start() -> Self {
         Self::start_with(false)
     }
 
     fn start_with(purge_protection: bool) -> Self {
-        let mut child = Running(
-            unseeded::command(env!("CARGO_BIN_EXE_azure-double"))
-                .args([
-                    "start",
-                    "--portal-port",
-                    "0",
-                    "--resource-manager-port",
-                    "0",
-                    "--authority-port",
-                    "0",
-                    "--graph-port",
-                    "0",
-                    "--key-vault-port",
-                    "0",
-                    "--output",
-                    "json",
-                ])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("the product starts"),
-        );
-        let mut line = String::new();
-        BufReader::new(child.0.stdout.take().expect("server stdout"))
-            .read_line(&mut line)
-            .expect("server readiness");
+        let mut process =
+            ChildProcess::spawn(unseeded::command(env!("CARGO_BIN_EXE_azure-double")).args([
+                "start",
+                "--portal-port",
+                "0",
+                "--resource-manager-port",
+                "0",
+                "--authority-port",
+                "0",
+                "--graph-port",
+                "0",
+                "--key-vault-port",
+                "0",
+                "--output",
+                "json",
+            ]));
+        let line = process.line();
         let ready: Value = serde_json::from_str(&line).expect("JSON readiness");
         let origin = ready["endpoints"]["keyVault"]
             .as_str()
@@ -97,7 +75,7 @@ impl Server {
         );
         configure(portal, authority, &secret, purge_protection);
         Self {
-            _child: child,
+            _process: process,
             address: origin
                 .strip_prefix("http://")
                 .expect("HTTP test endpoint")

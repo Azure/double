@@ -3,25 +3,26 @@
 //! that trusts only the installation root sets and gets a secret through one vault's own name.
 //! Tokens come from the product's own authority.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
 use std::{fs, process};
 
+use child_process::{ChildProcess, HANG_LIMIT};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
 const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
@@ -379,48 +380,23 @@ fn export_root(state: &Scratch) -> CertificateDer<'static> {
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and
 /// reaps the process.
 struct Server {
-    child: Child,
+    _process: ChildProcess,
     ready: Value,
 }
 
 impl Server {
     fn start(state: &Scratch, args: &[&str]) -> Self {
-        let mut child = unseeded::command(BIN)
-            .args(args)
-            .env("XDG_STATE_HOME", &state.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
+        let mut process = ChildProcess::spawn(
+            unseeded::command(BIN)
+                .args(args)
+                .env("XDG_STATE_HOME", &state.0),
+        );
+        let line = process.line();
         let ready = serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
-        Self { child, ready }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        Self {
+            _process: process,
+            ready,
+        }
     }
 }
 

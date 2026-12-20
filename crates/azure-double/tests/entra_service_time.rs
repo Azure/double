@@ -12,6 +12,9 @@
 #[path = "support/authority.rs"]
 #[expect(dead_code, reason = "these tests need only the request helpers")]
 mod authority;
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/graph.rs"]
 #[expect(
     dead_code,

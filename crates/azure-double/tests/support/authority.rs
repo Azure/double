@@ -2,11 +2,8 @@
 
 use std::{
     fmt::Write as _,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{Read as _, Write as _},
     net::TcpStream,
-    process::{Child, Stdio},
-    sync::mpsc,
-    thread,
     time::Duration,
 };
 
@@ -19,6 +16,7 @@ use ring::{
 };
 use serde_json::{Value, json};
 
+use super::child_process::ChildProcess;
 use super::unseeded;
 
 /// How long the tests wait for the host to start or answer.
@@ -26,25 +24,18 @@ pub const LIMIT: Duration = Duration::from_secs(60);
 
 /// A running `azure-double start` with every listener on a free port.
 pub struct Host {
-    child: Child,
+    _process: ChildProcess,
     /// The management and portal origin.
     pub portal: String,
     /// The authority origin.
     pub authority: String,
 }
 
-impl Drop for Host {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 impl Host {
     /// Starts the host and waits for its readiness line.
     pub fn start() -> Self {
-        let mut child = unseeded::command(env!("CARGO_BIN_EXE_azure-double"))
-            .args([
+        let mut process =
+            ChildProcess::spawn(unseeded::command(env!("CARGO_BIN_EXE_azure-double")).args([
                 "start",
                 "--portal-port",
                 "0",
@@ -58,30 +49,13 @@ impl Host {
                 "0",
                 "--output",
                 "json",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("host starts");
-        let stdout = child.stdout.take().expect("stdout");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(result);
-        });
-        let line = match receiver.recv_timeout(LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("host readiness failed: {other:?}");
-            }
-        };
+            ]));
+        let line = process
+            .line_within(LIMIT)
+            .unwrap_or_else(|silence| panic!("host readiness failed: {silence}"));
         let ready: Value = serde_json::from_str(&line).expect("startup JSON");
         Self {
-            child,
+            _process: process,
             portal: ready["endpoints"]["portal"]
                 .as_str()
                 .expect("portal")

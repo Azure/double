@@ -6,6 +6,9 @@
 //! No provider in this build serves a Resource Manager write, so a write here is one the server
 //! answers itself as unrouted. The unit tests in `requests.rs` cover a write that a route answers.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/instance.rs"]
 #[expect(
     dead_code,

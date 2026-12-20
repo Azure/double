@@ -8,6 +8,9 @@
 
 #[path = "support/authority.rs"]
 mod authority;
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/tenancy.rs"]
 mod tenancy;
 #[path = "support/unseeded.rs"]

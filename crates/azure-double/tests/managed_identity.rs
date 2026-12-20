@@ -12,23 +12,20 @@
 //! loopback addresses, and check that it refuses 169.254.169.254 clearly when the address is
 //! missing.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests don't signal the process")]
+mod child_process;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
-use std::time::Duration;
+use std::process::{Command, ExitStatus};
 
+use child_process::{ChildProcess, HANG_LIMIT};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
-/// How often a test checks whether a child process has exited.
-const POLL: Duration = Duration::from_millis(10);
 /// An IMDS token request's path and query.
 const IMDS_TOKEN: &str =
     "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net";
@@ -559,8 +556,7 @@ fn start_help_describes_the_managed_identity_options() {
 /// Runs `start` with every other listener's port set to 0 and `args`, for a command that's
 /// expected to stop before it's ready.
 fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    let child = start_command(args).spawn().expect("azure-double starts");
-    finish(child, HANG_LIMIT)
+    ChildProcess::spawn(&mut start_command(args)).finish()
 }
 
 fn start_command(args: &[&str]) -> Command {
@@ -577,19 +573,12 @@ fn start_command(args: &[&str]) -> Command {
             command.args([option, "0"]);
         }
     }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     command
 }
 
 /// A server started by a test. Dropping it kills and reaps the process.
-struct Server {
-    child: Option<Child>,
-    lines: Receiver<String>,
-}
+struct Server(ChildProcess);
 
 impl Server {
     /// Starts with `--output json`.
@@ -601,27 +590,7 @@ impl Server {
 
     /// Starts with `args`, and the banner unless they ask for JSON.
     fn start_banner(args: &[&str]) -> Self {
-        let mut child = start_command(args).spawn().expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Self {
-            child: Some(child),
-            lines,
-        }
+        Self(ChildProcess::spawn(&mut start_command(args)))
     }
 
     /// The readiness object on the first line.
@@ -632,48 +601,8 @@ impl Server {
 
     /// The next line of standard output. Panics with standard error if none arrives in time.
     fn next_line(&mut self) -> String {
-        if let Ok(line) = self.lines.recv_timeout(HANG_LIMIT) {
-            return line;
-        }
-        let mut child = self.child.take().expect("the server is still running");
-        let _ = child.kill();
-        let (_, _, stderr) = finish(child, HANG_LIMIT);
-        panic!("azure-double printed no line in time; standard error: {stderr}");
+        self.0.line()
     }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-/// Waits up to `limit` for `child` to exit and returns its status, standard output, and standard
-/// error. Kills it and panics if it doesn't exit in time.
-fn finish(mut child: Child, limit: Duration) -> (ExitStatus, String, String) {
-    let polls = limit.as_millis() / POLL.as_millis();
-    for _ in 0..polls {
-        if let Some(status) = child.try_wait().expect("the exit status is readable") {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stdout.take() {
-                pipe.read_to_string(&mut stdout)
-                    .expect("standard output is UTF-8");
-            }
-            if let Some(mut pipe) = child.stderr.take() {
-                pipe.read_to_string(&mut stderr)
-                    .expect("standard error is UTF-8");
-            }
-            return (status, stdout, stderr);
-        }
-        thread::sleep(POLL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    panic!("azure-double did not exit within {limit:?}");
 }
 
 /// The managed identity listener's endpoint in readiness.

@@ -1,49 +1,33 @@
 //! Starts the built CLI and exercises the live portal over loopback HTTP.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+#[path = "support/child_process.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests read only the first line and the exit status"
+)]
+mod child_process;
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Command, Stdio};
+
+use child_process::{ChildProcess, HANG_LIMIT};
 use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-const TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(unix)]
-const STEP: Duration = Duration::from_millis(20);
 
+/// A started portal, killed and reaped when dropped.
 struct Portal {
-    child: Child,
+    process: ChildProcess,
     ready: String,
 }
 
 impl Portal {
     fn start() -> Self {
-        let mut child = Command::new(BIN)
-            .args(["portal", "start", "--output", "json"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let output = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let result = BufReader::new(output).read_line(&mut line).map(|_| line);
-            let _ = sender.send(result);
-        });
-        let ready = match receiver.recv_timeout(TIMEOUT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("the portal did not report readiness: {result:?}");
-            }
-        };
-        Self { child, ready }
+        let mut process =
+            ChildProcess::spawn(Command::new(BIN).args(["portal", "start", "--output", "json"]));
+        let ready = process.line();
+        Self { process, ready }
     }
 
     fn port(&self) -> u16 {
@@ -58,19 +42,10 @@ impl Portal {
     }
 }
 
-impl Drop for Portal {
-    fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-}
-
 fn request(port: u16, method: &str, path: &str) -> (u16, String, Vec<u8>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the portal accepts loopback");
     stream
-        .set_read_timeout(Some(TIMEOUT))
+        .set_read_timeout(Some(HANG_LIMIT))
         .expect("the socket timeout is set");
     write!(
         stream,
@@ -214,34 +189,18 @@ fn sigterm_stops_the_portal_with_status_0() {
 /// that the port no longer accepts connections.
 #[cfg(unix)]
 fn stops_with_status_0(signal: &str) {
-    let mut portal = Portal::start();
+    let portal = Portal::start();
     let port = portal.port();
     assert_eq!(request(port, "GET", "/").0, 200);
 
     let sent = Command::new("kill")
-        .args([format!("-{signal}"), portal.child.id().to_string()])
+        .args([format!("-{signal}"), portal.process.id().to_string()])
         .status()
         .expect("kill runs");
     assert!(sent.success(), "kill -{signal} failed: {sent}");
 
-    // Polls in fixed steps for up to TIMEOUT, so the test reads no clock.
-    let mut waited = Duration::ZERO;
-    let status = loop {
-        if let Some(status) = portal
-            .child
-            .try_wait()
-            .expect("the exit status is readable")
-        {
-            break status;
-        }
-        assert!(
-            waited < TIMEOUT,
-            "the portal kept running after SIG{signal}"
-        );
-        thread::sleep(STEP);
-        waited += STEP;
-    };
-    assert_eq!(status.code(), Some(0), "SIG{signal}: {status}");
+    let (status, _, stderr) = portal.process.finish();
+    assert_eq!(status.code(), Some(0), "SIG{signal}: {status}; {stderr}");
     assert!(
         TcpStream::connect(("127.0.0.1", port)).is_err(),
         "the port still accepts connections after SIG{signal}"

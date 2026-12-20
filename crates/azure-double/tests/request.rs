@@ -3,27 +3,28 @@
 //! `GET /api/management/requests` shows the newest entries. `start --request-log <path>` also
 //! appends each entry to a file as one line of JSON.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
+use std::process::{Command, Output, Stdio};
 use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use azure_double_ambient::SystemClock;
 
+use child_process::{ChildProcess, HANG_LIMIT};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 /// The number of entries the log keeps, as `docs/management.md` documents it.
 const RING_SIZE: usize = 1000;
 /// A path that no Azure service API defines, so no provider route serves it on any listener.
@@ -701,7 +702,7 @@ fn stderr(output: &Output) -> String {
 /// An instance started by a test, with the endpoints from its first line. Dropping it kills and
 /// reaps the process.
 struct Server {
-    child: Child,
+    _process: ChildProcess,
     endpoints: Value,
 }
 
@@ -719,36 +720,12 @@ impl Server {
         }
         args.extend(["--output", "json"]);
         args.extend(extra);
-        let mut child = unseeded::command(BIN)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
+        let mut process = ChildProcess::spawn(unseeded::command(BIN).args(&args));
+        let line = process.line();
         let ready: Value =
             serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
         Self {
-            child,
+            _process: process,
             endpoints: ready["endpoints"].clone(),
         }
     }
@@ -812,13 +789,6 @@ impl Server {
             .stdin(Stdio::null())
             .output()
             .expect("azure-double runs")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

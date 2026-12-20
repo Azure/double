@@ -2,6 +2,9 @@
 //! the running services in `GET /api/status` and `GET /api/management/service`, the answers for a
 //! service that was not started, and the refusal of a plan before any listener binds.
 
+#[path = "support/child_process.rs"]
+#[expect(dead_code, reason = "these tests read only the first line")]
+mod child_process;
 #[path = "support/instance.rs"]
 #[expect(
     dead_code,
