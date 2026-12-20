@@ -255,7 +255,27 @@ fn output_schema(step: &Step, dir: &Path, findings: &mut Vec<String>) -> Option<
         ));
         return None;
     }
-    let schema = fs::read_to_string(dir.join(location))
+    // The file must stay in the workflow's directory once `..` and links resolve, so nothing
+    // outside it is read.
+    let inside = format!("output schema `{location}` must stay inside the workflow's directory");
+    if path.components().any(|part| part == Component::ParentDir) {
+        findings.push(inside);
+        return None;
+    }
+    let root = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let text = match (dir.join(location).canonicalize(), root.canonicalize()) {
+        (Ok(file), Ok(root)) if file.starts_with(&root) => fs::read_to_string(file),
+        (Ok(_), Ok(_)) => {
+            findings.push(inside);
+            return None;
+        }
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    };
+    let schema = text
         .map_err(|error| error.to_string())
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
     match schema {
