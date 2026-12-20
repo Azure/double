@@ -139,6 +139,16 @@ The report's heading line is `Contribution review: <result>`, sometimes after `#
 
 To review in a session instead, fetch the target, run `copilot --agent contribution-review` in your worktree, and ask for the review, naming the commit you fetched, for example "Review my local change against commit 0123abc, using the review instructions from that commit." Paste your proposed title and description after the request. For a stacked branch, fetch and name the preceding branch's commit. Start a new session for each review. Don't reuse the session that wrote the change.
 
+### The review on GitHub
+
+Run the contribution review locally, as [the steps above](#review-your-change-with-the-contribution-review-agent) describe; that is the review that works.
+
+A [GitHub Agentic Workflow](https://github.github.com/gh-aw/), [contribution-review-command.md](.github/workflows/contribution-review-command.md), is a trial of the same review as a `/contribution-review` command from someone with write access. Under the repository's integrity policy it publishes nothing: the policy withholds every pull request's diff, so a deterministic job skips the agent and the command spends no AI credits. [What it can read](docs/contribution-review-workflows.md#what-it-can-read) explains why. Nothing runs automatically, so opening or updating a pull request can't spend the project's AI budget. The hosted command is unverified until the trial runs in [contribution review workflow](docs/contribution-review-workflows.md#check-the-workflow) are linked there; that page also describes what it may do and spend.
+
+If you can't run an AI agent, follow the draft procedure in the [pull request instructions](.github/instructions/pull-requests.instructions.md), and ask a maintainer to run the contribution review locally on the draft and after each push.
+
+After you edit the workflow, install [GitHub Agentic Workflows](https://github.github.com/gh-aw/setup/quick-start/) v1.4.8 (`gh extension install github/gh-aw --pin v1.4.8`; `gh aw version` confirms it), run `gh aw compile --strict`, and commit the regenerated `.lock.yml` file with it.
+
 ## Contributor License Agreement
 
 All contributions must be made subject to Microsoft's [Contributor License Agreement (CLA)](https://cla.opensource.microsoft.com/), declaring that you have the right to, and actually do, grant us the rights to use your contribution.
