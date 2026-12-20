@@ -596,7 +596,7 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 7] = [
+const VALID: [(&str, Edit); 9] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -623,6 +623,18 @@ const VALID: [(&str, Edit); 7] = [
         "branch that holds with a block whose fields list their values",
         |w| {
             holds(w, "block-fields.schema.json", "/listed");
+        },
+    ),
+    (
+        "branch that holds with a required input the step reads",
+        |w| {
+            holds(w, "block-fields.schema.json", "/read_input");
+        },
+    ),
+    (
+        "branch that holds with a required input that may be null",
+        |w| {
+            holds(w, "block-fields.schema.json", "/nullable_input");
         },
     ),
 ];
@@ -1222,6 +1234,12 @@ const CASES: &[(&str, &str, Edit)] = &[
          a string or null",
         |w| holds(w, "block-fields.schema.json", "/numbered_input"),
     ),
+    (
+        "hold whose required input names no input the step reads",
+        "step `select-scope`: branch hold `/unread_input` names a block whose required `input` \
+         lists no workflow input that the step reads",
+        |w| holds(w, "block-fields.schema.json", "/unread_input"),
+    ),
 ];
 
 /// Cases that only the validator rejects: JSON Schema can't follow paths through the steps or
@@ -1259,6 +1277,7 @@ const CHECKER_ONLY: &[&str] = &[
     "hold whose cause is a constant number",
     "hold whose clears lists no string",
     "hold whose input lists neither a string nor null",
+    "hold whose required input names no input the step reads",
 ];
 
 #[test]

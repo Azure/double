@@ -532,18 +532,26 @@ fn admits(node: &Value, kinds: &[&str], readable: impl Fn(&Value) -> bool) -> bo
         Some(Value::Array(list)) => list.iter().any(|named| named == kind),
         Some(_) => false,
     };
+    let Some(values) = allowed(node) else {
+        return kinds.iter().any(|kind| typed(kind));
+    };
+    let fits =
+        |value: &Value| kinds.contains(&type_of(value)) && typed(type_of(value)) && readable(value);
+    values.into_iter().any(fits)
+}
+
+/// The values that a schema node's `const` and `enum` both allow, or `None` when it has neither.
+fn allowed(node: &Value) -> Option<Vec<&Value>> {
     let (only, listed) = (node.get("const"), node.get("enum"));
     if only.is_none() && listed.is_none() {
-        return kinds.iter().any(|kind| typed(kind));
+        return None;
     }
     let listed = listed.map(|all| all.as_array().map_or(&[][..], Vec::as_slice));
     let allowed = |value: &&Value| {
         only.is_none_or(|only| only == *value) && listed.is_none_or(|all| all.contains(value))
     };
-    let fits =
-        |value: &Value| kinds.contains(&type_of(value)) && typed(type_of(value)) && readable(value);
     let values = only.into_iter().chain(listed.into_iter().flatten());
-    values.filter(allowed).any(fits)
+    Some(values.filter(allowed).collect())
 }
 
 /// How a schema on the way to a block differs from an object, as a finding names it: it allows
@@ -562,8 +570,14 @@ fn unlike_object(node: &Value) -> Option<&'static str> {
 /// Why the hold `pointer`, followed through `schema`, the output schema at `file` in the directory
 /// `base`, where every file its references name sits, doesn't name a block the runner can read,
 /// or `None` when it does. The schemas on the way, the block, and its fields use only the
-/// keywords this check reads.
-fn unfit_hold(schema: &Value, file: &str, base: &Path, pointer: &str) -> Option<String> {
+/// keywords this check reads. `resumable` lists the workflow inputs the step reads.
+fn unfit_hold(
+    schema: &Value,
+    file: &str,
+    base: &Path,
+    pointer: &str,
+    resumable: &[&str],
+) -> Option<String> {
     let Some(tokens) = decoded(pointer) else {
         return Some(NOT_A_PROPERTY.into());
     };
@@ -595,22 +609,37 @@ fn unfit_hold(schema: &Value, file: &str, base: &Path, pointer: &str) -> Option<
     }
     match follow(here, Role::Block) {
         Err(problem) => Some(problem),
-        Ok(block) => unfit_block(&block),
+        Ok(block) => unfit_block(&block, resumable),
     }
 }
 
 /// Why the block at `block` can't hold the run, or `None` when it can. A block is an object
 /// that, when its properties are closed, declares `cause` and `clears`, and a `const` or an
-/// `enum` on it lists such an object that a hold can read. Each of `cause` and `clears` that it
-/// declares admits the string the runner reads, and an `input` it declares admits a string or
-/// null.
-fn unfit_block(block: &Located) -> Option<String> {
+/// `enum` on it lists such an object that a hold can read and whose `input`, when it names one,
+/// is in `resumable`. Each of `cause` and `clears` that it declares admits the string the runner
+/// reads, and an `input` it declares admits a string or null. When the block requires an `input`
+/// that can only be one of some strings, one of them is in `resumable`, a workflow input that the
+/// step reads, so that its new version resumes the run.
+fn unfit_block(block: &Located, resumable: &[&str]) -> Option<String> {
     let node = &block.node;
+    let required = node.get("required").and_then(Value::as_array);
+    let required = required.is_some_and(|all| all.iter().any(|name| name == "input"));
     let declared = |name: &str| node.get("properties").and_then(|p| p.get(name));
     let closed = node.get("additionalProperties") == Some(&Value::Bool(false));
     let lacks = closed && (declared("cause").is_none() || declared("clears").is_none());
     if !admits(node, &["object"], |value| Hold::read(value).is_ok()) || lacks {
         return Some(CANT_HOLD.into());
+    }
+    let resumed = |value: &Value| {
+        let input = value.get("input").and_then(Value::as_str);
+        Hold::read(value).is_ok() && input.is_none_or(|input| resumable.contains(&input))
+    };
+    if !admits(node, &["object"], resumed) {
+        return Some(
+            "names a block whose `const` or `enum` lists only blocks whose `input` isn't a \
+             workflow input that the step reads"
+                .into(),
+        );
     }
     let fields: [(&str, &[&str]); 3] = [
         ("cause", &["string"]),
@@ -625,8 +654,21 @@ fn unfit_block(block: &Located) -> Option<String> {
                 let kinds = kinds.join(" or ");
                 Some(format!("names a block whose `{field}` can't be a {kinds}"))
             }
+            Ok(here) if field == "input" && required && !resumes(&here.node, resumable) => Some(
+                "names a block whose required `input` lists no workflow input that the step reads"
+                    .into(),
+            ),
             Ok(_) => None,
         }
+    })
+}
+
+/// Whether an `input` schema node can name an input in `resumable`, or isn't limited to a list
+/// of strings.
+fn resumes(node: &Value, resumable: &[&str]) -> bool {
+    let named = |value: &&Value| value.as_str().is_some_and(|name| resumable.contains(&name));
+    allowed(node).is_none_or(|values| {
+        !values.iter().all(|value| value.is_string()) || values.iter().any(named)
     })
 }
 
@@ -714,7 +756,12 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<(&Value, &Path)>
             continue;
         };
         let file = step.output_schema.as_deref().unwrap_or_default();
-        if let Some(problem) = unfit_hold(schema, file, base, hold) {
+        let read = step.inputs.iter().flatten();
+        let resumable: Vec<&str> = read
+            .filter(|input| workflow.inputs.contains(input))
+            .map(String::as_str)
+            .collect();
+        if let Some(problem) = unfit_hold(schema, file, base, hold, &resumable) {
             findings.push(format!("branch hold `{hold}` {problem}"));
         }
     }

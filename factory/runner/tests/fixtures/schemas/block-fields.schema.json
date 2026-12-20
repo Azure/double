@@ -19,6 +19,21 @@
     },
     "numbered_cause": { "type": "object", "properties": { "cause": { "const": 0 } } },
     "numbered_clears": { "type": "object", "properties": { "clears": { "enum": [0, true] } } },
-    "numbered_input": { "type": "object", "properties": { "input": { "enum": [1, false] } } }
+    "numbered_input": { "type": "object", "properties": { "input": { "enum": [1, false] } } },
+    "read_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "const": "versions" } }
+    },
+    "nullable_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "enum": [null, "target-base"] } }
+    },
+    "unread_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "enum": ["target-base", "select-scope"] } }
+    }
   }
 }
