@@ -3,22 +3,22 @@
 //! through the commands and over HTTP, changes it at the version it read, and checks that every
 //! refusal says what to do.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+use child::{Child, HANG_LIMIT};
+
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Bounds every wait, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
 const RILEY: &str = "ded2defb-c2bf-4711-8e60-3473f73e3b6a";
 const GINA: &str = "1998e93e-4baa-4034-8942-e2fa1562aece";
@@ -656,7 +656,7 @@ fn stderr(output: &Output) -> String {
 /// An instance started by a test, with the portal address from its first line. Dropping it kills
 /// and reaps the process.
 struct Server {
-    child: Child,
+    _child: Child,
     portal: String,
 }
 
@@ -673,39 +673,16 @@ impl Server {
             args.extend([option, "0"]);
         }
         args.extend(["--output", "json"]);
-        let mut child = unseeded::command(BIN)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("azure-double starts");
-        let stdout = child.stdout.take().expect("standard output is piped");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = sender.send(read);
-        });
-        let line = match receiver.recv_timeout(HANG_LIMIT) {
-            Ok(Ok(line)) if !line.is_empty() => line,
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("the server printed no first line ({other:?}); standard error: {stderr}");
-            }
-        };
-        let ready: Value =
-            serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}: {line:?}"));
+        let mut child = Child::spawn(unseeded::command(BIN).args(&args));
+        let ready = child.ready();
         let portal = ready["endpoints"]["portal"]
             .as_str()
             .expect("a portal endpoint")
             .to_owned();
-        Self { child, portal }
+        Self {
+            _child: child,
+            portal,
+        }
     }
 
     fn port(&self) -> u16 {
@@ -742,13 +719,6 @@ impl Server {
             .stdin(Stdio::null())
             .output()
             .expect("azure-double runs")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

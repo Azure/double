@@ -6,6 +6,9 @@
 //!
 //! Tokens come from the product's own authority.
 
+#[expect(dead_code, reason = "these tests use only part of the process helper")]
+#[path = "support/child.rs"]
+mod child;
 #[path = "support/instance.rs"]
 #[expect(
     dead_code,

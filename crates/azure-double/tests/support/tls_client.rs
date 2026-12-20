@@ -9,16 +9,13 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
-use std::time::Duration;
 
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+use super::child::HANG_LIMIT;
 use super::unseeded;
-
-/// Bounds every read, so a hung server fails the test instead of stalling the run.
-const HANG_LIMIT: Duration = Duration::from_secs(10);
 
 /// A state directory of the test's own, for `XDG_STATE_HOME`, removed when dropped.
 pub struct StateHome(PathBuf);
