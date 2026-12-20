@@ -14,6 +14,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
+use crate::rust_files::rust_files;
 use crate::{cargo, succeeded, workspace_lints, workspace_root};
 
 const EXPECT_MARKER: &str = "// expect-lint:";
@@ -81,10 +82,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 fn expected_lints(fixtures: &Path) -> Result<Lints, Box<dyn Error>> {
     let crate_root = Path::new("src").join("lib.rs");
     let mut lints = Lints::new();
-    for file in rust_files(&fixtures.join("src"))? {
-        let relative = relative_to(fixtures, &file);
+    for file in rust_files(fixtures, Path::new("src"), &[])? {
+        let relative = PathBuf::from(&file);
         if relative != crate_root {
-            lints.insert(relative, expected_in(&fs::read_to_string(&file)?));
+            lints.insert(
+                relative,
+                expected_in(&fs::read_to_string(fixtures.join(&file))?),
+            );
         }
     }
     Ok(lints)
@@ -96,19 +100,6 @@ fn expected_in(source: &str) -> BTreeSet<String> {
         .filter_map(|line| line.trim().strip_prefix(EXPECT_MARKER))
         .map(|lint| lint.trim().to_owned())
         .collect()
-}
-
-fn rust_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            files.extend(rust_files(&path)?);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            files.push(path);
-        }
-    }
-    Ok(files)
 }
 
 fn clippy_lints(root: &Path, fixtures: &Path) -> Result<Lints, Box<dyn Error>> {

@@ -24,6 +24,7 @@ mod release;
 #[cfg(test)]
 mod required_checks;
 mod run;
+mod rust_files;
 mod workspace_lints;
 
 use std::env;
@@ -65,7 +66,8 @@ Tasks:
                  [--output-directory <directory>]
   coverage (--check | --refresh) [<root>]
                  Check that the operations snapshot matches the spec pins in
-                 docs/services/services.yaml; --refresh first reads the
+                 docs/services/services.yaml and that each route answers the
+                 method and path of its operation; --refresh first reads the
                  snapshot again from the specs repository
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.

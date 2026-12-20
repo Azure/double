@@ -41,7 +41,8 @@ Tasks:
                  [--output-directory <directory>]
   coverage (--check | --refresh) [<root>]
                  Check that the operations snapshot matches the spec pins in
-                 docs/services/services.yaml; --refresh first reads the
+                 docs/services/services.yaml and that each route answers the
+                 method and path of its operation; --refresh first reads the
                  snapshot again from the specs repository
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.
@@ -386,7 +387,11 @@ Each run writes to a fresh `contoso-dotnet-sample-<run ID>` child of `--output-d
 
 ## cargo xtask coverage
 
-This task checks the operations snapshot of each service whose entry in the [service registry](services/services.yaml) has a `spec` pin: a commit of [azure-rest-api-specs](https://github.com/Azure/azure-rest-api-specs), the API version Azure Double emulates, and the specification files. When a provider emulates several API versions, the pin names the newest one. The Key Vault pin names `2026-04-01`, and the provider also serves `7.4` and `7.5`. [xtask/src/coverage.rs](../xtask/src/coverage.rs) holds the task.
+This task checks the operations snapshot and the routes of each service whose entry in the [service registry](services/services.yaml) has a `spec` pin: a commit of [azure-rest-api-specs](https://github.com/Azure/azure-rest-api-specs), the API version Azure Double emulates, and the specification files. When a provider emulates several API versions, the pin names the newest one. The Key Vault pin names `2026-04-01`, and the provider also serves `7.4` and `7.5`. [xtask/src/coverage.rs](../xtask/src/coverage.rs) holds the task.
+
+A route names the operation it answers in the `operation` field of a [`Route`](../crates/azure-double-provider/src/lib.rs) expression, as `operation: Some("GetSecret")`. The task reads `Route { ... }` expressions, including a path such as `provider::Route { ... }`, from the Rust sources under each `src` folder in `crates`. It skips every file under a `tests` folder, and it does read `#[cfg(test)]` modules in a `src` file, so a unit test that writes a `Route` with an operation counts as a route. It reads tokens, so a comment, a string, another struct's field, or a `Route { ... }` pattern doesn't count, including one nested in a tuple or an `Option` in a `match` arm, a `let`, an `if let`, a `for` loop, or a function parameter. A route belongs to the service whose `provider_crate` or `paths` contain its file, which the task reads with the factory's rules from [azure-double-service-registry](../crates/azure-double-service-registry/src/lib.rs).
+
+The route's method must be written as `Method::<NAME>`, or a path that ends in it, and be the operation's method. Its path must be a string literal, and the template must match the operation's path segment by segment. The literal text of each segment must be the same, and on the Resource Manager host it compares without regard to ASCII case. A `{capture}` matches a capture at the same place in the segment whatever its name, so `/items(key={id})` matches `/items(key={key})` but not `/items(id={key})`. A template can't hold a `?` query, because the server matches only the URI path. A pin's `optional_version` lists the operations whose final capture a route may leave out, or leave empty with a trailing `/`, because such a route answers the latest version. The Key Vault pin lists `GetSecret` and `UpdateSecret` for the clients that send those shapes.
 
 The operations of each pinned file live in [docs/services/specs.json](services/specs.json), so `--check` needs no network. Each entry there holds the service's `short` name, the `commit`, `api_version`, and `files` it was read at, and its `operations`, each with its `id`, `method`, `path`, `file`, and the `line` of its `operationId`. `--check` compares the `short`, `commit`, `api_version`, and `files` with the pin, and each operation's `file` with the pin's files. With `--refresh`, the task first reads each pinned file at its commit from `raw.githubusercontent.com` with `curl`, and writes the snapshot again. Run `--refresh` after adding or changing a pin, and commit the snapshot with the pin.
 
@@ -396,6 +401,10 @@ With `--check`, the task writes nothing and fails with one line for each finding
 - The snapshot's entry was read at another commit, API version, or set of files than its pin.
 - An operation in the entry comes from a file the pin doesn't list.
 - The snapshot holds a service without a pin.
+- A pin's `optional_version` names an operation that the pinned files don't define with a final capture.
+- A route names an operation that the pinned files don't define, or answers another method or path than the operation, or its template holds a query.
+- A route names an operation, but its method isn't written as `Method::<NAME>` or its path isn't a string literal.
+- A route outside every pinned service names an operation, or the files of more than one pinned service contain the route's file.
 
 [cargo xtask lint](#cargo-xtask-lint) runs the check.
 
@@ -403,16 +412,17 @@ With `--check`, the task writes nothing and fails with one line for each finding
 $ cargo xtask coverage --check
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
      Running `target/debug/xtask coverage --check`
-The operations snapshot matches the spec pins.
+The operations snapshot matches the spec pins, and each route answers its operation.
 ```
 
-This run follows a change that moves the Resource Manager pin to another API version without running `--refresh`:
+This run follows a change that swaps the operation names of the two subscription routes:
 
 ```console
 $ cargo xtask coverage --check
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
      Running `target/debug/xtask coverage --check`
-docs/services/specs.json doesn't match the spec pin of arm in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.
+crates/azure-double-arm/src/lib.rs:384 answers `GET /subscriptions`, but the pinned specification defines Subscriptions_Get as `GET /subscriptions/{subscriptionId}`. Name the operation the route answers.
+crates/azure-double-arm/src/lib.rs:391 answers `GET /subscriptions/{subscriptionId}`, but the pinned specification defines Subscriptions_List as `GET /subscriptions`. Name the operation the route answers.
 $ echo "exit $?"
 exit 1
 ```

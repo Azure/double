@@ -10,9 +10,10 @@
 # repository: a file, or a directory followed by `/**` for every file under it. A
 # `provider_crate` gives one crate directory under `crates/`. See
 # ../factory/workflows/service-build.md for when the build can edit that crate. `spec` pins the
-# REST specification of a service that has one: the full `commit` of Azure/azure-rest-api-specs,
-# the `api_version` Azure Double emulates, quoted, which is the newest one when it emulates
-# several, and the specification `files` at that commit.
+# REST specification of a service that has one: its `name`, the full `commit` of
+# Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which is the
+# newest one when it emulates several, the specification `files` at that commit, and, as
+# `optional_version`, the operations whose final version segment a route may leave out.
 # `cargo xtask coverage` reads each pin (../xtask.md).
 services:
   - short: entra
@@ -42,6 +43,7 @@ services:
       - docs/services/arm/**
       - tests/acceptance/arm/**
     spec:
+      name: Microsoft.Resources subscriptions
       commit: fa06e2af4f58983b56fcafb486e902eb36601b8d
       api_version: "2022-12-01"
       files:
@@ -56,10 +58,17 @@ services:
       - tests/acceptance/key-vault/**
     # The provider also serves 7.4 and 7.5; the pin names the newest version it serves.
     spec:
+      name: Key Vault secrets
       commit: fa06e2af4f58983b56fcafb486e902eb36601b8d
       api_version: "2026-04-01"
       files:
         - specification/keyvault/data-plane/Secrets/stable/2026-04-01/secrets.json
+      # A route may leave out the final version of these operations, or leave it empty, and then
+      # reads the latest version. Azure.Security.KeyVault.Secrets 4.12.0 leaves out the segment
+      # when no version is set, and the pinned azure-keyvault-secrets 4.12.0 Python client sends
+      # it empty with a trailing slash, as the comment on the routes in
+      # crates/azure-double-keyvault/src/routing.rs explains.
+      optional_version: [GetSecret, UpdateSecret]
   - short: managed-identity
     name: Managed identities for Azure resources
     source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview

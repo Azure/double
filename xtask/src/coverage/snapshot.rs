@@ -229,9 +229,12 @@ mod tests {
     fn pin() -> Pin {
         Pin {
             short: "vault".to_owned(),
+            name: "Vault secrets".to_owned(),
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "7.5".to_owned(),
             files: vec!["specification/vault/stable/7.5/secrets.json".to_owned()],
+            optional_version: Vec::new(),
+            owns: Vec::new(),
         }
     }
 
