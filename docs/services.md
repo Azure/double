@@ -1,8 +1,8 @@
-# Features
+# Services
 
 Each row names an emulated service, its status, the listener that receives its requests, and its operations matrix.
 
-## Services
+## Emulated Services
 
 | Service | Status | Listener | Operations |
 |---|---|---|---|

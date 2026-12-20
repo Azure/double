@@ -40,4 +40,4 @@ Both print the subscription `Contoso Test`. Delete the folder that `AZURE_CONFIG
 
 ## Use Your Own Application
 
-To use Azure Double from your own application, open the [guide of the service](features.md#services) it calls.
+To use Azure Double from your own application, open the [guide of the service](services.md) it calls.

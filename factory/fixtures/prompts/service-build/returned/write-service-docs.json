@@ -28,7 +28,7 @@
   "links": [
     { "target": "https://learn.microsoft.com/azure/azure-resource-manager/management/manage-resource-groups-python", "kind": "external" },
     { "target": "https://learn.microsoft.com/python/api/azure-mgmt-resource/azure.mgmt.resource.resourcemanagementclient", "kind": "external" },
-    { "target": "../../features.md", "kind": "relative" },
+    { "target": "../../services.md", "kind": "relative" },
     { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/create-or-update", "kind": "external" },
     { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/check-existence", "kind": "external" },
     { "target": "https://learn.microsoft.com/rest/api/resources/resource-groups/list", "kind": "external" },

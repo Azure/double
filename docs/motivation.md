@@ -44,7 +44,7 @@ The [factory](../CONTRIBUTING.md#the-factory) turns those questions into executa
 
 To judge whether the factory approach scales, compare the effort to add an operation, detect a change in service behavior, and restore fidelity after a change. Those measures complement the time it takes a developer to get useful feedback from a local test.
 
-A passing local test and a comparison with Azure answer different questions. The first shows what the application does against the fake. The second checks whether the fake reproduces the Azure behavior the test depends on. See [Support only proven behavior](design/principles.md#p3-support-only-proven-behavior) for how Azure Double handles unsupported operations. Start with the [features](features.md) and check the [service guides](features.md#services) for evidence and differences before deciding which tests to run locally.
+A passing local test and a comparison with Azure answer different questions. The first shows what the application does against the fake. The second checks whether the fake reproduces the Azure behavior the test depends on. See [Support only proven behavior](design/principles.md#p3-support-only-proven-behavior) for how Azure Double handles unsupported operations. Start with the [features](services.md) and check the [service guides](services.md) for evidence and differences before deciding which tests to run locally.
 
 ## What Azure Double Covers
 
