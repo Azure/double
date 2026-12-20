@@ -11,7 +11,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use instance::{HANG_LIMIT, Instance, send, send_on};
 use serde_json::{Value, json};
+use socket2::{Domain, Socket, Type};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
@@ -424,17 +425,49 @@ fn a_seed_that_cannot_be_imported_stops_start_before_any_listener_binds() {
 
 /// A free loopback port below every operating system's ephemeral range. Other tests bind port 0
 /// while this one runs, so a port released from a port 0 bind could go to one of their listeners
-/// before the server takes it, and the first connection would reach that listener instead.
-fn free_port_outside_the_ephemeral_range() -> u16 {
+/// before the server takes it, and the first connection would reach that listener instead. Tests
+/// that run at the same time pass different values of `lane`, so their searches start far apart
+/// and they don't choose the same port.
+fn free_port_outside_the_ephemeral_range(lane: u16) -> u16 {
     const FIRST: u16 = 20_000;
     const END: u16 = 32_768;
-    let offset =
-        u16::try_from(std::process::id() % u32::from(END - FIRST)).expect("a small offset");
-    let start = FIRST + offset;
+    const LANE_GAP: u32 = 4_000;
+    let offset = (std::process::id() + u32::from(lane) * LANE_GAP) % u32::from(END - FIRST);
+    let start = FIRST + u16::try_from(offset).expect("a small offset");
     (start..END)
         .chain(FIRST..start)
-        .find(|&port| TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .find(|&port| claim(port).is_ok())
         .expect("a free port below the ephemeral range")
+}
+
+/// A socket bound to `port` on 127.0.0.1 that never listens. The bind fails while another socket
+/// listens on the port, so it shows the port is free. A listening probe wouldn't do: a process
+/// another test spawns at that moment holds a copy of the probe until it runs its program, and
+/// until then the copy accepts connections to the port, then resets them when it closes. With
+/// `SO_REUSEADDR` on both sockets, as the server sets it, a copy of this probe doesn't keep the
+/// server from listening on the port either.
+fn claim(port: u16) -> std::io::Result<Socket> {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+    #[cfg(not(windows))]
+    socket.set_reuse_address(true)?;
+    socket.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)).into())?;
+    Ok(socket)
+}
+
+/// While a port's probe is open, connecting to the port is refused and the server can still
+/// listen on it, so a copy of the probe that outlives the search can neither take the test's first
+/// connection nor stop the server from starting. Windows doesn't copy sockets into a new process,
+/// and a bound socket there keeps another from binding its port.
+#[cfg(unix)]
+#[test]
+fn a_port_probe_takes_no_connection_and_leaves_the_port_to_the_server() {
+    let port = free_port_outside_the_ephemeral_range(1);
+    let _probe = claim(port).expect("the port is still free");
+    let refused = TcpStream::connect(("127.0.0.1", port)).expect_err("nothing listens");
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused, "{refused}");
+    let port = port.to_string();
+    let server = Instance::start(BIN, &["--authority-port", &port]);
+    assert_eq!(server.port("authority").to_string(), port);
 }
 
 /// A connection made as soon as the authority's port takes one, before start reports that it's
@@ -443,7 +476,7 @@ fn free_port_outside_the_ephemeral_range() -> u16 {
 fn a_connection_made_as_soon_as_the_authority_listens_finds_the_seeded_tenant() {
     let folder = folder("first-connection");
     let seed = contoso(&folder);
-    let port = free_port_outside_the_ephemeral_range();
+    let port = free_port_outside_the_ephemeral_range(0);
     let first = thread::spawn(move || {
         for _ in 0..HANG_LIMIT.as_millis() {
             match TcpStream::connect(("127.0.0.1", port)) {
