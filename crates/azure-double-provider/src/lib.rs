@@ -219,8 +219,8 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], [`Host::DevOps`] and [`Host::Blob`], which require an
-/// explicit listener option;
+/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`] and
+/// [`Host::AppConfiguration`], which require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -247,6 +247,9 @@ pub enum Host {
     /// with `--blob-port` or `--blob-origin`. A client reaches each public storage account's Blob
     /// service at `<account>.blob.core.windows.net`.
     Blob,
+    /// Azure App Configuration's data plane, which stores key-values. Its listener runs only with
+    /// `--app-configuration-port` or `--app-configuration-origin`.
+    AppConfiguration,
     /// The managed identity endpoint, which gives code running in Azure tokens for the identity
     /// Azure assigns it. It serves the Azure Instance Metadata Service (IMDS) token path,
     /// [`IMDS_TOKEN_PATH`], which released clients reach at `http://169.254.169.254`, and the
@@ -275,6 +278,7 @@ impl Host {
         Self::KeyVault,
         Self::DevOps,
         Self::Blob,
+        Self::AppConfiguration,
         Self::ManagedIdentity,
     ];
 
@@ -290,6 +294,7 @@ impl Host {
             Self::KeyVault => "keyVault",
             Self::DevOps => "devOps",
             Self::Blob => "blob",
+            Self::AppConfiguration => "appConfiguration",
             Self::ManagedIdentity => "managedIdentity",
         }
     }

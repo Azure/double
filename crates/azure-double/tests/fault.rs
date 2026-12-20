@@ -344,7 +344,7 @@ fn bad_rules_are_refused_with_what_to_do() {
         (
             "storage",
             json!({ "host": "storage", "path": "/subscriptions", "count": 1, "retryAfter": 1 }),
-            "portal, resourceManager, authority, graph, keyVault, devOps, blob, or managedIdentity",
+            "portal, resourceManager, authority, graph, keyVault, devOps, blob, appConfiguration, or managedIdentity",
         ),
         (
             "relative",
