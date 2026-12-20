@@ -10,7 +10,7 @@ Do not post credentials, private customer data, or security vulnerabilities in i
 
 ## Do each job one way
 
-Before you write code, read the [building blocks](docs/architecture.md#building-blocks) catalog. It names one home for each job that recurs in the repository, such as reading the service time, building an error body, starting a test instance, launching the portal's browser, or naming the base image. When your change needs one of those jobs, or a job that existing code already does, use that home. When the home lacks something your change needs, extend it in the same pull request. Don't add a second way to do the job. When your change adds a job that other code is likely to need, add its row to the catalog in the same pull request.
+Before you write code, read the [building blocks](docs/architecture.md#building-blocks) catalog. It names one home for each job that recurs in the repository, such as reading the service time, building an error body, starting a test instance, launching the portal's browser, or naming the base image. When your change needs one of those jobs, or a job that existing code already does, use that home. When the home lacks something your change needs, extend it in the same pull request. Don't add a second way to do the job. When your change adds a job that other code is likely to need, add its row to the catalog in the same pull request. A [weekly audit](docs/consistency-audit.md) finds jobs that the code does in more than one way and opens an issue for a maintainer to decide each one.
 
 ## Documentation for contributors
 

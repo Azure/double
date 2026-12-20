@@ -28,3 +28,4 @@ tests/acceptance/key-vault/*.py text eol=lf
 # Generated files keep the bytes their generator writes, so the final newline rule skips them.
 **/packages.lock.json linguist-generated
 tests/deny-fixtures/vendor/**/.cargo-checksum.json linguist-generated
+.github/workflows/*.lock.yml linguist-generated=true
