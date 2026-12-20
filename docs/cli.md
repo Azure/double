@@ -86,7 +86,7 @@ azure-double cloud register
 azure-double cloud unregister
 ```
 
-Register asks the running instance's portal for the cloud it serves, through the `cloud` field of [`GET /api/status`](portal.md#start-the-portal), so it registers the addresses and ports that instance serves at, not the defaults. When no instance answers, it changes nothing and names `azure-double start`. Register changes, for each client that is installed:
+Register asks the running instance's portal for the cloud it serves, through the `cloud` field of [`GET /api/status`](portal.md#pages-navigation-and-status), so it registers the addresses and ports that instance serves at, not the defaults. When no instance answers, it changes nothing and names `azure-double start`. Register changes, for each client that is installed:
 
 | Client | Register | Unregister |
 |---|---|---|
