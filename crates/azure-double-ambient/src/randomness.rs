@@ -64,8 +64,8 @@ impl Randomness {
     /// step, so a caller that counts its own positions can generate them from many threads.
     ///
     /// The seed and the position stay separate inputs to a 128-bit permutation, so two different
-    /// pairs give two different values before the version and variant bits are set. No two seeds
-    /// share their identifiers at every position, and neighboring seeds don't share shifted ones.
+    /// pairs give two different values before the version and variant bits are set. Setting those
+    /// bits drops six of the 128 bits, so two different pairs can still give the same identifier.
     ///
     /// ```
     /// use azure_double_ambient::Randomness;

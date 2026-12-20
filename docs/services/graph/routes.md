@@ -62,7 +62,7 @@ The [access-token claims reference](https://learn.microsoft.com/en-us/entra/iden
 | Setting | Meaning |
 | --- | --- |
 | `AZURE_DOUBLE_GRAPH_AUTHORITY` | An optional authority origin override; otherwise Graph uses the runtime's authority listener origin |
-| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. Send the same requests in the same order with the same seed to reproduce the error IDs. Otherwise Graph draws a seed from the host. Only `start` reads it, because only `start` serves Graph requests. A value that isn't a whole number stops `start` with a message that names the variable, and other commands, such as `--version` and `certificate`, ignore it. |
+| `AZURE_DOUBLE_GRAPH_SEED` | An optional seed for the `request-id` values in Graph's error responses, a whole number from 0 to 18446744073709551615. Send the same requests in the same order with the same seed to reproduce the error IDs. Otherwise Graph draws a seed from the host. Only a `start` that includes Graph validates this setting. An invalid value stops that startup. Other invocations ignore the value. |
 
 Use the [HTTPS listener options](../../cli.md#serve-a-listener-over-https) to serve Graph at `localhost` and trust the local certificate in the client. Graph reads the local HTTPS authority's discovery document and signing keys with the same trust as every provider, described in [What Azure Double trusts](../../cli.md#what-azure-double-trusts), and needs no root setting of its own. The audience and issuer claims identify the token; they do not choose network destinations.
 

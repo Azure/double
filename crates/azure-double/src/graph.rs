@@ -33,8 +33,8 @@ pub(crate) struct Settings {
     /// place of the instance's authority listener.
     pub(crate) authority: Option<String>,
     /// `AZURE_DOUBLE_GRAPH_SEED`: the seed of Graph's request identifiers, a whole number from 0
-    /// to 18446744073709551615. Without it, Graph draws a seed from the host. Only an instance
-    /// that serves requests, under `start`, reads it, so other commands ignore an invalid value.
+    /// to 18446744073709551615. Without it, Graph draws a seed from the host. Only a `start`
+    /// that includes Graph validates it; other invocations ignore the value.
     pub(crate) seed: Option<OsString>,
 }
 
@@ -121,7 +121,8 @@ impl Graph {
 
     /// Returns the next request identifier: 32 lowercase hexadecimal digits. Each identifier comes
     /// from the seed and the request's own position, so one seed and one request order give the
-    /// same identifiers, and different seeds give different ones.
+    /// same identifiers. Setting the GUID version and variant bits drops six bits, so different
+    /// seeds can still share an identifier.
     fn request_id(&self) -> String {
         let position = self.request_ids.fetch_add(1, Ordering::Relaxed);
         Randomness::guid_at(self.seed, position)
@@ -1285,8 +1286,9 @@ mod tests {
         (0..256).map(|_| graph.request_id()).collect()
     }
 
-    /// Neighboring seeds share no request identifier, so logs from two runs can tell their
-    /// requests apart by identifier.
+    /// Seeds 7 and 8 share none of their first 256 request identifiers, and each replays its own.
+    /// Adding the position to the seed, as an earlier derivation did, shifts one seed's identifiers
+    /// into its neighbor's.
     #[test]
     fn neighboring_seeds_share_no_request_identifier() {
         let seven = request_ids(7);
@@ -1300,8 +1302,9 @@ mod tests {
         );
     }
 
-    /// Seeds whose first generated identifiers agree outside the version bits still give
-    /// different request identifiers, because the whole seed reaches each one.
+    /// Seeds 7 and 217186915379526042 share none of their first 256 request identifiers. An earlier
+    /// derivation kept 64 bits of each seed's first GUID, where the version bits made these two
+    /// seeds give the same identifier at every position.
     #[test]
     fn seeds_that_differ_only_in_version_bits_share_no_request_identifier() {
         let seven = request_ids(7);
