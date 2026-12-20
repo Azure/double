@@ -1,6 +1,7 @@
 //! Rules for the scope and discovery outputs that compare them with each other and the design.
 use crate::{Defect, defect, external, registry::Registry};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
 /// The array at `key`, or nothing.
@@ -30,6 +31,22 @@ pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec
                 .any(|answer| text(answer, "question") == *question)
         })
         .map(|question| defect("question-unanswered", question))
+        .collect()
+}
+
+/// A reply to a route back keeps the step's earlier result, which the scenarios and the build
+/// already rest on, and adds only answers and gaps. Each other top-level field that differs from
+/// `earlier` is a defect, because the run returns straight to the build.
+pub(crate) fn kept(output: &Value, earlier: Option<&Value>) -> Vec<Defect> {
+    let (Some(output), Some(earlier)) = (output.as_object(), earlier.and_then(Value::as_object))
+    else {
+        return Vec::new();
+    };
+    let keys: BTreeSet<&String> = output.keys().chain(earlier.keys()).collect();
+    keys.into_iter()
+        .filter(|key| !["evidence_answers", "gaps"].contains(&key.as_str()))
+        .filter(|key| output.get(*key) != earlier.get(*key))
+        .map(|key| defect("changed-on-route-back", format!("`{key}`")))
         .collect()
 }
 

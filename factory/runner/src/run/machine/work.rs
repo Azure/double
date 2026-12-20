@@ -76,9 +76,15 @@ impl Run {
             let file = self.store.path(cited).display().to_string();
             text.replace(&format!("{{input:{name}}}"), &file)
         });
-        // A step reads the output of a step that routes back to it only once one has.
-        for source in self.workflow.routed_from(id) {
-            expanded = expanded.replace(&format!("{{input:{}}}", source.id), "none");
+        // A step reads the output of a step that routes back to it, and its own earlier output,
+        // only during a route back.
+        let routed = self
+            .workflow
+            .routed_from(id)
+            .map(|source| source.id.as_str());
+        let own = self.workflow.routed_to(id).then_some(id);
+        for name in routed.chain(own) {
+            expanded = expanded.replace(&format!("{{input:{name}}}"), "none");
         }
         expanded.push_str(&self.repair_section(id, inputs));
         let relative = format!("{}/prompt.md", self.dispatch(id));

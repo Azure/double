@@ -329,6 +329,25 @@ fn validate_rejects_unreachable_complete() {
     );
 }
 
+/// A route back returns to the step that took it, so a workflow whose only way to `complete`
+/// runs onward from a route back target is rejected: the build's own success blocks, and only
+/// its route back target goes on to complete.
+#[test]
+fn validate_rejects_completion_only_through_a_route_back() {
+    let mut workflow = service_build();
+    step(&mut workflow, "official-integration")["transitions"]["success"] = "blocked".into();
+    step(&mut workflow, "build-the-fake")["transitions"] = json!({
+        "success": "blocked",
+        "failure": "build-the-fake",
+        "branches": [{"when": "/artifacts", "to": "check-and-repair", "route_back": 1}],
+    });
+    let error = rejected(&Scratch::new("route-back-onward").validate(&workflow));
+    assert!(
+        error.contains("no path from `select-scope` reaches complete"),
+        "{error}"
+    );
+}
+
 /// Runs the validator on edited fixture text and returns the findings it must report.
 fn text_rejected(label: &str, text: &str) -> String {
     rejected(&Scratch::new(label).validate_text(text))

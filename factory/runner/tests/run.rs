@@ -1722,6 +1722,8 @@ fn needs_evidence_routes_back_and_resumes_the_build() {
     assert_eq!(fs::read_to_string(questions).unwrap(), ASKED);
     let prompt = fs::read_to_string(asked["prompt"].as_str().unwrap()).unwrap();
     assert_eq!(prompt.trim(), format!("Answer `{questions}`."));
+    let earlier = asked["inputs"]["discover"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(earlier).unwrap(), r#"{"found": 0}"#);
 
     let answer = ANSWERED;
     s.submit("r", "discover", answer, "1");
@@ -1885,4 +1887,88 @@ fn ordinary_success_to_the_route_back_target_is_not_a_route_back() {
     assert!(asked["inputs"]["build"].is_string(), "{asked}");
     s.submit("b", "discover", ANSWERED, "1");
     assert_eq!(s.next("b")["step"], "build");
+}
+
+/// Scope, discovery, and a build that may route back once to either of them.
+const TWO_WAYS: &str = r#"
+name: two-ways
+inputs: [request]
+required_checks: [built]
+start: scope
+steps:
+  - id: scope
+    kind: agent
+    agent: Linden
+    inputs: [request]
+    output_schema: any.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: discover, failure: scope }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: discover
+    kind: agent
+    agent: Marin
+    inputs: [scope]
+    output_schema: any.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: build, failure: discover }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope, discover]
+    output_schema: build.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [built]
+    transitions:
+      success: complete
+      failure: build
+      branches:
+        - when: /needs_evidence/scope
+          to: scope
+          route_back: 1
+        - when: /needs_evidence/discover
+          to: discover
+          route_back: 1
+    limits: { attempts: 4, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// At the limit, the blocked run names the open questions for every step the build asked, not
+/// only the first.
+#[test]
+fn route_back_limit_names_the_questions_for_every_step() {
+    let s = Scratch::new("route-back-both");
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let needs =
+        r#"{"type":"object","properties":{"scope":{"type":"array"},"discover":{"type":"array"}}}"#;
+    let build = format!(r#"{{"type":"object","properties":{{"needs_evidence":{needs}}}}}"#);
+    fs::write(s.work.join("build.schema.json"), build).unwrap();
+    fs::write(s.work.join("request.txt"), "widgets\n").unwrap();
+    s.start("r", TWO_WAYS, "100", &["request=request.txt"]);
+    s.next("r");
+    s.submit("r", "scope", "{}", "1");
+    s.next("r");
+    s.submit("r", "discover", "{}", "1");
+    assert_eq!(s.next("r")["step"], "build");
+    let both = r#"{"needs_evidence": {"scope": [{"question": "Which API version lists subscriptions?"}], "discover": [{"question": "Does the list page?"}]}}"#;
+    s.submit("r", "build", both, "1");
+    assert_eq!(s.next("r")["step"], "scope");
+    s.submit("r", "scope", "{}", "1");
+    assert_eq!(s.next("r")["step"], "build");
+    s.submit("r", "build", both, "1");
+
+    let next = s.next("r");
+    let blocked = &next["blocked"];
+    assert_eq!(blocked["cause"], "attempts", "{next}");
+    let when = blocked["resume_when"].as_str().unwrap();
+    assert!(
+        when.contains("from `scope`: Which API version lists subscriptions?"),
+        "{when}"
+    );
+    assert!(
+        when.contains("from `discover`: Does the list page?"),
+        "{when}"
+    );
 }

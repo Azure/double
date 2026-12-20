@@ -109,6 +109,12 @@ impl Workflow {
         })
     }
 
+    /// Whether a step routes back to `id`, so `id` reads its own earlier output during a route
+    /// back.
+    pub(crate) fn routed_to(&self, id: &str) -> bool {
+        self.routed_from(id).next().is_some()
+    }
+
     /// The steps that route back to `id`, whose outputs `id` reads while a route back is active.
     pub(crate) fn routed_from(&self, id: &str) -> impl Iterator<Item = &Step> {
         self.steps.iter().filter(move |step| {

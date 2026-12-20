@@ -347,7 +347,8 @@ impl Run {
 
     /// Maps each step input to its retained file: a workflow input's latest version, or the
     /// output of another step's latest passing result. While a route back to the step is active,
-    /// it also reads the output of the result that routed here.
+    /// it also reads the output of the result that routed here, and its own earlier output under
+    /// its own name, the result the asking step read.
     fn resolve(&self, step: &Step) -> Result<BTreeMap<String, String>, String> {
         let mut inputs = BTreeMap::new();
         for name in step.inputs.iter().flatten() {
@@ -376,6 +377,15 @@ impl Run {
             if let Some(output) = routed.and_then(|result| result.output.clone()) {
                 inputs.insert(caller, output);
             }
+            let earlier = self
+                .record
+                .results
+                .iter()
+                .rev()
+                .find(|result| result.step == step.id && result.passed);
+            if let Some(output) = earlier.and_then(|result| result.output.clone()) {
+                inputs.insert(step.id.clone(), output);
+            }
         }
         Ok(inputs)
     }
@@ -398,13 +408,16 @@ impl Run {
     }
 
     /// The latest passing result of `id` on `inputs`. A result that answered a route back also
-    /// read the asking step's output; it matches when its other inputs do and no route back is
-    /// active, so a walk keeps the answer.
+    /// read the asking step's output and its own earlier output; it matches when its other inputs
+    /// do and no route back is active, so a walk keeps the answer.
     fn reusable(&self, id: &str, inputs: &BTreeMap<String, String>) -> Option<&StepResult> {
-        let routed: Vec<&str> = self
+        let sources = self
             .workflow
             .routed_from(id)
-            .map(|source| source.id.as_str())
+            .map(|source| source.id.as_str());
+        let own = self.workflow.routed_to(id).then_some(id);
+        let routed: Vec<&str> = sources
+            .chain(own)
             .filter(|source| !inputs.contains_key(*source))
             .collect();
         self.record.results.iter().rev().find(|result| {

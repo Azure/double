@@ -119,6 +119,10 @@ const TESTS: &[harness::Test] = &[
         early::routed_back_questions_need_an_answer_or_a_gap,
     ),
     (
+        "routed_back_reply_keeps_the_earlier_result",
+        early::routed_back_reply_keeps_the_earlier_result,
+    ),
+    (
         "unimplemented_scenario_needs_a_reason",
         late::unimplemented_scenario_needs_a_reason,
     ),

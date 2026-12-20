@@ -206,6 +206,7 @@ fn placeholders(workflow: &Workflow, step: &Step) -> Vec<String> {
                 .routed_from(&step.id)
                 .any(|source| source.id == *name)
         })
+        .filter(|name| !(*name == step.id && workflow.routed_to(&step.id)))
         .map(|name| format!("`{{input:{name}}}` names no input of the step"))
         .collect()
 }
@@ -329,7 +330,9 @@ struct Edge {
 /// A predecessor, ordered by outgoing edge index so equal-length routes can be compared.
 type Parent = (usize, usize);
 
-/// Checks ordinary reachability and finds the shortest route that skips any required check.
+/// Checks ordinary reachability and finds the shortest route that skips any required check. A
+/// route back leads nowhere new, because its target returns to the step that routed back when
+/// it passes, so only the target itself counts as reached through one.
 fn paths(workflow: &Workflow) -> Vec<String> {
     let complete = workflow.steps.len();
     let index: HashMap<&str, usize> = workflow
@@ -347,6 +350,7 @@ fn paths(workflow: &Workflow) -> Vec<String> {
         .iter()
         .map(|step| {
             let passed = check_bits(workflow, &step.checks);
+
             edges(step)
                 .filter_map(|(to, success)| {
                     // `blocked` has no onward edges and cannot lead to completion.
@@ -359,7 +363,14 @@ fn paths(workflow: &Workflow) -> Vec<String> {
         })
         .chain([Vec::new()])
         .collect();
-    let reached = reachable(&graph, start, 0);
+    let mut reached = reachable(&graph, start, 0);
+    for (position, step) in workflow.steps.iter().enumerate() {
+        if reached[position].is_some() {
+            for target in routes(workflow, step) {
+                reached[target].get_or_insert((0, position));
+            }
+        }
+    }
     let mut findings = Vec::new();
     if reached[complete].is_none() {
         findings.push(format!(
@@ -381,6 +392,20 @@ fn paths(workflow: &Workflow) -> Vec<String> {
         ));
     }
     findings
+}
+
+/// The position of each route back target of `step`.
+fn routes<'w>(workflow: &'w Workflow, step: &'w Step) -> impl Iterator<Item = usize> + 'w {
+    step.transitions
+        .branches
+        .iter()
+        .filter(|branch| branch.route_back.is_some())
+        .filter_map(|branch| {
+            workflow
+                .steps
+                .iter()
+                .position(|target| target.id == branch.to)
+        })
 }
 
 /// Visits each vertex once, ignoring all edges that pass the check being tested.
@@ -448,13 +473,12 @@ fn check_bits(workflow: &Workflow, checks: &[String]) -> u64 {
         .fold(0, |bits, (position, _)| bits | (1 << position))
 }
 
-/// Each transition target with whether taking it means the step's checks passed.
+/// Each transition target with whether taking it means the step's checks passed. A route back
+/// isn't one: the run returns from its target to the step, as `paths` models.
 fn edges(step: &Step) -> impl Iterator<Item = (&str, bool)> {
     let rules = &step.transitions;
-    let success = rules
-        .success
-        .iter()
-        .chain(rules.branches.iter().map(|b| &b.to));
+    let branches = rules.branches.iter().filter(|b| b.route_back.is_none());
+    let success = rules.success.iter().chain(branches.map(|b| &b.to));
     success
         .map(|to| (to.as_str(), true))
         .chain(rules.failure.iter().map(|to| (to.as_str(), false)))

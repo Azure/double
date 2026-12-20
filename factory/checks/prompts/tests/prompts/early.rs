@@ -447,3 +447,30 @@ pub(crate) fn routed_back_questions_need_an_answer_or_a_gap() {
         );
     }
 }
+
+/// A reply to a route back keeps the step's earlier result, because the scenarios and the build
+/// already rest on it and the run returns straight to the build. Adding answers passes; changing
+/// the selected client version fails.
+pub(crate) fn routed_back_reply_keeps_the_earlier_result() {
+    let tree = Tree::new("route-back-kept");
+    let step = "select-scope";
+    let question = "Which API version lists subscriptions?";
+    let mut build = fixture("build-the-fake");
+    let mut needs = json!({});
+    needs[step] = json!([{ "question": question }]);
+    build["needs_evidence"] = needs;
+    let earlier = fixture(step);
+    let routed = [("build-the-fake", &build), (step, &earlier)];
+
+    let mut reply = earlier.clone();
+    reply["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The selected API version, 2022-12-01.",
+        "sources": ["https://learn.microsoft.com/rest/api/resources/subscriptions/list"]
+    }]);
+    tree.check_with(step, &reply, &routed).passes(step);
+
+    reply["clients"][0]["version"] = "23.0.0".into();
+    tree.check_with(step, &reply, &routed)
+        .names("select-scope: changed-on-route-back: `clients`");
+}

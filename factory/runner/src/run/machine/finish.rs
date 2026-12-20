@@ -146,14 +146,20 @@ impl Run {
             .iter()
             .find(|branch| asked(&branch.when).is_some_and(|value| chosen(&value)));
         match taken.map(|branch| (branch, branch.route_back)) {
-            Some((branch, Some(limit))) if self.routed_back(id) >= limit => {
-                let open = asked(&branch.when)
-                    .map(|value| questions(&value))
-                    .unwrap_or_default();
+            Some((_, Some(limit))) if self.routed_back(id) >= limit => {
+                let open: Vec<String> = step
+                    .transitions
+                    .branches
+                    .iter()
+                    .filter(|branch| branch.route_back.is_some())
+                    .filter_map(|branch| {
+                        let value = asked(&branch.when).filter(chosen)?;
+                        Some(format!("from `{}`: {}", branch.to, questions(&value)))
+                    })
+                    .collect();
                 let when = format!(
-                    "answers to what `{id}` still needs from `{}` after {limit} route backs: \
-                     {open}",
-                    branch.to
+                    "answers to what `{id}` still needs after {limit} route backs, {}",
+                    open.join("; ")
                 );
                 (BLOCKED.to_owned(), Some(when), None)
             }
