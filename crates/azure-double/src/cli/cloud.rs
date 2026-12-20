@@ -36,7 +36,9 @@ Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-po
 
 Registers the cloud a running Azure Double serves in the clients on this machine that keep a
 list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
-instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble.
+instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble
+under the default addressing, and after the name suffix, such as azure-double.localhost, under
+--addressing named.
 Before each change, the command states the change, what it affects, and the command that undoes
 it. It changes nothing else.
 
