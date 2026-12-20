@@ -64,7 +64,7 @@ cargo test --locked -p xtask --features engine --test artifact
 
 ## Container image test
 
-The [`container_image`](../xtask/tests/container_image.rs) test checks the [container image](container-image.md) that [`container/Containerfile`](../container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with `--network none` and a read-only root file system, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
+The [`container_image`](../xtask/tests/container_image.rs) test checks the [container image](container-image.md) that [`container/Containerfile`](../container/Containerfile) builds. It builds only with the `engine` feature of `xtask`, so `cargo xtask ci` doesn't run it. It builds the image with Podman from the Linux x86-64 executable that `AZURE_DOUBLE_LINUX_BINARY` names, runs it with a read-only root file system and the portal's port published on loopback, waits for the portal's readiness answer, runs a management operation, and checks that the container runs as user `65532` and writes the installation root under `XDG_STATE_HOME`. It fails, rather than skips, when Podman or the executable is missing. Run it after a change to the recipe or to where Azure Double keeps its state:
 
 ```shell
 cargo build --release --locked --package azure-double

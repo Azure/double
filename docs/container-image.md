@@ -1,18 +1,16 @@
 # Run Azure Double in a Container
 
-Azure Double runs in a container image built on Azure Linux 4 core from the one Linux executable.
+Azure Double runs in a container image of one file, the Linux executable. The image is about 11 MB for arm64 and 13 MB for x86-64.
 
-The image needs no network when it runs, runs as a non-root user, and works with a read-only root file system.
+The image has no shell, libraries, or other tool. It needs no network when it runs, runs as a non-root user, and works with a read-only root file system.
 
 ## The Containerfile
 
 [`container/Containerfile`](../container/Containerfile) has these instructions:
 
 ```dockerfile
-# AZURE_LINUX_IMAGE has no default: cargo xtask image passes the image that
-# xtask/ci/azure-linux-image names.
-ARG AZURE_LINUX_IMAGE
-FROM ${AZURE_LINUX_IMAGE}
+# The image holds only the executable: no shell, no libraries, no certificates, no other tool.
+FROM scratch
 
 COPY --chmod=0755 azure-double /usr/local/bin/azure-double
 ENV XDG_STATE_HOME=/tmp
@@ -24,15 +22,15 @@ CMD ["start", "--bind", "0.0.0.0", "--portal-bind", "0.0.0.0", "--resource-manag
 
 Each line is there for a reason:
 
-- `FROM` pins the Azure Linux 4 core image by tag and digest, so a rebuild starts from the same layers. The image holds a shell, `cat`, `stat` and `curl`. The checks below use the shell's `/dev/tcp` for plain HTTP, and `curl` for HTTPS.
+- `FROM scratch` starts from an empty image, so the image is the executable and nothing else. The executable is static, so it needs no libraries. With no shell in the image, `podman exec double sh` fails, and every `podman exec` command in this guide runs `azure-double`.
 - `COPY` puts the executable in `/usr/local/bin` with mode `0755`. The image adds no other file.
-- `ENV XDG_STATE_HOME=/tmp` moves the installation root, where Azure Double keeps its state, to `/tmp/azure-double`. The default location is under the user's home directory, which is read-only or absent in a container. Podman mounts a writable memory file system on `/tmp` when the root file system is read-only, so the state has a place to live. It lasts as long as the container, and removing the container removes it.
+- `ENV XDG_STATE_HOME=/tmp` moves the installation root, where Azure Double keeps its state, to `/tmp/azure-double`. The default location is under the user's home directory, which is read-only or absent in a container. The image has no `/tmp`, because it holds only the executable, so a container needs a writable one for user 65532. Podman mounts a writable memory file system on `/tmp` when the root file system is read-only, so `--read-only` is enough. Without `--read-only`, add `--tmpfs /tmp`. A container with neither exits with status 1 and logs `cannot access /tmp/azure-double: Permission denied`. The state lasts as long as the container, and removing the container removes it.
 - `USER 65532:65532` runs the executable as an unprivileged user and group, so the process has no root rights in the container.
 - `EXPOSE` documents the portal's port, 7400, and the four ports that serve the emulated services: 7401 Resource Manager, 7402 sign-in authority, 7403 Microsoft Graph and 7404 Key Vault.
 - `ENTRYPOINT` makes the container the executable, so arguments after the image name are `azure-double` arguments.
 - `CMD` is the default arguments. `--bind 0.0.0.0 --portal-bind 0.0.0.0` makes the portal and the services listen on every address in the container, which is what lets a published port reach them. `--resource-manager-origin`, `--authority-origin`, `--graph-origin` and `--key-vault-origin` serve Resource Manager, the sign-in authority, Microsoft Graph and Key Vault over HTTPS at `localhost`, which the Azure CLI and other clients that refuse plain HTTP need. The portal stays on plain HTTP. Without a default command the executable prints its help and exits, and the container stops at once.
 
-The image needs no network when it runs: the services are in the executable, and the test runs the image with `--network none`.
+The image needs no network when it runs: the services are in the executable, and the container starts with `--network none`.
 
 ## Run a release image
 
@@ -65,16 +63,16 @@ Stage the Linux x86-64 executable in an empty folder and build from it:
 ```console
 $ mkdir context
 $ cp target/release/azure-double context/
-$ podman build --network none --build-arg AZURE_LINUX_IMAGE="$(cat xtask/ci/azure-linux-image)" --file container/Containerfile --tag azure-double context
+$ podman build --network none --file container/Containerfile --tag azure-double context
 ...
 Successfully tagged localhost/azure-double:latest
 ```
 
-`--build-arg` passes the base image that [xtask/ci/azure-linux-image](../xtask/ci/azure-linux-image) names. The Containerfile has no default, so a build without it fails at its `FROM` line. `--network none` is optional, and it shows that the build needs nothing beyond the base image.
+`--network none` is optional, and it shows that the build needs nothing: the Containerfile copies one file into an empty image.
 
 ## Run the image
 
-Run it with a read-only root file system and publish the portal and the four service ports on the loopback address of the host:
+Run it with a read-only root file system, which also gives it a writable `/tmp`, and publish the portal and the four service ports on the loopback address of the host:
 
 ```console
 $ podman run --detach --name double --read-only --publish 127.0.0.1:7400-7404:7400-7404 azure-double
@@ -95,15 +93,6 @@ The readiness endpoint is `GET /api/status` on the portal. It answers `200` with
 ```console
 $ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7400/api/status
 200
-```
-
-In a container with `--network none`, ask from inside it. The shell's `/dev/tcp` needs nothing else:
-
-```console
-$ podman exec double bash -c 'exec 3<>/dev/tcp/127.0.0.1/7400; printf "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n" >&3; cat <&3'
-HTTP/1.0 200 OK
-content-type: application/json
-...
 ```
 
 The response body includes the provider roster:
@@ -132,6 +121,8 @@ The response body includes the provider roster:
   }
 }
 ```
+
+A container with `--network none` has no published port, and the image has no HTTP client to ask from inside it. Read `podman logs double` instead: it lists the endpoints once every listener accepts connections.
 
 A script polls until the answer arrives.
 
@@ -180,4 +171,4 @@ Reading the document from standard input works too: `podman exec -i double azure
 
 ## The behavior test
 
-The [`container_image`](../xtask/tests/container_image.rs) test builds this image, runs it with `--network none` and a read-only root file system, waits for the readiness answer, and checks that the container runs as `65532:65532`, answers a management operation, and writes the installation root under `XDG_STATE_HOME`. See [Run the checks locally](local-checks.md#container-image-test) for the command.
+The [`container_image`](../xtask/tests/container_image.rs) test builds this image, runs it with a read-only root file system and the portal's port published on loopback, waits for the readiness answer, and checks that the container runs as `65532:65532`, answers a management operation, and keeps the installation root under `XDG_STATE_HOME`. See [Run the checks locally](local-checks.md#container-image-test) for the command.

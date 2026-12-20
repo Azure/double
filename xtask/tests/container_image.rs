@@ -1,11 +1,15 @@
 //! Builds the container image from `container/Containerfile` and a Linux `azure-double`
-//! executable, and runs it as a user of the image would, with no network.
+//! executable, and runs it as a user of the image would. The image holds only the executable, with
+//! no shell or other tool, so the test reads the engine's metadata, runs `azure-double` with
+//! `podman exec`, and probes the portal through a published loopback port.
 //!
 //! The test needs Podman on `PATH` and a Linux x86-64 `azure-double` executable that
-//! `AZURE_DOUBLE_LINUX_BINARY` names, and fails without either. Neither the build nor the
-//! container uses the network.
+//! `AZURE_DOUBLE_LINUX_BINARY` names, and fails without either. The build doesn't use the
+//! network.
 
 use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 use std::thread;
@@ -15,10 +19,8 @@ const LABEL: &str = "org.azure.double.run";
 const BINARY_VARIABLE: &str = "AZURE_DOUBLE_LINUX_BINARY";
 /// How many times the test asks for readiness, half a second apart, before it gives up.
 const READY_ATTEMPTS: u32 = 240;
-/// A request to the portal's `/api/status`, sent from inside the container. The image holds no
-/// HTTP client, so the probe uses the shell's `/dev/tcp`.
-const PROBE: &str = "exec 3<>/dev/tcp/127.0.0.1/7400 && \
-    printf 'GET /api/status HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && cat <&3";
+/// How long one request to the portal may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -109,7 +111,7 @@ impl Drop for Resources {
 }
 
 /// Builds the image from the recipe and the executable that `AZURE_DOUBLE_LINUX_BINARY` names.
-/// The build needs no network: the recipe copies the executable into the base image.
+/// The build needs no network: the recipe copies the executable into an empty image.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -129,15 +131,10 @@ fn build(resources: &Resources) {
         "{} does not exist",
         containerfile.display()
     );
-    let base = fs::read_to_string(workspace().join("xtask/ci/azure-linux-image"))
-        .expect("the pinned image");
-    let base = format!("AZURE_LINUX_IMAGE={}", base.trim());
     podman_ok(&[
         "build",
         "--network",
         "none",
-        "--build-arg",
-        &base,
         "--file",
         utf8(&containerfile),
         "--tag",
@@ -146,23 +143,17 @@ fn build(resources: &Resources) {
     ]);
 }
 
-/// Starts the image's default command with the image's own user, a read-only root file system,
-/// and no network, then waits until the portal answers its readiness request.
-fn start_and_wait(resources: &Resources) {
+/// Starts the image's default command with the image's own user, `writable_tmp` as the arguments
+/// that give it a writable `/tmp`, and the portal's port published on a loopback port that Podman
+/// picks, and waits until the portal answers its readiness request. The image has no `/tmp`, so
+/// it starts only with `--read-only`, where Podman mounts one, or with `--tmpfs /tmp`.
+fn start_and_wait(resources: &Resources, writable_tmp: &[&str]) {
     let container = resources.container.as_str();
     let label = format!("{LABEL}={container}");
-    podman_ok(&[
-        "run",
-        "--detach",
-        "--name",
-        container,
-        "--label",
-        &label,
-        "--network",
-        "none",
-        "--read-only",
-        &resources.image,
-    ]);
+    let mut args = vec!["run", "--detach", "--name", container, "--label", &label];
+    args.extend_from_slice(writable_tmp);
+    args.extend(["--publish", "127.0.0.1::7400", &resources.image]);
+    podman_ok(&args);
 
     for _ in 0..READY_ATTEMPTS {
         let state = podman_ok(&["inspect", "--format", "{{.State.Running}}", container]);
@@ -172,9 +163,12 @@ fn start_and_wait(resources: &Resources) {
             "the container stopped before it was ready:\n{}",
             text(&podman(&["logs", container]).stderr)
         );
-        let probe = exec(container, &["bash", "-c", PROBE]);
-        let answer = text(&probe.stdout);
-        if probe.status.success() && answer.contains("\"status\":\"ready\"") {
+        let port = podman_ok(&["port", container, "7400/tcp"]);
+        let port = port.trim().rsplit(':').next().and_then(|p| p.parse().ok());
+        let answer = port.and_then(get_status);
+        if let Some(answer) = answer
+            && answer.contains("\"status\":\"ready\"")
+        {
             assert!(
                 answer.starts_with("HTTP/1.0 200") || answer.starts_with("HTTP/1.1 200"),
                 "the readiness answer is not 200: {answer}"
@@ -186,10 +180,38 @@ fn start_and_wait(resources: &Resources) {
     panic!("the portal did not report ready after {READY_ATTEMPTS} attempts");
 }
 
-/// The program runs as the unprivileged account the image names.
+/// The answer to `GET /api/status` on loopback port `port`, or `None` while the portal doesn't
+/// answer.
+fn get_status(port: u16) -> Option<String> {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&address, REQUEST_TIMEOUT).ok()?;
+    stream.set_read_timeout(Some(REQUEST_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(REQUEST_TIMEOUT)).ok()?;
+    write!(
+        stream,
+        "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"
+    )
+    .ok()?;
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).ok()?;
+    Some(text(&bytes))
+}
+
+/// The program runs as the unprivileged account the image names, which `podman inspect` reports
+/// for the container and `podman top` for each of its processes.
 fn check_user(container: &str) {
-    assert_eq!(exec_ok(container, &["id", "-u"]).trim(), "65532", "user");
-    assert_eq!(exec_ok(container, &["id", "-g"]).trim(), "65532", "group");
+    let configured = podman_ok(&["inspect", "--format", "{{.Config.User}}", container]);
+    assert_eq!(configured.trim(), "65532:65532", "the container's user");
+    let top = podman_ok(&["top", container, "user", "group"]);
+    let rows: Vec<Vec<&str>> = top
+        .lines()
+        .skip(1)
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert!(
+        !rows.is_empty() && rows.iter().all(|row| row == &["65532", "65532"]),
+        "a process does not run as 65532:65532:\n{top}"
+    );
 }
 
 /// A management operation changes the running instance, and a second one reads the change back.
@@ -217,39 +239,46 @@ fn check_management(container: &str) {
     );
 }
 
-/// The installation root is created under `XDG_STATE_HOME`, readable only by the user, and
-/// exported from outside as PEM. The root file system accepts no other write.
+/// The installation root is created under `XDG_STATE_HOME`, `/tmp`, and exported from outside as
+/// PEM. The root file system is read-only, so the server can write nowhere else.
 fn check_state(container: &str) {
-    let home = exec_ok(container, &["sh", "-c", "printf %s \"$XDG_STATE_HOME\""]);
-    assert_eq!(home, "/tmp", "XDG_STATE_HOME in the container");
+    let environment = podman_ok(&["inspect", "--format", "{{json .Config.Env}}", container]);
+    assert!(
+        environment.contains("\"XDG_STATE_HOME=/tmp\""),
+        "XDG_STATE_HOME in the container: {environment}"
+    );
     let pem = exec_ok(container, &["azure-double", "certificate", "export"]);
     assert!(
         pem.starts_with("-----BEGIN CERTIFICATE-----"),
         "certificate export does not print a PEM certificate"
     );
-    let state = exec_ok(container, &["stat", "-c", "%u:%g %a", "/tmp/azure-double"]);
-    assert_eq!(state.trim(), "65532:65532 700", "the state directory");
-    let files = exec_ok(container, &["ls", "/tmp/azure-double"]);
-    assert!(
-        !files.trim().is_empty(),
-        "the state directory holds no files"
-    );
-
-    let write = exec(container, &["sh", "-c", "touch /usr/local/bin/changed"]);
-    assert!(
-        !write.status.success(),
-        "the root file system accepted a write"
+    let read_only = podman_ok(&[
+        "inspect",
+        "--format",
+        "{{.HostConfig.ReadonlyRootfs}}",
+        container,
+    ]);
+    assert_eq!(
+        read_only.trim(),
+        "true",
+        "the root file system is read-only"
     );
 }
 
 #[test]
-fn image_runs_without_network_as_non_root_and_keeps_state_under_xdg_state_home() {
+fn image_runs_read_only_as_non_root_and_keeps_state_under_xdg_state_home() {
     let resources = Resources::new();
     resources.remove();
     build(&resources);
-    start_and_wait(&resources);
+    start_and_wait(&resources, &["--read-only"]);
     let container = resources.container.as_str();
     check_user(container);
     check_management(container);
     check_state(container);
+
+    // Without --read-only, the image starts when --tmpfs /tmp gives it a writable /tmp.
+    podman_ok(&["rm", "--force", "--time", "0", container]);
+    start_and_wait(&resources, &["--tmpfs", "/tmp"]);
+    check_user(container);
+    check_management(container);
 }
