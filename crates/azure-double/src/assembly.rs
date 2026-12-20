@@ -8,7 +8,7 @@ use azure_double_ambient::ServiceClock;
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handles, Registry};
+use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle, Handles, Registry};
 use azure_double_provider::{Provider, Standard};
 
 use crate::flags::FeatureFlags;
@@ -17,6 +17,14 @@ use crate::requests::Requests;
 use crate::server::Services as Core;
 use crate::service::Services;
 use crate::time::Time;
+
+/// Marks a command that answers requests.
+///
+/// Present among the platform's handles when the command builds the services to answer requests
+/// on their listeners, as `start` does. Commands that only read what the services declare, such as
+/// `--version`, `--help`, and `certificate`, leave it out, so a service applies a setting that
+/// matters only to the requests it answers, such as Graph's seed, only when it will answer them.
+pub const LISTENING: Handle<()> = Handle::new("platform.listening");
 
 /// What a running instance serves.
 pub(crate) struct Assembly {
@@ -41,19 +49,30 @@ pub(crate) fn clock() -> Declaration {
 
 impl Assembly {
     /// Starts the services `selection` names, or every service when it's empty, and assembles
-    /// what they serve with the parts every instance has. Nothing listens yet.
+    /// what they serve with the parts every instance has. Nothing listens yet. `listening` says
+    /// whether the command goes on to answer requests on their listeners, and offers
+    /// [`LISTENING`] when it does.
     ///
     /// # Errors
     ///
     /// Returns a message that says why the services can't start, or why their management
     /// operations can't be served.
-    pub(crate) fn new(registry: Registry, selection: &[&str]) -> Result<Self, String> {
+    pub(crate) fn new(
+        registry: Registry,
+        selection: &[&str],
+        listening: bool,
+    ) -> Result<Self, String> {
         let requests = Arc::new(Requests::default());
         let capture: Arc<dyn Capture> = Arc::clone(&requests) as Arc<dyn Capture>;
         let flags = Flags::new();
         let platform = Handles::new()
             .with(&CAPTURE, capture)
             .with(&FEATURE_FLAGS, flags.clone());
+        let platform = if listening {
+            platform.with(&LISTENING, ())
+        } else {
+            platform
+        };
         let running = registry
             .start(selection, platform)
             .map_err(|error| error.to_string())?;
@@ -175,7 +194,7 @@ mod tests {
             Ok(Built::new().provider(Box::new(FlagReader(handles.require(&FEATURE_FLAGS)?))))
         })
         .needs(&FEATURE_FLAGS);
-        let assembly = Assembly::new(Registry::new(vec![clock(), provider]), &[])
+        let assembly = Assembly::new(Registry::new(vec![clock(), provider]), &[], false)
             .unwrap_or_else(|error| panic!("the test provider starts with FEATURE_FLAGS: {error}"));
         let catalog = &assembly.catalog;
 

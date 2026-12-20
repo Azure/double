@@ -37,6 +37,10 @@ fn stop_tree(id: u32) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn stop_tree(id: u32) -> Result<(), String> {
     // The system copy, so a `taskkill` earlier on the search path can't stand in for it.
     let taskkill = std::env::var_os("SystemRoot").map_or_else(

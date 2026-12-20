@@ -2,7 +2,6 @@
 //! its own listener unless HTTPS services share a port, and the managed identity listener when
 //! asked to, and prints what a client needs to reach them.
 
-use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
@@ -21,6 +20,7 @@ use azure_double_tls::{
 
 use super::certificate::{NO_STATE_DIRECTORY, now, state_directory};
 use crate::assembly::Assembly;
+use crate::environment::{Environment, Variable};
 use crate::requests;
 use crate::server::{self, Failure, Listener, Transport};
 
@@ -195,10 +195,14 @@ struct Arguments {
 
 /// Builds the services `plan` selects, then imports its seeds into their directory. Both happen
 /// before any listener binds, so a plan that can't run fails with its reason and no port taken.
-fn assemble(registry: Registry, plan: &Plan) -> Result<(Assembly, seed::Seeding), String> {
+fn assemble(
+    registry: Registry,
+    plan: &Plan,
+    environment: &Environment,
+) -> Result<(Assembly, seed::Seeding), String> {
     let selection: Vec<&str> = plan.services.iter().map(String::as_str).collect();
-    let assembly = Assembly::new(registry, &selection)?;
-    let seeds = seed::Seeds::choose(&plan.seeds, env::var_os(seed::VARIABLE).as_deref());
+    let assembly = Assembly::new(registry, &selection, true)?;
+    let seeds = seed::Seeds::choose(&plan.seeds, environment.get(Variable::Seed));
     let seeding = seed::Seeding {
         tenants: seed::import(assembly.directory.as_deref(), &seeds)?,
         sign_in: sign_in(assembly.catalog.roster()),
@@ -275,12 +279,13 @@ fn bind_address(
 pub(super) fn run(
     args: impl Iterator<Item = OsString>,
     registry: Registry,
+    environment: &Environment,
 ) -> io::Result<ExitCode> {
     let plan = match parse(args).and_then(plan) {
         Ok(plan) => plan,
         Err(exit) => return exit,
     };
-    let (assembly, seeding) = match assemble(registry, &plan) {
+    let (assembly, seeding) = match assemble(registry, &plan, environment) {
         Ok(assembled) => assembled,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
@@ -300,7 +305,7 @@ pub(super) fn run(
             }
         }
     }
-    let mut listeners = match listeners(&plan) {
+    let mut listeners = match listeners(&plan, environment) {
         Ok(listeners) => listeners,
         Err(message) => {
             writeln!(io::stderr().lock(), "{message}")?;
@@ -696,9 +701,13 @@ fn usage_problem(problem: &str) -> io::Result<ExitCode> {
 /// on 127.0.0.1 whose HTTPS hosts include a name under `localhost` also listens on `::1` when this
 /// machine has it, since clients can resolve `localhost` to either address, and some, such as
 /// those on Debian, try `::1` first.
-fn listeners(plan: &Plan) -> Result<Vec<Listener>, String> {
+fn listeners(plan: &Plan, environment: &Environment) -> Result<Vec<Listener>, String> {
     let resolver = if plan.origins.iter().any(Option::is_some) {
-        Some(host_resolver(&plan.host_certificates, &plan.trust_roots)?)
+        Some(host_resolver(
+            &plan.host_certificates,
+            &plan.trust_roots,
+            environment,
+        )?)
     } else {
         None
     };
@@ -781,8 +790,9 @@ type Resolver = (HostResolver, Vec<Vec<u8>>, Vec<(String, Vec<u8>)>);
 fn host_resolver(
     host_certificates: &[HostCertificateFiles],
     trust_roots: &[PathBuf],
+    environment: &Environment,
 ) -> Result<Resolver, String> {
-    let state = state_directory().ok_or(NO_STATE_DIRECTORY)?;
+    let state = state_directory(environment).ok_or(NO_STATE_DIRECTORY)?;
     load_resolver(&state, host_certificates, trust_roots).map_err(https_problem)
 }
 

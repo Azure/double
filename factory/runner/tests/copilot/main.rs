@@ -109,6 +109,10 @@ const TESTS: &[harness::Test] = &[
     ),
 ];
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn main() -> ExitCode {
     if let Some(dir) = env::var_os(stand_in::VAR) {
         return stand_in::copilot(Path::new(&dir));

@@ -2,7 +2,6 @@
 //! certificate authority Azure Double creates for each installation to issue HTTPS server
 //! certificates.
 
-use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -12,6 +11,8 @@ use std::time::SystemTime;
 
 use azure_double_provider::usage_error;
 use azure_double_tls::InstallationRoot;
+
+use crate::environment::{Environment, Variable};
 
 #[cfg(target_os = "linux")]
 mod browser_profile;
@@ -112,9 +113,10 @@ impl Command {
         self,
         browser_profile: Option<&Path>,
         certificate: Option<&Path>,
+        environment: &Environment,
     ) -> io::Result<ExitCode> {
         if matches!(self, Self::Trust | Self::Rotate)
-            && refused_under_sudo(env::var_os("SUDO_UID").as_deref())
+            && refused_under_sudo(environment.get(Variable::SudoUid))
         {
             return fail(format!(
                 "azure-double certificate {} doesn't run through sudo, because sudo can change \
@@ -124,32 +126,37 @@ impl Command {
                 self.name()
             ));
         }
-        let in_state_directory = |action: fn(&Path) -> io::Result<ExitCode>| match state_directory()
-        {
-            Some(state) => action(&state),
+        let state = state_directory(environment);
+        let in_state_directory = |action: &dyn Fn(&Path) -> io::Result<ExitCode>| match &state {
+            Some(state) => action(state),
             None => fail(NO_STATE_DIRECTORY),
         };
         match (self, browser_profile) {
             (Self::Trust, Some(profile)) => match certificate {
-                Some(file) => trust_browser_profile(RootSource::File(file), profile),
-                None => match state_directory() {
-                    Some(state) => trust_browser_profile(RootSource::State(&state), profile),
+                Some(file) => trust_browser_profile(RootSource::File(file), profile, environment),
+                None => match &state {
+                    Some(state) => {
+                        trust_browser_profile(RootSource::State(state), profile, environment)
+                    }
                     None => fail(NO_STATE_DIRECTORY),
                 },
             },
             (Self::Untrust, Some(profile)) => {
-                untrust_browser_profile(state_directory().as_deref(), profile)
+                untrust_browser_profile(state.as_deref(), profile, environment)
             }
-            (Self::Env, _) => in_state_directory(env_settings),
-            (Self::Export, _) => in_state_directory(export),
-            (Self::Trust, _) => in_state_directory(trust),
+            (Self::Env, _) => in_state_directory(&|state| env_settings(state, environment)),
+            (Self::Export, _) => in_state_directory(&export),
+            (Self::Trust, _) => in_state_directory(&trust),
             (Self::Untrust, _) => untrust(),
-            (Self::Rotate, _) => in_state_directory(rotate),
+            (Self::Rotate, _) => in_state_directory(&rotate),
         }
     }
 }
 
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
+pub(super) fn run(
+    mut args: impl Iterator<Item = OsString>,
+    environment: &Environment,
+) -> io::Result<ExitCode> {
     let mut command = None;
     let mut browser_profile = None;
     let mut certificate = None;
@@ -196,9 +203,11 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<ExitCo
         );
     }
     match command {
-        Some(command) if !wants_help => {
-            command.run(browser_profile.as_deref(), certificate.as_deref())
-        }
+        Some(command) if !wants_help => command.run(
+            browser_profile.as_deref(),
+            certificate.as_deref(),
+            environment,
+        ),
         _ => {
             io::stdout().lock().write_all(HELP.as_bytes())?;
             Ok(ExitCode::SUCCESS)
@@ -216,19 +225,20 @@ fn refused_under_sudo(sudo_uid: Option<&OsStr>) -> bool {
 /// `XDG_STATE_HOME` is an absolute path, and otherwise `$HOME/.local/state/azure-double`, or
 /// `%LOCALAPPDATA%\azure-double` on Windows. The XDG Base Directory Specification says to
 /// ignore a relative `XDG_STATE_HOME`.
-pub(super) fn state_directory() -> Option<PathBuf> {
-    let absolute = |name| {
-        env::var_os(name)
+pub(super) fn state_directory(environment: &Environment) -> Option<PathBuf> {
+    let absolute = |variable| {
+        environment
+            .get(variable)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
-    absolute("XDG_STATE_HOME")
+    absolute(Variable::XdgStateHome)
         .map(|state| state.join("azure-double"))
         .or_else(|| {
             if cfg!(windows) {
-                absolute("LOCALAPPDATA").map(|local| local.join("azure-double"))
+                absolute(Variable::LocalAppData).map(|local| local.join("azure-double"))
             } else {
-                absolute("HOME").map(|home| home.join(".local/state/azure-double"))
+                absolute(Variable::Home).map(|home| home.join(".local/state/azure-double"))
             }
         })
 }
@@ -249,7 +259,7 @@ fn fail(message: impl Display) -> io::Result<ExitCode> {
 /// Prints `export` lines for `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` that name the published
 /// root certificate. `SSL_CERT_DIR` keeps the directories it already names after ours.
 #[cfg(unix)]
-fn env_settings(state: &Path) -> io::Result<ExitCode> {
+fn env_settings(state: &Path, environment: &Environment) -> io::Result<ExitCode> {
     use std::os::unix::ffi::OsStrExt as _;
 
     let published = match InstallationRoot::load_or_create(state, now())
@@ -259,7 +269,10 @@ fn env_settings(state: &Path) -> io::Result<ExitCode> {
         Err(error) => return fail(error),
     };
     let ours = published.directory().as_os_str().as_bytes();
-    let existing = env::var_os("SSL_CERT_DIR").unwrap_or_default();
+    let existing = environment
+        .get(Variable::SslCertDir)
+        .map(OsStr::to_owned)
+        .unwrap_or_default();
     let mut directories = vec![ours];
     for directory in existing.as_bytes().split(|&byte| byte == b':') {
         if !directory.is_empty() && !directories.contains(&directory) {
@@ -269,8 +282,9 @@ fn env_settings(state: &Path) -> io::Result<ExitCode> {
     let mut output = export_line("SSL_CERT_DIR", &directories.join(&b':'));
 
     let file = published.file().as_os_str();
-    let other_file = env::var_os("NODE_EXTRA_CA_CERTS")
-        .filter(|other| !other.is_empty() && other.as_os_str() != file);
+    let other_file = environment
+        .get(Variable::NodeExtraCaCerts)
+        .filter(|other| !other.is_empty() && *other != file);
     if other_file.is_none() {
         output.extend(export_line("NODE_EXTRA_CA_CERTS", file.as_bytes()));
     }
@@ -284,7 +298,7 @@ fn env_settings(state: &Path) -> io::Result<ExitCode> {
 /// Prints PowerShell lines for `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS` that name the
 /// published root certificate. `SSL_CERT_DIR` keeps the directories it already names after ours.
 #[cfg(windows)]
-fn env_settings(state: &Path) -> io::Result<ExitCode> {
+fn env_settings(state: &Path, environment: &Environment) -> io::Result<ExitCode> {
     let published = match InstallationRoot::load_or_create(state, now())
         .and_then(|root| root.publish_certificate(state))
     {
@@ -304,7 +318,10 @@ fn env_settings(state: &Path) -> io::Result<ExitCode> {
     let Some(file) = published.file().to_str() else {
         return not_unicode(published.file());
     };
-    let existing = env::var_os("SSL_CERT_DIR").unwrap_or_default();
+    let existing = environment
+        .get(Variable::SslCertDir)
+        .map(OsStr::to_owned)
+        .unwrap_or_default();
     let Some(existing) = existing.to_str() else {
         return fail(
             "SSL_CERT_DIR isn't valid Unicode, so azure-double certificate env can't keep the \
@@ -319,8 +336,9 @@ fn env_settings(state: &Path) -> io::Result<ExitCode> {
     }
     let mut output = powershell_line("SSL_CERT_DIR", &directories.join(";"));
 
-    let other_file = env::var_os("NODE_EXTRA_CA_CERTS")
-        .filter(|other| !other.is_empty() && other.as_os_str() != published.file().as_os_str());
+    let other_file = environment
+        .get(Variable::NodeExtraCaCerts)
+        .filter(|other| !other.is_empty() && *other != published.file().as_os_str());
     if other_file.is_none() {
         output.push_str(&powershell_line("NODE_EXTRA_CA_CERTS", file));
     }
@@ -354,7 +372,7 @@ fn powershell_line(name: &str, value: &str) -> String {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn env_settings(state: &Path) -> io::Result<ExitCode> {
+fn env_settings(state: &Path, environment: &Environment) -> io::Result<ExitCode> {
     fail(azure_double_tls::RootError::Unsupported {
         path: state.to_owned(),
     })
@@ -404,13 +422,21 @@ fn rotate(_state: &Path) -> io::Result<ExitCode> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn trust_browser_profile(source: RootSource<'_>, _profile: &Path) -> io::Result<ExitCode> {
+fn trust_browser_profile(
+    source: RootSource<'_>,
+    _profile: &Path,
+    _environment: &Environment,
+) -> io::Result<ExitCode> {
     let (RootSource::State(_path) | RootSource::File(_path)) = source;
     fail("azure-double certificate trust --browser-profile works only on Linux.")
 }
 
 #[cfg(not(target_os = "linux"))]
-fn untrust_browser_profile(_state: Option<&Path>, _profile: &Path) -> io::Result<ExitCode> {
+fn untrust_browser_profile(
+    _state: Option<&Path>,
+    _profile: &Path,
+    _environment: &Environment,
+) -> io::Result<ExitCode> {
     fail("azure-double certificate untrust --browser-profile works only on Linux.")
 }
 

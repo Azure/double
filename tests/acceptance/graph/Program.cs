@@ -48,16 +48,16 @@ foreach (var method in methods)
   }
   catch (Exception error)
   {
-    failed++;
-    results.Add((Values.Scenario, "failed", error.GetBaseException().Message, "tests/acceptance/graph/Program.cs::" + method.Name));
-    Console.WriteLine("FAIL " + method.Name + ": " + error.GetBaseException().Message);
+    if (error is not Skipped) failed++;
+    results.Add((Values.Scenario, error is Skipped ? "skipped" : "failed", error.GetBaseException().Message, "tests/acceptance/graph/Program.cs::" + method.Name));
+    Console.WriteLine((error is Skipped ? "SKIP " : "FAIL ") + method.Name + ": " + error.GetBaseException().Message);
     foreach (var diagnostic in fixture.Diagnostics) Console.WriteLine(diagnostic);
     Console.WriteLine("Authority requests: " + string.Join(",", fixture.AuthorityRequests));
   }
 }
-Console.WriteLine($"{methods.Length - failed} passed; {failed} failed");
+Console.WriteLine($"{methods.Length - failed - results.Count(r => r.outcome == "skipped")} passed; {failed} failed; {results.Count(r => r.outcome == "skipped")} skipped");
 if (Environment.GetEnvironmentVariable("GRAPH_RESULTS") is string resultPath)
-  System.IO.File.WriteAllText(resultPath, System.Text.Json.JsonSerializer.Serialize(new { cases = results.GroupBy(r => r.id).Select(g => new { id = g.Key, outcome = g.All(r => r.outcome == "passed") ? "passed" : "failed", detail = string.Join("; ", g.Select(r => r.detail)), tests = g.Select(r => r.test).ToArray() }) }));
+  System.IO.File.WriteAllText(resultPath, System.Text.Json.JsonSerializer.Serialize(new { cases = results.GroupBy(r => r.id).Select(g => new { id = g.Key, outcome = g.All(r => r.outcome == "passed") ? "passed" : g.All(r => r.outcome == "skipped") ? "skipped" : "failed", detail = string.Join("; ", g.Select(r => r.detail)), tests = g.Select(r => r.test).ToArray() }) }));
 Values.Save();
 return failed == 0 ? 0 : 1;
 
@@ -646,4 +646,40 @@ static class Scenarios
           $"Missing appId read answered {error.ResponseStatusCode} {error.Error?.Code}: {error.Error?.Message}");
     }
   }
+
+  public static async Task test_reproduce_request_ids_from_seed(Fixture f)
+  {
+    if (Values.External)
+      throw new Skipped("This scenario starts two products with the same seed, so it runs only when the suite starts the product itself");
+    await using var second = new Fixture();
+    await second.Start();
+    var first = await SeededRequestIds(f);
+    var again = await SeededRequestIds(second);
+    Check(first.SequenceEqual(again),
+        $"Two starts with seed {RequestSeed} gave different request-ids: {string.Join(",", first)} and {string.Join(",", again)}");
+  }
+
+  /// Reads the request-id of three consecutive 404s, checking that each header matches its body and that the three differ.
+  static async Task<List<string>> SeededRequestIds(Fixture f)
+  {
+    await f.Read();
+    var observed = new List<string>();
+    for (var i = 0; i < 3; i++)
+    {
+      var absent = Values.Guid("seeded-missing-" + i);
+      try { await f.Graph.Users[absent].GetAsync(c => f.Auth(c.Headers)); throw new InvalidOperationException("Missing user succeeded"); }
+      catch (ODataError error)
+      {
+        Check(error.ResponseStatusCode == 404 && error.Error?.Code == "Request_ResourceNotFound", $"Missing user answered {error.ResponseStatusCode} {error.Error?.Code}");
+        var header = error.ResponseHeaders.Single(x => x.Key.Equals("request-id", StringComparison.OrdinalIgnoreCase)).Value.Single();
+        Check(error.Error?.InnerError?.RequestId == header, $"Header request-id {header} differs from the body's {error.Error?.InnerError?.RequestId}");
+        observed.Add(header);
+      }
+    }
+    Check(observed.Distinct().Count() == observed.Count, "Consecutive errors share a request-id: " + string.Join(",", observed));
+    return observed;
+  }
 }
+
+/// A scenario that can't run in this mode, which the runner reports as skipped.
+sealed class Skipped(string message) : Exception(message);

@@ -37,6 +37,10 @@ const EXTERNAL: [&str; 2] = ["1.1.1.1", "2606:4700:4700::1111"];
 /// The pause between attempts while a probe waits.
 const PAUSE: Duration = Duration::from_millis(500);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.split_first() {

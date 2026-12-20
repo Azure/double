@@ -43,6 +43,10 @@ struct Setup {
     min_lines: usize,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     let args: Option<Vec<String>> = env::args_os()
         .skip(1)

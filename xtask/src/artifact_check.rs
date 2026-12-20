@@ -563,6 +563,10 @@ fn linux_builds(
 }
 
 /// A stable hash of the workspace path followed by a fresh random value.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling draws a unique name, not a reproducible value"
+)]
 fn run_id() -> String {
     let mut workspace = DefaultHasher::new();
     fs::canonicalize(workspace_root())
@@ -1536,6 +1540,10 @@ mod tests {
     struct Scratch(PathBuf);
 
     impl Scratch {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test harness owns its environment, arguments, and scratch directories"
+        )]
         fn new(name: &str) -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "xtask-artifact-check-{}-{name}",

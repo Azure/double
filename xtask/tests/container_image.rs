@@ -110,6 +110,10 @@ impl Drop for Resources {
 
 /// Builds the image from the recipe and the executable that `AZURE_DOUBLE_LINUX_BINARY` names.
 /// The build needs no network: the recipe copies the executable into the base image.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn build(resources: &Resources) {
     let binary = std::env::var_os(BINARY_VARIABLE).map_or_else(
         || panic!("set {BINARY_VARIABLE} to a Linux x86-64 azure-double executable"),

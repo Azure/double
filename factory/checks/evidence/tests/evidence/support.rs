@@ -42,6 +42,10 @@ pub(crate) struct Case {
 impl Case {
     /// The repository, with the completed run saved as version 10 of its record and the same
     /// run, still going, as version 9. The check reads version 10, the newest.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     pub(crate) fn new(name: &str) -> Self {
         let root = env::temp_dir().join(format!("factory-evidence-{}-{name}", process::id()));
         let _ = fs::remove_dir_all(&root);

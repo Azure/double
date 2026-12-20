@@ -59,6 +59,10 @@ steps:
 "#;
 
 impl Scratch {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn new(test: &str) -> Self {
         let root = env::temp_dir().join(format!("factory-runner-{test}-{}", std::process::id()));
         if root.exists() {

@@ -11,7 +11,22 @@ include!(concat!(env!("OUT_DIR"), "/declarations.rs"));
 /// provider is its own crate, with `provider = true` in its manifest, and never an entry here.
 /// An entry leaves when its module becomes a crate.
 fn in_executable() -> Vec<Declaration> {
-    vec![graph::declaration()]
+    vec![graph::declaration(graph_settings())]
+}
+
+/// Microsoft Graph's settings, which the executable reads once, when it starts, because Graph
+/// still lives in the executable, outside the library's declared `Environment`:
+/// `AZURE_DOUBLE_GRAPH_AUTHORITY` and `AZURE_DOUBLE_GRAPH_SEED`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the executable reads Graph's declared settings from the process environment once, \
+              when it starts"
+)]
+fn graph_settings() -> graph::Settings {
+    graph::Settings {
+        authority: std::env::var("AZURE_DOUBLE_GRAPH_AUTHORITY").ok(),
+        seed: std::env::var_os("AZURE_DOUBLE_GRAPH_SEED"),
+    }
 }
 
 fn main() -> std::process::ExitCode {

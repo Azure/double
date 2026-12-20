@@ -8,6 +8,10 @@ use std::process::{self, Command};
 /// The portal source directory `node build.mjs` runs in. Overridable with
 /// `XTASK_PORTAL_DIR` so tests can point at a stand-in directory (for
 /// example one with no `node_modules`) without touching the real `portal/`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn portal_dir() -> PathBuf {
     env::var_os("XTASK_PORTAL_DIR").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../portal"),
@@ -19,6 +23,10 @@ fn portal_dir() -> PathBuf {
 /// tests can check and restore a throwaway copy of `portal/dist` instead of
 /// the real one, even though the build still runs against the real
 /// `portal/` sources and `node_modules`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn dist_dir() -> PathBuf {
     env::var_os("XTASK_PORTAL_DIST").map_or_else(|| portal_dir().join("dist"), PathBuf::from)
 }
@@ -28,6 +36,10 @@ fn dist_dir() -> PathBuf {
 /// to rewrite identically keeps its original modified time instead of
 /// forcing a downstream tool (such as a `cargo:rerun-if-changed` build
 /// script) to treat it as changed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let portal = portal_dir();
     if !portal.join("node_modules").is_dir() {

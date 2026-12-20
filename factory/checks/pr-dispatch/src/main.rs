@@ -30,7 +30,7 @@ const REPOSITORY: &str = "github.com/Azure/double";
 const FIELDS: &str = "author,headRefOid,isDraft,number,statusCheckRollup";
 
 fn main() -> ExitCode {
-    if env::args_os().len() > 1 {
+    if has_arguments() {
         return say(&mut io::stderr().lock(), USAGE, 2);
     }
     let (queue, warnings) = match dispatch() {
@@ -99,11 +99,24 @@ fn call<T: DeserializeOwned>(program: &Path, args: &[&str]) -> Result<T, String>
         .map_err(|error| format!("GitHub CLI returned unexpected JSON: {error}"))
 }
 
+/// Whether the command line has any argument after the program's name.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn has_arguments() -> bool {
+    env::args_os().len() > 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment, arguments, and scratch directories"
+    )]
     fn a_program_that_cant_start_is_an_error() {
         let absent = env::temp_dir()
             .join(format!("pr-dispatch-{}-absent", std::process::id()))

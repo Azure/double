@@ -21,6 +21,10 @@ const AGENT_STEPS: &[&str] = &[
 ];
 
 /// Resolves the Cargo-built runner without copying it into temporary storage.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 pub(crate) fn build_runner() -> PathBuf {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let out = Command::new(cargo)

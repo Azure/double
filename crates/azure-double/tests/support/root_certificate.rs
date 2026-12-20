@@ -25,6 +25,10 @@ pub struct Key {
 }
 
 impl Key {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness makes keys from the operating system's random source"
+    )]
     pub fn new() -> Self {
         let random = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)

@@ -27,8 +27,9 @@ pub(super) fn authenticate(
     call: &Call<'_>,
     directory: &Directory,
     clock: &ServiceClock,
+    authority: Option<&str>,
 ) -> Result<Identity, super::Failure> {
-    validate(call, directory, clock).ok_or_else(|| unauthorized(call))
+    validate(call, directory, clock, authority).ok_or_else(|| unauthorized(call))
 }
 
 /// The `tid` claim of the request's bearer token, read without checking the token. It is a hint
@@ -50,15 +51,20 @@ pub(super) fn unverified_tenant(call: &Call<'_>) -> Option<String> {
     claims["tid"].as_str().map(str::to_owned)
 }
 
-fn validate(call: &Call<'_>, directory: &Directory, clock: &ServiceClock) -> Option<Identity> {
+fn validate(
+    call: &Call<'_>,
+    directory: &Directory,
+    clock: &ServiceClock,
+    authority: Option<&str>,
+) -> Option<Identity> {
     let bearer::Verified { tenant, claims } = bearer::verify(
         call,
         directory,
         clock,
         || {
-            std::env::var("AZURE_DOUBLE_GRAPH_AUTHORITY")
-                .ok()
-                .or_else(|| call.origins.get(Host::Authority).map(str::to_owned))
+            authority
+                .or_else(|| call.origins.get(Host::Authority))
+                .map(str::to_owned)
         },
         &audiences(call.origins),
         "Graph",

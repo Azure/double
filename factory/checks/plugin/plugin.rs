@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn root() -> PathBuf {
     env::current_dir()
         .expect("cannot resolve the test directory")
@@ -44,6 +48,10 @@ fn plugin_manifest_valid() {
         "]));
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn install(checkout: &Path, documented: bool) {
     for file in [".github/plugin/marketplace.json", "factory/plugin.json"] {
         assert!(checkout.join(file).is_file(), "missing {file}");
@@ -107,6 +115,10 @@ struct Worktree {
 }
 
 impl Worktree {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "tooling reads its configuration from its own command line and environment"
+    )]
     fn add(repo: &Path) -> Self {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);

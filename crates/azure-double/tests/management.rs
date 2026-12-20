@@ -129,6 +129,10 @@ fn run(args: &[&str]) -> Output {
 
 /// The checked-in reference in `docs/` matches what this build's declarations generate.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
 fn reference_page() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/management-reference.md");
     let output = run(&["management", "reference"]);

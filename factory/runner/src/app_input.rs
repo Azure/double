@@ -283,6 +283,10 @@ impl Collector<'_> {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn inventory(app: App) -> Result<Inventory> {
     let root = env::current_dir().map_err(|error| error.to_string())?;
     let root = root.canonicalize().map_err(|error| error.to_string())?;
@@ -538,6 +542,10 @@ fn run(args: &[String]) -> Result<()> {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn main() -> ExitCode {
     match run(&env::args().skip(1).collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,

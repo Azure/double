@@ -123,6 +123,10 @@ fn locked_crates(lock: &Path) -> Result<Vec<Crate>> {
     Ok(crates)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 fn cargo_home() -> Result<PathBuf> {
     if let Some(home) = env::var_os("CARGO_HOME") {
         return Ok(home.into());

@@ -28,6 +28,10 @@ impl Randomness {
     /// Creates a source for a new environment, with a seed derived from the standard library's
     /// randomly keyed hasher, [`RandomState`].
     #[must_use]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the seeded source; its seed is the one value drawn from the host"
+    )]
     pub fn new() -> Self {
         Self::from_seed(RandomState::new().build_hasher().finish())
     }
@@ -56,14 +60,48 @@ impl Randomness {
         Guid::from_u128((random & !GUID_VERSION_MASK) | GUID_VERSION_4)
     }
 
+    /// Returns the identifier at `position` in the identifiers `seed` names, without a source to
+    /// step, so a caller that counts its own positions can generate them from many threads.
+    ///
+    /// The seed and the position stay separate inputs to a 128-bit permutation, so two different
+    /// pairs give two different values before the version and variant bits are set. Setting those
+    /// bits drops six of the 128 bits, so two different pairs can still give the same identifier.
+    ///
+    /// ```
+    /// use azure_double_ambient::Randomness;
+    ///
+    /// assert_eq!(Randomness::guid_at(42, 3), Randomness::guid_at(42, 3));
+    /// assert_ne!(Randomness::guid_at(7, 1), Randomness::guid_at(8, 0));
+    /// ```
+    #[must_use]
+    pub fn guid_at(seed: u64, position: u64) -> Guid {
+        // Four Feistel rounds: each round is invertible whatever `mix` does, so the whole is too.
+        let (mut left, mut right) = (seed, position);
+        for round in 1..=4_u64 {
+            (left, right) = (
+                right,
+                left ^ mix(right.wrapping_add(round.wrapping_mul(GOLDEN_GAMMA))),
+            );
+        }
+        let value = (u128::from(left) << 64) | u128::from(right);
+        Guid::from_u128((value & !GUID_VERSION_MASK) | GUID_VERSION_4)
+    }
+
     /// Advances the `SplitMix64` sequence by one value.
     fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut value = self.state;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^ (value >> 31)
+        self.state = self.state.wrapping_add(GOLDEN_GAMMA);
+        mix(self.state)
     }
+}
+
+/// The `SplitMix64` increment.
+const GOLDEN_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// The `SplitMix64` output function, which scrambles one state into one value.
+const fn mix(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
 }
 
 /// The version and variant bits of a GUID.

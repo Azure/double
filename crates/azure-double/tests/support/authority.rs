@@ -109,6 +109,10 @@ pub struct CertificateKey {
 }
 
 impl CertificateKey {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness makes keys from the operating system's random source"
+    )]
     pub fn generate() -> Self {
         let private =
             aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("RSA key");
@@ -213,6 +217,10 @@ impl CertificateKey {
 
     /// A JWT with `header` and `claims`, signed with this key and SHA-256: PKCS #1 v1.5 padding when
     /// the header's `alg` is RS256, and PSS padding otherwise.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness makes keys from the operating system's random source"
+    )]
     pub fn signed(&self, header: &Value, claims: &Value) -> String {
         let input = format!(
             "{}.{}",
@@ -282,6 +290,10 @@ pub fn no_tokens(body: &Value) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness makes keys from the operating system's random source"
+)]
 pub fn random() -> String {
     let mut bytes = [0; 32];
     SystemRandom::new()

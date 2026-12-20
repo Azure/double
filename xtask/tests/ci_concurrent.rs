@@ -83,6 +83,10 @@ fn checked(command: &mut Command) -> String {
 }
 
 /// The first executable named `name` on `PATH`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its process's environment, arguments, and scratch directories"
+)]
 fn find_on_path(name: &str) -> PathBuf {
     let path = env::var_os("PATH").expect("PATH is set");
     env::split_paths(&path)
@@ -103,6 +107,10 @@ fn held(address: SocketAddr) {
 }
 
 /// A digest of each host configuration path, absent ones included.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its process's environment, arguments, and scratch directories"
+)]
 fn hashes() -> Vec<String> {
     let config = env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
@@ -335,6 +343,10 @@ impl Observer {
 
     /// Starts `cargo xtask ci` in a new worktree for each side, with the engine stand-in
     /// first on `PATH`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its process's environment, arguments, and scratch directories"
+    )]
     fn start_sides(&mut self, rev: &str) {
         let bin = self.dir.join("bin");
         fs::create_dir(&bin).expect("create the engine stand-in directory");
@@ -572,6 +584,10 @@ impl Drop for Observer {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its process's environment, arguments, and scratch directories"
+)]
 fn observe(address: SocketAddr) {
     let runtime = env::var("DOUBLE_TEST_RUNTIME").expect("set DOUBLE_TEST_RUNTIME=podman");
     assert_eq!(runtime, "podman", "expected DOUBLE_TEST_RUNTIME=podman");

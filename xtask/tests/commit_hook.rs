@@ -31,6 +31,7 @@ const XTASK: &str = "//! Stands in for the workspace's development tasks.\n\
                      use std::path::Path;\n\
                      use std::process::ExitCode;\n\
                      \n\
+                     #[expect(clippy::disallowed_methods, reason = \"tooling reads its command line\")]\n\
                      fn main() -> ExitCode {\n    \
                          let args: Vec<String> = std::env::args().skip(1).collect();\n    \
                          let _ = writeln!(io::stderr(), \"stand-in xtask: {}\", args.join(\" \"));\n    \

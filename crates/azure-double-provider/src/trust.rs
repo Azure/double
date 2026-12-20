@@ -49,6 +49,10 @@ mod test_support {
     }
 
     impl EcdsaKey {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "keys and secrets come from the operating system's random source, never a seeded one"
+        )]
         pub(crate) fn generate() -> Self {
             let random = SystemRandom::new();
             let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)

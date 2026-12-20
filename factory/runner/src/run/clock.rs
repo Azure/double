@@ -19,6 +19,10 @@ const MINUTE: &str = "FACTORY_RUNNER_MINUTE";
 /// How long `minutes` of a step's time limit last. A minute lasts 60 seconds, or the whole
 /// seconds from 1 to 60 that `FACTORY_RUNNER_MINUTE` holds, so a test of the limit waits seconds.
 /// The variable can only shorten a limit. Any other value is an error.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(crate) fn minutes(minutes: u64) -> Result<Duration, String> {
     let seconds = minute(env::var_os(MINUTE).as_deref())?;
     Ok(Duration::from_secs(minutes.saturating_mul(seconds)))
@@ -26,6 +30,10 @@ pub(crate) fn minutes(minutes: u64) -> Result<Duration, String> {
 
 /// Checks `FACTORY_RUNNER_MINUTE` before a command reads or changes anything, so a value outside
 /// the range fails the command and leaves every run as it was.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(crate) fn check_minute() -> Result<(), String> {
     minute(env::var_os(MINUTE).as_deref()).map(drop)
 }
@@ -45,6 +53,10 @@ fn minute(set: Option<&OsStr>) -> Result<u64, String> {
 /// The current UTC time to the second, in RFC 3339 form such as `2026-12-12T05:00:01Z`: the time
 /// `FACTORY_RUNNER_CLOCK` holds, or else the host's. A value that isn't a valid time in that
 /// form is an error.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub(crate) fn now() -> Result<String, String> {
     let Some(fixed) = env::var_os(FIXED) else {
         let since = SystemClock::new()
