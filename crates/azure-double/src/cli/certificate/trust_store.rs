@@ -13,21 +13,17 @@ use std::process::{self, ExitCode, Stdio};
 use azure_double_tls::InstallationRoot;
 
 use super::super::change::state_change;
-use super::{Command, RootTrust, fail, now};
+use super::{Command, fail, now};
 
 /// A Linux trust store: the directory where a person adds a certificate authority, and the
 /// command that rebuilds the system bundle from it.
 struct System {
     anchors: &'static str,
-    /// The bundle of certificate authorities for TLS servers that the refresh command builds,
-    /// which OpenSSL and the programs that use the system trust store read.
-    bundle: &'static str,
     refresh: &'static [&'static str],
 }
 
 static SYSTEM: System = System {
     anchors: "/etc/pki/ca-trust/source/anchors",
-    bundle: "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
     refresh: &["/usr/bin/update-ca-trust", "extract"],
 };
 
@@ -224,56 +220,6 @@ pub(super) fn rotate(state: &Path) -> io::Result<ExitCode> {
         root.fingerprint()
     )?;
     Ok(ExitCode::SUCCESS)
-}
-
-/// Whether the system certificate bundle holds the installation root in `state`. It reads the
-/// bundle the refresh command built, not the anchor directory, so an anchor whose rebuild failed
-/// doesn't count. It changes nothing and runs as any user.
-pub(in super::super) fn system_trust(state: &Path) -> RootTrust {
-    let root = match InstallationRoot::load(state) {
-        Ok(Some(root)) => root,
-        Ok(None) => return RootTrust::Untrusted(None),
-        Err(error) => return RootTrust::Unknown(error.to_string()),
-    };
-    let bundle = match fs::read_to_string(SYSTEM.bundle) {
-        Ok(bundle) => bundle,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return RootTrust::Unknown(format!(
-                "This system has no Azure Linux 4 certificate bundle at {}, the only system \
-                 trust store Azure Double checks.",
-                SYSTEM.bundle
-            ));
-        }
-        Err(error) => {
-            return RootTrust::Unknown(format!("Cannot read {}: {error}", SYSTEM.bundle));
-        }
-    };
-    let root_body = pem_bodies(&root.certificate_pem());
-    if pem_bodies(&bundle)
-        .iter()
-        .any(|body| root_body.contains(body))
-    {
-        RootTrust::Trusted(root.fingerprint())
-    } else {
-        RootTrust::Untrusted(Some(root.fingerprint()))
-    }
-}
-
-/// The base64 text of each certificate in a PEM file, without its line breaks, so two encodings
-/// of one certificate compare equal however each wraps its lines.
-fn pem_bodies(pem: &str) -> Vec<String> {
-    let mut bodies = Vec::new();
-    let mut body: Option<String> = None;
-    for line in pem.lines().map(str::trim) {
-        if line == "-----BEGIN CERTIFICATE-----" {
-            body = Some(String::new());
-        } else if line == "-----END CERTIFICATE-----" {
-            bodies.extend(body.take());
-        } else if let Some(body) = &mut body {
-            body.push_str(line);
-        }
-    }
-    bodies
 }
 
 /// The trust store of this system, after checking that `command` runs as the root user.
@@ -513,17 +459,5 @@ mod tests {
         ] {
             assert!(!is_anchor_name(&name), "{name}");
         }
-    }
-
-    #[test]
-    fn a_certificate_matches_however_its_pem_lines_wrap() {
-        let bundle = "# Other\n-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END \
-                      CERTIFICATE-----\n\n# Azure Double Local Root\n-----BEGIN \
-                      CERTIFICATE-----\nCCCCDD\nDD\n-----END CERTIFICATE-----\n";
-        assert_eq!(pem_bodies(bundle), ["AAAABBBB", "CCCCDDDD"]);
-        assert_eq!(
-            pem_bodies("-----BEGIN CERTIFICATE-----\r\nCCCC\r\nDDDD\r\n-----END CERTIFICATE-----"),
-            ["CCCCDDDD"]
-        );
     }
 }

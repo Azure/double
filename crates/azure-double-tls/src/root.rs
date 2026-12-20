@@ -228,6 +228,17 @@ impl InstallationRoot {
         pem::encode_config(&certificate, pem_config())
     }
 
+    /// Whether `bundle`, a PEM file of certificates such as a system trust store's bundle, holds
+    /// this root certificate. It compares each certificate's DER, so line wrapping and the text
+    /// between blocks don't matter. `None` means `bundle` isn't PEM.
+    #[must_use]
+    pub fn is_in_pem_bundle(&self, bundle: &str) -> Option<bool> {
+        let blocks = pem::parse_many(bundle).ok()?;
+        Some(blocks.iter().any(|block| {
+            block.tag() == "CERTIFICATE" && block.contents() == self.certificate.as_ref()
+        }))
+    }
+
     /// The SHA-256 fingerprint of the root certificate, as uppercase hexadecimal byte pairs
     /// separated by colons.
     #[must_use]
@@ -570,6 +581,35 @@ mod tests {
     fn with_serial(mut params: CertificateParams) -> CertificateParams {
         params.serial_number = Some(SerialNumber::from(1_u64));
         params
+    }
+
+    #[test]
+    fn a_pem_bundle_holds_the_root_however_its_lines_wrap() {
+        let root = InstallationRoot::generate(now()).unwrap();
+        let other = InstallationRoot::generate(now()).unwrap();
+        let pem = root.certificate_pem();
+        let body: String = pem
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .collect();
+        let rewrapped = body
+            .as_bytes()
+            .chunks(76)
+            .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let bundle = format!(
+            "# Other\n{}\n# Azure Double Local Root\n-----BEGIN CERTIFICATE-----\r\n{rewrapped}\r\n\
+             -----END CERTIFICATE-----\r\n",
+            other.certificate_pem()
+        );
+        assert_eq!(root.is_in_pem_bundle(&bundle), Some(true));
+        assert_eq!(root.is_in_pem_bundle(&other.certificate_pem()), Some(false));
+        assert_eq!(root.is_in_pem_bundle(""), Some(false));
+        assert_eq!(
+            root.is_in_pem_bundle("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n"),
+            None
+        );
     }
 
     #[test]

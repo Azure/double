@@ -27,8 +27,6 @@ mod trust_store;
 #[cfg(target_os = "linux")]
 use browser_profile::{trust as trust_browser_profile, untrust as untrust_browser_profile};
 #[cfg(target_os = "linux")]
-pub(super) use trust_store::system_trust;
-#[cfg(target_os = "linux")]
 use trust_store::{rotate, trust, untrust};
 
 const HELP: &str = "\
@@ -90,7 +88,7 @@ pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation
 an absolute path. Neither XDG_STATE_HOME nor LOCALAPPDATA is an absolute path, so set one of \
 them.";
 
-/// Whether the system trust store holds the installation root, as `azure-double cloud status`
+/// Whether the system trust store holds the installation root, as `azure-double status`
 /// reports it.
 pub(super) enum RootTrust {
     /// The system trust store holds the root with this fingerprint.
@@ -101,15 +99,37 @@ pub(super) enum RootTrust {
     Unknown(String),
 }
 
-/// Reports that only Azure Linux 4's system trust store is checked, as `trust` only changes it.
-#[cfg(not(target_os = "linux"))]
-pub(super) fn system_trust(_state: &Path) -> RootTrust {
-    RootTrust::Unknown(
-        "Azure Double checks only the system trust store of Azure Linux 4, the only one \
-         'azure-double certificate trust' changes. Use 'azure-double certificate env' for \
-         process-only certificate settings."
-            .to_owned(),
-    )
+/// The bundle of certificate authorities for TLS servers that Azure Linux 4 builds from its
+/// system trust store, which OpenSSL and the programs that use the system trust store read.
+const SYSTEM_BUNDLE: &str = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem";
+
+/// Whether the system certificate bundle holds the installation root in `state`. It reads the
+/// bundle `trust` rebuilds, not the anchor directory, so an anchor whose rebuild failed doesn't
+/// count. It changes nothing and runs as any user. On a system without that bundle, such as
+/// Windows or macOS, the answer is unknown.
+pub(super) fn system_trust(state: &Path) -> RootTrust {
+    let root = match InstallationRoot::load(state) {
+        Ok(Some(root)) => root,
+        Ok(None) => return RootTrust::Untrusted(None),
+        Err(error) => return RootTrust::Unknown(error.to_string()),
+    };
+    let bundle = match fs::read_to_string(SYSTEM_BUNDLE) {
+        Ok(bundle) => bundle,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return RootTrust::Unknown(format!(
+                "This system has no certificate bundle at {SYSTEM_BUNDLE}, the Azure Linux 4 \
+                 system trust store that Azure Double checks."
+            ));
+        }
+        Err(error) => {
+            return RootTrust::Unknown(format!("Cannot read {SYSTEM_BUNDLE}: {error}"));
+        }
+    };
+    match root.is_in_pem_bundle(&bundle) {
+        Some(true) => RootTrust::Trusted(root.fingerprint()),
+        Some(false) => RootTrust::Untrusted(Some(root.fingerprint())),
+        None => RootTrust::Unknown(format!("{SYSTEM_BUNDLE} isn't a PEM certificate bundle.")),
+    }
 }
 
 /// Where `trust --browser-profile` gets the installation root.
