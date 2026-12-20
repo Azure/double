@@ -6,6 +6,10 @@
 //! repository's. A stand-in for Podman records the build command, the build argument file it
 //! names, and the Containerfile it builds, then stops the build, so no image is built.
 //!
+//! The CLI writes the Containerfile it builds under the system temporary folder, in a folder
+//! named after its version and the current millisecond, so tests that start together would share
+//! it. Each test gives the CLI its own temporary folder through `TMPDIR`.
+//!
 //! `DOUBLE_TEST_DEVCONTAINER_CLI` names the `devcontainer` executable. The test fails without it.
 //! `npm ci --prefix xtask/tests/dev-container-cli` installs the locked CLI, at
 //! `xtask/tests/dev-container-cli/node_modules/.bin/devcontainer`.
@@ -153,6 +157,8 @@ fn opens(name: &str, dev_container: &str, context: &str) {
     fs::write(&engine, ENGINE).expect("the stand-in engine is written");
     fs::set_permissions(&engine, fs::Permissions::from_mode(0o755))
         .expect("the stand-in engine is executable");
+    let temporary = scratch.path("tmp");
+    fs::create_dir(&temporary).expect("the CLI's temporary folder is created");
     let folder = checkout.join(
         Path::new(dev_container)
             .parent()
@@ -164,6 +170,7 @@ fn opens(name: &str, dev_container: &str, context: &str) {
         .arg("--docker-path")
         .arg(&engine)
         .env("RECORD", &record)
+        .env("TMPDIR", &temporary)
         .current_dir(&folder)
         .output()
         .expect("the Dev Containers CLI runs");
@@ -182,6 +189,10 @@ fn opens(name: &str, dev_container: &str, context: &str) {
         .lines()
         .find(|command| command.starts_with("buildx build ") || command.starts_with("build "))
         .unwrap_or_else(|| panic!("no build command:\n{commands}"));
+    assert!(
+        build_command.contains(&format!(" -f {}/", temporary.display())),
+        "the CLI wrote the Containerfile outside this test's temporary folder: {build_command}"
+    );
     let generated = folder.join(".devcontainer/build-args");
     assert!(
         build_command.contains(&format!("--build-arg-file {} ", generated.display())),
