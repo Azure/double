@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The official package that one integration pins",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "package", "terms", "dependencies", "offline", "operations", "controls", "telemetry", "gap"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "location", "digest", "source"],
+      "properties": {
+        "name": {
+          "description": "The official implementation's name, as scope selection records it in `official.name`.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "version": {
+          "description": "The version scope selection records in `official.version`.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "location": {
+          "description": "Where the package or image comes from, such as an image reference with its tag.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "digest": { "$ref": "#/$defs/digest" },
+        "source": { "$ref": "common.schema.json#/$defs/source" }
+      }
+    },
+    "terms": {
+      "description": "The terms that installing or running the package is under.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "location", "requires_acceptance"],
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/text" },
+        "location": { "$ref": "common.schema.json#/$defs/text" },
+        "requires_acceptance": {
+          "description": "True when installing or running the package asks the user to accept the terms, for example through a setting that accepts a license agreement.",
+          "type": "boolean"
+        }
+      }
+    },
+    "dependencies": {
+      "description": "Each other package or image the official implementation needs to run, pinned the same way.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "location", "digest", "purpose", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "location": { "$ref": "common.schema.json#/$defs/text" },
+          "digest": { "$ref": "#/$defs/digest" },
+          "purpose": { "$ref": "common.schema.json#/$defs/text" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
+    "offline": {
+      "description": "Whether the package and its dependencies run with no external network once installed, with the pages that say so.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runs", "sources"],
+      "properties": {
+        "runs": { "type": "boolean" },
+        "sources": { "$ref": "common.schema.json#/$defs/cited" }
+      }
+    },
+    "operations": {
+      "description": "Each scope operation once, by the name scope selection gives it, with whether the official implementation supports it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "supported", "sources"],
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/text" },
+          "supported": { "type": "boolean" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
+    "controls": {
+      "description": "Each control the official implementation documents, such as a start command, a health endpoint, or a web interface.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control", "purpose", "source"],
+        "properties": {
+          "control": { "$ref": "common.schema.json#/$defs/text" },
+          "purpose": { "$ref": "common.schema.json#/$defs/text" },
+          "source": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "telemetry": {
+      "description": "The documented switch that turns the official implementation's telemetry off, or null when its documentation names none, with the pages read.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["switch", "sources"],
+      "properties": {
+        "switch": { "anyOf": [{ "$ref": "common.schema.json#/$defs/text" }, { "type": "null" }] },
+        "sources": { "$ref": "common.schema.json#/$defs/cited" }
+      }
+    },
+    "gap": {
+      "description": "True when an item has no decision yet: terms to accept, a scope operation that needs Azure, or a package that can't run offline. The run holds with `block`.",
+      "type": "boolean"
+    },
+    "block": { "$ref": "decisions.schema.json#/$defs/block" }
+  },
+  "if": { "required": ["gap"], "properties": { "gap": { "const": true } } },
+  "then": { "required": ["block"] },
+  "else": { "not": { "required": ["block"] } },
+  "$defs": {
+    "digest": {
+      "description": "The content digest that pins one exact package or image, never a tag.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

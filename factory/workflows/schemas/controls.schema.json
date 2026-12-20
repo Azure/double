@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The command group that calls an official implementation's controls",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "command_group", "digest", "commands", "omitted", "telemetry_off", "files"],
+  "properties": {
+    "service": { "$ref": "common.schema.json#/$defs/text" },
+    "command_group": {
+      "description": "The `azure-double` command group's name, such as app-configuration.",
+      "$ref": "#/$defs/name"
+    },
+    "digest": {
+      "description": "The digest select-package pinned, which every command reaches.",
+      "$ref": "package.schema.json#/$defs/digest"
+    },
+    "commands": {
+      "description": "Each command in the group with the documented control it calls, exactly as select-package lists the control.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "control", "summary"],
+        "properties": {
+          "command": { "$ref": "#/$defs/name" },
+          "control": { "$ref": "common.schema.json#/$defs/text" },
+          "summary": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "omitted": {
+      "description": "Each documented control no command calls, with the reason.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control", "reason"],
+        "properties": {
+          "control": { "$ref": "common.schema.json#/$defs/text" },
+          "reason": { "$ref": "common.schema.json#/$defs/text" }
+        }
+      }
+    },
+    "telemetry_off": {
+      "description": "The telemetry switch the integration sets, exactly as select-package records it, or null when select-package records none.",
+      "anyOf": [{ "$ref": "common.schema.json#/$defs/text" }, { "type": "null" }]
+    },
+    "files": {
+      "description": "Each repository-relative file the integration added or changed.",
+      "$ref": "common.schema.json#/$defs/cited"
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+  }
+}

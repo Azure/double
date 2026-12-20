@@ -83,7 +83,7 @@ fn step_schemas(workflow: &str) -> Vec<(String, String)> {
 #[test]
 fn every_schema_accepts_a_passing_output() {
     let mut covered = BTreeSet::from(["common.schema.json".to_owned()]);
-    for workflow in ["service-build", "version-update"] {
+    for workflow in ["service-build", "version-update", "official-integration"] {
         for (step, schema) in step_schemas(workflow) {
             let file = format!("returned/{step}.json");
             if !fixtures(workflow).join(&file).exists() {
@@ -96,6 +96,7 @@ fn every_schema_accepts_a_passing_output() {
     for (workflow, input, schema) in [
         ("service-build", "references", "references.schema.json"),
         ("version-update", "candidate", "version.schema.json"),
+        ("official-integration", "decisions", "decisions.schema.json"),
     ] {
         let value = fixture_of(workflow, &format!("inputs/{input}.json"));
         accepted(schema, &value);
