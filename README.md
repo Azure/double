@@ -40,22 +40,17 @@ Open the portal at http://127.0.0.1:7400/ to see what Azure Double holds and cha
 
 ## Usage
 
-The [Azure CLI](https://learn.microsoft.com/cli/azure/) can sign in to Azure Double as a fictional test app and list the test tenant's subscription. With Azure Double running, paste this in Bash. It adds a fictional tenant to the container, then gives the Azure CLI a new profile folder that trusts only Azure Double's certificate, so your own sign-in is unchanged:
+The [Azure CLI](https://learn.microsoft.com/cli/azure/) can sign in to Azure Double as a fictional test app and list the test tenant's subscription. With Azure Double running, paste this in Bash or PowerShell. It adds a fictional tenant to the container, then runs the Azure CLI from Microsoft's container image on Azure Double's network. You need no Azure CLI of your own, and one you installed stays unchanged:
 
 ```shell
 podman exec double azure-double init --directory /tmp/seed
 podman exec double azure-double tenant import --document /tmp/seed/tenant.json
-podman exec double azure-double certificate export > azure-double-root.pem
-export AZURE_CONFIG_DIR="$(mktemp -d)" REQUESTS_CA_BUNDLE="$PWD/azure-double-root.pem" AZURE_CORE_INSTANCE_DISCOVERY=false
-az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
-az cloud set --name AzureDouble
-az login --service-principal --username 33333333-3333-4333-8333-333333333333 --password not-a-real-secret --tenant 11111111-1111-4111-8111-111111111111 --output table
-az account list --output table
+podman exec double azure-double certificate export | podman run --rm -i --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1 sh -c 'cat > /tmp/root.pem; az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery; az cloud set --name AzureDouble; az login --service-principal --username 33333333-3333-4333-8333-333333333333 --password not-a-real-secret --tenant 11111111-1111-4111-8111-111111111111 --output none; az account list --output table'
 ```
 
-The last command prints the subscription `Contoso Test`. Paste it again on the same container and `init` and the import report that the seed and the tenant exist, then the sign-in runs as before. A new container starts without the tenant. The block needs Bash, so on Windows use WSL or Git Bash. Where the `azure-double` command is installed, [`azure-double cloud register`](docs/cli.md#register-azure-double-as-a-cloud) registers the cloud in place of the `az cloud register` line, and has a matching `unregister`.
+The last command prints the subscription `Contoso Test`. Paste it again on the same container and `init` reports that the seed directory exists and the import reports that the tenant exists, then the sign-in runs as before. A new container starts without the tenant.
 
-The Azure CLI's default sign-in checks Azure Double's address with `login.microsoftonline.com`, so the block turns off its instance discovery, which also turns off authority validation. The setting stays in this shell, outside your application's code; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Instance discovery](docs/services/entra/README.md#instance-discovery) explains it. For the steps one at a time, or to use your own tenant, see [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli).
+The Azure CLI's default sign-in checks Azure Double's address with `login.microsoftonline.com`, so the block turns off its instance discovery, which also turns off authority validation. The setting lives only in the throwaway container that runs the Azure CLI, outside your application's code; [#389](https://github.com/Azure/double/issues/389) reviews that decision, and [Instance discovery](docs/services/entra/README.md#instance-discovery) explains it. To use an Azure CLI you installed, or your own tenant, follow [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli).
 
 To use Azure Double from your own application, open the [guide of the service](docs/features.md#services) it calls. Each guide lists the operations the service answers and the client and endpoint settings that work. A listener that Azure Double prints doesn't by itself mean that a client can use it: a listener can run before any operation is emulated, and some released clients [refuse an endpoint that uses plain HTTP](docs/client-endpoints.md).
 
@@ -69,7 +64,7 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 | [Features](docs/features.md) | Each emulated service, its status, and its operations. Azure Double supports only what this page shows |
 | [Services](docs/features.md#services) | One folder for each emulated service: what it serves, how to point a released client at it, and its differences from Azure |
 | [Samples](docs/samples/contoso-dotnet.md) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
-| [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli) | The Usage steps one at a time, and how to use your own tenant |
+| [Sign in with the Azure CLI](docs/services/arm/README.md#sign-in-with-the-azure-cli) | Sign in with an Azure CLI you installed, or with your own tenant |
 | [Run in a container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
 | [Run Azure Double with Docker](docs/docker.md) | Download, load, and run a release image with Docker in place of Podman |
 | [Build from source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
