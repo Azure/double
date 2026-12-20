@@ -1,0 +1,19 @@
+[package]
+name = "azure-double-managed-identity"
+version = "0.1.0"
+description = "Managed identities for Azure resources provider for Azure Double"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.azure-double]
+# This crate declares a provider with `declaration()`. The azure-double build calls it.
+provider = true
+
+[dependencies]
+azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
+
+[lints]
+workspace = true
