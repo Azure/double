@@ -85,7 +85,7 @@
               "required": ["name", "version"],
               "properties": {
                 "name": { "$ref": "common.schema.json#/$defs/text" },
-                "version": { "$ref": "common.schema.json#/$defs/version" }
+                "version": { "$ref": "common.schema.json#/$defs/release" }
               }
             }
           },
