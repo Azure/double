@@ -1,7 +1,8 @@
 //! Runs `azure-double start` with the wildcard Key Vault origin `https://*.vault.azure-double.localhost`, as
 //! the public cloud serves each vault at `<vault-name>.vault.azure.net`, and checks that a client
-//! that trusts only the installation root sets and gets a secret through one vault's own name.
-//! Tokens come from the product's own authority.
+//! that trusts only the installation root sets and gets a secret through the configured vault's
+//! name, and that every other name under the wildcard gets `421`. Tokens come from the product's
+//! own authority.
 
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
@@ -29,36 +30,121 @@ const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
+/// The vault name the scenarios configure under the wildcard origin.
+const VAULT: &str = "contoso";
 
 #[test]
-fn a_wildcard_key_vault_origin_serves_each_vault_at_its_own_name() {
+fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
     let (port, trusts_root, token, _server, _state) = wildcard_vault("wildcard-vault");
-    for (vault, value) in [("contoso", "synthetic-one"), ("fabrikam", "synthetic-two")] {
-        let name = format!("{vault}.vault.azure-double.localhost");
-        let (status, set) = https_json(
+    let request = |name: &str, method, path, body: &Value| {
+        https_json(
             &trusts_root,
-            (port, &name, &format!("{name}:{port}")),
+            (port, name, &format!("{name}:{port}")),
+            method,
+            path,
+            body,
+            &token,
+        )
+    };
+    let configured = format!("{VAULT}.vault.azure-double.localhost");
+    let (status, set) = request(
+        &configured,
+        "PUT",
+        "/secrets/sample?api-version=7.5",
+        &json!({ "value": "synthetic-one" }),
+    );
+    assert_eq!(status, 200, "{configured}: {set}");
+    let (status, got) = request(
+        &configured,
+        "GET",
+        "/secrets/sample?api-version=7.5",
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{configured}: {got}");
+    let id = got["id"].as_str().expect("a secret identifier");
+    assert!(
+        id.starts_with(&format!("https://{configured}:{port}/secrets/sample/")),
+        "the identifier names the configured vault: {id}"
+    );
+
+    for other in [
+        "fabrikam.vault.azure-double.localhost",
+        "contoso-2.vault.azure-double.localhost",
+    ] {
+        let (status, body) = request(
+            other,
             "PUT",
+            "/secrets/other-vault?api-version=7.5",
+            &json!({ "value": "never-stored" }),
+        );
+        assert_eq!(status, 421, "{other}: {body}");
+        assert_eq!(
+            body,
+            json!(format!(
+                "Misdirected request: this listener doesn't serve {other}. It serves {configured}.\n"
+            )),
+            "the answer names the requested host and the configured vault's host"
+        );
+        let (status, body) = request(other, "GET", "/secrets/sample?api-version=7.5", &json!({}));
+        assert_eq!(status, 421, "{other}: {body}");
+        // This listener serves the whole wildcard, so the request is routed to Key Vault, and a
+        // method the route doesn't allow gets 405 before Key Vault checks the configured vault
+        // name, as the start guide says. A host the connection can't serve would get 421 first.
+        let (status, body) = request(
+            other,
+            "POST",
             "/secrets/sample?api-version=7.5",
-            &json!({ "value": value }),
-            &token,
+            &json!({ "value": "never-stored" }),
         );
-        assert_eq!(status, 200, "{name}: {set}");
-        let (status, got) = https_json(
-            &trusts_root,
-            (port, &name, &format!("{name}:{port}")),
-            "GET",
-            "/secrets/sample?api-version=7.5",
-            &json!({}),
-            &token,
-        );
-        assert_eq!(status, 200, "{name}: {got}");
-        let id = got["id"].as_str().expect("a secret identifier");
-        assert!(
-            id.starts_with(&format!("https://{name}:{port}/secrets/sample/")),
-            "the identifier names the vault the client reached: {id}"
-        );
+        assert_eq!(status, 405, "{other}: {body}");
     }
+    let (status, kept) = request(
+        &configured,
+        "GET",
+        "/secrets/sample?api-version=7.5",
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{kept}");
+    assert_eq!(
+        kept["value"], "synthetic-one",
+        "no request at another host changed the secret"
+    );
+    let (status, missing) = request(
+        &configured,
+        "GET",
+        "/secrets/other-vault?api-version=7.5",
+        &json!({}),
+    );
+    assert_eq!(status, 404, "a rejected write stores nothing: {missing}");
+}
+
+/// Under a wildcard origin the configuration names the one vault, so a document without
+/// `vaultName`, or with a name that Azure's vault naming rules refuse, is invalid.
+#[test]
+fn a_wildcard_origin_needs_a_valid_vault_name() {
+    let started = start_wildcard("vault-name-rules");
+    import_tenant(&started.portal);
+    for name in [
+        None,
+        Some(json!("ab")),
+        Some(json!("a".repeat(25))),
+        Some(json!("1contoso")),
+        Some(json!("contoso-")),
+        Some(json!("con--toso")),
+        Some(json!("con.toso")),
+        Some(json!(7)),
+    ] {
+        let (status, body) = put_configuration(&started.portal, &started.authority, name.clone());
+        assert_eq!(status, 400, "{name:?}: {body}");
+        assert_eq!(body["error"]["code"], "InvalidInput", "{name:?}: {body}");
+    }
+    let (status, body) = put_configuration(
+        &started.portal,
+        &started.authority,
+        Some(json!("Contoso-1")),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["document"]["vaultName"], "Contoso-1", "{body}");
 }
 
 /// A client that registers the cloud by discovery reaches a vault at its name followed by the
@@ -126,6 +212,37 @@ fn a_dedicated_wildcard_listener_refuses_an_unmatched_local_target() {
         &token,
     );
     assert_eq!(status, 421, "{body}");
+    assert_eq!(
+        body,
+        json!("Misdirected request: this listener doesn't serve localhost.\n"),
+        "the listener answers before the vault, so the body names no served vault"
+    );
+}
+
+/// Before a configuration names the vault, no name under the wildcard reaches an operation: the
+/// vault answers 421 naming only the requested host, because it serves no vault host yet.
+#[test]
+fn a_wildcard_origin_serves_no_vault_name_before_the_configuration_names_one() {
+    let started = start_wildcard("unconfigured-vault-name");
+    import_tenant(&started.portal);
+    let token = token(&plain_address(&json!(started.authority)));
+    let trusts_root = client(&export_root(&started.state));
+    let name = format!("{VAULT}.vault.azure-double.localhost");
+    let (status, body) = https_json(
+        &trusts_root,
+        (started.port, &name, &format!("{name}:{}", started.port)),
+        "PUT",
+        "/secrets/sample?api-version=7.5",
+        &json!({ "value": "never-stored" }),
+        &token,
+    );
+    assert_eq!(status, 421, "{body}");
+    assert_eq!(
+        body,
+        json!(format!(
+            "Misdirected request: this listener doesn't serve {name}.\n"
+        ))
+    );
 }
 
 #[test]
@@ -141,29 +258,28 @@ fn deleted_secret_links_use_the_current_named_origin() {
             &token,
         )
     };
-    let first = "contoso.vault.azure-double.localhost";
-    let second = "fabrikam.vault.azure-double.localhost";
+    let name = "contoso.vault.azure-double.localhost";
     let secret = "/secrets/sample?api-version=7.5";
-    let (status, set) = request(first, "PUT", secret, &json!({ "value": "synthetic-value" }));
+    let (status, set) = request(name, "PUT", secret, &json!({ "value": "synthetic-value" }));
     assert_eq!(status, 200, "{set}");
-    let (status, deleted) = request(first, "DELETE", secret, &json!({}));
+    let (status, deleted) = request(name, "DELETE", secret, &json!({}));
     assert_eq!(status, 200, "{deleted}");
-    assert_deleted_links(&deleted, &format!("https://{first}:{port}"), true);
+    let origin = format!("https://{name}:{port}");
+    assert_deleted_links(&deleted, &origin, true);
 
     let (status, got) = request(
-        second,
+        name,
         "GET",
         "/deletedsecrets/sample?api-version=7.5",
         &json!({}),
     );
     assert_eq!(status, 200, "{got}");
-    let (status, listed) = request(second, "GET", "/deletedsecrets?api-version=7.5", &json!({}));
+    let (status, listed) = request(name, "GET", "/deletedsecrets?api-version=7.5", &json!({}));
     assert_eq!(status, 200, "{listed}");
     let items = listed["value"]
         .as_array()
         .expect("a list of deleted secrets");
     assert_eq!(items.len(), 1, "{listed}");
-    let origin = format!("https://{second}:{port}");
     assert_deleted_links(&got, &origin, true);
     assert_deleted_links(&items[0], &origin, false);
 }
@@ -184,7 +300,34 @@ fn assert_deleted_links(item: &Value, origin: &str, versioned: bool) {
     );
 }
 
+/// A server started with the wildcard origin and its configured vault, with the port, a client
+/// that trusts only the installation root, and a token.
 fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Scratch) {
+    let started = start_wildcard(scenario);
+    import_tenant(&started.portal);
+    let (status, body) = put_configuration(&started.portal, &started.authority, Some(json!(VAULT)));
+    assert_eq!(status, 200, "{body}");
+    let token = token(&plain_address(&json!(started.authority)));
+    let trusts_root = client(&export_root(&started.state));
+    (
+        started.port,
+        trusts_root,
+        token,
+        started.server,
+        started.state,
+    )
+}
+
+/// A server started with the wildcard origin and no Key Vault configuration.
+struct Started {
+    port: u16,
+    portal: String,
+    authority: String,
+    server: Server,
+    state: Scratch,
+}
+
+fn start_wildcard(scenario: &str) -> Started {
     let state = Scratch::new(scenario);
     let server = Server::start(
         &state,
@@ -215,17 +358,19 @@ fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Sc
     let portal = plain_address(&endpoints["portal"]);
     let authority = endpoints["authority"]
         .as_str()
-        .expect("an authority origin");
-    configure(&portal, authority);
-    let token = token(&plain_address(&endpoints["authority"]));
-    let trusts_root = client(&export_root(&state));
-
-    (port, trusts_root, token, server, state)
+        .expect("an authority origin")
+        .to_owned();
+    Started {
+        port,
+        portal,
+        authority,
+        server,
+        state,
+    }
 }
 
-/// Imports a tenant whose application holds a client secret, and points the vault at the
-/// product's own authority with the grants the scenarios need.
-fn configure(portal: &str, authority: &str) {
+/// Imports a tenant whose application holds a client secret.
+fn import_tenant(portal: &str) {
     let (status, body) = plain_json(
         portal,
         "POST",
@@ -243,19 +388,25 @@ fn configure(portal: &str, authority: &str) {
         }),
     );
     assert_eq!(status, 200, "{body}");
-    let (status, body) = plain_json(
+}
+
+/// Points the vault at the product's own authority with the grants the scenarios need, naming
+/// the vault `vault_name` when it is given.
+fn put_configuration(portal: &str, authority: &str, vault_name: Option<Value>) -> (u16, Value) {
+    let mut document = json!({
+        "tenant": TENANT,
+        "authority": authority,
+        "grants": {PRINCIPAL: ["set", "get", "delete", "list"]}
+    });
+    if let Some(name) = vault_name {
+        document["vaultName"] = name;
+    }
+    plain_json(
         portal,
         "PUT",
         "/api/management/key-vault/configuration",
-        &json!({
-            "document": {
-                "tenant": TENANT,
-                "authority": authority,
-                "grants": {PRINCIPAL: ["set", "get", "delete", "list"]}
-            }
-        }),
-    );
-    assert_eq!(status, 200, "{body}");
+        &json!({ "document": document }),
+    )
 }
 
 /// Redeems the application's client secret at the product's authority for a Key Vault token.

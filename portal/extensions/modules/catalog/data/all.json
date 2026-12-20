@@ -972,7 +972,7 @@
         "tests/acceptance/key-vault/suite.toml"
       ],
       "acceptance": {
-        "requiredScenarios": 22,
+        "requiredScenarios": 24,
         "passedRecorded": 0,
         "clients": [
           "Azure.Security.KeyVault.Secrets 4.12.0",
@@ -2033,6 +2033,32 @@
           "id": "python-unsupported-api-version-error",
           "name": "Python unsupported api version error",
           "apiVersion": "7.1",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-wildcard-vault-name",
+          "name": "Python wildcard vault name",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "not-recorded",
+            "clients": []
+          }
+        },
+        {
+          "service": "key-vault",
+          "id": "python-unconfigured-vault-name",
+          "name": "Python unconfigured vault name",
+          "apiVersion": "2026-04-01",
           "surface": "data-plane",
           "state": "emulated",
           "source": null,

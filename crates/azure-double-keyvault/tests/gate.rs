@@ -295,3 +295,120 @@ fn the_vault_dates_secret_versions_from_the_clock_it_is_given() {
     assert_eq!(created(1_900_000_000), 1_900_000_000);
     assert_eq!(created(2_000_000_000), 2_000_000_000);
 }
+
+/// Configures `vault` with `document` as `key-vault-configure` does, replacing the configuration
+/// at version `if_match` when one exists.
+fn configure(vault: &KeyVault, document: Value, if_match: Option<u64>) {
+    let input = Map::from_iter([("document".to_owned(), document)]);
+    vault
+        .manage(&Manage {
+            operation: "key-vault-configure",
+            input: &input,
+            if_match,
+            origins: &Origins::new(Vec::new()),
+        })
+        .expect("the vault configures");
+}
+
+const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
+
+/// An authorization point that returns the vault's verdict as it is.
+#[derive(Debug)]
+struct Verdicts;
+
+impl Authorizer for Verdicts {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        match ask.verdict {
+            Verdict::Refused(refusal) => Decision::Deny {
+                response: refusal.response,
+                reason: Reason::Provider,
+            },
+            Verdict::Accepted(principal) => Decision::Allow {
+                principal,
+                reason: Reason::Provider,
+            },
+        }
+    }
+}
+
+/// A vault under a wildcard origin challenges a request for the wildcard's parent resource, from the
+/// configured authority. Renaming the vault moves it: the old name is then misdirected to the new
+/// one. A change that lands while a request is in flight is covered in the crate's routing tests.
+#[test]
+fn a_wildcard_vault_challenges_for_the_parent_resource_and_a_rename_moves_it() {
+    let directory = Arc::new(Directory::new());
+    let tenant = json!({"organization": {"id": TENANT}});
+    directory
+        .import(tenant.as_object().expect("an object"), None)
+        .expect("the tenant imports");
+    let vault = Arc::new(KeyVault::with_clock(directory, ServiceClock::new()));
+    configure(
+        &vault,
+        json!({
+            "tenant": TENANT,
+            "authority": "http://127.0.0.1:7499/",
+            "vaultName": "contoso",
+            "grants": {},
+        }),
+        None,
+    );
+    let origins = Origins::new(vec![(
+        Host::KeyVault,
+        "https://*.vault.azure-double.localhost:7404/".to_owned(),
+    )]);
+    let to_contoso = || {
+        http::Request::builder()
+            .method(http::Method::PUT)
+            .uri("https://contoso.vault.azure-double.localhost:7404/secrets/s1?api-version=7.5")
+            .body(Bytes::from_static(br#"{"value":"x"}"#))
+            .expect("a valid request")
+    };
+    let gate = Gate::new(Arc::new(Verdicts));
+    let request = to_contoso();
+    let params = [("name", "s1".to_owned())];
+    let call = Call::new("set-secret", &params, &request, &origins, &gate);
+
+    let challenged = vault.handle(&call);
+
+    assert_eq!(challenged.status(), http::StatusCode::UNAUTHORIZED);
+    let challenge = challenged
+        .headers()
+        .get(WWW_AUTHENTICATE)
+        .expect("a challenge")
+        .to_str()
+        .expect("text");
+    assert!(
+        challenge.contains(&format!("authorization=\"http://127.0.0.1:7499/{TENANT}\"")),
+        "the challenge names the configured authority: {challenge}"
+    );
+    assert!(
+        challenge.ends_with(
+            r#"resource="https://vault.azure-double.localhost:7404", scope="https://vault.azure-double.localhost:7404/.default""#
+        ),
+        "vaults under the wildcard share its parent resource: {challenge}"
+    );
+
+    configure(
+        &vault,
+        json!({
+            "tenant": TENANT,
+            "authority": "http://127.0.0.1:7498/",
+            "vaultName": "fabrikam",
+            "grants": {(PRINCIPAL): ["get", "set"]},
+        }),
+        Some(1),
+    );
+    let request = to_contoso();
+    let next = vault.handle(&Call::new(
+        "set-secret",
+        &[("name", "s1".to_owned())],
+        &request,
+        &origins,
+        &Gate::new(Arc::new(LetsRefusalsThrough)),
+    ));
+    assert_eq!(next.status(), http::StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(
+        String::from_utf8_lossy(next.body()),
+        "Misdirected request: this listener doesn't serve contoso.vault.azure-double.localhost. It serves fabrikam.vault.azure-double.localhost.\n"
+    );
+}

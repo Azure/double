@@ -31,7 +31,7 @@ const DOCUMENT: Field = Field {
     name: "document",
     kind: Kind::Document,
     required: true,
-    summary: "The local vault's tenant, authority and grants.",
+    summary: "The local vault's tenant, authority, grants and `vaultName`, the one vault name the instance serves; `vaultName` is required under a wildcard Key Vault origin.",
 };
 /// The published pattern the REST spec's `SetSecret` operation requires of `secret-name`
 /// (`specification/keyvault/data-plane/Secrets/stable/7.5/secrets.json`).
@@ -249,7 +249,17 @@ impl KeyVault {
     /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
     /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds). A vault
     /// under `DEFAULT_SUFFIX` challenges for the suffix's origin instead.
+    /// Under a wildcard origin every vault shares the parent resource that
+    /// [`vault_origin::wildcard_resource`] gives, as public-cloud vaults share
+    /// `https://vault.azure.net`, so a released client's default challenge verification accepts it.
     pub(crate) fn audience(call: &Call<'_>) -> String {
+        if let Some(resource) = call
+            .origins
+            .get(Host::KeyVault)
+            .and_then(vault_origin::wildcard_resource)
+        {
+            return resource;
+        }
         let origin: azure_double_provider::http::Uri = Self::origin(call)
             .parse()
             .expect("the vault's own configured/bound origin is a valid URI");
@@ -403,7 +413,7 @@ impl Provider for KeyVault {
             let valid = document.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "tenant" | "authority" | "grants" | "purgeProtection"
+                    "tenant" | "authority" | "grants" | "purgeProtection" | "vaultName"
                 )
             }) && document
                 .get("tenant")
@@ -446,6 +456,14 @@ impl Provider for KeyVault {
             if !valid {
                 return Err(ManagementError::invalid_input(
                     "The vault configuration is invalid. Supply an imported tenant, an IPv4 loopback authority origin (localhost or 127.0.0.1) and operation grants.",
+                ));
+            }
+            if !vault_origin::accepts_vault_name(
+                call.origins.get(Host::KeyVault),
+                document.get("vaultName"),
+            ) {
+                return Err(ManagementError::invalid_input(
+                    "The vault name is invalid. Under a wildcard Key Vault origin, name the vault with vaultName: 3 to 24 letters, digits and hyphens that start with a letter, end with a letter or digit, and have no consecutive hyphens. Under any other origin, vaultName is optional and equals the first label of the origin's host.",
                 ));
             }
             let precondition = call.if_match.map_or(Precondition::Absent, |version| {

@@ -344,8 +344,8 @@ impl Origins {
     /// listener's port when its origin names one, such as `vault.azure-double.localhost:7404` for
     /// the wildcard origin `https://*.vault.azure-double.localhost:7404/`.
     ///
-    /// Only a wildcard origin serves each vault at its own name, so any other Key Vault origin, or
-    /// none, has no suffix.
+    /// Only a wildcard origin locates its one configured vault by a name under a suffix, so any
+    /// other Key Vault origin, or none, has no suffix.
     #[must_use]
     pub fn key_vault_dns_suffix(&self) -> Option<String> {
         let origin = self.get(Host::KeyVault)?;

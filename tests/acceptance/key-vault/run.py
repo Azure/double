@@ -102,7 +102,6 @@ class Cases(unittest.TestCase):
         scratch.mkdir(exist_ok=True)
         self.scratch = tempfile.TemporaryDirectory(prefix="key-vault-test-", dir=scratch)
         self.addCleanup(self.scratch.cleanup)
-        binary = os.environ.get("AZURE_DOUBLE_BIN", "azure-double")
         issuer = os.environ.get("KEY_VAULT_ISSUER_DLL", str(
             Path(__file__).parent / "dotnet" / "bin" / "Debug" / "net10.0" / "KeyVaultAcceptance.dll"))
         self.authority_process = subprocess.Popen(
@@ -110,34 +109,20 @@ class Cases(unittest.TestCase):
         self.addCleanup(self.stop, self.authority_process)
         authority = json.loads(self.authority_process.stdout.readline())
         self.authority = authority["origin"]
-        env = dict(os.environ, XDG_STATE_HOME=self.scratch.name)
-        env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
-        env.pop("AZURE_DOUBLE_SEED", None)
         # The vault reads the issuer's HTTPS metadata with what the product trusts.
-        issuer_root = Path(self.scratch.name) / "issuer-root.pem"
-        issuer_root.write_text(authority["root"], encoding="ascii")
-        self.product = subprocess.Popen([
-            binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
-            "--authority-port", "0", "--graph-port", "0", "--key-vault-origin",
-            "https://vault.azure-double.localhost:0", "--host-certificate",
-            authority["hostCertificate"], "--trust-root", str(issuer_root), "--service", "key-vault",
-            "--output", "json"
-        ], env=env, stdout=subprocess.PIPE, text=True)
-        self.addCleanup(self.stop, self.product)
-        endpoints = json.loads(self.product.stdout.readline())["endpoints"]
+        self.issuer_root = Path(self.scratch.name) / "issuer-root.pem"
+        self.issuer_root.write_text(authority["root"], encoding="ascii")
+        endpoints, root = self.start_product(
+            "https://vault.azure-double.localhost:0", self.scratch.name,
+            authority["hostCertificate"])
         self.vault, self.portal = endpoints["keyVault"], endpoints["portal"]
         self.audience = f"https://azure-double.localhost:{urlparse(self.vault).port}"
-        root = subprocess.check_output([binary, "certificate", "export"], env=env, text=True)
         self.trust = str(Path(self.scratch.name) / "public-roots.pem")
         Path(self.trust).write_text(root + authority["root"], encoding="ascii")
         self.http = local_session()
         self.http.verify = self.trust
         self.addCleanup(self.http.close)
-        status = self.http.get(self.portal + "api/status", timeout=10).json()
-        self.assertEqual(
-            sorted(service["name"] for service in status["providers"]["running"]),
-            ["clock", "directory", "faults", "key-vault"])
-        document = {
+        self.tenant = {
             "organization": {"id": TENANT, "displayName": "Synthetic Tenant",
                              "verifiedDomains": [{"name": "synthetic.example", "isDefault": True}]},
             "users": [{"id": USER, "displayName": "Synthetic User", "accountEnabled": True,
@@ -148,7 +133,7 @@ class Cases(unittest.TestCase):
             "servicePrincipals": [{"id": PRINCIPAL, "appId": APPLICATION,
                                    "displayName": "Synthetic Application"}],
         }
-        response = self.http.post(self.portal + "api/management/tenants", json={"document": document}, timeout=10)
+        response = self.http.post(self.portal + "api/management/tenants", json={"document": self.tenant}, timeout=10)
         self.assertEqual(response.status_code, 200)
         self.configuration = {
             "tenant": TENANT, "authority": authority["metadata"],
@@ -166,6 +151,33 @@ class Cases(unittest.TestCase):
         self.client = self.make_client()
         self.addCleanup(self.client.close)
 
+    def start_product(self, origin, state, host_certificate=None):
+        """Start the product with its Key Vault listener at `origin` and its state in `state`, and
+        return its endpoints and its exported root."""
+        binary = os.environ.get("AZURE_DOUBLE_BIN", "azure-double")
+        env = dict(os.environ, XDG_STATE_HOME=state)
+        env.pop("AZURE_DOUBLE_AUTHORITY_ROOT", None)
+        env.pop("AZURE_DOUBLE_SEED", None)
+        command = [binary, "start", "--portal-port", "0", "--resource-manager-port", "0",
+                   "--authority-port", "0", "--graph-port", "0", "--key-vault-origin", origin]
+        if host_certificate is not None:
+            command += ["--host-certificate", host_certificate]
+        command += ["--trust-root", str(self.issuer_root), "--service", "key-vault",
+                    "--output", "json"]
+        product = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop, product)
+        endpoints = json.loads(product.stdout.readline())["endpoints"]
+        root = subprocess.check_output([binary, "certificate", "export"], env=env, text=True)
+        product_root = Path(state) / "product-root.pem"
+        product_root.write_text(root, encoding="ascii")
+        with local_session() as http:
+            http.verify = str(product_root)
+            status = http.get(endpoints["portal"] + "api/status", timeout=10).json()
+        self.assertEqual(
+            sorted(service["name"] for service in status["providers"]["running"]),
+            ["clock", "directory", "faults", "key-vault"])
+        return endpoints, root
+
     @staticmethod
     def stop(process):
         if process.poll() is None:
@@ -180,6 +192,12 @@ class Cases(unittest.TestCase):
         if version:
             kwargs["api_version"] = version
         return SecretClient(self.vault, self.credential, **kwargs)
+
+    def make_client_at(self, vault):
+        transport = RequestsTransport(
+            session=local_session(), session_owner=True, connection_verify=self.trust)
+        return SecretClient(vault, self.credential, transport=transport,
+                            connection_verify=self.trust, retry_total=3, retry_status=3)
 
     def configure(self, grants=None):
         if grants is not None:
@@ -503,6 +521,64 @@ class Cases(unittest.TestCase):
         )
         with self.assertRaises(ResourceNotFoundError):
             self.client.get_secret("unsupported-write")
+
+    def test_python_unconfigured_vault_name_is_misdirected(self):
+        # A name the listener's certificate covers and its origin doesn't name: the test host
+        # certificate covers localhost, and the installation root covers *.vault.azure-double.localhost.
+        vault = urlparse(self.vault)
+        other = "fabrikam.vault.azure-double.localhost" if vault.hostname == "localhost" else "localhost"
+        client = self.make_client_at(f"https://{other}:{vault.port}/")
+        self.addCleanup(client.close)
+        with self.assertRaises(HttpResponseError) as error:
+            client.set_secret("misdirected-write", "never-stored")
+        self.assertEqual(error.exception.status_code, 421)
+        self.assertEqual(error.exception.response.text(),
+                         f"Misdirected request: this listener doesn't serve {other}. "
+                         f"It serves {vault.hostname}.\n")
+        with self.assertRaises(ResourceNotFoundError):
+            self.client.get_secret("misdirected-write")
+        self.client.set_secret("configured-write", "synthetic-configured")
+        self.assertEqual(self.client.get_secret("configured-write").value, "synthetic-configured")
+
+    def test_python_wildcard_vault_names(self):
+        # The product's own certificate covers every name under the wildcard, and the client keeps
+        # its default challenge-resource verification.
+        state = Path(self.scratch.name) / "wildcard"
+        state.mkdir()
+        endpoints, root = self.start_product("https://*.vault.azure-double.localhost:0", str(state))
+        port = urlparse(endpoints["keyVault"]).port
+        portal = endpoints["portal"]
+        trust = str(state / "public-roots.pem")
+        Path(trust).write_text(root + self.issuer_root.read_text(encoding="ascii"), encoding="ascii")
+        http = local_session()
+        http.verify = trust
+        self.addCleanup(http.close)
+        response = http.post(portal + "api/management/tenants", json={"document": self.tenant}, timeout=10)
+        self.assertEqual(response.status_code, 200)
+        response = http.put(portal + "api/management/key-vault/configuration",
+                            json={"document": dict(self.configuration, vaultName="contoso")}, timeout=10)
+        self.assertEqual(response.status_code, 200, response.text)
+
+        def client_at(name):
+            transport = RequestsTransport(
+                session=local_session(), session_owner=True, connection_verify=trust)
+            client = SecretClient(f"https://{name}:{port}/", self.credential, transport=transport,
+                                  connection_verify=trust, retry_total=3, retry_status=3)
+            self.addCleanup(client.close)
+            return client
+
+        configured = client_at("contoso.vault.azure-double.localhost")
+        stored = configured.set_secret("wildcard-write", "synthetic-wildcard")
+        self.assertEqual(stored.id.split("/secrets/")[0], f"https://contoso.vault.azure-double.localhost:{port}")
+        self.assertEqual(configured.get_secret("wildcard-write").value, "synthetic-wildcard")
+        with self.assertRaises(HttpResponseError) as error:
+            client_at("fabrikam.vault.azure-double.localhost").set_secret("misdirected-write", "never-stored")
+        self.assertEqual(error.exception.status_code, 421)
+        self.assertEqual(error.exception.response.text(),
+                         "Misdirected request: this listener doesn't serve fabrikam.vault.azure-double.localhost. "
+                         "It serves contoso.vault.azure-double.localhost.\n")
+        with self.assertRaises(ResourceNotFoundError):
+            configured.get_secret("misdirected-write")
 
     def test_malformed_backup_error(self):
         with self.assertRaises(HttpResponseError) as error:

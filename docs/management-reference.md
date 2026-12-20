@@ -312,13 +312,13 @@ Configure the local Key Vault listener.
 
 | Option | Field | Sent in | Type | Required | Description |
 | --- | --- | --- | --- | --- | --- |
-| `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority and grants. |
+| `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority, grants and `vaultName`, the one vault name the instance serves; `vaultName` is required under a wildcard Key Vault origin. |
 
 Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `document` | object | The local vault's tenant, authority and grants. |
+| `document` | object | The local vault's tenant, authority, grants and `vaultName`, the one vault name the instance serves; `vaultName` is required under a wildcard Key Vault origin. |
 
 ## `azure-double key vault show`
 
@@ -332,7 +332,7 @@ Returns one JSON object with these fields, and its `etag`:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `document` | object | The local vault's tenant, authority and grants. |
+| `document` | object | The local vault's tenant, authority, grants and `vaultName`, the one vault name the instance serves; `vaultName` is required under a wildcard Key Vault origin. |
 
 ## `azure-double mail list`
 

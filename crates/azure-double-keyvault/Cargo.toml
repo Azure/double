@@ -18,6 +18,9 @@ percent-encoding = "2.3.2"
 ring = "0.17.14"
 serde_json = "1.0.157"
 
+[dev-dependencies]
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+
 [package.metadata.azure-double]
 # This crate declares a provider with `declaration()`. The azure-double build calls it.
 provider = true
