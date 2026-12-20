@@ -65,10 +65,11 @@ Tasks:
                  Podman, offline.
                  --browser-image <image> --sample-image <image>
                  [--output-directory <directory>]
-  coverage (--check | --refresh) [<root>]
-                 Check that the operations snapshot matches the spec pins in
-                 docs/services/services.yaml and that each route answers the
-                 method and path of its operation; --refresh first reads the
+  coverage [--check | --refresh] [<root>]
+                 Write the operations table of each service page from the
+                 pinned REST specifications, the routes that name their
+                 operations, and the test markers. --check fails on a stale
+                 table or a disagreement; --refresh reads the operations
                  snapshot again from the specs repository
   deny           Check dependency licenses, bans, sources, and advisories
                  against deny.toml and print the advisory database commit.

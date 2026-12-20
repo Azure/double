@@ -102,7 +102,7 @@ fn vault(
     send(
         server.port("keyVault"),
         method,
-        &format!("{path}?api-version=7.5"),
+        &format!("{path}?api-version=2026-04-01"),
         &headers,
         body.as_bytes(),
     )
@@ -192,6 +192,7 @@ fn the_permission_check_comes_before_the_api_version_check() {
     }
 }
 /// A caller that holds the grants sets a secret and gets it back.
+// covers: key-vault SetSecret
 #[test]
 fn a_caller_with_the_grants_sets_and_gets_a_secret() {
     let (server, token) = start(&json!({PRINCIPAL: ["set", "get"]}));

@@ -1,5 +1,5 @@
-//! Tests for `cargo xtask coverage`, which checks the operations snapshot and the routes against
-//! the pinned REST specifications. Each test runs the built task, offline, on a small workspace in the test run's
+//! Tests for `cargo xtask coverage`, which writes and checks the operations table of each service
+//! page. Each test runs the built task, offline, on a small workspace in the test run's
 //! temporary directory.
 
 use std::fs;
@@ -27,6 +27,7 @@ const SNAPSHOT: &str = r#"{
       "api_version": "7.5",
       "commit": "0123456789abcdef0123456789abcdef01234567",
       "files": ["specification/vault/stable/7.5/secrets.json"],
+      "newest_stable": "7.6",
       "operations": [
         {"file": "specification/vault/stable/7.5/secrets.json", "id": "SetSecret", "line": 5, "method": "PUT", "path": "/secrets/{name}"},
         {"file": "specification/vault/stable/7.5/secrets.json", "id": "GetSecret", "line": 9, "method": "GET", "path": "/secrets/{name}"}
@@ -41,6 +42,10 @@ const ROUTES: &str = r#"pub fn routes() -> Vec<Route> {
     vec![Route { id: "set", host: Host::KeyVault, method: Method::PUT, path: "/secrets/{name}", operation: Some("SetSecret") }]
 }
 "#;
+
+const TEST: &str = "// covers: vault SetSecret\n#[test]\nfn sets_a_secret() {}\n";
+
+const PAGE: &str = "# Vault\n\n<!-- operations:start -->\n<!-- operations:end -->\n\nAfter.\n";
 
 /// A small workspace in a folder that this test created, removed when dropped.
 struct Scratch {
@@ -65,6 +70,16 @@ impl Scratch {
         scratch.write("docs/services/services.yaml", REGISTRY);
         scratch.write("docs/services/specs.json", SNAPSHOT);
         scratch.write("crates/vault-provider/src/lib.rs", ROUTES);
+        scratch.write("crates/server/tests/vault.rs", TEST);
+        scratch.write("docs/services/vault/README.md", PAGE);
+        scratch
+    }
+
+    /// A new workspace whose page holds the table the task writes for it.
+    fn written(name: &str) -> Self {
+        let scratch = Self::new(name);
+        let written = scratch.coverage(&[]);
+        assert!(written.status.success(), "{}", stderr(&written));
         scratch
     }
 
@@ -106,17 +121,107 @@ fn failed_check(scratch: &Scratch) -> String {
 }
 
 #[test]
-fn the_check_passes_when_each_route_answers_its_operation() {
-    let scratch = Scratch::new("pass");
+fn the_task_writes_the_table_and_the_check_then_passes() {
+    let scratch = Scratch::new("write");
+
+    let written = scratch.coverage(&[]);
+    assert!(written.status.success(), "{}", stderr(&written));
+    let page = scratch.read("docs/services/vault/README.md");
+    assert!(
+        page.contains("Azure Double implements 1 of 2 operations of Vault secrets 7.5, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567). The pinned specifications also publish the newer stable version 7.6.\n"),
+        "{page}"
+    );
+    assert!(
+        page.contains("| `PUT /secrets/{name}` | Implemented | [`sets_a_secret`](../../../crates/server/tests/vault.rs) |\n"),
+        "{page}"
+    );
+    assert!(
+        page.contains("| `GET /secrets/{name}` | Not implemented | None |\n<!-- operations:end -->\n\nAfter.\n"),
+        "{page}"
+    );
+
+    let checked = scratch.coverage(&["--check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    assert_eq!(
+        String::from_utf8_lossy(&checked.stdout),
+        "The operations table of the 1 service is current.\n"
+    );
+}
+
+#[test]
+fn the_check_fails_on_a_stale_table_and_writes_nothing() {
+    let scratch = Scratch::new("stale");
 
     let checked = scratch.coverage(&["--check"]);
 
-    assert_eq!(checked.status.code(), Some(0), "{}", stderr(&checked));
+    assert_eq!(checked.status.code(), Some(1));
     assert_eq!(
-        String::from_utf8_lossy(&checked.stdout),
-        "The operations snapshot matches the spec pins, and each route answers its operation.\n"
+        stderr(&checked),
+        "docs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\n"
     );
-    assert_eq!(scratch.read("docs/services/specs.json"), SNAPSHOT);
+    assert_eq!(scratch.read("docs/services/vault/README.md"), PAGE);
+}
+
+#[test]
+fn the_check_fails_on_a_route_without_a_covering_test() {
+    let scratch = Scratch::new("uncovered");
+    assert!(scratch.coverage(&[]).status.success());
+    scratch.write(
+        "crates/server/tests/vault.rs",
+        "#[test]\nfn sets_a_secret() {}\n",
+    );
+
+    let checked = scratch.coverage(&["--check"]);
+
+    assert_eq!(checked.status.code(), Some(1));
+    assert_eq!(
+        stderr(&checked),
+        "crates/vault-provider/src/lib.rs:2 names the operation SetSecret, but no test has a `// covers: vault SetSecret` marker. Mark the HTTP test that sends it.\ndocs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\n"
+    );
+}
+
+#[test]
+fn a_page_without_markers_is_refused() {
+    let scratch = Scratch::new("markers");
+    scratch.write("docs/services/vault/README.md", "# Vault\n");
+
+    let written = scratch.coverage(&[]);
+
+    assert_eq!(written.status.code(), Some(1));
+    assert_eq!(
+        stderr(&written),
+        "docs/services/vault/README.md has no `<!-- operations:start -->` and `<!-- operations:end -->` markers. Add them where the operations table belongs.\n"
+    );
+}
+
+#[test]
+fn a_pinned_service_without_a_page_is_refused() {
+    let scratch = Scratch::new("no-page");
+    fs::remove_file(scratch.dir.join("docs/services/vault/README.md"))
+        .expect("the page is removed");
+
+    let checked = scratch.coverage(&["--check"]);
+
+    assert_eq!(checked.status.code(), Some(1));
+    assert_eq!(
+        stderr(&checked),
+        "docs/services/vault/README.md doesn't exist. Create the service page with the `<!-- operations:start -->` and `<!-- operations:end -->` markers.\n"
+    );
+}
+
+#[test]
+fn an_operations_table_without_a_pin_is_refused() {
+    let scratch = Scratch::new("orphan");
+    assert!(scratch.coverage(&[]).status.success());
+    scratch.write("docs/services/other/README.md", PAGE);
+
+    let checked = scratch.coverage(&["--check"]);
+
+    assert_eq!(checked.status.code(), Some(1));
+    assert_eq!(
+        stderr(&checked),
+        "docs/services/other/README.md has an operations table, but other has no spec pin in docs/services/services.yaml. Remove the table and its `<!-- operations:start -->` and `<!-- operations:end -->` markers, or pin the service's specification.\n"
+    );
 }
 
 #[test]
@@ -131,7 +236,7 @@ fn a_scratch_workspace_never_reuses_a_folder() {
 
 #[test]
 fn a_snapshot_for_another_pin_is_refused() {
-    let scratch = Scratch::new("stale-pin");
+    let scratch = Scratch::written("stale-pin");
     scratch.write(
         "docs/services/services.yaml",
         &REGISTRY.replace("\"7.5\"", "\"7.6\""),
@@ -145,7 +250,7 @@ fn a_snapshot_for_another_pin_is_refused() {
 
 #[test]
 fn a_stale_duplicate_entry_is_refused() {
-    let scratch = Scratch::new("duplicate");
+    let scratch = Scratch::written("duplicate");
     let mut snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).expect("JSON");
     let mut stale = snapshot["services"][0].clone();
     stale["api_version"] = "7.4".into();
@@ -163,21 +268,25 @@ fn a_stale_duplicate_entry_is_refused() {
 
 #[test]
 fn an_entry_without_a_pin_is_refused() {
-    let scratch = Scratch::new("unpinned");
-    scratch.write(
-        "docs/services/services.yaml",
-        &REGISTRY.replace("short: vault", "short: other"),
-    );
+    let scratch = Scratch::written("unpinned");
+    let mut snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).expect("JSON");
+    let mut other = snapshot["services"][0].clone();
+    other["short"] = "other".into();
+    snapshot["services"]
+        .as_array_mut()
+        .expect("a list")
+        .push(other);
+    scratch.write("docs/services/specs.json", &snapshot.to_string());
 
     assert_eq!(
         failed_check(&scratch),
-        "docs/services/specs.json has no entry for the spec pin of other in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.\ndocs/services/specs.json holds vault, which has no spec pin in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.\n"
+        "docs/services/specs.json holds other, which has no spec pin in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.\n"
     );
 }
 
 #[test]
 fn an_operation_from_a_file_the_pin_doesnt_list_is_refused() {
-    let scratch = Scratch::new("other-file");
+    let scratch = Scratch::written("other-file");
     scratch.write(
         "docs/services/specs.json",
         &SNAPSHOT.replacen(
@@ -189,13 +298,13 @@ fn an_operation_from_a_file_the_pin_doesnt_list_is_refused() {
 
     assert_eq!(
         failed_check(&scratch),
-        "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\n"
+        "docs/services/specs.json gives the operation GetSecret of vault from specification/vault/stable/7.5/keys.json, which the spec pin of vault doesn't list. Run `cargo xtask coverage --refresh`.\ndocs/services/vault/README.md has a stale operations table. Run `cargo xtask coverage`.\n"
     );
 }
 
 #[test]
 fn a_route_that_answers_another_operation_is_refused() {
-    let scratch = Scratch::new("mismatch");
+    let scratch = Scratch::written("mismatch");
     scratch.write(
         "crates/vault-provider/src/lib.rs",
         &ROUTES.replace("Method::PUT", "Method::GET"),
@@ -209,7 +318,7 @@ fn a_route_that_answers_another_operation_is_refused() {
 
 #[test]
 fn a_route_outside_every_pinned_service_is_refused() {
-    let scratch = Scratch::new("unowned");
+    let scratch = Scratch::written("unowned");
     scratch.write(
         "crates/other-provider/src/lib.rs",
         &ROUTES.replace("Route {", "azure_double_provider::Route {"),
@@ -223,7 +332,7 @@ fn a_route_outside_every_pinned_service_is_refused() {
 
 #[test]
 fn a_route_template_with_a_query_is_refused() {
-    let scratch = Scratch::new("query");
+    let scratch = Scratch::written("query");
     scratch.write(
         "crates/vault-provider/src/lib.rs",
         &ROUTES.replace("/secrets/{name}", "/secrets/{name}?api-version=7.5"),
@@ -236,13 +345,41 @@ fn a_route_template_with_a_query_is_refused() {
 }
 
 #[test]
-fn a_mode_is_required() {
+fn a_marker_outside_a_tests_folder_is_refused() {
+    let scratch = Scratch::written("stray");
+    scratch.write(
+        "crates/vault-provider/src/lib.rs",
+        &format!("{ROUTES}// covers: vault SetSecret\n#[test]\nfn unit() {{}}\n"),
+    );
+
+    assert_eq!(
+        failed_check(&scratch),
+        "crates/vault-provider/src/lib.rs:4 has a `// covers:` marker outside a `tests` folder. Put it on the HTTP test that sends the operation.\n"
+    );
+}
+
+#[test]
+fn a_marker_before_an_ignored_test_is_refused() {
+    let scratch = Scratch::new("ignored");
+    scratch.write(
+        "crates/server/tests/vault.rs",
+        &TEST.replace("#[test]\n", "#[test]\n#[ignore]\n"),
+    );
+
+    assert_eq!(
+        failed_check(&scratch),
+        "crates/server/tests/vault.rs:1 has a `// covers:` marker before an ignored test, which a test run skips. Mark a test that runs.\n"
+    );
+}
+
+#[test]
+fn an_unknown_option_is_refused() {
     let scratch = Scratch::new("usage");
 
-    let checked = scratch.coverage(&[]);
+    let checked = scratch.coverage(&["--write"]);
 
     assert_eq!(checked.status.code(), Some(1));
     assert!(
-        stderr(&checked).contains("Usage: cargo xtask coverage (--check | --refresh) [<root>]")
+        stderr(&checked).contains("Usage: cargo xtask coverage [--check | --refresh] [<root>]")
     );
 }

@@ -10,9 +10,9 @@
 # repository: a file, or a directory followed by `/**` for every file under it. A
 # `provider_crate` gives one crate directory under `crates/`. See
 # ../factory/workflows/service-build.md for when the build can edit that crate. `spec` pins the
-# REST specification of a service that has one: its `name`, the full `commit` of
-# Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which is the
-# newest one when it emulates several, the specification `files` at that commit, and, as
+# REST specification of a service that has one: its `name` in the operations table, the full
+# `commit` of Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which
+# is the newest one when it emulates several, the specification `files` at that commit, and, as
 # `optional_version`, the operations whose final version segment a route may leave out.
 # `cargo xtask coverage` reads each pin (../xtask.md).
 services:

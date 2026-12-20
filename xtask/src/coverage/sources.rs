@@ -1,10 +1,13 @@
-//! Finds the operations that route literals name.
+//! Finds the operations that route expressions name and the operations that tests mark as covered.
 
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 
 use crate::flags::literal_name;
+
+/// The comment that marks a test as covering one operation of one service.
+pub(crate) const MARKER: &str = "// covers:";
 
 /// A `Route { ... }` literal that names an operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +22,18 @@ pub(crate) struct NamedRoute {
     /// The file, relative to the workspace, with `/` between folders.
     pub(crate) file: String,
     pub(crate) line: usize,
+}
+
+/// A `// covers: <service> <OperationId>` marker before a test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Marker {
+    /// The service's short name in the registry.
+    pub(crate) service: String,
+    pub(crate) operation: String,
+    pub(crate) file: String,
+    pub(crate) line: usize,
+    /// The test function the marker comes before.
+    pub(crate) test: String,
 }
 
 /// Returns each `Route { ... }` struct expression in `source`, which `file` names, whose
@@ -190,6 +205,92 @@ fn route_literal(file: &str, line: usize, fields: TokenStream) -> Option<NamedRo
     (!route.operation.is_empty()).then_some(route)
 }
 
+/// Returns each `// covers: <service> <OperationId>` marker in the test source `source`, which
+/// `file` names, with the test function it comes before. A marker that names no service and
+/// operation, or that comes before anything but a function with a `#[test]` attribute, is an
+/// error.
+pub(crate) fn markers_in(file: &str, source: &str) -> Result<Vec<Marker>, String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut found = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(rest) = line.trim_start().strip_prefix(MARKER) else {
+            continue;
+        };
+        let at = format!("{file}:{}", index + 1);
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let [service, operation] = words[..] else {
+            return Err(format!(
+                "{at} has a `{MARKER}` marker without one service and one operation. Write one marker per operation, such as `{MARKER} key-vault GetSecret`."
+            ));
+        };
+        found.push(Marker {
+            service: service.to_owned(),
+            operation: operation.to_owned(),
+            file: file.to_owned(),
+            line: index + 1,
+            test: match test_after(&lines[index + 1..]) {
+                Some((name, false)) => name.to_owned(),
+                Some((_, true)) => {
+                    return Err(format!(
+                        "{at} has a `{MARKER}` marker before an ignored test, which a test run skips. Mark a test that runs."
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "{at} has a `{MARKER}` marker that no `#[test]` function follows. Put the marker right before a test."
+                    ));
+                }
+            },
+        });
+    }
+    Ok(found)
+}
+
+/// A finding for each `// covers:` marker in `source`, a file outside every `tests` folder, which
+/// `file` names. A marker belongs on an HTTP test, so the task doesn't read one there.
+pub(crate) fn stray_markers(file: &str, source: &str) -> Vec<String> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with(MARKER))
+        .map(|(index, _)| {
+            format!(
+                "{file}:{} has a `{MARKER}` marker outside a `tests` folder. Put it on the HTTP test that sends the operation.",
+                index + 1
+            )
+        })
+        .collect()
+}
+
+/// The name of the test function that `lines` start with, past comments and attributes, if one
+/// of those attributes is `#[test]` or ends in `::test]`, and whether an `#[ignore]` attribute
+/// skips it.
+fn test_after<'s>(lines: &[&'s str]) -> Option<(&'s str, bool)> {
+    let mut test = false;
+    let mut ignored = false;
+    for line in lines {
+        let line = line.trim();
+        if line.starts_with("#[") {
+            test |= line == "#[test]" || line.ends_with("::test]");
+            ignored |= line.starts_with("#[ignore");
+        } else if let Some(name) = function_name(line) {
+            return test.then_some((name, ignored));
+        } else if !line.is_empty() && !line.starts_with("//") {
+            return None;
+        }
+    }
+    None
+}
+
+/// The function name that `line` declares, if it starts a function.
+fn function_name(line: &str) -> Option<&str> {
+    let line = line.strip_prefix("pub ").unwrap_or(line);
+    let line = line.strip_prefix("async ").unwrap_or(line);
+    let rest = line.strip_prefix("fn ")?;
+    let end = rest.find(|character: char| !(character.is_alphanumeric() || character == '_'))?;
+    Some(&rest[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +410,74 @@ mod tests {
                 None,
                 None,
                 None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_marker_names_its_service_and_the_test_that_follows_it() {
+        let source = "/// Reads a secret.\n// covers: key-vault GetSecret\n    // covers: key-vault SetSecret\n#[test]\nfn sets_and_gets() {}\n";
+
+        let found = markers_in("crates/server/tests/vault.rs", source).unwrap();
+
+        let named: Vec<(&str, &str, usize, &str)> = found
+            .iter()
+            .map(|marker| {
+                (
+                    marker.service.as_str(),
+                    marker.operation.as_str(),
+                    marker.line,
+                    marker.test.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("key-vault", "GetSecret", 2, "sets_and_gets"),
+                ("key-vault", "SetSecret", 3, "sets_and_gets"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_marker_without_a_service_or_before_a_helper_is_refused() {
+        assert_eq!(
+            markers_in("t.rs", "// covers: GetSecret\n#[test]\nfn t() {}\n").unwrap_err(),
+            "t.rs:1 has a `// covers:` marker without one service and one operation. Write one marker per operation, such as `// covers: key-vault GetSecret`."
+        );
+        for source in [
+            "// covers: key-vault GetSecret\nfn helper() {}\n",
+            "// covers: key-vault GetSecret\nlet x = 1;\n#[test]\nfn t() {}\n",
+            "#[test]\nfn t() {}\n// covers: key-vault GetSecret\n",
+        ] {
+            assert!(
+                markers_in("t.rs", source)
+                    .unwrap_err()
+                    .contains("marker that no `#[test]` function follows"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_marker_before_an_ignored_test_is_refused() {
+        let source = "// covers: key-vault GetSecret\n#[test]\n#[ignore = \"slow\"]\nfn t() {}\n";
+
+        assert_eq!(
+            markers_in("t.rs", source).unwrap_err(),
+            "t.rs:1 has a `// covers:` marker before an ignored test, which a test run skips. Mark a test that runs."
+        );
+    }
+
+    #[test]
+    fn a_marker_outside_a_tests_folder_is_a_finding() {
+        let source = "fn f() {}\n    // covers: key-vault GetSecret\n#[test]\nfn t() {}\n";
+
+        assert_eq!(
+            stray_markers("crates/vault/src/lib.rs", source),
+            [
+                "crates/vault/src/lib.rs:2 has a `// covers:` marker outside a `tests` folder. Put it on the HTTP test that sends the operation."
             ]
         );
     }

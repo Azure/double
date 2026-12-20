@@ -1,16 +1,21 @@
-//! Checks the operations snapshot and the routes against the pins.
+//! Checks the routes and the test markers against the pins and the operations snapshot.
 
 use super::pins::Pin;
 use super::snapshot::{Operation, Spec};
-use super::sources::NamedRoute;
+use super::sources::{MARKER, Marker, NamedRoute};
 
 /// The service registry, relative to the workspace root.
 pub(crate) const REGISTRY: &str = "docs/services/services.yaml";
 /// The operations snapshot, relative to the workspace root.
 pub(crate) const SNAPSHOT: &str = "docs/services/specs.json";
 
-/// The findings about the snapshot and the routes.
-pub(crate) fn findings(pins: &[Pin], specs: &[Spec], routes: &[NamedRoute]) -> Vec<String> {
+/// The findings about the snapshot, the routes, and the markers.
+pub(crate) fn findings(
+    pins: &[Pin],
+    specs: &[Spec],
+    routes: &[NamedRoute],
+    markers: &[Marker],
+) -> Vec<String> {
     let mut findings = snapshot_findings(pins, specs);
     for pin in pins {
         let spec = specs.iter().find(|spec| spec.matches(pin));
@@ -28,6 +33,7 @@ pub(crate) fn findings(pins: &[Pin], specs: &[Spec], routes: &[NamedRoute]) -> V
             }
         }
     }
+    let mut uncovered: Vec<(&str, &str)> = Vec::new();
     for route in routes {
         let owners: Vec<&Pin> = pins
             .iter()
@@ -56,6 +62,35 @@ pub(crate) fn findings(pins: &[Pin], specs: &[Spec], routes: &[NamedRoute]) -> V
         };
         if let Some(spec) = specs.iter().find(|spec| spec.matches(pin)) {
             findings.extend(against_spec(pin, spec, route));
+        }
+        let covered = markers
+            .iter()
+            .any(|marker| marker.service == pin.short && marker.operation == route.operation);
+        if !covered && !uncovered.contains(&(pin.short.as_str(), route.operation.as_str())) {
+            uncovered.push((&pin.short, &route.operation));
+            findings.push(format!(
+                "{}:{} names the operation {op}, but no test has a `{MARKER} {} {op}` marker. Mark the HTTP test that sends it.",
+                route.file, route.line, pin.short, op = route.operation
+            ));
+        }
+    }
+    for marker in markers {
+        let at = format!("{}:{}", marker.file, marker.line);
+        let Some(pin) = pins.iter().find(|pin| pin.short == marker.service) else {
+            findings.push(format!(
+                "{at} has a `{MARKER}` marker for {}, which has no spec pin in {REGISTRY}. Use a pinned service's short name.",
+                marker.service
+            ));
+            continue;
+        };
+        let named = routes
+            .iter()
+            .any(|route| route.operation == marker.operation && pin.contains(&route.file));
+        if !named {
+            findings.push(format!(
+                "{at} has a `{MARKER} {} {}` marker, but no route of {} names that operation.",
+                marker.service, marker.operation, marker.service
+            ));
         }
     }
     findings
@@ -251,6 +286,25 @@ mod tests {
         }
     }
 
+    fn marker(service: &str, operation: &str) -> Marker {
+        Marker {
+            service: service.to_owned(),
+            operation: operation.to_owned(),
+            file: "crates/server/tests/t.rs".to_owned(),
+            line: 9,
+            test: "sends_it".to_owned(),
+        }
+    }
+
+    /// A marker for each operation of `routes`, in their services, so that only the routes
+    /// themselves can fail.
+    fn markers_for(short: &str, routes: &[NamedRoute]) -> Vec<Marker> {
+        routes
+            .iter()
+            .map(|route| marker(short, &route.operation))
+            .collect()
+    }
+
     fn subscriptions() -> Spec {
         Spec {
             operations: vec![
@@ -289,6 +343,7 @@ mod tests {
             commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
+            newest_stable: "2022-12-01".to_owned(),
             operations: vec![operation("Subscriptions_List", FILE)],
         }
     }
@@ -299,6 +354,7 @@ mod tests {
             findings(
                 &[pin("arm"), pin("vault")],
                 &[spec("arm"), spec("vault")],
+                &[],
                 &[]
             ),
             Vec::<String>::new()
@@ -311,7 +367,7 @@ mod tests {
         moved.api_version = "2026-04-01".to_owned();
 
         assert_eq!(
-            findings(&[moved], &[spec("arm")], &[]),
+            findings(&[moved], &[spec("arm")], &[], &[]),
             [
                 "docs/services/specs.json doesn't match the spec pin of arm in docs/services/services.yaml. Run `cargo xtask coverage --refresh`."
             ]
@@ -324,7 +380,7 @@ mod tests {
         stale.api_version = "2016-06-01".to_owned();
 
         assert_eq!(
-            findings(&[pin("arm"), pin("vault")], &[spec("arm"), stale], &[]),
+            findings(&[pin("arm"), pin("vault")], &[spec("arm"), stale], &[], &[]),
             [
                 "docs/services/specs.json has 2 entries for arm, but it holds one for each spec pin. Run `cargo xtask coverage --refresh`.",
                 "docs/services/specs.json has no entry for the spec pin of vault in docs/services/services.yaml. Run `cargo xtask coverage --refresh`.",
@@ -335,7 +391,7 @@ mod tests {
     #[test]
     fn an_entry_without_a_pin_fails() {
         assert_eq!(
-            findings(&[pin("arm")], &[spec("arm"), spec("graph")], &[]),
+            findings(&[pin("arm")], &[spec("arm"), spec("graph")], &[], &[]),
             [
                 "docs/services/specs.json holds graph, which has no spec pin in docs/services/services.yaml. Run `cargo xtask coverage --refresh`."
             ]
@@ -351,7 +407,7 @@ mod tests {
         ));
 
         assert_eq!(
-            findings(&[pin("arm")], &[other], &[]),
+            findings(&[pin("arm")], &[other], &[], &[]),
             [
                 "docs/services/specs.json gives the operation Tenants_List of arm from specification/stable/2022-12-01/tenants.json, which the spec pin of arm doesn't list. Run `cargo xtask coverage --refresh`."
             ]
@@ -376,7 +432,12 @@ mod tests {
         ];
 
         assert_eq!(
-            findings(&[pin("arm")], &[subscriptions()], &routes),
+            findings(
+                &[pin("arm")],
+                &[subscriptions()],
+                &routes,
+                &markers_for("arm", &routes)
+            ),
             Vec::<String>::new()
         );
     }
@@ -399,7 +460,12 @@ mod tests {
         ];
 
         assert_eq!(
-            findings(&[pin("arm")], &[subscriptions()], &routes),
+            findings(
+                &[pin("arm")],
+                &[subscriptions()],
+                &routes,
+                &markers_for("arm", &routes)
+            ),
             [
                 "crates/arm/src/lib.rs:3 answers `GET /subscriptions`, but the pinned specification defines Subscriptions_Get as `GET /subscriptions/{subscriptionId}`. Name the operation the route answers.",
                 "crates/arm/src/lib.rs:3 answers `GET /subscriptions/{subscriptionId}`, but the pinned specification defines Subscriptions_List as `GET /subscriptions`. Name the operation the route answers.",
@@ -452,7 +518,12 @@ mod tests {
         )];
 
         assert_eq!(
-            findings(&[pin("arm")], &[subscriptions()], &routes),
+            findings(
+                &[pin("arm")],
+                &[subscriptions()],
+                &routes,
+                &markers_for("arm", &routes)
+            ),
             [
                 "crates/arm/src/lib.rs:3 has the path template `/subscriptions?api-version={version}`, but the server matches only the URI path. Remove the query from the template."
             ]
@@ -491,7 +562,12 @@ mod tests {
         ];
 
         assert_eq!(
-            findings(&[vault], &[secrets()], &routes),
+            findings(
+                &[vault],
+                &[secrets()],
+                &routes,
+                &markers_for("vault", &routes)
+            ),
             [
                 "crates/vault/src/lib.rs:3 answers `PATCH /secrets/{name}/`, but the pinned specification defines UpdateSecret as `PATCH /secrets/{secret-name}/{secret-version}`. Name the operation the route answers."
             ]
@@ -511,7 +587,7 @@ mod tests {
         vault.optional_version = vec!["GetSecrets".to_owned()];
 
         assert_eq!(
-            findings(&[vault], &[secrets()], &[]),
+            findings(&[vault], &[secrets()], &[], &[]),
             [
                 "The spec pin of vault lists GetSecrets in `optional_version`, but the pinned files don't define GetSecrets with a path that ends in a capture."
             ]
@@ -531,7 +607,12 @@ mod tests {
         ];
 
         assert_eq!(
-            findings(&[pin("arm")], &[subscriptions()], &routes),
+            findings(
+                &[pin("arm")],
+                &[subscriptions()],
+                &routes,
+                &[marker("arm", "Tenants_Get")]
+            ),
             [
                 "crates/arm/src/lib.rs:3 names the operation Tenants_Get, which arm spec 2022-12-01 at 0123456 doesn't define. Use an operationId from the pinned files.",
                 "crates/graph/src/lib.rs:3 names the operation Groups_List, but no service with a spec pin in docs/services/services.yaml contains the file. Pin the service's specification or set `operation: None`.",
@@ -554,10 +635,70 @@ mod tests {
             findings(
                 &[pin("arm"), shared],
                 &[subscriptions(), spec("vault")],
-                &routes
+                &routes,
+                &[marker("arm", "Subscriptions_List")]
             ),
             [
                 "crates/arm/src/lib.rs:3 names the operation Subscriptions_List, but the services arm and vault with spec pins in docs/services/services.yaml all contain the file. Give the file to one of them."
+            ]
+        );
+    }
+
+    #[test]
+    fn markers_count_only_for_their_own_service() {
+        let pins = [pin("arm"), pin("other")];
+        let specs = [
+            subscriptions(),
+            Spec {
+                short: "other".to_owned(),
+                ..subscriptions()
+            },
+        ];
+        let routes = [
+            route(
+                "Subscriptions_List",
+                "GET",
+                "/subscriptions",
+                "crates/arm/src/lib.rs",
+            ),
+            route(
+                "Subscriptions_List",
+                "GET",
+                "/subscriptions",
+                "crates/other/src/lib.rs",
+            ),
+        ];
+        let markers = [
+            marker("arm", "Subscriptions_List"),
+            marker("third", "Subscriptions_List"),
+        ];
+
+        assert_eq!(
+            findings(&pins, &specs, &routes, &markers),
+            [
+                "crates/other/src/lib.rs:3 names the operation Subscriptions_List, but no test has a `// covers: other Subscriptions_List` marker. Mark the HTTP test that sends it.",
+                "crates/server/tests/t.rs:9 has a `// covers:` marker for third, which has no spec pin in docs/services/services.yaml. Use a pinned service's short name.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_marker_for_an_operation_no_route_names_fails() {
+        let routes = [route(
+            "Subscriptions_List",
+            "GET",
+            "/subscriptions",
+            "crates/arm/src/lib.rs",
+        )];
+        let markers = [
+            marker("arm", "Subscriptions_List"),
+            marker("arm", "Subscriptions_Get"),
+        ];
+
+        assert_eq!(
+            findings(&[pin("arm")], &[subscriptions()], &routes, &markers),
+            [
+                "crates/server/tests/t.rs:9 has a `// covers: arm Subscriptions_Get` marker, but no route of arm names that operation."
             ]
         );
     }

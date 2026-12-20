@@ -91,7 +91,7 @@ impl Server {
         request_at(
             &self.address,
             method,
-            &format!("{path}?api-version=7.5"),
+            &format!("{path}?api-version=2026-04-01"),
             body,
             Some(&self.token),
         )
@@ -109,7 +109,7 @@ impl Server {
         request_at(
             &self.address,
             method,
-            &format!("{path}?api-version=7.5&{extra_query}"),
+            &format!("{path}?api-version=2026-04-01&{extra_query}"),
             body,
             Some(&self.token),
         )
@@ -122,7 +122,7 @@ impl Server {
         request_at_with_headers(
             &self.address,
             method,
-            &format!("{path}?api-version=7.5"),
+            &format!("{path}?api-version=2026-04-01"),
             body,
             Some(&self.token),
         )
@@ -134,7 +134,7 @@ impl Server {
         request_at_with_headers(
             &self.address,
             method,
-            &format!("{path}?api-version=7.5"),
+            &format!("{path}?api-version=2026-04-01"),
             &json!({}),
             None,
         )
@@ -323,6 +323,10 @@ fn request_at_with_extra_header(
     (status, headers.to_owned(), body)
 }
 
+// covers: key-vault BackupSecret
+// covers: key-vault GetSecret
+// covers: key-vault RestoreSecret
+// covers: key-vault PurgeDeletedSecret
 #[test]
 fn backup_restores_each_version_and_its_optional_properties() {
     let mut server = Server::start();
@@ -558,6 +562,7 @@ fn restore_conflicts_with_a_recoverable_deleted_secret() {
     );
 }
 
+// covers: key-vault GetDeletedSecret
 #[test]
 fn recovery_level_and_recoverable_days_follow_purge_protection() {
     for (purge_protection, level) in [(false, "Recoverable+Purgeable"), (true, "Recoverable")] {
@@ -634,6 +639,8 @@ fn secret_timestamps_follow_the_shared_service_clock_only() {
 /// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/GetSecrets-example.json>
 /// (an unversioned `id`) and
 /// .../examples/GetSecretVersions-example.json (versioned `id`s).
+// covers: key-vault GetSecrets
+// covers: key-vault GetSecretVersions
 #[test]
 fn list_secrets_is_unversioned_and_list_versions_is_versioned() {
     let server = Server::start();
@@ -724,6 +731,8 @@ fn set_secret_rejects_a_name_outside_the_published_pattern() {
 /// those operations never include it:
 /// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/DeleteSecret-example.json>
 /// and .../examples/RecoverDeletedSecret-example.json both omit `value`.
+// covers: key-vault DeleteSecret
+// covers: key-vault RecoverDeletedSecret
 #[test]
 fn delete_and_recover_responses_omit_value() {
     let server = Server::start();
@@ -782,6 +791,7 @@ fn request_id_header_is_a_guid() {
 /// Update Secret omits `value`, since the published spec example never includes it:
 /// <https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/keyvault/data-plane/Secrets/stable/2026-04-01/examples/UpdateSecret-example.json>
 /// (the `200` body there has `id`, `contentType`, `attributes` and `tags`, but no `value`).
+// covers: key-vault UpdateSecret
 #[test]
 fn update_secret_response_omits_value() {
     let server = Server::start();
@@ -1266,7 +1276,7 @@ fn malformed_json_error_explains_the_input_without_echoing_it() {
     let body = r#"{"value":"synthetic-do-not-echo""#;
     write!(
         stream,
-        "PUT /secrets/sample-secret?api-version=7.5 HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "PUT /secrets/sample-secret?api-version=2026-04-01 HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         server.address, server.token, body.len()
     )
     .expect("send malformed JSON");
@@ -1474,7 +1484,7 @@ fn concurrent_set_calls_lose_no_version() {
                 let (status, body) = request_at(
                     &address,
                     "PUT",
-                    "/secrets/sample-secret?api-version=7.5",
+                    "/secrets/sample-secret?api-version=2026-04-01",
                     &json!({"value": format!("synthetic-concurrent-{thread_index}")}),
                     Some(&token),
                 );
@@ -1524,7 +1534,7 @@ fn concurrent_lifecycle_transitions_preserve_every_successful_set() {
                     let (status, body) = request_at(
                         &address,
                         method,
-                        &format!("{target}?api-version=7.5"),
+                        &format!("{target}?api-version=2026-04-01"),
                         &json!({"value":format!("writer-{index}")}),
                         Some(&token),
                     );
@@ -1598,7 +1608,7 @@ fn concurrent_restores_have_one_winner_without_overwriting_or_panicking() {
                 request_at(
                     &address,
                     "POST",
-                    "/secrets/restore?api-version=7.5",
+                    "/secrets/restore?api-version=2026-04-01",
                     &backup,
                     Some(&token),
                 )
@@ -1653,7 +1663,7 @@ fn concurrent_updates_preserve_other_versions_properties() {
                 let (status, body) = request_at(
                     &address,
                     "PATCH",
-                    &format!("/secrets/update-race/{version}?api-version=7.5"),
+                    &format!("/secrets/update-race/{version}?api-version=2026-04-01"),
                     &json!({"tags":{"writer":index.to_string()}}),
                     Some(&token),
                 );

@@ -1,6 +1,7 @@
 //! The operations snapshot: each pinned specification's operations, read once from the specs
 //! repository and checked in, so the coverage check runs offline.
 
+use std::cmp::Ordering;
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -9,6 +10,8 @@ use super::pins::Pin;
 
 /// The raw file host of the specs repository.
 const RAW: &str = "https://raw.githubusercontent.com/Azure/azure-rest-api-specs";
+/// The contents endpoint of the specs repository, which lists a folder without a sign-in.
+const CONTENTS: &str = "https://api.github.com/repos/Azure/azure-rest-api-specs/contents";
 /// The HTTP methods a path item of an `OpenAPI` 2.0 document can hold, in lowercase.
 const METHODS: [&str; 7] = ["get", "put", "post", "patch", "delete", "head", "options"];
 
@@ -30,6 +33,8 @@ pub(crate) struct Spec {
     pub(crate) commit: String,
     pub(crate) api_version: String,
     pub(crate) files: Vec<String>,
+    /// The newest stable API version in the folders of the pinned files, at the pinned commit.
+    pub(crate) newest_stable: String,
     pub(crate) operations: Vec<Operation>,
 }
 
@@ -66,6 +71,7 @@ pub(crate) fn to_text(specs: &[Spec]) -> String {
                 "commit": spec.commit,
                 "api_version": spec.api_version,
                 "files": spec.files,
+                "newest_stable": spec.newest_stable,
                 "operations": operations,
             })
         })
@@ -114,6 +120,7 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
                 short: string(service, "short").ok_or_else(malformed)?,
                 commit: string(service, "commit").ok_or_else(malformed)?,
                 api_version: string(service, "api_version").ok_or_else(malformed)?,
+                newest_stable: string(service, "newest_stable").ok_or_else(malformed)?,
                 files,
                 operations,
             })
@@ -121,7 +128,8 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
         .collect()
 }
 
-/// Reads each pin's specification files through `fetch`, which returns the body of a URL.
+/// Reads each pin's specification files and stable versions through `fetch`, which returns the
+/// body of a URL.
 pub(crate) fn refresh(
     pins: &[Pin],
     fetch: &dyn Fn(&str) -> Result<String, String>,
@@ -129,15 +137,24 @@ pub(crate) fn refresh(
     pins.iter()
         .map(|pin| {
             let mut operations = Vec::new();
+            let mut newest_stable = pin.api_version.clone();
             for file in &pin.files {
                 let text = fetch(&format!("{RAW}/{}/{file}", pin.commit))?;
                 operations.extend(operations_in(file, &text)?);
+                let folder = stable_folder(file, &pin.api_version)?;
+                let listing = fetch(&format!("{CONTENTS}/{folder}?ref={}", pin.commit))?;
+                for version in versions_in(&listing)? {
+                    if newer(&version, &newest_stable) == Ordering::Greater {
+                        newest_stable = version;
+                    }
+                }
             }
             Ok(Spec {
                 short: pin.short.clone(),
                 commit: pin.commit.clone(),
                 api_version: pin.api_version.clone(),
                 files: pin.files.clone(),
+                newest_stable,
                 operations,
             })
         })
@@ -199,6 +216,48 @@ fn line_of(text: &str, id: &str) -> Option<u64> {
         .lines()
         .position(|line| line.contains("\"operationId\"") && line.contains(&quoted))?;
     u64::try_from(index + 1).ok()
+}
+
+/// The folder that holds each stable version of `file`, which must sit in `stable/<version>/`.
+fn stable_folder<'f>(file: &'f str, version: &str) -> Result<&'f str, String> {
+    let marker = format!("/stable/{version}/");
+    file.find(&marker)
+        .map(|index| &file[..index + "/stable".len()])
+        .ok_or_else(|| {
+            format!("The specification file {file} isn't in a `stable/{version}/` folder.")
+        })
+}
+
+/// The folder names in a contents listing, which are the stable versions.
+fn versions_in(listing: &str) -> Result<Vec<String>, String> {
+    let entries: Value = serde_json::from_str(listing)
+        .map_err(|error| format!("The folder listing isn't JSON: {error}."))?;
+    let entries = entries
+        .as_array()
+        .ok_or("The folder listing isn't a list of entries.")?;
+    Ok(entries
+        .iter()
+        .filter(|entry| entry["type"] == "dir")
+        .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Orders two API versions. A date version, such as `2026-04-01`, is newer than a numbered one,
+/// such as `7.6`. Dates compare as text and numbers compare part by part.
+pub(crate) fn newer(left: &str, right: &str) -> Ordering {
+    fn key(version: &str) -> (bool, Vec<u64>) {
+        let date = version.len() == 10
+            && version
+                .bytes()
+                .enumerate()
+                .all(|(index, byte)| matches!(index, 4 | 7) == (byte == b'-'));
+        let parts = version
+            .split(['-', '.'])
+            .map(|part| part.parse().unwrap_or(0))
+            .collect();
+        (date, parts)
+    }
+    key(left).cmp(&key(right))
 }
 
 #[cfg(test)]
@@ -264,20 +323,41 @@ mod tests {
     }
 
     #[test]
-    fn refresh_reads_each_file_at_the_pinned_commit() {
+    fn date_versions_are_newer_than_numbered_ones() {
+        assert_eq!(newer("2026-04-01", "7.6"), Ordering::Greater);
+        assert_eq!(newer("7.6", "7.5"), Ordering::Greater);
+        assert_eq!(newer("7.10", "7.9"), Ordering::Greater);
+        assert_eq!(newer("2022-12-01", "2025-07-01"), Ordering::Less);
+        assert_eq!(newer("2022-12-01", "2022-12-01"), Ordering::Equal);
+    }
+
+    #[test]
+    fn refresh_reads_each_file_and_the_newest_stable_version() {
         let fetch = |url: &str| -> Result<String, String> {
             match url {
-                "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json" => {
-                    Ok(DOCUMENT.to_owned())
-                }
+                "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/0123456789abcdef0123456789abcdef01234567/specification/vault/stable/7.5/secrets.json" => Ok(DOCUMENT.to_owned()),
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/vault/stable?ref=0123456789abcdef0123456789abcdef01234567" => Ok(r#"[{"name":"7.5","type":"dir"},{"name":"2026-04-01","type":"dir"},{"name":"readme.md","type":"file"}]"#.to_owned()),
                 other => Err(format!("unexpected {other}")),
             }
         };
 
         let specs = refresh(&[pin()], &fetch).unwrap();
 
+        assert_eq!(specs[0].newest_stable, "2026-04-01");
         assert_eq!(specs[0].operations.len(), 3);
         assert!(specs[0].matches(&pin()));
         assert_eq!(from_text(&to_text(&specs)).unwrap(), specs);
+    }
+
+    #[test]
+    fn a_file_outside_a_stable_version_folder_is_refused() {
+        let mut pin = pin();
+        pin.files = vec!["specification/vault/preview/7.5/secrets.json".to_owned()];
+        let fetch = |_: &str| Ok(DOCUMENT.to_owned());
+
+        assert_eq!(
+            refresh(&[pin], &fetch).unwrap_err(),
+            "The specification file specification/vault/preview/7.5/secrets.json isn't in a `stable/7.5/` folder."
+        );
     }
 }

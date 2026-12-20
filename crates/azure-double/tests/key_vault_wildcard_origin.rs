@@ -50,14 +50,14 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
     let (status, set) = request(
         &configured,
         "PUT",
-        "/secrets/sample?api-version=7.5",
+        "/secrets/sample?api-version=2026-04-01",
         &json!({ "value": "synthetic-one" }),
     );
     assert_eq!(status, 200, "{configured}: {set}");
     let (status, got) = request(
         &configured,
         "GET",
-        "/secrets/sample?api-version=7.5",
+        "/secrets/sample?api-version=2026-04-01",
         &json!({}),
     );
     assert_eq!(status, 200, "{configured}: {got}");
@@ -74,7 +74,7 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
         let (status, body) = request(
             other,
             "PUT",
-            "/secrets/other-vault?api-version=7.5",
+            "/secrets/other-vault?api-version=2026-04-01",
             &json!({ "value": "never-stored" }),
         );
         assert_eq!(status, 421, "{other}: {body}");
@@ -85,7 +85,12 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
             )),
             "the answer names the requested host and the configured vault's host"
         );
-        let (status, body) = request(other, "GET", "/secrets/sample?api-version=7.5", &json!({}));
+        let (status, body) = request(
+            other,
+            "GET",
+            "/secrets/sample?api-version=2026-04-01",
+            &json!({}),
+        );
         assert_eq!(status, 421, "{other}: {body}");
         // This listener serves the whole wildcard, so the request is routed to Key Vault, and a
         // method the route doesn't allow gets 405 before Key Vault checks the configured vault
@@ -93,7 +98,7 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
         let (status, body) = request(
             other,
             "POST",
-            "/secrets/sample?api-version=7.5",
+            "/secrets/sample?api-version=2026-04-01",
             &json!({ "value": "never-stored" }),
         );
         assert_eq!(status, 405, "{other}: {body}");
@@ -101,7 +106,7 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
     let (status, kept) = request(
         &configured,
         "GET",
-        "/secrets/sample?api-version=7.5",
+        "/secrets/sample?api-version=2026-04-01",
         &json!({}),
     );
     assert_eq!(status, 200, "{kept}");
@@ -112,7 +117,7 @@ fn a_wildcard_key_vault_origin_serves_only_the_configured_vault_name() {
     let (status, missing) = request(
         &configured,
         "GET",
-        "/secrets/other-vault?api-version=7.5",
+        "/secrets/other-vault?api-version=2026-04-01",
         &json!({}),
     );
     assert_eq!(status, 404, "a rejected write stores nothing: {missing}");
@@ -169,7 +174,7 @@ fn the_cloud_metadata_publishes_the_wildcard_origin_as_the_key_vault_suffix() {
         &trusts_root,
         (port, &name, &format!("contoso.{suffix}")),
         "PUT",
-        "/secrets/sample?api-version=7.5",
+        "/secrets/sample?api-version=2026-04-01",
         &json!({ "value": "synthetic-value" }),
         &token,
     );
@@ -185,7 +190,7 @@ fn a_terminal_dns_dot_in_the_authority_still_produces_a_concrete_id() {
             &trusts_root,
             (port, name, &authority),
             "PUT",
-            "/secrets/sample?api-version=7.5",
+            "/secrets/sample?api-version=2026-04-01",
             &json!({ "value": "synthetic-value" }),
             &token,
         );
@@ -207,7 +212,7 @@ fn a_dedicated_wildcard_listener_refuses_an_unmatched_local_target() {
         &trusts_root,
         (port, "localhost", &format!("localhost:{port}")),
         "PUT",
-        "/secrets/sample?api-version=7.5",
+        "/secrets/sample?api-version=2026-04-01",
         &json!({ "value": "synthetic-value" }),
         &token,
     );
@@ -232,7 +237,7 @@ fn a_wildcard_origin_serves_no_vault_name_before_the_configuration_names_one() {
         &trusts_root,
         (started.port, &name, &format!("{name}:{}", started.port)),
         "PUT",
-        "/secrets/sample?api-version=7.5",
+        "/secrets/sample?api-version=2026-04-01",
         &json!({ "value": "never-stored" }),
         &token,
     );
@@ -245,6 +250,7 @@ fn a_wildcard_origin_serves_no_vault_name_before_the_configuration_names_one() {
     );
 }
 
+// covers: key-vault GetDeletedSecrets
 #[test]
 fn deleted_secret_links_use_the_current_named_origin() {
     let (port, trusts_root, token, _server, _state) = wildcard_vault("deleted-links");
@@ -259,7 +265,7 @@ fn deleted_secret_links_use_the_current_named_origin() {
         )
     };
     let name = "contoso.vault.azure-double.localhost";
-    let secret = "/secrets/sample?api-version=7.5";
+    let secret = "/secrets/sample?api-version=2026-04-01";
     let (status, set) = request(name, "PUT", secret, &json!({ "value": "synthetic-value" }));
     assert_eq!(status, 200, "{set}");
     let (status, deleted) = request(name, "DELETE", secret, &json!({}));
@@ -270,11 +276,16 @@ fn deleted_secret_links_use_the_current_named_origin() {
     let (status, got) = request(
         name,
         "GET",
-        "/deletedsecrets/sample?api-version=7.5",
+        "/deletedsecrets/sample?api-version=2026-04-01",
         &json!({}),
     );
     assert_eq!(status, 200, "{got}");
-    let (status, listed) = request(name, "GET", "/deletedsecrets?api-version=7.5", &json!({}));
+    let (status, listed) = request(
+        name,
+        "GET",
+        "/deletedsecrets?api-version=2026-04-01",
+        &json!({}),
+    );
     assert_eq!(status, 200, "{listed}");
     let items = listed["value"]
         .as_array()
