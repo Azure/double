@@ -25,19 +25,33 @@ class Product:
       self.state.cleanup()
       self.state = None
 
-  def start(self):
+  def start(self, args, certificates):
+    """Start the product with a test's own `start` arguments.
+
+    Each `--host-certificate` argument carries only its name; `certificates` maps that name to
+    the PEM certificate and key the test generated, which are written to this run's state.
+    """
     self.stop()
+    if args[:1] != ["start"]:
+      raise ValueError("The adapter starts the product only with a start command.")
     scratch = Path.cwd() / "target"
     scratch.mkdir(exist_ok=True)
     self.state = tempfile.TemporaryDirectory(prefix="key-vault-acceptance-", dir=scratch)
+    args = list(args)
+    for index, arg in enumerate(args[:-1]):
+      if arg == "--host-certificate":
+        name = args[index + 1]
+        pem = certificates[name]
+        paths = []
+        for part in ("certificate", "key"):
+          path = Path(self.state.name) / f"host-{index}-{part}.pem"
+          path.write_text(pem[part], encoding="ascii")
+          paths.append(str(path))
+        args[index + 1] = f"{name}={paths[0]},{paths[1]}"
     env = dict(os.environ, XDG_STATE_HOME=self.state.name)
     env.pop("AZURE_DOUBLE_SEED", None)
-    self.process = subprocess.Popen([
-      "/usr/local/bin/azure-double", "start", "--portal-port", "0",
-      "--resource-manager-port", "0", "--authority-port", "0", "--graph-port", "0",
-      "--key-vault-origin", "https://localhost:18444", "--service", "key-vault",
-      "--output", "json"
-    ], env=env, stdout=subprocess.PIPE, text=True)
+    self.process = subprocess.Popen(
+      ["/usr/local/bin/azure-double", *args], env=env, stdout=subprocess.PIPE, text=True)
     line = self.process.stdout.readline()
     if not line:
       raise RuntimeError("The product exited before publishing its endpoints.")
@@ -78,7 +92,8 @@ class Handler(BaseHTTPRequestHandler):
     if self.path != "/start":
       self.send_error(404)
       return
-    self.reply(product.start())
+    body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+    self.reply(product.start(body["args"], body["hostCertificates"]))
 
   def reply(self, value):
     body = json.dumps(value).encode()
@@ -90,7 +105,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 try:
-  product.start()
   HTTPServer(("127.0.0.1", 18445), Handler).serve_forever()
 finally:
   product.stop()

@@ -45,7 +45,7 @@ The Python clients are [MSAL for Python](https://learn.microsoft.com/entra/msal/
 | `msgraph-sdk` | Graph | `GraphRequestAdapter(AzureIdentityAuthenticationProvider(credential, scopes))`, `base_url=<endpoint>/v1.0` | Accepted | Refused | Loopback: user Adele Vance. Named host: `HTTPError: Only https is supported` |
 | `azure-mgmt-resource` | Resource Manager | `ResourceManagementClient(credential, subscription, base_url=<endpoint>, credential_scopes=...)` | Refused | Refused | `ServiceRequestError: Bearer token authentication is not permitted for non-TLS protected (non-https) URLs.` |
 | `azure-mgmt-resource` | Resource Manager | The same client, with `enforce_https=False` on each call | Accepted | Accepted | Resource group `stand-in-group` |
-| `azure-keyvault-secrets` | Key Vault | `SecretClient(<endpoint>, credential, verify_challenge_resource=False)` | Refused | Refused | `ServiceRequestError: Bearer token authentication is not permitted for non-TLS protected (non-https) URLs.` |
+| `azure-keyvault-secrets` | Key Vault | `SecretClient(<endpoint>, credential)` | Refused | Refused | `ServiceRequestError: Bearer token authentication is not permitted for non-TLS protected (non-https) URLs.` |
 | `azure-keyvault-secrets` | Key Vault | The same client, with `enforce_https=False` on `get_secret` | Refused | Not probed | The same `ServiceRequestError` |
 
 ### .NET
@@ -66,7 +66,7 @@ The .NET clients are [MSAL.NET](https://learn.microsoft.com/entra/msal/dotnet/) 
 | `Microsoft.Graph` | Graph | `new GraphServiceClient(credential, scopes, baseUrl: <endpoint>/v1.0)` | Unauthenticated | Unauthenticated | `ODataError: Access token is empty.` |
 | `Microsoft.Graph` | Graph | `new GraphServiceClient(new AzureIdentityAuthenticationProvider(credential, allowedHosts: [<host>], ...), <endpoint>/v1.0)` | Accepted | Refused | Loopback: user Adele Vance. Named host: `ArgumentException: Only https is supported` |
 | `Azure.ResourceManager` | Resource Manager | `ArmClientOptions { Environment = new ArmEnvironment(<endpoint>, audience) }` | Refused | Refused | `InvalidOperationException: Bearer token authentication is not permitted for non TLS protected (https) endpoints.` |
-| `Azure.Security.KeyVault.Secrets` | Key Vault | `new SecretClient(<endpoint>, credential, new SecretClientOptions { DisableChallengeResourceVerification = true })` | Refused | Refused | `InvalidOperationException: Bearer token authentication is not permitted for non TLS protected (https) endpoints.` |
+| `Azure.Security.KeyVault.Secrets` | Key Vault | `new SecretClient(<endpoint>, credential)` | Refused | Refused | `InvalidOperationException: Bearer token authentication is not permitted for non TLS protected (https) endpoints.` |
 
 ### Azure CLI
 
