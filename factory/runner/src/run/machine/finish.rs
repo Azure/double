@@ -163,7 +163,7 @@ impl Run {
 
     /// The transitions of the current walk: those since the latest changed input restarted the
     /// run from the start step, or all of them.
-    fn walked(&self) -> &[Transition] {
+    pub(super) fn walked(&self) -> &[Transition] {
         let transitions = &self.record.transitions;
         let start = self.record.walk.unwrap_or(0).min(transitions.len());
         &transitions[start..]

@@ -286,6 +286,18 @@ fn transitions(workflow: &Workflow, step: &Step, schema: Option<&Value>) -> Vec<
                     "a route back goes to another step, not `{}`",
                     branch.to
                 ));
+            } else if step
+                .inputs
+                .iter()
+                .flatten()
+                .all(|input| *input != branch.to)
+            {
+                // Reading the target means it has passed before the step runs, and the step
+                // reads the answer when the run returns.
+                findings.push(format!(
+                    "a route back goes to a step this step reads, and `{}` isn't in its inputs",
+                    branch.to
+                ));
             }
             if schema.is_some_and(|schema| !typed_property(schema, &branch.when, "array")) {
                 findings.push(format!(

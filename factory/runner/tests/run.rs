@@ -1851,6 +1851,20 @@ fn changed_input_ends_a_route_back_to_the_start_step() {
     assert_eq!(s.next("r")["step"], "scenarios");
 }
 
+/// A changed input that the start step doesn't read, supplied after the build routes back to the
+/// start step but before its answer is dispatched, ends that route back: the walk reuses the
+/// start step's result and goes on to the step that reads the changed input.
+#[test]
+fn changed_input_before_the_answer_reuses_the_start_step() {
+    let s = routed("route-back-pending");
+    s.submit("r", "build", ASKED, "1");
+    fs::write(s.work.join("references.txt"), "the list reference\n").unwrap();
+    s.ok("r", "supply", &["--input", "references=references.txt"]);
+    let next = s.next("r");
+    assert_eq!(next["step"], "scenarios", "{next}");
+    assert_eq!(s.results("r", "discover").len(), 1);
+}
+
 /// A build whose ordinary success goes to discovery, the same step its route back goes to.
 /// Discovery finishes the run when it reports `done`.
 const SHARED: &str = r#"

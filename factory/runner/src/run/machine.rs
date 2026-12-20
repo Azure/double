@@ -395,11 +395,12 @@ impl Run {
     }
 
     /// Whether `next` reached `id` while `supply` walks the run again from the start step, the
-    /// only time an earlier pass stands. A transition from a step that ran, such as a failure or
-    /// branch that routes back, asks `id` for new work, and so does a walk that already reused it
-    /// and has come round again.
+    /// only time an earlier pass stands. Only the current walk's transitions count, so a route
+    /// back that a changed input ended doesn't ask for new work. A transition from a step that
+    /// ran, such as a failure or branch that routes back, asks `id` for new work, and so does a
+    /// walk that already reused it and has come round again.
     fn walking(&self, id: &str) -> bool {
-        let mut transitions = self.record.transitions.iter().rev().peekable();
+        let mut transitions = self.walked().iter().rev().peekable();
         if transitions
             .peek()
             .is_some_and(|last| last.to == id && !last.reused)
