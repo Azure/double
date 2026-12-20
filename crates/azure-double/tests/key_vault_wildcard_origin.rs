@@ -1,4 +1,4 @@
-//! Runs `azure-double start` with the wildcard Key Vault origin `https://*.vault.localhost`, as
+//! Runs `azure-double start` with the wildcard Key Vault origin `https://*.vault.azure-double.localhost`, as
 //! the public cloud serves each vault at `<vault-name>.vault.azure.net`, and checks that a client
 //! that trusts only the installation root sets and gets a secret through one vault's own name.
 //! Tokens come from the product's own authority.
@@ -32,7 +32,7 @@ const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 fn a_wildcard_key_vault_origin_serves_each_vault_at_its_own_name() {
     let (port, trusts_root, token, _server, _state) = wildcard_vault("wildcard-vault");
     for (vault, value) in [("contoso", "synthetic-one"), ("fabrikam", "synthetic-two")] {
-        let name = format!("{vault}.vault.localhost");
+        let name = format!("{vault}.vault.azure-double.localhost");
         let (status, set) = https_json(
             &trusts_root,
             (port, &name, &format!("{name}:{port}")),
@@ -59,10 +59,39 @@ fn a_wildcard_key_vault_origin_serves_each_vault_at_its_own_name() {
     }
 }
 
+/// A client that registers the cloud by discovery reaches a vault at its name followed by the
+/// published Key Vault DNS suffix, so the suffix names the wildcard origin's host and port.
+#[test]
+fn the_cloud_metadata_publishes_the_wildcard_origin_as_the_key_vault_suffix() {
+    let (port, trusts_root, token, server, _state) = wildcard_vault("metadata-suffix");
+    let (status, metadata) = plain_json(
+        &plain_address(&server.ready["endpoints"]["resourceManager"]),
+        "GET",
+        "/metadata/endpoints?api-version=2022-09-01",
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{metadata}");
+    let suffix = metadata["suffixes"]["keyVaultDns"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a Key Vault DNS suffix in {metadata}"));
+    assert_eq!(suffix, format!("vault.azure-double.localhost:{port}"));
+    let (host, _) = suffix.split_once(':').expect("the suffix names the port");
+    let name = format!("contoso.{host}");
+    let (status, set) = https_json(
+        &trusts_root,
+        (port, &name, &format!("contoso.{suffix}")),
+        "PUT",
+        "/secrets/sample?api-version=7.5",
+        &json!({ "value": "synthetic-value" }),
+        &token,
+    );
+    assert_eq!(status, 200, "{name}: {set}");
+}
+
 #[test]
 fn a_terminal_dns_dot_in_the_authority_still_produces_a_concrete_id() {
     let (port, trusts_root, token, _server, _state) = wildcard_vault("terminal-dot");
-    let name = "contoso.vault.localhost";
+    let name = "contoso.vault.azure-double.localhost";
     for authority in [format!("{name}.:{port}"), format!("{name}.")] {
         let (status, set) = https_json(
             &trusts_root,
@@ -110,8 +139,8 @@ fn deleted_secret_links_use_the_current_named_origin() {
             &token,
         )
     };
-    let first = "contoso.vault.localhost";
-    let second = "fabrikam.vault.localhost";
+    let first = "contoso.vault.azure-double.localhost";
+    let second = "fabrikam.vault.azure-double.localhost";
     let secret = "/secrets/sample?api-version=7.5";
     let (status, set) = request(first, "PUT", secret, &json!({ "value": "synthetic-value" }));
     assert_eq!(status, 200, "{set}");
@@ -168,7 +197,7 @@ fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Sc
             "--graph-port",
             "0",
             "--key-vault-origin",
-            "https://*.vault.localhost:0",
+            "https://*.vault.azure-double.localhost:0",
             "--output",
             "json",
         ],
@@ -176,7 +205,7 @@ fn wildcard_vault(scenario: &str) -> (u16, Arc<ClientConfig>, String, Server, Sc
     let endpoints = &server.ready["endpoints"];
     let port = endpoints["keyVault"]
         .as_str()
-        .and_then(|url| url.strip_prefix("https://*.vault.localhost:"))
+        .and_then(|url| url.strip_prefix("https://*.vault.azure-double.localhost:"))
         .and_then(|rest| rest.strip_suffix('/'))
         .and_then(|port| port.parse::<u16>().ok())
         .filter(|port| *port != 0)

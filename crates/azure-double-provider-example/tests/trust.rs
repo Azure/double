@@ -40,8 +40,8 @@ use support::{
     HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
 };
 
-const GRAPH: &str = "graph.localhost";
-const VAULTS: &str = "vault.localhost";
+const GRAPH: &str = "graph.azure-double.localhost";
+const VAULTS: &str = "vault.azure-double.localhost";
 
 /// A server whose sign-in authority, Microsoft Graph, and vaults share one HTTPS port.
 struct Shared {
@@ -525,8 +525,8 @@ fn a_providers_own_client_refuses_an_operators_certificate_not_yet_valid() {
     );
 }
 
-/// Starts a server whose `--host-certificate` lists both `localhost` and `operator.localhost`, and
-/// is filed under `operator.localhost` and is outside its validity period, as `issue` makes it.
+/// Starts a server whose `--host-certificate` lists both `localhost` and `operator.azure-double.localhost`, and
+/// is filed under `operator.azure-double.localhost` and is outside its validity period, as `issue` makes it.
 /// Checks that the provider's own client refuses a server that presents that exact certificate
 /// for `localhost`, and sends it no request.
 fn refuses_outside_the_validity_period(
@@ -535,9 +535,13 @@ fn refuses_outside_the_validity_period(
 ) {
     let state = Scratch::new(test);
     let operator = OperatorAuthority::new();
-    let (certificate, key) = issue(&operator, &state, &["operator.localhost", "localhost"]);
+    let (certificate, key) = issue(
+        &operator,
+        &state,
+        &["operator.azure-double.localhost", "localhost"],
+    );
     let file = format!(
-        "operator.localhost={},{}",
+        "operator.azure-double.localhost={},{}",
         certificate.display(),
         key.display()
     );

@@ -10,7 +10,10 @@ use crate::{Host, Origins};
 fn origins() -> Origins {
     Origins::new(vec![
         (Host::Authority, "https://localhost:7402/".to_owned()),
-        (Host::KeyVault, "https://*.vault.localhost:7404/".to_owned()),
+        (
+            Host::KeyVault,
+            "https://*.vault.azure-double.localhost:7404/".to_owned(),
+        ),
         (Host::Graph, "http://127.0.0.1:7403/".to_owned()),
     ])
 }
@@ -55,7 +58,7 @@ fn only_an_origin_with_the_same_scheme_host_and_port_is_fetched() {
         Some(Host::Authority)
     );
     assert_eq!(
-        at("https://contoso.vault.localhost:7404/keys"),
+        at("https://contoso.vault.azure-double.localhost:7404/keys"),
         Some(Host::KeyVault)
     );
     assert_eq!(at("http://127.0.0.1:7403/v1.0/me"), Some(Host::Graph));
@@ -63,8 +66,8 @@ fn only_an_origin_with_the_same_scheme_host_and_port_is_fetched() {
     assert_eq!(at("http://localhost:7402/"), None);
     assert_eq!(at("https://localhost:7403/"), None);
     assert_eq!(at("https://login.microsoftonline.com:7402/"), None);
-    assert_eq!(at("https://a.b.vault.localhost:7404/"), None);
-    assert_eq!(at("https://vault.localhost:7404/"), None);
+    assert_eq!(at("https://a.b.vault.azure-double.localhost:7404/"), None);
+    assert_eq!(at("https://vault.azure-double.localhost:7404/"), None);
 }
 
 #[test]

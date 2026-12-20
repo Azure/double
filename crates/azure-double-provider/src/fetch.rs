@@ -166,7 +166,7 @@ impl Target<'_> {
     }
 
     /// Whether `origin`, as [`Origins`] records it, has this target's scheme, host, and port. An
-    /// origin with a wildcard, such as `https://*.vault.localhost:7404/`, matches a host one label
+    /// origin with a wildcard, such as `https://*.vault.azure-double.localhost:7404/`, matches a host one label
     /// under it.
     fn is_at(&self, origin: &str) -> bool {
         let Ok(origin) = split(origin) else {

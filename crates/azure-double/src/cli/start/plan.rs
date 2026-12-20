@@ -197,7 +197,7 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
 /// Why the origin options can't serve their services, if they can't: an origin option and a port
 /// option both set one listener, a host certificate has no HTTPS listener to serve it on, or an
 /// origin names a host that no certificate covers. Only the Key Vault origin may be a wildcard,
-/// such as `https://*.vault.localhost`, since each vault has its own name, as each has its own
+/// such as `https://*.vault.azure-double.localhost`, since each vault has its own name, as each has its own
 /// name under `vault.azure.net` in the public cloud.
 fn origin_problem(
     ports: &[Option<u16>],
@@ -279,8 +279,8 @@ fn overlap(binds: &[IpAddr]) -> Option<String> {
 }
 
 /// Whether Azure Double has a certificate for an origin's host. The installation root's leaf
-/// covers `localhost`, `127.0.0.1`, each vault name under `vault.localhost`, and the wildcard
-/// `*.vault.localhost` itself. Other names need a certificate for that host, or for a wildcard
+/// covers `localhost`, `127.0.0.1`, each vault name under `vault.azure-double.localhost`, and the wildcard
+/// `*.vault.azure-double.localhost` itself. Other names need a certificate for that host, or for a wildcard
 /// that matches it. A wildcard origin needs a certificate for the same wildcard, since a
 /// certificate for one vault doesn't serve every vault.
 fn certified(host: &str, host_certificates: &[HostCertificateFiles]) -> bool {
@@ -314,23 +314,23 @@ mod tests {
 
     #[test]
     fn an_explicit_local_certificate_matches_its_concrete_name() {
-        let certificates = [certificate("graph.localhost")];
-        assert!(certified("graph.localhost", &certificates));
-        assert!(!certified("other.localhost", &certificates));
+        let certificates = [certificate("graph.azure-double.localhost")];
+        assert!(certified("graph.azure-double.localhost", &certificates));
+        assert!(!certified("other.azure-double.localhost", &certificates));
     }
 
     #[test]
     fn a_wildcard_origin_needs_the_same_wildcard_in_the_leaf_or_a_certificate() {
-        assert!(certified("*.vault.localhost", &[]));
-        assert!(!certified("*.keys.localhost", &[]));
+        assert!(certified("*.vault.azure-double.localhost", &[]));
+        assert!(!certified("*.keys.azure-double.localhost", &[]));
         assert!(!certified(
-            "*.keys.localhost",
-            &[certificate("contoso.keys.localhost")]
+            "*.keys.azure-double.localhost",
+            &[certificate("contoso.keys.azure-double.localhost")]
         ));
-        let wildcard = [certificate("*.keys.localhost")];
-        assert!(certified("*.keys.localhost", &wildcard));
-        assert!(certified("contoso.keys.localhost", &wildcard));
-        assert!(!certified("a.b.keys.localhost", &wildcard));
+        let wildcard = [certificate("*.keys.azure-double.localhost")];
+        assert!(certified("*.keys.azure-double.localhost", &wildcard));
+        assert!(certified("contoso.keys.azure-double.localhost", &wildcard));
+        assert!(!certified("a.b.keys.azure-double.localhost", &wildcard));
     }
 
     fn addresses(list: &[&str]) -> Vec<IpAddr> {

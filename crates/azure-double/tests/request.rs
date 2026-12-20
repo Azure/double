@@ -118,12 +118,13 @@ fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
     assert_eq!(cloud["microsoftGraphResourceId"], server.endpoint("graph"));
     assert_eq!(
         cloud["authentication"]["audiences"],
-        json!([server.endpoint("resourceManager")])
+        json!([
+            "https://management.core.windows.net/",
+            "https://management.azure.com/"
+        ])
     );
-    assert_eq!(
-        cloud["suffixes"]["keyVaultDns"],
-        format!("vault.localhost:{}", server.port("keyVault"))
-    );
+    // The default Key Vault origin is an address, not a wildcard that serves vaults by name.
+    assert_eq!(cloud["suffixes"], json!({}));
     let entries = server.list("?host=resourceManager");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["answeredBy"], "route:metadata");

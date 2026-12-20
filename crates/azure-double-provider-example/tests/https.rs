@@ -26,7 +26,7 @@ use support::{
     HANG_LIMIT, OperatorAuthority, Scratch, Server, client, export_root, https_port, https_request,
 };
 
-const GRAPH: &str = "graph.localhost";
+const GRAPH: &str = "graph.azure-double.localhost";
 const FAULT_BIN: &str = env!("CARGO_BIN_EXE_azure-double-example-with-faults");
 
 /// With port 0 in each origin, every listener reports the port it's bound to. A provider sees
@@ -48,7 +48,7 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
             "--graph-origin",
             "https://127.0.0.1:0",
             "--key-vault-origin",
-            "https://contoso.vault.localhost:0",
+            "https://contoso.vault.azure-double.localhost:0",
             "--output",
             "json",
         ],
@@ -59,7 +59,10 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     let resource_manager = https_port(&endpoints["resourceManager"], "localhost");
     let authority = https_port(&endpoints["authority"], "localhost");
     let graph = https_port(&endpoints["graph"], "127.0.0.1");
-    let key_vault = https_port(&endpoints["keyVault"], "contoso.vault.localhost");
+    let key_vault = https_port(
+        &endpoints["keyVault"],
+        "contoso.vault.azure-double.localhost",
+    );
     let trusts_root = client(&[&export_root(&state)]);
 
     let host = format!("localhost:{resource_manager}");
@@ -104,9 +107,9 @@ fn https_listeners_report_their_bound_origins_and_serve_over_tls() {
     assert_eq!(status, 200, "{head}");
     assert_eq!(body, host.as_bytes());
 
-    // A Key Vault client reaches each vault at its own name under vault.localhost.
+    // A Key Vault client reaches each vault at its own name under vault.azure-double.localhost.
     for vault in ["contoso", "fabrikam"] {
-        let name = format!("{vault}.vault.localhost");
+        let name = format!("{vault}.vault.azure-double.localhost");
         let host = format!("{name}:{key_vault}");
         let (status, head, body) =
             https_request(&trusts_root, key_vault, &name, &host, "/example/v1.0/host")
@@ -228,7 +231,7 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
             "--authority-origin",
             "https://localhost:0",
             "--graph-origin",
-            "https://graph.localhost:0",
+            "https://graph.azure-double.localhost:0",
             "--key-vault-port",
             "0",
             "--host-certificate",
@@ -289,19 +292,19 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
         &host,
         "/example/v1.0/graph/host",
     )
-    .expect("the Microsoft Graph listener answers for graph.localhost");
+    .expect("the Microsoft Graph listener answers for graph.azure-double.localhost");
     assert_eq!(status, 200, "{head}");
     assert_eq!(body, host.as_bytes());
 }
 
-/// An operator's certificate for the wildcard `*.vault.localhost` serves every vault under the
+/// An operator's certificate for the wildcard `*.vault.azure-double.localhost` serves every vault under the
 /// wildcard Key Vault origin, in place of the installation root's leaf, which also lists that
 /// wildcard.
 #[test]
 fn a_wildcard_host_certificate_serves_each_vault_under_a_wildcard_origin() {
     let state = Scratch::new("wildcard-host-certificate");
     let operator = OperatorAuthority::new();
-    let vaults = operator.issue_files(&state, "*.vault.localhost");
+    let vaults = operator.issue_files(&state, "*.vault.azure-double.localhost");
     let Some(server) = Server::start_https(
         &state,
         &[
@@ -315,7 +318,7 @@ fn a_wildcard_host_certificate_serves_each_vault_under_a_wildcard_origin() {
             "--graph-port",
             "0",
             "--key-vault-origin",
-            "https://*.vault.localhost:0",
+            "https://*.vault.azure-double.localhost:0",
             "--host-certificate",
             &vaults,
             "--output",
@@ -324,12 +327,15 @@ fn a_wildcard_host_certificate_serves_each_vault_under_a_wildcard_origin() {
     ) else {
         return;
     };
-    let port = https_port(&server.ready["endpoints"]["keyVault"], "*.vault.localhost");
+    let port = https_port(
+        &server.ready["endpoints"]["keyVault"],
+        "*.vault.azure-double.localhost",
+    );
     let trusts_operator = client(&[operator.certificate()]);
     let trusts_installation = client(&[&export_root(&state)]);
 
     for vault in ["contoso", "fabrikam"] {
-        let name = format!("{vault}.vault.localhost");
+        let name = format!("{vault}.vault.azure-double.localhost");
         let host = format!("{name}:{port}");
         let (status, head, body) =
             https_request(&trusts_operator, port, &name, &host, "/example/v1.0/host")

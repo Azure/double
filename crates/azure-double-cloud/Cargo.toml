@@ -1,0 +1,12 @@
+[package]
+name = "azure-double-cloud"
+version = "0.1.0"
+description = "The one definition of the cloud identities and DNS suffixes that Azure Double serves"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

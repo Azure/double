@@ -572,14 +572,14 @@ fn concrete_local_dns_origins_but_not_numeric_origins_add_ipv6_loopback() {
         "concrete-local-name",
         &[
             "--key-vault-origin",
-            "https://Contoso.Vault.LocalHost:0",
+            "https://Contoso.Vault.Azure-Double.LocalHost:0",
             "--graph-origin",
             "https://127.0.0.1:0",
         ],
     );
     let hosts = server.hosts();
     let (graph, vault) = (hosts[3], hosts[4]);
-    assert_eq!(vault["host"], "contoso.vault.localhost");
+    assert_eq!(vault["host"], "contoso.vault.azure-double.localhost");
     let ipv6 = has_ipv6_loopback();
     let vault_bind = if ipv6 {
         json!(["127.0.0.1", "::1"])

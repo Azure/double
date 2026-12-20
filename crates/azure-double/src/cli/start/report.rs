@@ -8,17 +8,6 @@ use serde_json::{Map, Value, json};
 use super::seed::{self, Seeding};
 use super::{SERVICES, Service, managed_identity};
 
-/// The name the printed Azure CLI commands register the endpoints under.
-const CLOUD: &str = "AzureDouble";
-
-/// The audience of the Resource Manager tokens that the printed command makes the Azure CLI ask
-/// for: the public cloud's `active_directory_resource_id`
-/// (<https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/cloud.py#L371>).
-/// The Azure CLI asks for every Resource Manager token for that value followed by `/.default`
-/// (<https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py#L141>),
-/// so its tokens carry the audience that Resource Manager accepts, not the listener's address.
-const ARM_AUDIENCE: &str = "https://management.core.windows.net/";
-
 const HELP_HEAD: &str = "\
 Usage: azure-double start [--<listener>-port <port> | --<listener>-origin <origin>]...
                           [--host-certificate <name>=<certificate>,<key>]... [--bind <address>]...
@@ -61,8 +50,9 @@ address and --output json gives it as null.
 
 An origin is https://<host> or https://<host>:<port>, with port 443 by default. Names are
 restricted to localhost, concrete .localhost subdomains, and 127.0.0.1. The Key Vault origin
-may also be a wildcard such as *.vault.localhost, which serves each vault at its own name.
-The installation root covers localhost, 127.0.0.1, and names one label below vault.localhost.
+may also be a wildcard such as *.vault.azure-double.localhost, which serves each vault at its
+own name. The installation root covers localhost, 127.0.0.1, and names one label below
+vault.azure-double.localhost.
 Use --host-certificate localhost=<certificate>,<key> to override the localhost SNI certificate.
 Use --host-certificate for other concrete local DNS names or a local wildcard. By default localhost HTTPS origins
 also bind ::1 when available. HTTPS origins with the same port
@@ -329,8 +319,11 @@ fn host_entry(service: &str, reach: &Reach) -> Value {
 /// `azure/cli/core/cloud.py` and `azure/cli/command_modules/cloud/custom.py`. `az cloud register`
 /// requires the Resource Manager endpoint, the sign-in authority, and the audience of Resource
 /// Manager tokens. The Azure CLI also reads the Microsoft Graph endpoint for its `az ad` and
-/// `az role` commands. The Key Vault listener has an address, not a DNS suffix to append to
-/// vault names, so the registration leaves that suffix unset.
+/// `az role` commands. The cloud name and the audience of Resource Manager tokens come from the
+/// cloud profile, as `GET /metadata/endpoints` publishes them, so a client that registers by
+/// discovery and one that runs the printed command ask for the same audience. The Key Vault DNS
+/// suffix follows a wildcard Key Vault origin, as the metadata's does. Any other Key Vault origin
+/// is an address, not a suffix to append to vault names, so the registration leaves it unset.
 ///
 /// With the managed identity listener, the banner lists its endpoint too, and then the App
 /// Service settings. MSAL, which the Azure SDKs' managed identity credentials use, picks Service
@@ -391,15 +384,22 @@ pub(super) fn banner(
     let authority = endpoint(origins, Host::Authority).trim_end_matches('/');
     let graph = endpoint(origins, Host::Graph);
     let tenants = seed::banner_section(seeding, authority);
+    let cloud = origins.cloud();
+    let name = &cloud.name;
+    let audience = cloud.resource_manager_audience();
+    let key_vault = origins
+        .key_vault_dns_suffix()
+        .map(|suffix| format!(" --suffix-keyvault-dns .{suffix}"))
+        .unwrap_or_default();
     format!(
         "Azure Double is running on this machine. It never stands in for Azure in production.\n\n\
          {endpoints}\n{tenants}To use the Azure CLI with Azure Double, register it as a cloud and \
-         select it:\n\n  az cloud register --name {CLOUD} --endpoint-resource-manager \
+         select it:\n\n  az cloud register --name {name} --endpoint-resource-manager \
          {resource_manager} \
          --endpoint-active-directory {authority} --endpoint-active-directory-resource-id \
-         {ARM_AUDIENCE} --endpoint-microsoft-graph-resource-id {graph} \
+         {audience} --endpoint-microsoft-graph-resource-id {graph}{key_vault} \
          --skip-endpoint-discovery\n  \
-         az cloud set --name {CLOUD}\n\n{settings}Press Ctrl+C to stop.\n"
+         az cloud set --name {name}\n\n{settings}Press Ctrl+C to stop.\n"
     )
 }
 
@@ -447,5 +447,18 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("--suffix-keyvault-dns"), "{text}");
+    }
+
+    // A wildcard origin serves each vault at its own name, so the command registers the suffix
+    // that the cloud metadata publishes for it.
+    #[test]
+    fn a_wildcard_key_vault_origin_registers_its_dns_suffix() {
+        let text = banner_of(&origins("https://*.vault.azure-double.localhost:7404/"));
+        assert!(
+            text.contains(
+                "--suffix-keyvault-dns .vault.azure-double.localhost:7404 --skip-endpoint-discovery"
+            ),
+            "{text}"
+        );
     }
 }

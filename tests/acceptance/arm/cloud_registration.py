@@ -65,18 +65,21 @@ def register(env, endpoints):
     assert [c["name"] for c in az("list") if c["isActive"]] == [name]
     found = cloud["endpoints"]
     print("CLI management:", found["management"], "Resource Manager:", found["resourceManager"])
-    assert metadata["authentication"]["audiences"] == [endpoints["resourceManager"]]
-    assert found["management"] == found["activeDirectoryResourceId"] == endpoints["resourceManager"]
+    # The audiences are the public profile's, as the printed command gives them: token
+    # identifiers, not request targets.
+    audience = "https://management.core.windows.net/"
+    assert metadata["authentication"]["audiences"] == [audience, "https://management.azure.com/"]
+    assert found["management"] == found["activeDirectoryResourceId"] == audience
     assert found["resourceManager"] == arm
     assert found["activeDirectory"] == endpoints["authority"]
     assert found["microsoftGraphResourceId"] == endpoints["graph"]
     origins = {urlsplit(endpoints[key])[:2] for key in ("resourceManager", "authority", "graph", "keyVault")}
     for field, url in found.items():
-        if url is not None:
+        if url is not None and field not in ("management", "activeDirectoryResourceId"):
             assert urlsplit(url)[:2] in origins, (field, url)
-    port = urlsplit(endpoints["keyVault"]).port
-    assert metadata["suffixes"]["keyVaultDns"] == f"vault.localhost:{port}"
-    assert cloud["suffixes"]["keyvaultDns"] == f".vault.localhost:{port}"
+    # The default Key Vault origin is an address, not a wildcard that serves vaults by name.
+    assert "keyVaultDns" not in metadata["suffixes"]
+    assert cloud["suffixes"].get("keyvaultDns") is None
     az("set", "--name", previous)
     az("unregister", "--name", name)
     assert az("list") == before

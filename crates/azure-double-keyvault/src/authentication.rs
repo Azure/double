@@ -12,11 +12,6 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, authority};
 
-/// The Microsoft Entra application id that is an accepted alias for any vault's own audience, the
-/// same alias the real service accepts alongside `https://vault.azure.net` for tokens requested
-/// through the legacy resource id.
-const AUDIENCE_ALIAS: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
-
 pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
     let origin = configuration["authority"]
         .as_str()
@@ -148,7 +143,7 @@ fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) 
     let audience = KeyVault::audience(call);
     if header["alg"] != "RS256"
         || claims["tid"].as_str()? != configuration["tenant"].as_str()?
-        || !matches!(claims["aud"].as_str(), Some(aud) if aud == audience || aud == AUDIENCE_ALIAS)
+        || !matches!(claims["aud"].as_str(), Some(aud) if aud == audience || aud == call.origins.cloud().key_vault_app_id)
         || claims["exp"].as_i64()? <= now
         || claims["nbf"].as_i64()? > now
     {

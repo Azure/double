@@ -148,14 +148,21 @@ fn a_fetch_doesnt_trust_a_certificate_an_operator_gave_for_another_name() {
     let root = OperatorAuthority::new();
     // An authority whose name differs from the root's, so the root can't be taken for its issuer.
     let operator = OperatorAuthority::new().intermediate();
-    let for_other = operator.issue(&scratch, &["other.localhost", "localhost"], false);
+    let for_other = operator.issue(
+        &scratch,
+        &["other.azure-double.localhost", "localhost"],
+        false,
+    );
     let from_root = root.issue(&scratch, &["localhost"], false);
 
     let server = Presents::start(&for_other);
-    let origins = server.origins(&[root.certificate()], &[("other.localhost", &for_other.0)]);
+    let origins = server.origins(
+        &[root.certificate()],
+        &[("other.azure-double.localhost", &for_other.0)],
+    );
     let error = origins
         .fetch(&server.url())
-        .expect_err("the certificate was given for other.localhost");
+        .expect_err("the certificate was given for other.azure-double.localhost");
     assert_eq!(
         error.to_string(),
         format!(
@@ -166,7 +173,10 @@ fn a_fetch_doesnt_trust_a_certificate_an_operator_gave_for_another_name() {
     server.finish();
 
     let server = Presents::start(&from_root);
-    let origins = server.origins(&[root.certificate()], &[("other.localhost", &for_other.0)]);
+    let origins = server.origins(
+        &[root.certificate()],
+        &[("other.azure-double.localhost", &for_other.0)],
+    );
     let response = origins
         .fetch(&server.url())
         .expect("the root issued the certificate for localhost");

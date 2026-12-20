@@ -25,9 +25,9 @@ mod ports;
 
 use ports::{free_ports, start_on_free_ports, strings};
 
-const GRAPH: &str = "graph.localhost";
-const VAULT: &str = "vault.localhost";
-const LOGIN: &str = "authority.localhost";
+const GRAPH: &str = "graph.azure-double.localhost";
+const VAULT: &str = "vault.azure-double.localhost";
+const LOGIN: &str = "authority.azure-double.localhost";
 /// The query of the instance discovery request that MSAL.NET 4.90.1 sent for an authority at
 /// `https://localhost:18443`, with a made-up tenant.
 const DISCOVERY_QUERY: &str = "api-version=1.1&authorization_endpoint=https%3A%2F%2Flocalhost%3A18443%2F\
@@ -162,7 +162,7 @@ fn each_name_on_the_shared_port_reaches_its_own_provider() {
 
     // Each request reaches only its own host's routes. Another host's path is unrouted there, so
     // it gets the `501` answer with an Azure error body.
-    let vault = "vault.localhost";
+    let vault = "vault.azure-double.localhost";
     for (name, path) in [
         (GRAPH, "/example/v1.0/host"),
         (vault, "/example/v1.0/graph/host"),
@@ -191,7 +191,7 @@ fn local_discovery_shape_reaches_the_authority_not_graph() {
     };
     let path = discovery_path();
 
-    // The client trusts only the operator's root, which certifies `authority.localhost`.
+    // The client trusts only the operator's root, which certifies `authority.azure-double.localhost`.
     let (status, head, body) =
         https_request(&operator, port, LOGIN, LOGIN, &path).expect("the authority answers");
     assert_eq!(status, 200, "{head}");
@@ -225,7 +225,7 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
     };
 
     // The connection's certificate covers Microsoft Graph, not the vault the request names.
-    let vault = "vault.localhost";
+    let vault = "vault.azure-double.localhost";
     let misdirected = [
         (GRAPH, vault),
         (vault, GRAPH),
@@ -244,7 +244,10 @@ fn the_shared_port_refuses_names_it_doesnt_serve() {
     }
 
     // Neither unconfigured name is covered by this listener.
-    for name in ["other.keys.localhost", "keys.localhost"] {
+    for name in [
+        "other.keys.azure-double.localhost",
+        "keys.azure-double.localhost",
+    ] {
         let refused = https_request(&client, port, name, name, "/example/v1.0/host");
         assert!(refused.is_err(), "{name}: {refused:?}");
     }
@@ -265,7 +268,7 @@ fn the_request_log_records_a_misdirected_request() {
         return;
     };
 
-    let vault = "vault.localhost";
+    let vault = "vault.azure-double.localhost";
     let (status, head, _) = https_request(&client, port, GRAPH, vault, "/example/v1.0/host")
         .expect("the listener answers");
     assert_eq!(status, 421, "{head}");
@@ -288,7 +291,7 @@ fn the_request_log_records_a_misdirected_request() {
 /// handshake named, and is no Activity Log event: nothing changed.
 #[test]
 fn a_misdirected_resource_manager_write_is_no_activity_log_event() {
-    const MANAGEMENT: &str = "resource-manager.localhost";
+    const MANAGEMENT: &str = "resource-manager.azure-double.localhost";
     let state = Scratch::new("shared-port-misdirected-write");
     let operator = OperatorAuthority::new();
     let certificates = [MANAGEMENT, GRAPH].map(|name| operator.issue_files(&state, name));
@@ -394,7 +397,7 @@ fn a_misdirected_request_gets_421_before_its_body_is_sent() {
         .expect("the timeout is valid");
     let mut stream = StreamOwned::new(connection, socket);
     // The certificate covers Microsoft Graph, not the vault the request names.
-    let head = "PUT /example/v1.0/echo HTTP/1.1\r\nHost: vault.localhost\r\n\
+    let head = "PUT /example/v1.0/echo HTTP/1.1\r\nHost: vault.azure-double.localhost\r\n\
                 Content-Length: 1024\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n";
     stream.write_all(head.as_bytes()).expect("the head is sent");
     let mut status_line = [0; 12];
@@ -480,8 +483,17 @@ fn a_listener_presents_no_certificate_for_another_listeners_host() {
     };
 
     let refused = https_request(&client, vaults, GRAPH, GRAPH, "/v1.0/me");
-    assert_wrong_name(refused, "graph.localhost on the Key Vault port");
-    let refused = https_request(&client, graph, "vault.localhost", "vault.localhost", "/");
+    assert_wrong_name(
+        refused,
+        "graph.azure-double.localhost on the Key Vault port",
+    );
+    let refused = https_request(
+        &client,
+        graph,
+        "vault.azure-double.localhost",
+        "vault.azure-double.localhost",
+        "/",
+    );
     assert_wrong_name(refused, "a vault on the Microsoft Graph port");
 
     // Each service still answers its own name on its own port.
@@ -489,7 +501,7 @@ fn a_listener_presents_no_certificate_for_another_listeners_host() {
     let (status, head, _) = https_request(&client, graph, GRAPH, &host, "/example/v1.0/graph/host")
         .expect("Microsoft Graph answers");
     assert_eq!(status, 200, "{head}");
-    let vault = "vault.localhost";
+    let vault = "vault.azure-double.localhost";
     let host = format!("{vault}:{vaults}");
     let (status, head, _) = https_request(&client, vaults, vault, &host, "/example/v1.0/host")
         .expect("Key Vault answers");
