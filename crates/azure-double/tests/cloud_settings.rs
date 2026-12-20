@@ -445,3 +445,67 @@ fn a_wildcard_key_vault_origin_gives_its_dns_suffix_to_each_client() {
         "{output}"
     );
 }
+
+#[test]
+fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_without_a_client() {
+    let state = directory("cloud-settings-listeners");
+    let instance = Instance::start_with(
+        BIN,
+        &[
+            "--addressing",
+            "named",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://management.azure-double.localhost:0",
+            "--authority-origin",
+            "https://login.azure-double.localhost:0",
+            "--graph-origin",
+            "https://graph.azure-double.localhost:0",
+            "--key-vault-origin",
+            "https://*.vault.azure-double.localhost:0",
+            "--blob-port",
+            "0",
+            "--app-configuration-port",
+            "0",
+        ],
+        &[("XDG_STATE_HOME", state.as_os_str())],
+    );
+    let settings = settings_json(&instance, &state);
+    assert_eq!(settings["addressing"], "named", "{settings}");
+    let output = text(&printed(&instance, &state, false).stdout);
+    for service in ["blob", "appConfiguration"] {
+        let origin = instance.endpoint(service);
+        assert!(
+            origin
+                .split_once("://")
+                .is_some_and(|(_, rest)| rest.starts_with("localhost:")),
+            "{service} keeps a localhost address under Azure Double's own cloud: {origin}"
+        );
+        assert_eq!(settings["endpoints"][service], origin, "{settings}");
+        assert!(
+            output.contains(&format!("{service}: {origin}")),
+            "the text lists {service} among the service addresses: {output}"
+        );
+    }
+    let clients: Vec<&str> = settings["clients"]
+        .as_object()
+        .expect("the clients")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        clients,
+        [
+            "azureCli",
+            "azurePowerShell",
+            "dotnet",
+            "go",
+            "java",
+            "javascript",
+            "python"
+        ],
+        "Blob Storage and App Configuration answer 501, so no client snippet names them: \
+         {settings}"
+    );
+}
