@@ -132,6 +132,10 @@ const TESTS: &[harness::Test] = &[
         early::routed_back_questions_need_an_answer_or_a_gap,
     ),
     (
+        "routed_back_answer_cites_a_url_or_repository_file",
+        early::routed_back_answer_cites_a_url_or_repository_file,
+    ),
+    (
         "routed_back_reply_keeps_the_earlier_result",
         early::routed_back_reply_keeps_the_earlier_result,
     ),

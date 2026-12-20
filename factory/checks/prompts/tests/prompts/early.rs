@@ -527,6 +527,41 @@ pub(crate) fn routed_back_questions_need_an_answer_or_a_gap() {
     }
 }
 
+/// An answer to a route back can cite a file in this repository, such as an acceptance suite's
+/// verified recipe for running a released client offline, as well as an `https://` page. A
+/// repository path the base doesn't hold, or a source that isn't a location, fails.
+pub(crate) fn routed_back_answer_cites_a_url_or_repository_file() {
+    let tree = Tree::new("answer-located");
+    let recipe = tree.work().join("tests/acceptance/key-vault/README.md");
+    fs::create_dir_all(recipe.parent().unwrap()).unwrap();
+    fs::write(&recipe, "# Run the Key Vault acceptance clients\n").unwrap();
+    let question = "How does the pinned credential get a token from a local authority offline?";
+    for step in ["select-scope", "discover-behavior"] {
+        let mut build = fixture("build-the-fake");
+        let mut needs = json!({});
+        needs[step] = json!([{ "question": question }]);
+        build["needs_evidence"] = needs;
+        let routed = [("build-the-fake", &build)];
+        let mut reply = fixture(step);
+        for good in [
+            "tests/acceptance/key-vault/README.md#L7",
+            "https://learn.microsoft.com/python/api/azure-identity/azure.identity.clientsecretcredential",
+        ] {
+            reply["evidence_answers"] = json!([{
+                "question": question,
+                "answer": "The suite's verified recipe passes the issuer's root as the transport's trust.",
+                "sources": [good]
+            }]);
+            tree.check_with(step, &reply, &routed).passes(step);
+        }
+        for bad in ["tests/acceptance/key-vault/unwritten.md", "n/a"] {
+            reply["evidence_answers"][0]["sources"] = json!([bad]);
+            tree.check_with(step, &reply, &routed)
+                .names(&format!("{step}: answer-unsourced: {question}"));
+        }
+    }
+}
+
 /// A reply to a route back keeps the step's earlier result, because the scenarios and the build
 /// already rest on it and the run returns straight to the build. Adding answers passes; changing
 /// the selected client version fails.

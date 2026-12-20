@@ -16,13 +16,15 @@ pub(crate) fn text<'v>(value: &'v Value, key: &str) -> &'v str {
 
 /// Each question the build routed back to `step` has an entry in `evidence_answers` with the
 /// question as the build wrote it: an answer, or a gap that says no source settles it, with the
-/// sources read. The schema requires the answer or gap and the sources.
+/// sources read. The schema requires the answer or gap and the sources, and each source is an
+/// `https://` URL or a file in this repository, such as an acceptance suite's verified recipe for
+/// running a released client offline.
 pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec<Defect> {
     let Some(build) = build else {
         return Vec::new();
     };
     let answers = items(output, "evidence_answers");
-    items(&build["needs_evidence"], step)
+    let unanswered = items(&build["needs_evidence"], step)
         .iter()
         .map(|question| text(question, "question"))
         .filter(|question| {
@@ -30,8 +32,20 @@ pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec
                 .iter()
                 .any(|answer| text(answer, "question") == *question)
         })
-        .map(|question| defect("question-unanswered", question))
-        .collect()
+        .map(|question| defect("question-unanswered", question));
+    let unsourced = answers
+        .iter()
+        .filter(|answer| !items(answer, "sources").iter().all(located))
+        .map(|answer| {
+            defect(
+                "answer-unsourced",
+                format!(
+                    "{}: each source is an https:// URL or the path of a file in this repository",
+                    text(answer, "question")
+                ),
+            )
+        });
+    unanswered.chain(unsourced).collect()
 }
 
 /// A reply to a route back keeps the step's earlier result, which the scenarios and the build

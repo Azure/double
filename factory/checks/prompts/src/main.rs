@@ -37,9 +37,9 @@
 //!   that routes back when no route back is active. When build-the-fake routed back to
 //!   select-scope or discover-behavior, that step's check reads the build as
 //!   `--input build-the-fake FILE`, and its `evidence_answers` answer each question the build
-//!   asked it, or record a gap, with the sources read. The check also reads the step's earlier
-//!   result as `--input STEP FILE`, and fails a reply that changes any of its fields other than
-//!   `evidence_answers` and `gaps`.
+//!   asked it, or record a gap, with the sources read, each an `https://` URL or a file in the
+//!   repository. The check also reads the step's earlier result as `--input STEP FILE`, and
+//!   fails a reply that changes any of its fields other than `evidence_answers` and `gaps`.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
 //! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE` replays the
