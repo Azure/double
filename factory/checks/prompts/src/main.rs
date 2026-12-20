@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 15` to every step, and the version-update
+//!   The service-build workflow passes `--contract 16` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -118,6 +118,11 @@
 //!   and the check takes discover-behavior as an input to compare them. A run that started under
 //!   contract 14 or earlier passes no discovery to publication and is not asked for it.
 //!
+//!   From contract 16, select-scope gives each operation this service answers over a protocol
+//!   other than HTTP its protocol's public `contract`, and discover-behavior serves or records
+//!   under `left_out` each transport variant an analyzed client lists. A run that started under
+//!   contract 15 or earlier is not asked for either.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -134,9 +139,12 @@
 //!   [--contract N]` replays the demonstrations of the page the docs output names, read from the working directory, on the
 //!   image the acceptance report accepted with the suite the evaluation recorded. It runs the
 //!   `acceptance` check's `--replay` mode, prints the transcript, and exits with its status.
-//! - `prompts --coverage-matrix --input NAME FILE... [--details ROW]...` prints a service page's
-//!   coverage matrix, generated from the `select-scope`, `discover-behavior`,
-//!   `write-and-validate-scenarios`, `build-the-fake`, and `run-acceptance` outputs. Each
+//! - `prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...` prints a
+//!   service page's coverage matrix, generated from the `select-scope`, `discover-behavior`,
+//!   `write-and-validate-scenarios`, `build-the-fake`, and `run-acceptance` outputs, in the
+//!   layout of contract `N`, the version the run's write-service-docs validation passes, or of
+//!   contract 1 when none is given: from contract 16 a service that speaks a protocol other than
+//!   HTTP gets one table per protocol. Each
 //!   `--details` names a row, by its first cell without code marks, whose evidence cell links to
 //!   the page's `Coverage details` table. A provider resolves through
 //!   `docs/services/services.yaml` in the working directory; an unregistered one prints
@@ -203,7 +211,7 @@ const USAGE: &str =
        prompts --run-acceptance --evaluation FILE [--contract N]
        prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
                 [--contract N]
-       prompts --coverage-matrix --input NAME FILE... [--details ROW]...
+       prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
        prompts --service-links DIR
        prompts --xtask-coverage [--check | --refresh]";
 
@@ -223,7 +231,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 15;
+const CURRENT: u8 = 16;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -259,6 +267,7 @@ enum Mode {
     Matrix {
         inputs: Vec<(String, PathBuf)>,
         details: Vec<String>,
+        contract: u8,
     },
     ServiceLinks {
         dir: PathBuf,
@@ -318,19 +327,9 @@ fn arguments() -> Result<Mode, String> {
     }
     let links = flags.contains_key("--service-links");
     let contract = if links {
-        None
+        1
     } else {
-        flags.remove("--contract")
-    };
-    let contract = match contract {
-        None => 1,
-        Some(given) => given
-            .parse::<u8>()
-            .ok()
-            .filter(|n| (1..=CURRENT).contains(n))
-            .ok_or(format!(
-                "`--contract` is a contract from 1 to {CURRENT}, not `{given}`"
-            ))?,
+        contract(flags.remove("--contract"))?
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
     if (acceptance || replay || matrix || links) && !shared.is_empty() {
@@ -340,7 +339,11 @@ fn arguments() -> Result<Mode, String> {
         return Err("`--details` applies only to `--coverage-matrix`".to_owned());
     }
     let mode = if matrix {
-        Mode::Matrix { inputs, details }
+        Mode::Matrix {
+            inputs,
+            details,
+            contract,
+        }
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -370,6 +373,20 @@ fn arguments() -> Result<Mode, String> {
     match flags.keys().next() {
         Some(flag) => Err(format!("`{flag}` doesn't apply here")),
         None => Ok(mode),
+    }
+}
+
+/// The contract `given` after `--contract`, or contract 1 when none is given.
+fn contract(given: Option<String>) -> Result<u8, String> {
+    match given {
+        None => Ok(1),
+        Some(given) => given
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=CURRENT).contains(n))
+            .ok_or(format!(
+                "`--contract` is a contract from 1 to {CURRENT}, not `{given}`"
+            )),
     }
 }
 
@@ -460,6 +477,9 @@ fn check_step(
                 defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
             }
             defects.extend(scope::kept(&output, input(step)));
+            if contract >= 16 {
+                defects.extend(transports::contracted(&output));
+            }
         }
         "discover-behavior" => defects.extend(discover(workflow, &output, contract, &input)?),
         "write-and-validate-scenarios" => {
@@ -469,11 +489,17 @@ fn check_step(
         }
         // The crate check reads Git and runs Cargo, so it runs only for a well-formed report
         // with well-formed inputs.
+        // From contract 16 the crates follow the public contracts the scope gives, so the scope
+        // is a required input.
+        "build-protocol-crates" if contract >= 16 && input("select-scope").is_none() => {
+            defects.push(defect("input-missing", "select-scope"));
+        }
         "build-protocol-crates" if defects.is_empty() => {
             defects.extend(crates::built(
                 &output,
                 input("discover-behavior"),
                 input("target-base").and_then(Value::as_str),
+                input("select-scope").filter(|_| contract >= 16),
                 &workflow::root(workflow),
             ));
         }
@@ -503,7 +529,7 @@ fn check_step(
             let (registry, place) = (Registry::load(workflow)?, operations::place(contract)?);
             let lint = contract >= operations::BUILD_IMAGE;
             defects.extend(docs::check(
-                &registry, &output, workflow, input, place, lint,
+                &registry, &output, workflow, contract, input, place, lint,
             ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
@@ -612,6 +638,9 @@ fn discover<'v>(
     if contract >= 11 {
         defects.extend(transports::inventoried(output, scope));
     }
+    if contract >= 16 {
+        defects.extend(transports::chosen(output, scope));
+    }
     for asker in askers(contract) {
         defects.extend(scope::answered(
             output,
@@ -705,7 +734,11 @@ fn run_acceptance<'v>(
 }
 
 /// Prints the coverage matrix generated from the five inputs [`docs::INPUTS`] names.
-fn coverage_matrix(inputs: &[(String, PathBuf)], details: &[String]) -> Result<ExitCode, String> {
+fn coverage_matrix(
+    inputs: &[(String, PathBuf)],
+    details: &[String],
+    contract: u8,
+) -> Result<ExitCode, String> {
     let mut read = Vec::new();
     for name in docs::INPUTS {
         let (_, path) = inputs
@@ -722,6 +755,7 @@ fn coverage_matrix(inputs: &[(String, PathBuf)], details: &[String]) -> Result<E
         &registry,
         [scope, discovery, scenarios, build, acceptance],
         details,
+        contract >= 16,
     );
     if !unregistered.is_empty() {
         return Ok(report("write-service-docs", unregistered, ""));
@@ -781,7 +815,11 @@ fn main() -> ExitCode {
             acceptance,
             contract,
         } => run::replay(&docs, &evaluation, &acceptance, contract),
-        Mode::Matrix { inputs, details } => coverage_matrix(&inputs, &details),
+        Mode::Matrix {
+            inputs,
+            details,
+            contract,
+        } => coverage_matrix(&inputs, &details, contract),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

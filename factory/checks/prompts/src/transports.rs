@@ -9,6 +9,7 @@ use crate::{
     sources::web,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// Whether `client`'s inventory lists `wanted` on `plane`, or on any plane when `plane` is none.
 fn lists(client: &Value, wanted: &str, plane: Option<&str>) -> bool {
@@ -256,4 +257,151 @@ impl<'v> Variant<'v> {
             self.protocol, self.plane, self.version
         )
     }
+}
+
+/// Scope chooses the transports the service serves through its operations, and discovery
+/// records each variant scope doesn't select under `left_out`, keyed by the same identity. Every
+/// variant of an operation's protocol and plane that `left_out` doesn't name is selected, so the
+/// build serves it. Only operations this service answers count: one another service provides
+/// (`provided_by`) is served there. A defect for each listed variant that no such operation uses
+/// and `left_out` doesn't explain, for each `left_out` entry that names no listed variant, for
+/// each operation whose every variant is left out, and for each `left_out` entry that cites a
+/// source no one can follow, by [`cited`] for a client that lists the variant.
+pub(crate) fn chosen(discovery: &Value, scope: Option<&Value>) -> Vec<Defect> {
+    let clients = items(discovery, "clients");
+    let mut defects = unsourced(discovery);
+    let Some(scope) = scope else {
+        return defects;
+    };
+    if clients
+        .iter()
+        .any(|client| client.get("transports").is_none())
+    {
+        return defects;
+    }
+    let operations: Vec<&Value> = items(scope, "operations")
+        .iter()
+        .filter(|operation| text(operation, "provided_by").trim().is_empty())
+        .collect();
+    let listed: BTreeSet<Variant<'_>> = clients
+        .iter()
+        .flat_map(|client| items(client, "transports"))
+        .map(Variant::of)
+        .collect();
+    let left_out: Vec<Variant<'_>> = items(discovery, "left_out")
+        .iter()
+        .map(Variant::of)
+        .collect();
+    let used = |variant: &Variant<'_>| {
+        operations.iter().any(|operation| {
+            protocol(operation) == variant.protocol && text(operation, "plane") == variant.plane
+        })
+    };
+    defects.extend(
+        left_out
+            .iter()
+            .filter(|variant| !listed.contains(variant))
+            .map(|variant| {
+                defect(
+                    "left-out-unknown",
+                    format!(
+                        "{}: no analyzed client lists this variant under `transports`; name it as \
+                     `transports` lists it",
+                        variant.named()
+                    ),
+                )
+            }),
+    );
+    for variant in &listed {
+        if !used(variant) && !left_out.contains(variant) {
+            defects.push(defect(
+                "protocol-unexplained",
+                format!(
+                    "{}: no scope operation uses it; record why it is left out under `left_out`",
+                    variant.named()
+                ),
+            ));
+        }
+    }
+    for operation in &operations {
+        let (wanted, plane) = (protocol(operation), text(operation, "plane"));
+        let variants: Vec<&Variant<'_>> = listed
+            .iter()
+            .filter(|variant| variant.protocol == wanted && variant.plane == plane)
+            .collect();
+        if !variants.is_empty() && variants.iter().all(|variant| left_out.contains(variant)) {
+            defects.push(defect(
+                "transport-unselected",
+                format!(
+                    "{}: `left_out` leaves out every {wanted} transport on the {plane} plane; \
+                     keep the one the service serves",
+                    text(operation, "name")
+                ),
+            ));
+        }
+    }
+    defects
+}
+
+/// A defect for each `left_out` entry with a source that no client listing its variant can cite:
+/// an https:// URL with a host, or a file and line in that client's repository. A variant no
+/// client lists takes URLs only.
+fn unsourced(discovery: &Value) -> Vec<Defect> {
+    let clients = items(discovery, "clients");
+    let mut defects = Vec::new();
+    for entry in items(discovery, "left_out") {
+        let variant = Variant::of(entry);
+        let listing: Vec<&Value> = clients
+            .iter()
+            .filter(|client| {
+                items(client, "transports")
+                    .iter()
+                    .any(|transport| Variant::of(transport) == variant)
+            })
+            .collect();
+        let uncited: Vec<String> = items(entry, "sources")
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|source| !web(source) && !listing.iter().any(|client| cited(source, client)))
+            .map(|source| format!("`{source}`"))
+            .collect();
+        if !uncited.is_empty() {
+            defects.push(defect(
+                "left-out-unsourced",
+                format!(
+                    "{}: cites {}; cite an https:// URL with a host, or the file and line in the \
+                     repository of a client that lists it",
+                    variant.named(),
+                    uncited.join(", ")
+                ),
+            ));
+        }
+    }
+    defects
+}
+
+/// Scope accepts an operation this service answers over a protocol other than HTTP only with the
+/// protocol's public contract, so a protocol without one goes back to scope selection, which
+/// selects the client's documented alternative, instead of failing discovery with the same scope.
+pub(crate) fn contracted(scope: &Value) -> Vec<Defect> {
+    items(scope, "operations")
+        .iter()
+        .filter(|operation| {
+            protocol(operation) != "http"
+                && text(operation, "provided_by").trim().is_empty()
+                && text(operation, "contract").trim().is_empty()
+        })
+        .map(|operation| {
+            defect(
+                "protocol-contract-unknown",
+                format!(
+                    "{}: {} on the {} plane names no public contract; give it in `contract`, or \
+                     select the client's documented alternative instead",
+                    text(operation, "name"),
+                    protocol(operation),
+                    text(operation, "plane"),
+                ),
+            )
+        })
+        .collect()
 }

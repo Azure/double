@@ -526,6 +526,14 @@ const TESTS: &[harness::Test] = &[
         protocols::missing_protocol_crate_is_built,
     ),
     (
+        "protocol_crate_follows_the_scope_contract",
+        protocols::protocol_crate_follows_the_scope_contract,
+    ),
+    (
+        "protocol_crate_follows_every_scope_contract",
+        protocols::protocol_crate_follows_every_scope_contract,
+    ),
+    (
         "protocol_crate_report_matches_the_commit",
         protocols::protocol_crate_report_matches_the_commit,
     ),
@@ -580,6 +588,50 @@ const TESTS: &[harness::Test] = &[
     (
         "protocol_crate_reuses_the_workspace_member",
         protocols::protocol_crate_reuses_the_workspace_member,
+    ),
+    (
+        "left_out_protocol_has_a_reason",
+        protocols::left_out_protocol_has_a_reason,
+    ),
+    (
+        "left_out_sources_are_citations",
+        protocols::left_out_sources_are_citations,
+    ),
+    (
+        "delegated_operation_serves_no_transport",
+        protocols::delegated_operation_serves_no_transport,
+    ),
+    (
+        "each_transport_variant_is_left_out_on_its_own",
+        protocols::each_transport_variant_is_left_out_on_its_own,
+    ),
+    (
+        "scope_contract_names_a_host",
+        protocols::scope_contract_names_a_host,
+    ),
+    (
+        "protocol_without_a_contract_returns_to_scope",
+        protocols::protocol_without_a_contract_returns_to_scope,
+    ),
+    (
+        "matrix_is_organized_by_protocol",
+        protocols::matrix_is_organized_by_protocol,
+    ),
+    (
+        "scenario_over_two_protocols_is_in_each_table",
+        protocols::scenario_over_two_protocols_is_in_each_table,
+    ),
+    (
+        "same_name_in_another_protocol_keeps_its_table",
+        protocols::same_name_in_another_protocol_keeps_its_table,
+    ),
+    (
+        "provider_row_with_a_scenario_label_comes_first",
+        protocols::provider_row_with_a_scenario_label_comes_first,
+    ),
+    (
+        "matrix_layout_follows_the_contract",
+        protocols::matrix_layout_follows_the_contract,
     ),
     (
         "route_in_the_name_joins_a_pinned_scope",
@@ -916,6 +968,10 @@ const TESTS: &[harness::Test] = &[
     (
         "pinned_build_starts_from_the_target_base",
         walk::pinned_build_starts_from_the_target_base,
+    ),
+    (
+        "pinned_run_gets_its_contract_instructions",
+        walk::pinned_run_gets_its_contract_instructions,
     ),
     (
         "finished_run_gets_its_docs_from_its_record",

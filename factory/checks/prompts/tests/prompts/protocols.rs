@@ -135,7 +135,8 @@ fn adding(operation: &Operation) -> (Value, Value) {
         "protocol": operation.protocol,
         "plane": "data",
         "api_version": "none",
-        "source": { "location": operation.contract, "retrieved_on": "2026-12-20" }
+        "source": { "location": operation.contract, "retrieved_on": "2026-12-20" },
+        "contract": operation.contract
     }));
     let client = json!({
         "language": operation.language,
@@ -337,6 +338,14 @@ pub(crate) fn protocol_operation_cites_urls() {
         contract["operations"] = json!([discovered]);
         contract["specification"] = json!({ "published": [operation.contract] });
         discovery["credential_forms"] = json!([]);
+        discovery["left_out"] = json!([{
+            "protocol": "http",
+            "plane": "control",
+            "version": "1.1",
+            "ports": [443],
+            "reason": "The use case speaks only the client's data-plane protocol.",
+            "sources": [operation.contract]
+        }]);
         let check = |discovery: &Value| {
             tree.check_with("discover-behavior", discovery, &[("select-scope", &scope)])
         };
@@ -547,6 +556,14 @@ pub(crate) fn protocol_only_discovery_cites_published_specifications() {
         contract["operations"] = json!([discovered]);
         contract["specification"] = json!({ "published": [operation.contract] });
         discovery["credential_forms"] = json!([]);
+        discovery["left_out"] = json!([{
+            "protocol": "http",
+            "plane": "control",
+            "version": "1.1",
+            "ports": [443],
+            "reason": "The use case speaks only the client's data-plane protocol.",
+            "sources": [operation.contract]
+        }]);
         tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
             .passes("discover-behavior");
 
@@ -710,13 +727,17 @@ pub(crate) fn uninventoried_transport_fails() {
         let (scope, mut discovery) = adding(operation);
         discovery["clients"][1]["transports"][0]["plane"] = json!("control");
         let inputs = [("select-scope", &scope)];
-        let checked = tree.check_under(Some("11"), "discover-behavior", &discovery, &inputs);
+        let checked = tree.check_under(Some("16"), "discover-behavior", &discovery, &inputs);
         checked.names(&format!(
             "discover-behavior: transport-uninventoried: {}: no analyzed client lists {} on the \
              data plane",
             operation.name, operation.protocol
         ));
-        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+        checked.names(&format!(
+            "discover-behavior: protocol-unexplained: {} on the control plane",
+            operation.protocol
+        ));
+        assert_eq!(checked.stderr.lines().count(), 2, "{}", checked.stderr);
         // A run that started before the contract asked for transports skips the matching too.
         tree.check_under(Some("10"), "discover-behavior", &discovery, &inputs)
             .passes("discover-behavior");
@@ -735,7 +756,8 @@ pub(crate) fn uninventoried_transport_fails() {
             "discover-behavior: transport-uninventoried: {} {}: `{}` is sent over {}",
             operation.package, operation.version, operation.name, operation.protocol
         ));
-        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+        checked.names("discover-behavior: protocol-unexplained: http on the data plane");
+        assert_eq!(checked.stderr.lines().count(), 2, "{}", checked.stderr);
     }
 }
 
@@ -1934,6 +1956,598 @@ pub(crate) fn protocol_crate_reuses_the_workspace_member() {
          as `existing` instead of listing {outside}"
     ));
     assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// A transport an analyzed client lists that no scope operation uses is left out with a reason,
+/// and an operation over a protocol with no public contract fails.
+pub(crate) fn left_out_protocol_has_a_reason() {
+    let tree = Tree::new("protocols-left-out");
+    for operation in &OPERATIONS {
+        let (mut scope, mut discovery) = adding(operation);
+        scope["operations"].as_array_mut().unwrap().pop();
+        let check = |discovery: &Value| {
+            tree.check_with("discover-behavior", discovery, &[("select-scope", &scope)])
+        };
+        check(&discovery).names(&format!(
+            "discover-behavior: protocol-unexplained: {} on the data plane, version {}, port {}: \
+             no scope operation uses it",
+            operation.protocol, operation.speaks, operation.port
+        ));
+        tree.check_under(
+            Some("15"),
+            "discover-behavior",
+            &discovery,
+            &[("select-scope", &scope)],
+        )
+        .passes("discover-behavior");
+        discovery["left_out"] = json!([{
+            "protocol": operation.protocol,
+            "plane": "data",
+            "version": operation.speaks,
+            "ports": [operation.port + 1],
+            "reason": "The use case reads and writes through the control plane only.",
+            "sources": [operation.contract]
+        }]);
+        check(&discovery).names(&format!(
+            "discover-behavior: left-out-unknown: {} on the data plane, version {}, port {}: no \
+             analyzed client lists this variant",
+            operation.protocol,
+            operation.speaks,
+            operation.port + 1
+        ));
+        discovery["left_out"][0]["ports"] = json!([operation.port]);
+        check(&discovery).passes("discover-behavior");
+    }
+}
+
+/// An operation another service provides is served there, so a transport only such an operation
+/// uses still needs a reason under `left_out`.
+pub(crate) fn delegated_operation_serves_no_transport() {
+    let tree = Tree::new("protocols-delegated");
+    let operation = &OPERATIONS[0];
+    let (mut scope, mut discovery) = adding(operation);
+    let own = scope["operations"].as_array_mut().unwrap().pop().unwrap();
+    scope["operations"].as_array_mut().unwrap().push(json!({
+        "name": own["name"],
+        "protocol": operation.protocol,
+        "plane": "data",
+        "api_version": "none",
+        "provided_by": "azure-devops",
+        "source": own["source"]
+    }));
+    discovery["external_operations"] = json!([{
+        "name": own["name"],
+        "protocol": operation.protocol,
+        "provided_by": "azure-devops",
+        "sources": [CALLER]
+    }]);
+    let check = |discovery: &Value| {
+        tree.check_with("discover-behavior", discovery, &[("select-scope", &scope)])
+    };
+    check(&discovery).names(&format!(
+        "discover-behavior: protocol-unexplained: {} on the data plane, version {}, port {}: no \
+         scope operation uses it",
+        operation.protocol, operation.speaks, operation.port
+    ));
+    discovery["left_out"] = json!([{
+        "protocol": operation.protocol,
+        "plane": "data",
+        "version": operation.speaks,
+        "ports": [operation.port],
+        "reason": "Azure DevOps answers this operation, not this service.",
+        "sources": [operation.contract]
+    }]);
+    check(&discovery).passes("discover-behavior");
+}
+
+/// Each transport variant is selected or left out on its own: native AMQP and AMQP over
+/// web sockets on the same plane need their own reasons, and an operation can't leave out every
+/// variant of its protocol.
+pub(crate) fn each_transport_variant_is_left_out_on_its_own() {
+    let tree = Tree::new("protocols-variants");
+    let operation = &OPERATIONS[0];
+    let (scope, mut discovery) = adding(operation);
+    let transports = discovery["clients"][1]["transports"]
+        .as_array_mut()
+        .unwrap();
+    let mut websockets = transports[0].clone();
+    websockets["ports"] = json!([443]);
+    websockets["default"] = json!(false);
+    websockets["switch"] = json!("transport_type=TransportType.AmqpOverWebsocket");
+    transports.push(websockets);
+    let native = json!({
+        "protocol": "amqp",
+        "plane": "data",
+        "version": "1.0",
+        "ports": [5671],
+        "reason": "The use case reads and writes through the control plane only.",
+        "sources": [operation.contract]
+    });
+    let mut over_websockets = native.clone();
+    over_websockets["ports"] = json!([443]);
+    over_websockets["reason"] = json!("The emulator serves native AMQP, the client's default.");
+
+    let mut unused = scope.clone();
+    unused["operations"].as_array_mut().unwrap().pop();
+    let check = |discovery: &Value, scope: &Value| {
+        tree.check_with("discover-behavior", discovery, &[("select-scope", scope)])
+    };
+    let mut one = discovery.clone();
+    one["left_out"] = json!([native]);
+    let checked = check(&one, &unused);
+    checked.names(
+        "discover-behavior: protocol-unexplained: amqp on the data plane, version 1.0, port 443",
+    );
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+    let mut both = discovery.clone();
+    both["left_out"] = json!([native, over_websockets]);
+    check(&both, &unused).passes("discover-behavior");
+
+    let mut served = discovery.clone();
+    served["left_out"] = json!([over_websockets]);
+    check(&served, &scope).passes("discover-behavior");
+    check(&both, &scope).names(&format!(
+        "discover-behavior: transport-unselected: {}: `left_out` leaves out every amqp transport",
+        operation.name
+    ));
+}
+
+/// The crate step receives the scope and builds each crate from the public contract the scope
+/// gives for its protocol: when discovery recorded the transport's contract as `unknown`, a
+/// crate that follows `unknown` or another URL is sent back, and one that follows the scope's
+/// contract passes. From contract 16 the step's check needs the scope; a run under contract 15
+/// keeps the discovery value.
+pub(crate) fn protocol_crate_follows_the_scope_contract() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-scope-contract");
+    let base = workspace(&tree, &[("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0")]);
+    let work = tree.work();
+    amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (scope, mut discovery) = adding(&OPERATIONS[0]);
+    discovery["clients"][1]["transports"][0]["contract"] = json!("unknown");
+    let target = json!(base);
+    let inputs = [
+        ("discover-behavior", &discovery),
+        ("select-scope", &scope),
+        ("target-base", &target),
+    ];
+    let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let crates = json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &reported)] });
+    tree.check_with(step, &crates, &inputs).passes(step);
+    for contract in ["unknown", "https://example.com/another-amqp-contract"] {
+        let mut other = crates.clone();
+        other["crates"][0]["contract"] = json!(contract);
+        let checked = tree.check_with(step, &other, &inputs);
+        checked.names(&format!(
+            "{step}: protocol-crate-contract: amqp: {AMQP_CRATE} follows {contract}; build it \
+             from the public contract the scope gives for amqp, {}",
+            OPERATIONS[0].contract
+        ));
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+        tree.check_under(Some("15"), step, &other, &inputs)
+            .passes(step);
+    }
+    tree.check_lacking(Some("16"), step, &crates, &inputs, &["select-scope"])
+        .names(&format!("{step}: input-missing: select-scope"));
+    tree.check_lacking(Some("15"), step, &crates, &inputs, &["select-scope"])
+        .passes(step);
+}
+
+/// When the scope gives two operations in one protocol their own public contracts, the crate
+/// accounts for both: from contract 16 a report that names both passes, and one that leaves one
+/// out or names one the scope doesn't give is sent back. Contract 15 keeps the single URL.
+pub(crate) fn protocol_crate_follows_every_scope_contract() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-scope-contracts");
+    let base = workspace(&tree, &[("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0")]);
+    let work = tree.work();
+    amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (mut scope, discovery) = adding(&OPERATIONS[0]);
+    let first = OPERATIONS[0].contract;
+    let second = "https://example.com/amqp-management-contract";
+    let mut management = scope["operations"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    management["name"] = json!("management");
+    management["contract"] = json!(second);
+    scope["operations"].as_array_mut().unwrap().push(management);
+    let target = json!(base);
+    let inputs = [
+        ("discover-behavior", &discovery),
+        ("select-scope", &scope),
+        ("target-base", &target),
+    ];
+    let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let report = |contracts: Option<Value>| {
+        let mut entry = amqp_entry("new", &reported);
+        entry["contract"] = json!(first);
+        if let Some(contracts) = contracts {
+            entry["contracts"] = contracts;
+        }
+        json!({ "base": base, "commit": built, "crates": [entry] })
+    };
+    let extra = "https://example.com/another-amqp-contract";
+    let mut wanted = [first, second];
+    wanted.sort_unstable();
+    tree.check_with(step, &report(Some(json!([first, second]))), &inputs)
+        .passes(step);
+    let mut over = [first, second, extra];
+    over.sort_unstable();
+    for (contracts, follows) in [
+        (None, first.to_owned()),
+        (Some(json!([first, second, extra])), over.join(" and ")),
+    ] {
+        let checked = tree.check_with(step, &report(contracts), &inputs);
+        checked.names(&format!(
+            "{step}: protocol-crate-contract: amqp: {AMQP_CRATE} follows {follows}; build it \
+             from the public contract the scope gives for amqp, {}",
+            wanted.join(" and ")
+        ));
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+    }
+    tree.check_under(Some("15"), step, &report(None), &inputs)
+        .passes(step);
+}
+
+/// Scope gives a protocol's public contract as an https:// URL with a host.
+pub(crate) fn scope_contract_names_a_host() {
+    let tree = Tree::new("protocols-scope-contract");
+    let (scope, _) = adding(&OPERATIONS[0]);
+    for (contract, valid) in [(OPERATIONS[0].contract, true), ("https://", false)] {
+        let mut named = scope.clone();
+        let last = named["operations"].as_array().unwrap().len() - 1;
+        named["operations"][last]["contract"] = json!(contract);
+        let checked = tree.check("select-scope", &named);
+        if valid {
+            checked.passes("select-scope");
+        } else {
+            checked.names(&format!(
+                "select-scope: schema-invalid: /operations/{last}/contract"
+            ));
+        }
+    }
+}
+
+/// Scope selection, not discovery, rejects an operation the service answers over a protocol with
+/// no public contract, so the run returns to scope with the diagnostic and proceeds once scope
+/// selects the client's documented alternative.
+pub(crate) fn protocol_without_a_contract_returns_to_scope() {
+    let tree = Tree::new("protocols-contract");
+    for operation in &OPERATIONS {
+        let (mut scope, discovery) = adding(operation);
+        let added = scope["operations"].as_array_mut().unwrap().pop().unwrap();
+        let mut unknown = added.clone();
+        unknown.as_object_mut().unwrap().remove("contract");
+        scope["operations"].as_array_mut().unwrap().push(unknown);
+        let checked = tree.check("select-scope", &scope);
+        checked.names(&format!(
+            "select-scope: protocol-contract-unknown: {}: {} on the data plane names no public \
+             contract",
+            operation.name, operation.protocol
+        ));
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+        tree.check_under(Some("15"), "select-scope", &scope, &[])
+            .passes("select-scope");
+
+        let (mut alternative, mut discovery_of_it) = adding(operation);
+        alternative["operations"].as_array_mut().unwrap().pop();
+        discovery_of_it["left_out"] = json!([{
+            "protocol": operation.protocol,
+            "plane": "data",
+            "version": operation.speaks,
+            "ports": [operation.port],
+            "reason": "The protocol publishes no contract, so the client's documented HTTP alternative is used.",
+            "sources": [operation.contract]
+        }]);
+        tree.check("select-scope", &alternative)
+            .passes("select-scope");
+        tree.check_with(
+            "discover-behavior",
+            &discovery_of_it,
+            &[("select-scope", &alternative)],
+        )
+        .passes("discover-behavior");
+
+        let mut unpublished = discovery.clone();
+        unpublished["clients"][1]["transports"][0]["contract"] = json!("unknown");
+        tree.check_with(
+            "discover-behavior",
+            &unpublished,
+            &[("select-scope", &scope)],
+        )
+        .passes("discover-behavior");
+    }
+}
+
+/// A coverage matrix for a service that speaks a protocol other than HTTP has one table per
+/// protocol, each named, and a matrix for HTTP alone stays one table.
+pub(crate) fn matrix_is_organized_by_protocol() {
+    let tree = Tree::new("protocols-matrix");
+    let (code, http) = crate::docs::generated_under(&tree, "16", &[]);
+    assert_eq!(code, Some(0), "{http}");
+    assert!(!http.contains("Over `"), "{http}");
+    for operation in &OPERATIONS {
+        let (scope, discovery) = adding(operation);
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenarios["unsupported"] = json!([{
+            "item": operation.name,
+            "reason": "No use case sends it in this build.",
+            "sources": [operation.contract]
+        }]);
+        let (code, matrix) = crate::docs::generated_under(
+            &tree,
+            "16",
+            &[
+                ("select-scope", &scope),
+                ("discover-behavior", &discovery),
+                ("write-and-validate-scenarios", &scenarios),
+            ],
+        );
+        assert_eq!(code, Some(0), "{matrix}");
+        let named = format!("Over `{}`:", operation.protocol);
+        let over = matrix
+            .find(&named)
+            .unwrap_or_else(|| panic!("{named}\n{matrix}"));
+        let http = matrix
+            .find("Over `http`:")
+            .unwrap_or_else(|| panic!("{matrix}"));
+        let row = format!("| {} | Unsupported |", operation.name);
+        let at = matrix
+            .find(&row)
+            .unwrap_or_else(|| panic!("{row}\n{matrix}"));
+        let delete = matrix.find("| `rg-delete` | Supported |").unwrap();
+        let (first, second) = if over < http {
+            (over, http)
+        } else {
+            (http, over)
+        };
+        let (protocol_rows, http_rows) = if over < http {
+            (first..second, second..matrix.len())
+        } else {
+            (second..matrix.len(), first..second)
+        };
+        assert!(protocol_rows.contains(&at), "{matrix}");
+        assert!(http_rows.contains(&delete), "{matrix}");
+    }
+}
+
+/// A scenario that covers an HTTP operation and an operation in another protocol is a row under
+/// each protocol's table, and the matrix has no table for the two protocols combined.
+pub(crate) fn scenario_over_two_protocols_is_in_each_table() {
+    let tree = Tree::new("protocols-matrix-both");
+    for operation in &OPERATIONS {
+        let (scope, discovery) = adding(operation);
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        let delete = scenarios["scenarios"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|scenario| scenario["case"]["id"] == "rg-delete")
+            .unwrap();
+        delete["covers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(operation.name));
+        let (code, matrix) = crate::docs::generated_under(
+            &tree,
+            "16",
+            &[
+                ("select-scope", &scope),
+                ("discover-behavior", &discovery),
+                ("write-and-validate-scenarios", &scenarios),
+            ],
+        );
+        assert_eq!(code, Some(0), "{matrix}");
+        let headers: Vec<&str> = matrix
+            .lines()
+            .filter(|line| line.starts_with("Over `"))
+            .collect();
+        let wanted = [
+            format!("Over `{}`:", operation.protocol),
+            "Over `http`:".to_owned(),
+        ];
+        for header in &headers {
+            assert!(wanted.iter().any(|w| w == header), "{header}\n{matrix}");
+        }
+        for header in &wanted {
+            let start = matrix
+                .find(header.as_str())
+                .unwrap_or_else(|| panic!("{header}\n{matrix}"));
+            let rest = &matrix[start + header.len()..];
+            let table = &rest[..rest.find("Over `").unwrap_or(rest.len())];
+            assert!(table.contains("| `rg-delete` |"), "{header}\n{matrix}");
+        }
+    }
+}
+
+/// An operation this service answers over HTTP and another service's operation of the same name
+/// over SSH each sit in their own protocol's table: the scenario under HTTP, where this service
+/// answers the name, and the provider row under SSH, the protocol of the operation it delegates.
+pub(crate) fn same_name_in_another_protocol_keeps_its_table() {
+    let tree = Tree::new("protocols-matrix-same-name");
+    let mut scope = fixture("select-scope");
+    scope["operations"].as_array_mut().unwrap().push(json!({
+        "name": "ResourceGroups_Delete",
+        "protocol": "ssh",
+        "plane": "data",
+        "api_version": "none",
+        "provided_by": "azure-devops",
+        "source": { "location": SSH, "retrieved_on": "2026-12-20" }
+    }));
+    let mut discovery = fixture("discover-behavior");
+    discovery["external_operations"] = json!([{
+        "name": "ResourceGroups_Delete",
+        "protocol": "ssh",
+        "provided_by": "azure-devops",
+        "sources": [CALLER]
+    }]);
+    let (code, matrix) = crate::docs::generated_under(
+        &tree,
+        "16",
+        &[("select-scope", &scope), ("discover-behavior", &discovery)],
+    );
+    assert_eq!(code, Some(0), "{matrix}");
+    let table = |protocol: &str| {
+        let header = format!("Over `{protocol}`:");
+        let start = matrix
+            .find(&header)
+            .unwrap_or_else(|| panic!("{header}\n{matrix}"));
+        let rest = &matrix[start + header.len()..];
+        rest[..rest.find("Over `").unwrap_or(rest.len())].to_owned()
+    };
+    let (http, ssh) = (table("http"), table("ssh"));
+    let scenario = "| `rg-delete` |";
+    let provided = "| `ResourceGroups_Delete` |";
+    assert!(http.contains(scenario), "{matrix}");
+    assert!(!http.contains(provided), "{matrix}");
+    assert!(ssh.contains(provided), "{matrix}");
+    assert!(!ssh.contains(scenario), "{matrix}");
+}
+
+/// A provider row whose label is a local scenario's ID, in a table that comes before the
+/// scenario's, doesn't hide the scenario's row: the docs check accepts the exact generated matrix.
+pub(crate) fn provider_row_with_a_scenario_label_comes_first() {
+    let tree = Tree::new("protocols-matrix-provider-first");
+    let operation = &OPERATIONS[0];
+    let mut scope = fixture("select-scope");
+    scope["operations"].as_array_mut().unwrap().push(json!({
+        "name": "rg-create-or-update",
+        "protocol": "amqp",
+        "plane": "data",
+        "api_version": "none",
+        "provided_by": "azure-devops",
+        "source": { "location": operation.contract, "retrieved_on": "2026-12-20" }
+    }));
+    let mut discovery = fixture("discover-behavior");
+    discovery["external_operations"] = json!([{
+        "name": "rg-create-or-update",
+        "protocol": "amqp",
+        "provided_by": "azure-devops",
+        "sources": [CALLER]
+    }]);
+    let inputs = [("select-scope", &scope), ("discover-behavior", &discovery)];
+    let (code, matrix) = crate::docs::generated_under(&tree, "16", &inputs);
+    assert_eq!(code, Some(0), "{matrix}");
+    let provided = matrix
+        .find("| `rg-create-or-update` | Provided by ")
+        .unwrap_or_else(|| panic!("{matrix}"));
+    let scenario = matrix
+        .find("| `rg-create-or-update` | Supported |")
+        .unwrap_or_else(|| panic!("{matrix}"));
+    assert!(provided < scenario, "{matrix}");
+    let list = "| ResourceGroups_List | [Resource Groups - List](https://learn.microsoft.com/rest/api/resources/resource-groups/list) |\n";
+    let send = format!(
+        "| rg-create-or-update | [Send over AMQP]({}) |\n",
+        operation.contract
+    );
+    tree.edit(
+        "docs/services/resource-groups/README.md",
+        list,
+        &format!("{list}{send}"),
+    );
+    let mut docs = crate::docs::with_matrix(&tree, &matrix);
+    let links = docs["links"].as_array_mut().unwrap();
+    links.push(json!({ "target": "../azure-devops/README.md", "kind": "relative" }));
+    links.push(json!({ "target": operation.contract, "kind": "external" }));
+    tree.check_under(Some("16"), "write-service-docs", &docs, &inputs)
+        .passes("write-service-docs");
+}
+
+/// The matrix layout follows the run's contract: a run that started under contract 15 keeps one
+/// table for a service that speaks HTTP and another protocol, and from contract 16 each protocol
+/// has its own table. The docs check regenerates the matrix under the same contract.
+pub(crate) fn matrix_layout_follows_the_contract() {
+    let tree = Tree::new("protocols-matrix-contract");
+    for operation in &OPERATIONS {
+        let (scope, discovery) = adding(operation);
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenarios["unsupported"] = json!([{
+            "item": operation.name,
+            "reason": "No use case sends it in this build.",
+            "sources": [operation.contract]
+        }]);
+        let inputs = [
+            ("select-scope", &scope),
+            ("discover-behavior", &discovery),
+            ("write-and-validate-scenarios", &scenarios),
+        ];
+        let (code, single) = crate::docs::generated_under(&tree, "15", &inputs);
+        assert_eq!(code, Some(0), "{single}");
+        assert!(!single.contains("Over `"), "{single}");
+        assert!(single.contains("| `rg-delete` | Supported |"), "{single}");
+        let row = format!("| {} | Unsupported |", operation.name);
+        assert!(single.contains(&row), "{single}");
+        let (code, split) = crate::docs::generated_under(&tree, "16", &inputs);
+        assert_eq!(code, Some(0), "{split}");
+        assert!(split.contains("Over `http`:"), "{split}");
+        assert!(
+            split.contains(&format!("Over `{}`:", operation.protocol)),
+            "{split}"
+        );
+
+        let stale = |contract: &str, matrix: &str| {
+            let docs = crate::docs::with_matrix(&tree, matrix);
+            let checked = tree.check_under(Some(contract), "write-service-docs", &docs, &inputs);
+            checked
+                .stderr
+                .contains("write-service-docs: matrix-stale: ")
+        };
+        assert!(!stale("15", &single));
+        assert!(stale("16", &single));
+        assert!(!stale("16", &split));
+        assert!(stale("15", &split));
+    }
+}
+
+/// Each source a `left_out` entry gives is a citation someone can follow, by the rule for the
+/// transports of the clients that list the variant: an https:// URL with a host, or a file and line
+/// in such a client's repository.
+pub(crate) fn left_out_sources_are_citations() {
+    let tree = Tree::new("protocols-left-out-sources");
+    for operation in &OPERATIONS {
+        let (mut scope, mut discovery) = adding(operation);
+        scope["operations"].as_array_mut().unwrap().pop();
+        for (sources, cited) in [
+            (json!([operation.contract]), true),
+            (json!([operation.call]), true),
+            (json!(["not a source"]), false),
+            (json!([operation.contract, "src/transport.py"]), false),
+            (json!(["https://localhost/guide"]), false),
+        ] {
+            discovery["left_out"] = json!([{
+                "protocol": operation.protocol,
+                "plane": "data",
+                "version": operation.speaks,
+                "ports": [operation.port],
+                "reason": "The use case reads and writes through the control plane only.",
+                "sources": sources
+            }]);
+            let checked =
+                tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)]);
+            if cited {
+                checked.passes("discover-behavior");
+            } else {
+                checked.names(&format!(
+                    "discover-behavior: left-out-unsourced: {} on the data plane, version {}, \
+                     port {}: cites",
+                    operation.protocol, operation.speaks, operation.port
+                ));
+                assert_eq!(
+                    checked.stderr.lines().count(),
+                    1,
+                    "{sources}: {}",
+                    checked.stderr
+                );
+            }
+        }
+    }
 }
 
 /// Links `link` to `target` where the platform has symbolic links, so a check sees `target`

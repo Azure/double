@@ -296,6 +296,23 @@
         "then": { "required": ["method", "path"] }
       }
     },
+    "left_out": {
+      "description": "Each transport variant an analyzed client lists that the service doesn't serve, with the reason the scope leaves it out, such as a protocol with no public contract when the client offers a documented alternative. A variant is named by its plane, protocol, version and default ports, as the client's `transports` list it, so AMQP over WebSockets is left out apart from native AMQP. Only scope operations this service answers count, not those with `provided_by`: every variant of such an operation's protocol and plane not named here is served, and a variant that only operations another service answers use is named here. Each source is an https:// URL with a host, or a file and line in the repository of a client that lists the variant, as its `transports` sources are.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["protocol", "plane", "version", "ports", "reason", "sources"],
+        "properties": {
+          "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
+          "plane": { "enum": ["control", "data", "identity"] },
+          "version": { "$ref": "common.schema.json#/$defs/text" },
+          "ports": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+          "reason": { "$ref": "common.schema.json#/$defs/text" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
     "dependencies": {
       "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation in the same protocol is discovered here when its name equals this entry's, or, for HTTP, its method and path do.",
       "type": "array",

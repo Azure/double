@@ -531,14 +531,61 @@ fn discovered(discovery: Option<&Value>) -> Result<&Value, Defect> {
     }
 }
 
+/// The public contracts the scope gives for `name`: the `contract` of each operation this service
+/// answers in that protocol.
+fn scoped_contracts<'v>(scope: &'v Value, name: &str) -> BTreeSet<&'v str> {
+    items(scope, "operations")
+        .iter()
+        .filter(|operation| {
+            protocol(operation) == name && text(operation, "provided_by").trim().is_empty()
+        })
+        .map(|operation| text(operation, "contract").trim())
+        .filter(|contract| !contract.is_empty())
+        .collect()
+}
+
+/// Each listed crate follows every public contract the scope gives for its protocol, the ones its
+/// builder is told to implement, and no other, never a discovery value such as `unknown`: the
+/// URLs in its `contract` and `contracts` together are exactly the scope's. A protocol the scope
+/// gives no contract for, such as one only another service answers, is left to discovery.
+fn followed(crates: &[&Value], scope: &Value) -> Vec<Defect> {
+    crates
+        .iter()
+        .filter_map(|entry| {
+            let name = protocol(entry);
+            let wanted = scoped_contracts(scope, name);
+            let given: BTreeSet<&str> = std::iter::once(text(entry, "contract"))
+                .chain(items(entry, "contracts").iter().filter_map(Value::as_str))
+                .collect();
+            (!wanted.is_empty() && given != wanted).then(|| {
+                let given: Vec<&str> = given.into_iter().collect();
+                let wanted: Vec<&str> = wanted.into_iter().collect();
+                defect(
+                    "protocol-crate-contract",
+                    format!(
+                        "{name}: {} follows {}; build it from the public contract the scope \
+                         gives for {name}, {}, and record exactly those URLs in its `contract` \
+                         and `contracts`",
+                        text(entry, "crate"),
+                        given.join(" and "),
+                        wanted.join(" and ")
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
 /// The build-protocol-crates rules, for the repository at `root`, with the target base the step
-/// started from when the workflow passes it. Cargo runs only for a report with no other defect,
+/// started from when the workflow passes it, and, from contract 16, the scope whose public
+/// contracts the crates follow. Cargo runs only for a report with no other defect,
 /// whose commit starts where it should, sits checked out with nothing uncommitted, and changes only the crates that serve the
 /// needed protocols and the workspace files.
 pub(crate) fn built(
     output: &Value,
     discovery: Option<&Value>,
     target: Option<&str>,
+    scope: Option<&Value>,
     root: &Path,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
@@ -547,6 +594,9 @@ pub(crate) fn built(
         Err(missing) => return vec![missing],
     };
     let crates = selected(items(output, "crates"), discovery, &mut defects);
+    if let Some(scope) = scope {
+        defects.extend(followed(&crates, scope));
+    }
     let base = text(output, "base");
     let commit = text(output, "commit");
     // The schema reports a missing or malformed commit ID; Git is never given one.

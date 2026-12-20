@@ -69,6 +69,11 @@ function acceptanceOf(evidence) {
   return { result: "not-recorded", clients: [] };
 }
 
+// The scenario each scenario row of the coverage matrix reads, which its ID differs from when an
+// operation row already uses the scenario's name. A row for an operation another service provides
+// isn't a scenario, so it has none, and no case's versions apply to it.
+const scenarioOf = new WeakMap();
+
 /** Reads the operations table and the coverage matrix of one service page. */
 export function parseDocument(markdown, rules) {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
@@ -109,7 +114,8 @@ export function parseDocument(markdown, rules) {
     }
   }
 
-  const matrixEntries = [];
+  // The operations matrix's rows by operation ID, the key a coverage row's name joins on.
+  const byId = new Map();
   const matrixStart = lines.findIndex((line) => line.includes("<!-- operations-matrix:start -->"));
   const matrixEnd = lines.findIndex((line) => line.includes("<!-- operations-matrix:end -->"));
   if (matrixStart >= 0 && matrixEnd > matrixStart) {
@@ -145,9 +151,12 @@ export function parseDocument(markdown, rules) {
         const at = (version) => ({ ...row, apiVersion: version, source: versionUrl(source, version) });
         const specified = allUrls(source).map((url) => url.match(/\/stable\/(\d{4}-\d{2}-\d{2})\//)?.[1]).filter(Boolean).sort();
         const versions = servedVersions.length > 0 && specified.length > 0 && !specified.some((version) => servedVersions.includes(version)) ? specified.slice(-1) : servedVersions;
-        const rows = !built || versions.length === 0 ? [row] : versions.length === 1 ? [at(versions[0])] : versions.map((version) => ({ ...at(version), id: `${id}@${version}` }));
+        // Each emitted ID is reserved, so no coverage row below can take it.
+        const own = unique(id);
+        const rows = !built || versions.length === 0 ? [{ ...row, id: own }] : versions.length === 1 ? [{ ...at(versions[0]), id: own }] : versions.map((version) => ({ ...at(version), id: unique(`${own}@${version}`) }));
         entries.push(...rows);
-        matrixEntries.push(...rows);
+        const key = id.toLowerCase().replace(/_/g, "-");
+        byId.set(key, [...(byId.get(key) ?? []), ...rows]);
       }
     }
   }
@@ -155,18 +164,61 @@ export function parseDocument(markdown, rules) {
   const start = lines.findIndex((line) => line.includes("<!-- coverage-matrix:start -->"));
   const end = lines.findIndex((line) => line.includes("<!-- coverage-matrix:end -->"));
   if (start >= 0 && end > start) {
-    if (lines[start + 1] !== COVERAGE_HEADER || lines[start + 2] !== "|---|---|---|") {
+    // The generator writes one table, or one per protocol, each after a line that names it.
+    const headers = [];
+    let shape = true;
+    for (let index = start + 1; index < end && shape; index++) {
+      const line = lines[index];
+      if (line === COVERAGE_HEADER && lines[index + 1] === "|---|---|---|") {
+        headers.push(index);
+        index += 1;
+        while (index + 1 < end && lines[index + 1].trim().startsWith("|")) index++;
+      } else if (line.trim() !== "" && !/^Over `[^`]+`:$/.test(line) && line !== "Not tied to one protocol:") {
+        shape = false;
+      }
+    }
+    // A scenario over two protocols appears as the same row in each protocol's table; read it once,
+    // remembering whether any copy is in the HTTP table, in the table of rows not tied to one
+    // protocol, or in a matrix of one table, the only rows that can name one of the HTTP operations
+    // above. A row no scope operation ties to a protocol sits in a matrix of one table when every
+    // operation speaks HTTP, and under "Not tied to one protocol" otherwise, so it reads the same
+    // in both. Rows within one table are distinct, even
+    // when they share a label. A row for an operation another service provides is an operation of
+    // its table's protocol, so the same name and provider in two protocols' tables are two
+    // operations, and each keeps its own row.
+    const rows = [];
+    const earlier = new Map();
+    for (const header of headers) {
+      const named = lines.slice(start + 1, header).reverse().find((line) => /^Over `[^`]+`:$/.test(line) || line === "Not tied to one protocol:");
+      const protocol = named?.match(/^Over `([^`]+)`:$/)?.[1];
+      const http = named === undefined || protocol === "http" || named === "Not tied to one protocol:";
+      const table = tableAfter(lines.slice(0, end), header).map((row) => ({ cells: row, protocol: protocol && /^Provided by /.test(row[1] ?? "") ? protocol : undefined, http }));
+      const key = (row) => JSON.stringify(row.protocol ? [row.protocol, ...row.cells] : row.cells);
+      const added = new Map();
+      for (const row of table) {
+        const before = earlier.get(key(row));
+        if (before) before.http ||= http;
+        else {
+          rows.push(row);
+          if (!added.has(key(row))) added.set(key(row), row);
+        }
+      }
+      for (const [text, row] of added) earlier.set(text, row);
+    }
+    if (!shape || headers.length === 0) {
       problems.push(`The coverage matrix doesn't start with the generated header ${COVERAGE_HEADER}; its rows were left out.`);
     } else {
       // A coverage row for an operation that the operations matrix lists is that operation, so it adds
       // no row of its own: the matrix row already carries the operation's plane, versions and
-      // source. A recorded client pass moves to the matrix rows.
-      const listed = new Map();
-      for (const entry of matrixEntries) {
-        const key = entry.id.split("@")[0].toLowerCase().replace(/_/g, "-");
-        listed.set(key, [...(listed.get(key) ?? []), entry]);
-      }
-      for (const [behavior, status = "", cell = ""] of tableAfter(lines.slice(0, end), start + 1)) {
+      // source. A recorded client pass moves to the matrix rows. Only a row in the HTTP table, in
+      // the table of rows not tied to one protocol, or in a matrix of one table, can be one of
+      // those operations. A row only under another
+      // protocol, and a row for an operation another service provides, keeps its own row even
+      // when it shares a name with one, and its ID is one no operation row uses. An unsupported row
+      // is the operation only when the page doesn't serve it; beside a served operation it names a
+      // behavior the operation lacks, and keeps its own row and reason.
+      for (const read of rows) {
+        const [behavior, status = "", cell = ""] = read.cells;
         const evidence = cell.endsWith(DETAILS_LINK) ? cell.slice(0, -DETAILS_LINK.length).trim() : cell;
         const provider = status.match(/^Provided by \[([^\]]+)\]\([^)]*\)$/)?.[1];
         const emulated = status === "Supported";
@@ -177,22 +229,27 @@ export function parseDocument(markdown, rules) {
         const name = plain(behavior);
         const id = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) ? name : slug(name);
         const reason = provider ? `Provided by ${provider}. ${plain(evidence)}` : plain(evidence).split(/\s+Sources?:/)[0].trim();
-        const same = listed.get(id);
+        const named = provider || !read.http ? undefined : byId.get(id);
+        const same = status === "Unsupported" && named?.some((row) => row.state === "emulated") ? undefined : named;
         if (same) {
           const acceptance = emulated ? acceptanceOf(evidence) : null;
           if (acceptance?.result === "passed") for (const entry of same) entry.acceptance = acceptance;
           continue;
         }
-        entries.push({
+        const entry = {
           id: unique(id),
-          name: humanize(name),
+          name: read.protocol ? `${humanize(name)} over ${read.protocol}` : humanize(name),
           apiVersion,
           surface: surfaceFor(rules, `${id} ${name}`),
           state: emulated ? "emulated" : "discovered",
           ...(emulated ? {} : { reason }),
           source: firstUrl(evidence),
           acceptance: emulated ? acceptanceOf(evidence) : { result: "none", clients: [] },
-        });
+        };
+        // Only a scenario row names a case of the pack: an unsupported behavior and a delegated
+        // operation run no case, so a case's versions never split them.
+        if (emulated || status === "Not implemented") scenarioOf.set(entry, id);
+        entries.push(entry);
       }
     }
   }
@@ -200,7 +257,7 @@ export function parseDocument(markdown, rules) {
 }
 
 /**
- * Labels each coverage-matrix row that names a case of the suite's pack with the API versions the
+ * Labels each coverage-matrix scenario row that names a case of the suite's pack with the API versions the
  * case declares, because a page can mention an API version for one case only. A case with one
  * version labels its row; a case with several becomes one row per version, `<id>@<version>`. A
  * case without a version, such as one that omits it, applies to no recorded version. The matrix
@@ -215,7 +272,8 @@ export function applyCaseVersions(entries, pack) {
     declared.set(item.id, item.api_version.split(",").map((version) => version.trim()).filter((version) => version && version !== "omitted"));
   }
   return entries.flatMap((entry) => {
-    const versions = entry.request ? undefined : declared.get(entry.id);
+    const scenario = scenarioOf.get(entry);
+    const versions = scenario === undefined ? undefined : declared.get(scenario);
     if (!versions) return [entry];
     if (versions.length === 0) return [{ ...entry, apiVersion: null }];
     const acceptance = entry.acceptance?.result === "passed" ? { result: "scenario-only", clients: [] } : entry.acceptance;
