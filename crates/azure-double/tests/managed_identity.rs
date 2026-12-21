@@ -434,7 +434,7 @@ fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
             "metadata-header",
             "metadata-header",
             "metadata-header",
-            "unrouted"
+            "route:imds-token"
         ]
     );
 }
