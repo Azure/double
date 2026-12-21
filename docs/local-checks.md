@@ -62,7 +62,7 @@ If `script` isn't on the `PATH`, each of these tests fails with a panic message 
 
 ## Bind tests
 
-Run the [bind tests](../crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test main bind::`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test.
+Run the [bind tests](../crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test main bind::`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test. A service that `--bind` moves to another address can have the portal's port number there, so a check that the portal isn't on that address first checks that the child owns the listener there. Only then does it send `GET /api/management` and compare the answer with the portal's answer at 127.0.0.1. A listener of another process counts as not the portal, and gets no request.
 
 ## OpenSSL certificate tests
 
