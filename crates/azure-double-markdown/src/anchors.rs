@@ -15,33 +15,60 @@ use crate::{html::Html, parser};
 /// quote, and a line in a code block or an HTML block is no heading.
 #[must_use]
 pub fn anchors(text: &str) -> HashSet<String> {
+    let events: Vec<_> = parser(text).collect();
+    let defined: HashSet<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Start(Tag::FootnoteDefinition(label)) => Some(label.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut footnotes = HashMap::new();
     let mut found = HashSet::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut heading: Option<String> = None;
+    let mut slugs = Slugs::default();
+    // A heading's text, and whether the heading holds anything at all.
+    let mut heading: Option<(String, bool)> = None;
     let mut images = 0_usize;
     let mut html = Html::default();
-    for event in parser(text) {
+    for event in events {
+        if let Some((_, filled)) = heading.as_mut()
+            && !matches!(event, Event::End(TagEnd::Heading(_)))
+        {
+            *filled = true;
+        }
         match event {
-            Event::Start(Tag::Heading { .. }) => heading = Some(String::new()),
+            Event::Start(Tag::Heading { .. }) => heading = Some((String::new(), false)),
             Event::End(TagEnd::Heading(_)) => {
                 html.reset();
-                let Some(title) = heading.take() else {
+                // A heading with nothing in it has no anchor, and GitHub doesn't count it.
+                let Some((title, true)) = heading.take() else {
                     continue;
                 };
-                let slug = slug(&title);
-                let count = seen.entry(slug.clone()).or_default();
-                found.insert(if *count == 0 {
-                    slug
-                } else {
-                    format!("{slug}-{count}")
-                });
-                *count += 1;
+                let anchor = slugs.unique(&slug(&title));
+                if !anchor.is_empty() {
+                    found.insert(anchor);
+                }
+            }
+            // A footnote reference shows the footnote's number, counted in order of first reference.
+            Event::FootnoteReference(label) if defined.contains(&label) => {
+                let next = footnotes.len() + 1;
+                let number = *footnotes.entry(label).or_insert(next);
+                if let Some((title, _)) = heading.as_mut() {
+                    title.push_str(&number.to_string());
+                }
+            }
+            Event::FootnoteReference(label) => {
+                if let Some((title, _)) = heading.as_mut() {
+                    title.push_str("[^");
+                    title.push_str(&label);
+                    title.push(']');
+                }
             }
             // An image shows no text, so its description is no part of a slug.
             Event::Start(Tag::Image { .. }) => images += 1,
             Event::End(TagEnd::Image) => images -= 1,
             Event::Text(text) | Event::Code(text) if images == 0 => {
-                if let Some(title) = heading.as_mut() {
+                if let Some((title, _)) = heading.as_mut() {
                     title.push_str(&text);
                 }
             }
@@ -88,17 +115,18 @@ pub fn definition(line: &str) -> Option<String> {
 
 /// Returns the slug of a heading whose text a reader sees as `title`: in
 /// lowercase, with each space as `-`, and without any character other than a
-/// letter, a digit, `-`, or `_`.
+/// Unicode word character (a letter, a mark, a decimal digit, a connector such
+/// as `_`, or a joiner) or `-`.
 ///
 /// `title` holds the text of the heading's text and code spans, so markup
 /// that a reader doesn't see is already gone: emphasis marks, a link's target,
 /// the label of a reference link, HTML tags, and backslash escapes, while a
-/// character reference is the character it names. A heading that repeats an
-/// earlier slug gets `-1`, `-2`, and so on, which `anchors` adds.
+/// character reference is the character it names. [`Slugs`] makes a repeated
+/// slug unique.
 fn slug(title: &str) -> String {
     let mut slug = String::new();
     for character in title.chars() {
-        if character.is_alphanumeric() || matches!(character, '-' | '_') {
+        if regex_syntax::is_word_character(character) || character == '-' {
             slug.extend(character.to_lowercase());
         } else if character == ' ' {
             slug.push('-');
@@ -106,6 +134,32 @@ fn slug(title: &str) -> String {
     }
     slug
 }
+
+/// The anchors a page's headings have taken, which make each new one unique.
+#[derive(Default)]
+struct Slugs {
+    taken: HashSet<String>,
+    repeats: HashMap<String, usize>,
+}
+
+impl Slugs {
+    /// Returns `slug`, or, when a heading already took it, `slug` with the
+    /// smallest `-1`, `-2`, and so on that no heading took, counting on from
+    /// the last suffix that `slug` got. An HTML `id` takes no part.
+    fn unique(&mut self, slug: &str) -> String {
+        let mut anchor = slug.to_owned();
+        if self.taken.contains(slug) {
+            let repeats = self.repeats.entry(slug.to_owned()).or_default();
+            while self.taken.contains(&anchor) {
+                *repeats += 1;
+                anchor = format!("{slug}-{repeats}");
+            }
+        }
+        self.taken.insert(anchor.clone());
+        anchor
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +410,108 @@ mod tests {
             "<div>\n<section id=\"kept\"></section><table><tr><td id=\"cell\"></td></tr></table>\n<abbr id=\"abbr\"></abbr><u id=\"underline\"></u><custom-element id=\"custom\"></custom-element><style id=\"style\"></style>\n</div>\n",
             &["kept", "cell"],
             &["abbr", "underline", "custom", "style"],
+        );
+    }
+
+    /// Asserts that the anchors of `page` are exactly `expected`, the ids that
+    /// GitHub's renderer gives the same page.
+    fn exactly(page: &str, expected: &[&str]) {
+        let mut found: Vec<_> = anchors(page).into_iter().collect();
+        found.sort();
+        let mut expected: Vec<_> = expected.iter().map(|anchor| (*anchor).to_owned()).collect();
+        expected.sort();
+        assert_eq!(found, expected, "{page:?}");
+    }
+
+    #[test]
+    fn a_repeated_heading_takes_the_next_suffix_that_no_heading_took() {
+        exactly(
+            "# Setup\n\n# Setup-1\n\nSetup\n-----\n",
+            &["setup", "setup-1", "setup-2"],
+        );
+        exactly(
+            "# Setup\n\n# Setup\n\n# Setup-1\n",
+            &["setup", "setup-1", "setup-1-1"],
+        );
+        exactly("# A-1\n\n# A\n\n# A\n", &["a-1", "a", "a-2"]);
+        exactly(
+            "# A\n\n# A-1\n\n# A\n\n# A\n\n# A-2\n",
+            &["a", "a-1", "a-2", "a-3", "a-2-1"],
+        );
+        exactly(
+            "# A-1\n\n# A-1\n\n# A\n\n# A\n",
+            &["a-1", "a-1-1", "a", "a-2"],
+        );
+        exactly("# a-\n\n# a-\n\n# a\n\n# a\n", &["a-", "a--1", "a", "a-1"]);
+        exactly(
+            "# Setup\n\n# setup\n\n# SETUP\n",
+            &["setup", "setup-1", "setup-2"],
+        );
+        // An HTML `id` takes no part in making a heading's anchor unique.
+        exactly(
+            "<span id=\"setup\"></span>\n\n# Setup\n\n# Setup\n",
+            &["setup", "setup-1"],
+        );
+        exactly(
+            "<span id=\"setup-1\"></span>\n\n# Setup\n\n# Setup\n",
+            &["setup", "setup-1"],
+        );
+    }
+
+    #[test]
+    fn an_empty_heading_has_no_anchor_and_one_without_a_word_takes_a_suffix() {
+        exactly("#\n\n# \n\n# A\n", &["a"]);
+        exactly("#\n\n# ???\n\n# !!!\n", &["-1"]);
+        exactly("# ???\n\n# -1\n\n# !!!\n", &["-1", "-2"]);
+        exactly(
+            "# <span></span>\n\n# ![x](y.png)\n\n# `  `\n\n# ???\n",
+            &["-1", "--", "-2"],
+        );
+        exactly("???\n===\n\n???\n---\n", &["-1"]);
+        exactly("# -\n\n# _\n\n# --\n", &["-", "_", "--"]);
+    }
+
+    #[test]
+    fn a_slug_keeps_unicode_word_characters_as_github_does() {
+        for (heading, fragment) in [
+            ("Café", "café"),
+            ("ÉCOLE", "école"),
+            ("日本語", "日本語"),
+            ("Straße", "straße"),
+            ("İstanbul", "i\u{307}stanbul"),
+            ("ΣΑΣ", "σασ"),
+            ("ẞ", "ß"),
+            ("x\u{301}y", "x\u{301}y"),
+            ("\u{301}", "\u{301}"),
+            ("٣ ३", "٣-३"),
+            ("𝟘", "𝟘"),
+            ("Ⅻ", "ⅻ"),
+            ("ʰa", "ʰa"),
+            ("a‿b", "a‿b"),
+            ("a＿b", "a＿b"),
+            ("aⒶb", "aⓐb"),
+            ("a\u{200d}b", "a\u{200d}b"),
+            ("a\u{20dd}b", "a\u{20dd}b"),
+            ("½ ² ①", "--"),
+            ("a\u{200b}b", "ab"),
+            ("a\tb", "ab"),
+            ("a\u{a0}b", "ab"),
+            ("a\u{3000}b", "ab"),
+            ("a·b", "ab"),
+            (":rocket: Launch", "rocket-launch"),
+            ("🚀 Launch", "-launch"),
+            ("see https://example.com/x", "see-httpsexamplecomx"),
+            ("x <!-- c --> y", "x--y"),
+        ] {
+            assert_eq!(slug_of(heading), fragment, "{heading}");
+        }
+    }
+
+    #[test]
+    fn a_footnote_reference_in_a_heading_is_its_number() {
+        exactly(
+            "Text[^b] and[^a].\n\n# A[^a]\n\n# B[^z]\n\n# C[^c]\n\n# D[^b]\n\n[^a]: x\n[^b]: y\n[^c]: z\n",
+            &["a2", "bz", "c3", "d1"],
         );
     }
 

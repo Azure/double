@@ -15,11 +15,20 @@
 //! nothing beyond them; GitHub's own renderer can read unusual Markdown differently:
 //!
 //! - A heading's anchor is its text as a reader sees it, in lowercase, with each space as `-`,
-//!   and without any character other than a letter, a digit, `-`, or `_`. Emphasis marks, a
+//!   and without any character other than `-` and a Unicode word character: a letter, a mark, a
+//!   decimal digit, a connector such as `_`, or a joiner, as `regex-syntax` defines `\w`; so `½`,
+//!   `²`, a tab, a no-break space, and an emoji go, while `é` written with a combining accent stays.
+//!   Emphasis marks, a
 //!   link's target, a reference link's label, HTML tags, and an image aren't part of that text.
 //!   An `_` that marks no emphasis, as in `foo__bar`, stays. A character reference is the
-//!   character it names, and a code span's text counts as written. A repeated anchor gets `-1`,
-//!   `-2`, and so on.
+//!   character it names, and a code span's text counts as written. An emoji shortcode such as
+//!   `:rocket:` counts as its text, and a footnote reference as the footnote's number, counted in
+//!   order of first reference. A heading whose anchor a heading above took gets the smallest `-1`,
+//!   `-2`, and so on that no heading took, counting on from the last suffix that anchor got, so
+//!   `Setup`, `Setup-1`, `Setup` give `setup`, `setup-1`, `setup-2`; an HTML `id` takes no part.
+//!   A heading with nothing in it has no anchor and isn't counted, and one whose text has no word
+//!   character, such as `???`, has an empty anchor that no link names but that the next such
+//!   heading counts, so it gets `-1`.
 //! - ATX and setext headings count, in a list item or a block quote too. A line of `-` underlines
 //!   only the text right above it in the same container; after a block quote or a lazy list line
 //!   it is a thematic break.
@@ -50,9 +59,7 @@
 //!   decoded, the two forms HTML tries.
 //!
 //! It doesn't handle a tag or comment that runs from one HTML block or paragraph into the next,
-//! an element that HTML moves or drops by where it sits, such as a table cell outside a table,
-//! an emoji shortcode such as `:smile:` in a heading, which GitHub shows as an emoji, or a
-//! footnote reference in a heading.
+//! or an element that HTML moves or drops by where it sits, such as a table cell outside a table.
 //!
 //! ```
 //! let page = "# The _Guide_\n\nTools &amp; tips\n---\n\n```\n# Not a heading\n```\n";

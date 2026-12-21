@@ -732,8 +732,10 @@ pub(crate) fn service_links_resolve() {
 /// quoted attribute value opens no comment and hides neither its element's `id` nor the next
 /// line's, while `-->` inside a quoted value in a comment ends the comment. An `id` matches in
 /// lowercase, as GitHub writes it, a fragment's `%+A` is no escape, and HTML in an image's
-/// description names nothing while an element beside the image does. A fragment that names no
-/// anchor still fails.
+/// description names nothing while an element beside the image does. A repeated heading takes the
+/// next suffix that no heading took, as `setup-2` after `Setup` and `Setup-1`, and a slug keeps
+/// only Unicode word characters, so `½` is no part of it. A fragment that names no anchor still
+/// fails, and so does a suffix that no heading took.
 pub(crate) fn service_links_follow_github_anchors() {
     let tree = Tree::new("docs-service-anchors");
     let dir = tree.root.join("files").join("services");
@@ -746,7 +748,7 @@ pub(crate) fn service_links_follow_github_anchors() {
     .unwrap();
     fs::write(
         dir.join("graph").join("README.md"),
-        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n- Item\n\n  ~~~\n  code\n# After a list fence\n\nIntro\n> ~~~\n> code\n> ~~~\n---\n\n<div>\n<!-- <a id=\"noted\"></a> -->\n<span id=\"after-a-comment\"></span>\n</div>\n\n<a id = \"release\"></a>\n<span title=\" id=phantom \"></span>\n\n<div>\n<span title=\"<!--\" id=\"released\"></span>\n<span id=\"next\"></span>\n<!-- <span title=\"-->\" id=\"cut\"></span> -->\n<span id=\"literal%+A\"></span><span id=\"Mixed\"></span>\n</div>\n\nAn ![<span id=\"ghost-icon\">icon</span>](icon.png) and <span id=\"beside-icon\"></span>\n\n[entra]: ../entra/README.md\n",
+        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n- Item\n\n  ~~~\n  code\n# After a list fence\n\nIntro\n> ~~~\n> code\n> ~~~\n---\n\n<div>\n<!-- <a id=\"noted\"></a> -->\n<span id=\"after-a-comment\"></span>\n</div>\n\n<a id = \"release\"></a>\n<span title=\" id=phantom \"></span>\n\n<div>\n<span title=\"<!--\" id=\"released\"></span>\n<span id=\"next\"></span>\n<!-- <span title=\"-->\" id=\"cut\"></span> -->\n<span id=\"literal%+A\"></span><span id=\"Mixed\"></span>\n</div>\n\nAn ![<span id=\"ghost-icon\">icon</span>](icon.png) and <span id=\"beside-icon\"></span>\n\n## Setup\n\n## Setup-1\n\nSetup\n-----\n\n## \u{bd} off\n\n[entra]: ../entra/README.md\n",
     )
     .unwrap();
     fs::write(dir.join("graph").join("icon.png"), b"").unwrap();
@@ -774,6 +776,9 @@ pub(crate) fn service_links_follow_github_anchors() {
         "mixed",
         "ghost-icon",
         "beside-icon",
+        "setup-2",
+        "setup-3",
+        "-off",
         "gone",
     ];
     let links: Vec<String> = fragments
@@ -806,9 +811,12 @@ pub(crate) fn service_links_follow_github_anchors() {
         "service-links: heading-missing: entra/README.md: {graph}#ghost-icon"
     ));
     checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#setup-3"
+    ));
+    checked.names(&format!(
         "service-links: heading-missing: entra/README.md: {graph}#gone"
     ));
-    assert_eq!(checked.stderr.lines().count(), 7, "{}", checked.stderr);
+    assert_eq!(checked.stderr.lines().count(), 8, "{}", checked.stderr);
 }
 /// `prompts --service-links DIR` reads a link's path as written: a `%` escape in it names those
 /// characters in a file name beside the page, so a path whose escapes spell an absolute path, or
