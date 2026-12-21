@@ -35,6 +35,9 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 /// The pages and images the docs fixture names, copied to the same paths under the copy's root.
 const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 
+/// The step contract the production workflow passes, as `--contract` takes it.
+pub(crate) const CONTRACT: &str = "19";
+
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
 
@@ -397,7 +400,11 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        let contract = if step == "build-the-fake" { "3" } else { "17" };
+        let contract = if step == "build-the-fake" {
+            "3"
+        } else {
+            CONTRACT
+        };
         self.check_under(Some(contract), step, output, inputs)
     }
 

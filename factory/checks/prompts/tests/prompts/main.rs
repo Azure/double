@@ -750,6 +750,18 @@ const TESTS: &[harness::Test] = &[
         external::other_service_operation_is_recorded_as_provided,
     ),
     (
+        "provided_operations_are_listed_for_discovery",
+        external::provided_operations_are_listed_for_discovery,
+    ),
+    (
+        "discovery_prompt_lists_every_provided_operation",
+        walk::discovery_prompt_lists_every_provided_operation,
+    ),
+    (
+        "discovery_following_the_list_passes_on_attempt_one",
+        walk::discovery_following_the_list_passes_on_attempt_one,
+    ),
+    (
         "other_service_operation_needs_no_scenario",
         external::other_service_operation_needs_no_scenario,
     ),
@@ -1197,9 +1209,9 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = env::args().skip(1).collect();
     if let [mode, script, order] = args.as_slice()
-        && mode == "dispatch"
+        && (mode == "dispatch" || mode == "dispatch-list")
     {
-        return stand_in::dispatch(script, order);
+        return stand_in::dispatch(script, order, mode == "dispatch-list");
     }
     if let [.., mode, script] = args.as_slice()
         && mode == "copilot"

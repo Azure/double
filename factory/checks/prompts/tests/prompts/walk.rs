@@ -1,9 +1,10 @@
 //! The production workflow under the real runner, with stand-ins for agents and acceptance.
 use crate::{
     adapter::script_acceptance,
+    external::scope_with_arm_operations,
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
-    support::{Tree, WORKFLOW, authorized, checked, fixture, repo, scenario},
+    support::{CONTRACT, Tree, WORKFLOW, authorized, checked, fixture, repo, scenario},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -146,6 +147,11 @@ impl Walk {
 
     /// Runs the workflow to its end with the stand-in dispatch program.
     fn run(&self, run: &str) -> Output {
+        self.run_as(run, "dispatch")
+    }
+
+    /// Runs the workflow as [`Walk::run`] does, with the dispatch stand-in started as `mode`.
+    fn run_as(&self, run: &str, mode: &str) -> Output {
         let mut command = self.runner_command();
         command
             .args(["run", "--state", &self.state(), "--run", run])
@@ -157,7 +163,7 @@ impl Walk {
         command
             .arg("--")
             .arg(env::current_exe().unwrap())
-            .arg("dispatch")
+            .arg(mode)
             .arg(&self.script);
         command.output().unwrap()
     }
@@ -396,7 +402,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"18\"", "")
+        .replace(&format!(", --contract, \"{CONTRACT}\""), "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
@@ -1356,5 +1362,65 @@ pub(crate) fn escaped_route_back_pointer_reaches_its_owner() {
     assert_eq!(
         asked["questions"]["scope/use~case"][0]["question"], question,
         "{asked}"
+    );
+}
+
+/// The first discovery prompt of a run whose scope is [`scope_with_arm_operations`], the
+/// operations the listing names, and the work order of that dispatch.
+fn discovery_run(test: &str, mode: &str) -> (Walk, Vec<Value>) {
+    let answers = [("select-scope", vec![scope_with_arm_operations()])];
+    let walk = Walk::new(test, &fixture("references"), &answers);
+    let _ = walk.run_as("arm-1", mode);
+    let orders = walk
+        .orders()
+        .into_iter()
+        .filter(|order| order["step"] == "discover-behavior")
+        .collect();
+    (walk, orders)
+}
+
+/// The rendered discovery prompt of a run tells the agent to list the scope's provided
+/// operations, and the command it names prints every provided operation of the scope. The
+/// runner substitutes input paths, not contents, so the list comes from the command.
+pub(crate) fn discovery_prompt_lists_every_provided_operation() {
+    let (walk, orders) = discovery_run("walk-listed", "dispatch");
+    let prompt = fs::read_to_string(orders[0]["prompt"].as_str().unwrap()).unwrap();
+    let at = prompt.find("`prompts --provided-operations").unwrap() + 1;
+    let command = prompt[at..].split('`').next().unwrap();
+    let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+    let listed = walk.tree.prompts(&args);
+    assert_eq!(listed.code, Some(0), "{}", listed.stderr);
+    for name in [
+        "Get cloud metadata",
+        "Subscriptions_Get",
+        "Subscriptions_List",
+    ] {
+        assert!(
+            listed.stdout.contains(&format!("{name}: provided by arm")),
+            "{}",
+            listed.stdout
+        );
+    }
+}
+
+/// A discovery agent that records every operation the prompt's list names passes the check on
+/// its first attempt, where the arm-deployments run's agent, which left three of them out, failed
+/// it with `operation-undiscovered`.
+pub(crate) fn discovery_following_the_list_passes_on_attempt_one() {
+    let (_walk, orders) = discovery_run("walk-follows", "dispatch-list");
+    assert_eq!(
+        orders.len(),
+        1,
+        "discovery needed {} attempts: {:?}",
+        orders.len(),
+        orders
+            .iter()
+            .map(|order| &order["repairs"])
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        orders[0]["repairs"].as_array().is_none_or(Vec::is_empty),
+        "{}",
+        orders[0]
     );
 }
