@@ -48,6 +48,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double flag show` | `GET /api/management/flags/{name}` | no |
 | `azure-double flag set` | `PUT /api/management/flags/{name}` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
+| `azure-double request show` | `GET /api/management/requests/{sequence}` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
 
 ## `azure-double devops scenario import`
@@ -782,7 +783,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after. |
+| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after and in request show. |
 | `time` | string | When the request arrived, in UTC to the millisecond. |
 | `host` | string | The listener the request arrived on, named as azure-double start names its endpoint. |
 | `method` | string | The request's HTTP method. |
@@ -791,7 +792,33 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
-| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after, when the answer carried one. |
+| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one. |
+
+## `azure-double request show`
+
+Show one request by its sequence, while the request log still holds it.
+
+- Request: `GET /api/management/requests/{sequence}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--sequence <text>` | `sequence` | path | string | yes | The request's sequence, as request list --after shows it or an Activity Log event's properties.requestSequence names it. |
+
+Returns one JSON object with these fields, and its `etag`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after and in request show. |
+| `time` | string | When the request arrived, in UTC to the millisecond. |
+| `host` | string | The listener the request arrived on, named as azure-double start names its endpoint. |
+| `method` | string | The request's HTTP method. |
+| `path` | string | The request's path. |
+| `query` | string | The request's query string, with every value but api-version shown as REDACTED, or empty. |
+| `status` | integer | The HTTP status code of the answer. |
+| `durationMs` | integer | How long the answer took, in milliseconds. |
+| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one. |
 
 ## `azure-double service show`
 

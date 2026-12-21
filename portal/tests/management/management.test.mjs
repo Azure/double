@@ -37,6 +37,8 @@ test("same_change_both_ways", async (t) => {
     ["azure-double fault list", {}],
     ["azure-double fault delete", { name: RULE.name, "if-match": "1" }],
     [REQUESTS, { host: "portal", status: "404", limit: "2" }],
+    // Each instance has answered requests by now, so each holds request 1.
+    ["azure-double request show", { sequence: "1" }],
     ["azure-double service show", {}],
     ["azure-double time show", {}],
     ["azure-double time stop", {}],

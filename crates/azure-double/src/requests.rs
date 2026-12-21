@@ -10,11 +10,12 @@
 //! the monitor reads and a list with `after` shows.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
-//! management listing declares the operation for any generated page. With `after`, the list reads
+//! management listing declares the operations for any generated page. With `after`, the list reads
 //! forward from a sequence for a reader that follows the log, such as a view that draws each
 //! request as it's answered. A reader that gets an empty page polls again with the same cursor. A
 //! page stops before an earlier request that can still enter the log. Filters can omit entries,
-//! and polling can't recover entries the ring has overwritten. `azure-double start
+//! and polling can't recover entries the ring has overwritten. `azure-double request show` and
+//! `/api/management/requests/{sequence}` return one entry by its sequence. `azure-double start
 //! --request-log <path>` also appends each entry to a file as one line of JSON.
 
 use std::fmt;
@@ -48,6 +49,8 @@ pub(crate) const RING_SIZE: usize = 1000;
 const KEPT: &str = "api-version";
 
 const LIST: &str = "request-list";
+
+const SHOW: &str = "request-show";
 
 const HOST: Field = Field {
     name: "host",
@@ -84,12 +87,19 @@ const AFTER: Field = Field {
     summary: "Only requests after the one with this sequence. Each entry includes its sequence and, if available, its correlation ID. Send 0 to start, then the sequence of the last request you read.",
 };
 
+const SEQUENCE: Field = Field {
+    name: "sequence",
+    kind: Kind::Text,
+    required: true,
+    summary: "The request's sequence, as request list --after shows it or an Activity Log event's properties.requestSequence names it.",
+};
+
 const ENTRY: &[Field] = &[
     Field {
         name: "sequence",
         kind: Kind::Integer,
         required: false,
-        summary: "The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after.",
+        summary: "The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after and in request show.",
     },
     Field {
         name: "time",
@@ -143,7 +153,7 @@ const ENTRY: &[Field] = &[
         name: "correlationId",
         kind: Kind::Text,
         required: false,
-        summary: "The GUID in the answer's x-ms-correlation-request-id header. Present with after, when the answer carried one.",
+        summary: "The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one.",
     },
 ];
 
@@ -241,7 +251,7 @@ impl Entry {
     }
 
     /// The fields, with the entry's number and, when the answer carried one, its correlation ID,
-    /// which a reader that follows the log needs.
+    /// which a reader that follows the log or names one request needs.
     fn numbered_fields(&self) -> Map<String, Value> {
         let mut fields = self.fields();
         fields.insert("sequence".to_owned(), json!(self.number()));
@@ -494,6 +504,35 @@ impl Requests {
                 .collect(),
         ))
     }
+
+    /// The entry with the sequence the call names, while the ring still holds it.
+    fn show(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        let text = call.text(SEQUENCE.name).unwrap_or_default();
+        let number = Some(text)
+            .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|text| text.parse::<u64>().ok())
+            .filter(|number| *number > 0)
+            .ok_or_else(|| {
+                ManagementError::invalid_input(format!(
+                    "The sequence '{text}' isn't a request's number. Send a whole number from 1, such as a sequence that azure-double request list --after 0 shows."
+                ))
+            })?;
+        self.slots[slot_index(number - 1, self.slots.len())]
+            .load_full()
+            .filter(|entry| entry.number() == number)
+            .map(|entry| {
+                Reply::Item(Record {
+                    fields: entry.numbered_fields(),
+                    version: None,
+                })
+            })
+            .ok_or_else(|| {
+                ManagementError::not_found(format!(
+                    "The request log holds no request {number}. It keeps the newest {} requests, so request {number} has left it or hasn't been answered yet. azure-double request list --after 0 lists the ones it holds.",
+                    self.slots.len()
+                ))
+            })
+    }
 }
 
 /// The slot that the entry with `sequence` takes in a ring of `capacity` slots.
@@ -573,20 +612,36 @@ impl Provider for Requests {
     }
 
     fn management(&self) -> Vec<Operation> {
-        vec![Operation {
-            id: LIST,
-            summary: "List the requests the listeners answered, oldest first, with what answered each.",
-            noun: "request",
-            verb: "list",
-            method: Method::GET,
-            path: "/requests",
-            input: &[HOST, STATUS, SINCE, LIMIT, AFTER],
-            output: Output::List(ENTRY),
-        }]
+        vec![
+            Operation {
+                id: LIST,
+                summary: "List the requests the listeners answered, oldest first, with what answered each.",
+                noun: "request",
+                verb: "list",
+                method: Method::GET,
+                path: "/requests",
+                input: &[HOST, STATUS, SINCE, LIMIT, AFTER],
+                output: Output::List(ENTRY),
+            },
+            Operation {
+                id: SHOW,
+                summary: "Show one request by its sequence, while the request log still holds it.",
+                noun: "request",
+                verb: "show",
+                method: Method::GET,
+                path: "/requests/{sequence}",
+                input: &[SEQUENCE],
+                output: Output::Item(ENTRY),
+            },
+        ]
     }
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
-        self.list(call)
+        if call.operation == SHOW {
+            self.show(call)
+        } else {
+            self.list(call)
+        }
     }
 }
 
@@ -930,6 +985,47 @@ mod tests {
         record_paths(&requests, &["/c", "/d"]);
 
         assert_eq!(page(&requests, 0, None), [3, 4], "2 can't be published now");
+    }
+
+    #[test]
+    fn show_finds_a_request_only_while_its_slot_holds_it() {
+        let requests = Requests::new(2);
+        record_paths(&requests, &["/a"]);
+        let held = requests.reserve();
+        let show = |sequence: &str| {
+            requests.manage(&Manage {
+                operation: SHOW,
+                input: &Map::from_iter([("sequence".to_owned(), json!(sequence))]),
+                if_match: None,
+                origins: &azure_double_provider::Origins::default(),
+            })
+        };
+
+        match show("1") {
+            Ok(Reply::Item(record)) => {
+                assert_eq!(record.fields["sequence"], 1);
+                assert_eq!(record.fields["path"], "/a");
+            }
+            other => panic!("request 1: {other:?}"),
+        }
+        assert_eq!(held, 1);
+        for missing in ["2", "3"] {
+            let error = show(missing).expect_err("no request");
+            assert_eq!(error.status, StatusCode::NOT_FOUND, "{missing}: {error:?}");
+        }
+        record_paths(&requests, &["/c", "/d"]);
+        assert_eq!(
+            show("1").expect_err("dropped").status,
+            StatusCode::NOT_FOUND
+        );
+        for invalid in ["0", "-1", "+3", "x", ""] {
+            let error = show(invalid).expect_err("not a number");
+            assert_eq!(
+                error.status,
+                StatusCode::BAD_REQUEST,
+                "{invalid}: {error:?}"
+            );
+        }
     }
 
     #[test]
