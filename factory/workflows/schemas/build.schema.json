@@ -50,7 +50,7 @@
             "$ref": "common.schema.json#/$defs/cited"
           },
           "validator": {
-            "description": "For a scenario that issues or accepts a token, the library its tests use to validate the token's signature against the keys at the fake's jwks_uri. It names one released version, and the discover-behavior step records it among the clients.",
+            "description": "For a scenario in which the fake issues a token, the library its tests use to validate the token's signature against the keys at the fake's jwks_uri. It names one released version, and the discover-behavior step records it among the clients.",
             "$ref": "common.schema.json#/$defs/client"
           }
         },

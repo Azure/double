@@ -34,7 +34,7 @@ pub(crate) fn implemented_claim_with_no_tests_is_unproven() {
     .names("run-acceptance: implemented-untested: rg-delete");
 }
 
-/// A scenario that issues or accepts a token names the library that validates the token's
+/// A scenario in which the fake issues a token names the library that validates the token's
 /// signature, pinned to one released version that discovery recorded, like any released client.
 pub(crate) fn token_validator_is_a_pinned_client() {
     let tree = Tree::new("validator");

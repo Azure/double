@@ -448,3 +448,121 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let summary = walk.runner("rg-old", "summary", &[]);
     assert!(summary.contains(&commit), "{summary}");
 }
+
+/// The build-the-fake output the App Configuration run returned. It asked scope and discovery
+/// to select a released token-signature validator for the checks the fake itself makes on the
+/// tokens it accepts, and left each token-bearing locked scenario waiting for the answer.
+fn recorded_app_configuration() -> Value {
+    let file = repo().join(
+        "factory/fixtures/prompts/service-build/recorded/app-configuration-build-the-fake.json",
+    );
+    serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+}
+
+/// The scenarios the recorded build answered, locked when its validator question names them,
+/// as the run's scenarios locked exactly those, and a discovery stand-in that read every
+/// location the build cites.
+fn app_configuration_inputs(build: &Value, waiting: &[Value]) -> (Value, Value) {
+    let entries = build["scenarios"].as_array().unwrap();
+    let scenarios: Vec<Value> = entries
+        .iter()
+        .map(|entry| {
+            json!({
+                "case": { "id": entry["id"], "expected_result": entry["expected_result"] },
+                "locked": waiting.contains(&entry["id"]),
+                "required": true
+            })
+        })
+        .collect();
+    let read: Vec<&Value> = entries.iter().map(|entry| &entry["sources"]).collect();
+    let scenarios = json!({
+        "service": "app-configuration",
+        "awaiting_reference": false,
+        "unsupported": [],
+        "scenarios": scenarios
+    });
+    (scenarios, json!({ "clients": [], "read": read }))
+}
+
+/// The dispatched prompt the runner rendered for `step`.
+fn rendered(walk: &Walk, step: &str) -> String {
+    let orders = walk.orders();
+    let order = orders.iter().find(|order| order["step"] == step).unwrap();
+    fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
+}
+
+/// Clients are only the released SDKs and tools that call the emulated service. The App
+/// Configuration build asked scope and discovery to select a released validator for the
+/// signature, issuer, audience, and lifetime checks the fake makes on the tokens it accepts, and
+/// neither could answer. The build and scope prompts the runner renders say that the crates the
+/// fake uses are internal dependencies, not clients, and the check takes the build that
+/// implements the waiting scenarios without a validator or a question.
+pub(crate) fn fake_dependencies_are_not_clients() {
+    let recorded = recorded_app_configuration();
+    let asked = &recorded["needs_evidence"]["select-scope"][0];
+    assert!(
+        asked["question"]
+            .as_str()
+            .unwrap()
+            .contains("released token-signature validator"),
+        "{asked}"
+    );
+    let waiting = asked["scenarios"].as_array().unwrap().clone();
+
+    let walk = Walk::new("walk-dependencies", &fixture("references"), &[]);
+    let out = checked(&walk.run("rg-dependencies"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    for step in ["build-the-fake", "select-scope"] {
+        let prompt = rendered(&walk, step);
+        for rule in [
+            "Clients are only the released SDKs and tools that call the emulated service",
+            "internal dependencies, not clients",
+            "`Cargo.lock` pins their versions",
+        ] {
+            assert!(prompt.contains(rule), "{step} lacks `{rule}`:\n{prompt}");
+        }
+        assert!(
+            !prompt.contains("issues or accepts a token"),
+            "{step} still asks for a validator of the tokens the fake accepts:\n{prompt}"
+        );
+    }
+    let prompt = rendered(&walk, "build-the-fake");
+    assert!(
+        prompt.contains("never a question for either step"),
+        "the build may still ask about its own crates:\n{prompt}"
+    );
+
+    let (scenarios, discovery) = app_configuration_inputs(&recorded, &waiting);
+    let inputs = [
+        ("write-and-validate-scenarios", &scenarios),
+        ("discover-behavior", &discovery),
+    ];
+    walk.tree
+        .check_with("build-the-fake", &recorded, &inputs)
+        .passes("build-the-fake");
+
+    // Without the question, nothing excuses a locked token-bearing scenario left unbuilt.
+    let mut unasked = recorded.clone();
+    unasked.as_object_mut().unwrap().remove("needs_evidence");
+    walk.tree
+        .check_with("build-the-fake", &unasked, &inputs)
+        .names("build-the-fake: locked-not-implemented: stable-bad-signature");
+
+    // The build the rule asks for implements them, with no validator and no question.
+    let mut built = unasked;
+    for entry in built["scenarios"].as_array_mut().unwrap() {
+        if waiting.contains(&entry["id"]) {
+            let id = entry["id"].as_str().unwrap().replace('-', "_");
+            let fields = entry.as_object_mut().unwrap();
+            fields.remove("reason");
+            fields.remove("sources");
+            assert!(!fields.contains_key("validator"));
+            fields.insert("status".into(), json!("implemented"));
+            let test = format!("tests/acceptance/app-configuration/test_{id}.py::test_{id}");
+            fields.insert("tests".into(), json!([test]));
+        }
+    }
+    walk.tree
+        .check_with("build-the-fake", &built, &inputs)
+        .passes("build-the-fake");
+}

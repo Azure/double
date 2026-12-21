@@ -1,0 +1,480 @@
+{
+  "commit": "1549adcbc6ef83618a2039afd68925bbe8705b28",
+  "base": "90118f3d8c852f8e0e33f1a7c992a052160cb8cf",
+  "branch": "factory/app-configuration-2",
+  "scenario_review": false,
+  "scenarios": [
+    {
+      "id": "stable-bearer-crud",
+      "expected_result": "Creation returns 200 with etag, key, label, content_type, value, last_modified, locked as boolean false, tags and description, and an ETag header. GET and list expose the stored fields. Replacement PUT returns 200 and a new ETag. Duplicate creation returns 412. Stale If-Match PUT returns 412 and leaves it unchanged, proven by GET. Stale DELETE /kv/{key} returns 412 and keeps it, proven by GET. Successful DELETE returns 200, deletes the key-value and returns it; subsequent GET returns 404 and list excludes it.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "The existing provider has no named released-client acceptance test for this scenario. Scope selects no released token-signature validator, and discovery analyzes none; the required independent token validation awaits those steps.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json"
+      ]
+    },
+    {
+      "id": "preview-bearer-crud-and-preconditions",
+      "expected_result": "Authorized PUT, GET, list and DELETE succeed. Creation returns 200 with etag, key, label, content_type, value, last_modified, locked as boolean false, tags and description, and an ETag header. PUT then GET preserves value, content_type, tags and description unchanged. Duplicate If-None-Match: \"*\" returns 412. Conditional GET with the current ETag returns 304. Replacement returns a new ETag. Stale If-Match PUT returns 412 and leaves it unchanged; stale DELETE returns 412 and keeps it; GET verifies both preserved states. Successful DELETE returns 200, deletes the key-value and returns it. Missing GET returns 404; missing DELETE returns 204 with no entity.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No named released-client acceptance test establishes this scenario. Scope selects no released token-signature validator, and discovery analyzes none; independent token validation remains blocked on that evidence.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/appconfiguration/data-plane/AppConfiguration/preview/2026-05-01-preview/appconfiguration.json"
+      ]
+    },
+    {
+      "id": "python-methods-and-key-label-identity",
+      "expected_result": "The Python program succeeds unchanged against the double. Its read of each value written by Azure CLI matches the fixture fields; the complementary CLI case verifies values written by this program are read back by the other client. A key and label identify one setting: two labels produce two key-values, and changing one leaves the other unchanged. Conditional get_configuration_setting returns None on 304. Stale set or delete using MatchConditions.IfNotModified raises ResourceModifiedError and subsequent get proves unchanged state. Missing get raises ResourceNotFoundError; missing delete returns None. Successful settings preserve description, content_type, tags and value; read_only reflects locked=false.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Released Python execution and cross-client fixtures have no acceptance tests in this worktree. Required independent JWT validation also lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "https://github.com/Azure/azure-sdk-for-python/blob/44f10342f1c9c4b5f600e907105d131e54b2ec35/sdk/appconfiguration/azure-appconfiguration/azure/appconfiguration/_azure_appconfiguration_client.py"
+      ]
+    },
+    {
+      "id": "cli-commands-and-cross-client-readback",
+      "expected_result": "The CLI reads each Python-written value unchanged. New az appconfig kv set reads first, then calls add_configuration_setting; replacement reads first, then calls set_configuration_setting using MatchConditions.IfNotModified and the read ETag. The request resource is the store's origin and its scope appends /.default. Azure Double accepts this audience as an explicit local compatibility rule, not an Azure audience guarantee. Show and list reflect stored key-values; delete removes them and complementary Python readback observes the change. Together the sender-specific cases establish unchanged Azure CLI and Python program readback by the other client and the double's Microsoft Entra bearer sign-in slice.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released CLI acceptance test or complementary Python readback test exists. Independent token validation requires a released validator that scope has not selected and discovery has not analyzed.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appconfig/keyvalue.py"
+      ]
+    },
+    {
+      "id": "cli-replacement-conflict-limit",
+      "expected_result": "The CLI attempts the read/conditional replacement sequence three times while responses remain 412, then reports failure. Each write uses its corresponding read ETag. Rejected writes do not replace the competing writer's state; show returns that state.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released CLI test establishes the competing-writer sequence. Required validation of its bearer token lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appconfig/keyvalue.py"
+      ]
+    },
+    {
+      "id": "cli-show-list-and-delete-selection",
+      "expected_result": "Show reads the requested key and label. Missing show reports the template \"Key '<key>' with label '<label>' does not exist.\" with supplied placeholders substituted. List with no --key selects any key and no --label selects any label. Delete with no --label selects only no label; explicit --label selects that label. az appconfig kv delete lists matches first and deletes each using its ETag and MatchConditions.IfNotModified. Unselected settings remain unchanged.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No named released CLI test establishes selection, messages, or preservation of unselected settings. Independent bearer-token validation awaits a selected and analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appconfig/keyvalue.py"
+      ]
+    },
+    {
+      "id": "preview-filter-selection",
+      "expected_result": "Responses return 200 and items containing exactly the matching key/label pairs. Key and label filters intersect; comma-separated alternatives form a union within each filter. Prefix abc* selects the abc keys. %00 selects only no label; * and omitted label select any label. Escaped characters match literal keys instead of wildcard or separator behavior.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Internal filter tests do not establish released-client behavior. The required token-bearing acceptance test lacks a selected, analyzed signature validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "preview-continuation-completeness",
+      "expected_result": "Nonterminal pages provide a next Link including api-version; @nextLink represents the contract's continuation. Traversal returns every matching key-value exactly once, with no missing, duplicate or nonmatching key/label pair. The terminal page has no next continuation. No universal page-size, ordering or continuation-token format is asserted.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client traversal test establishes completeness. Its required bearer-token validation lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "stable-filter-value-limit",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "stable-filter-error-body"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. Discovery establishes the five-value limit and problem format, but not the exact stable-version error body required by the scenario; no reference run is authorized.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value"
+      ]
+    },
+    {
+      "id": "preview-filter-value-limit",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "preview-filter-error-body"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. Discovery establishes the five-value limit and problem format, but not the exact preview-version error body required by the scenario; no reference run is authorized.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value"
+      ]
+    },
+    {
+      "id": "stable-empty-filter-result",
+      "expected_result": "Return 200 with an empty items collection and no next continuation.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No named released-client test establishes the empty result. Required independent bearer-token validation lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "preview-empty-filter-result",
+      "expected_result": "Return 200 with an empty items collection and no next continuation.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No named released-client test establishes the empty result. Required independent bearer-token validation lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-key-value",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "cli-default-and-all-list",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "cli-list-default-limit"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. Discovery does not settle the released CLI default list limit or --all behavior, and no reference run is authorized.",
+      "sources": [
+        "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/appconfig/keyvalue.py"
+      ]
+    },
+    {
+      "id": "stable-missing-authorization",
+      "expected_result": "Every unauthenticated request returns 401 with WWW-Authenticate: HMAC-SHA256, Bearer. Authorized readback matches all original fields and ETags, proves the proposed creation remains absent and shows no deletion. No token, key or client secret is sent by the unauthenticated pipeline; the separate readback pipeline sends its authorized bearer token.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Existing Rust HTTP tests check challenge schemes only; they are not the selected released client and do not establish authorized unchanged-state readback. That readback also requires a selected, analyzed token validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "preview-missing-authorization",
+      "expected_result": "Every unauthenticated request returns 401 with WWW-Authenticate: HMAC-SHA256, Bearer. Authorized readback matches all original fields and ETags, proves the proposed creation remains absent and shows no deletion. No token, key or client secret is sent by the unauthenticated pipeline; the separate readback pipeline sends its authorized bearer token.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "Existing Rust HTTP tests check challenge schemes only; they are not the selected released client and do not establish authorized unchanged-state readback. That readback also requires a selected, analyzed token validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "stable-wrong-audience",
+      "expected_result": "Each wrong-audience request returns 401 with a Bearer invalid_token challenge. Ordinary invalid_token does not lead the released pipeline to resend with a claims challenge. Authorized readback proves unchanged fields and ETags, no creation and no deletion.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client rejection and readback test exists. Independent validation of the authorized readback token lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "preview-wrong-audience",
+      "expected_result": "Each wrong-audience request returns 401 with a Bearer invalid_token challenge. Ordinary invalid_token does not lead the released pipeline to resend with a claims challenge. Authorized readback proves unchanged fields and ETags, no creation and no deletion.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client rejection and readback test exists. Independent validation of the authorized readback token lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "stable-expired-token",
+      "expected_result": "Every expired token request returns 401 with a Bearer invalid_token challenge. Ordinary invalid_token does not lead the released pipeline to resend with a claims challenge. Authorized readback proves unchanged fields and ETags, no creation and no deletion.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client expiry and unchanged-state test exists. Independent validation of its authorized readback token lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "preview-expired-token",
+      "expected_result": "Every expired token request returns 401 with a Bearer invalid_token challenge. Ordinary invalid_token does not lead the released pipeline to resend with a claims challenge. Authorized readback proves unchanged fields and ETags, no creation and no deletion.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client expiry and unchanged-state test exists. Independent validation of its authorized readback token lacks a selected, analyzed released validator.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "stable-bad-signature",
+      "expected_result": "Invalid signature and untrusted issuer tokens return 401 with a Bearer invalid_token challenge. Ordinary invalid_token does not lead the released pipeline to resend with a claims challenge. Authorized readback proves unchanged fields and ETags, no creation and no deletion.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client signature/issuer rejection and readback test exists. Scope selects no independent released validator, and discovery records candidate validation packages only as dependencies rather than analyzed clients.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "preview-bad-signature",
+      "expected_result": "Invalid signature and untrusted issuer tokens return 401 with a Bearer invalid_token challenge. Ordinary invalid_token does not lead the released pipeline to resend with a claims challenge. Authorized readback proves unchanged fields and ETags, no creation and no deletion.",
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "No released-client signature/issuer rejection and readback test exists. Scope selects no independent released validator, and discovery records candidate validation packages only as dependencies rather than analyzed clients.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-authentication-azure-ad",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens"
+      ]
+    },
+    {
+      "id": "stable-api-version-errors",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "stable-api-version-error-contract"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. No applicable dated-version recording settles missing or unsupported api-version errors. The versioning page explicitly applies to 1.0 and cannot establish the stable dated-version literals.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-versioning",
+        "https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/appconfiguration/data-plane/AppConfiguration/stable/2026-04-01/appconfiguration.json"
+      ]
+    },
+    {
+      "id": "preview-api-version-errors",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "preview-api-version-error-contract"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. No applicable dated-version recording settles missing or unsupported api-version errors. The versioning page explicitly applies to 1.0 and cannot establish the preview dated-version literals.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/rest-api-versioning",
+        "https://github.com/Azure/azure-rest-api-specs/blob/da3bbe59ba9d7c03f07679671bbdf2112a86abf0/specification/appconfiguration/data-plane/AppConfiguration/preview/2026-05-01-preview/appconfiguration.json"
+      ]
+    },
+    {
+      "id": "python-local-sign-in-and-https",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "python-complete-offline-sign-in"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. The Key Vault recipe is valid setup evidence, but discovery does not establish complete offline dstsv2 sign-in with default instance discovery for these releases. The omitted-resource error is local provider behavior rather than established Microsoft service behavior.",
+      "sources": [
+        "tests/acceptance/key-vault/README.md",
+        "tests/acceptance/key-vault/run.py",
+        "tests/acceptance/key-vault/dotnet/Authority.cs",
+        "docs/client-endpoints.md",
+        "https://github.com/Azure/azure-sdk-for-python/blob/44f10342f1c9c4b5f600e907105d131e54b2ec35/sdk/appconfiguration/azure-appconfiguration/azure/appconfiguration/_audience.py#L16"
+      ]
+    },
+    {
+      "id": "cli-local-sign-in-and-https",
+      "expected_result": {
+        "status": "undetermined",
+        "investigation": "cli-complete-offline-sign-in"
+      },
+      "status": "not-implemented",
+      "tests": [],
+      "reason": "This scenario remains open. Released sources establish resource selection and the ARM subscription call, not complete offline sign-in. Accepting a local-origin audience is an explicit local compatibility requirement, not an Azure audience guarantee.",
+      "sources": [
+        "https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py",
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/concept-enable-rbac"
+      ]
+    }
+  ],
+  "unresolved": [
+    {
+      "requirement": "list-contract",
+      "scenarios": [
+        "stable-filter-value-limit",
+        "preview-filter-value-limit"
+      ],
+      "reason": "Applicable Microsoft documentation or recorded Azure exchanges must settle the exact version-specific filter-limit error bodies."
+    },
+    {
+      "requirement": "cli-show-list",
+      "scenarios": [
+        "cli-default-and-all-list"
+      ],
+      "reason": "Released CLI helper and argument-definition evidence or a recorded exchange must settle the default limit and --all behavior."
+    },
+    {
+      "requirement": "api-version-errors",
+      "scenarios": [
+        "stable-api-version-errors",
+        "preview-api-version-errors"
+      ],
+      "reason": "Applicable dated-version Microsoft documentation or recorded Azure exchanges must settle missing and unsupported api-version error bodies."
+    },
+    {
+      "requirement": "python-token-audience",
+      "scenarios": [
+        "python-local-sign-in-and-https"
+      ],
+      "reason": "Audience inference is sourced; complete offline sign-in through the pinned identity client remains unestablished."
+    },
+    {
+      "requirement": "cli-commands",
+      "scenarios": [
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Complete released CLI custom-cloud sign-in needs evidence covering local authority discovery and the ARM subscription dependency."
+    },
+    {
+      "requirement": "cli-token-resource",
+      "scenarios": [
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Resource selection is sourced; complete offline sign-in and local compatibility acceptance remain unestablished."
+    },
+    {
+      "requirement": "https-local-resolution",
+      "scenarios": [
+        "python-local-sign-in-and-https",
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Complete released-client execution must establish local resolution and certificate validation without machine changes."
+    },
+    {
+      "requirement": "import-token-resources",
+      "scenarios": [
+        "python-local-sign-in-and-https",
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Evidence must distinguish the local imported-resource rule from Microsoft service behavior and establish complete client sign-in."
+    },
+    {
+      "requirement": "service-principal-secret",
+      "scenarios": [
+        "python-local-sign-in-and-https",
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Complete offline client-secret sign-in remains open; matching token operations are provided by entra."
+    },
+    {
+      "requirement": "offline-evidence-boundary",
+      "scenarios": [
+        "python-local-sign-in-and-https",
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Repository setup evidence does not establish the complete released-client sign-in behavior."
+    },
+    {
+      "requirement": "offline-client-recipe",
+      "scenarios": [
+        "python-local-sign-in-and-https"
+      ],
+      "reason": "The complete dstsv2 recipe needs evidence resolving default external instance discovery without weakened application security checks."
+    },
+    {
+      "requirement": "selected-scenario-senders",
+      "scenarios": [
+        "python-local-sign-in-and-https",
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "The selected released senders have not completed these open offline sign-in scenarios."
+    },
+    {
+      "requirement": "released-client-slice",
+      "scenarios": [
+        "python-local-sign-in-and-https",
+        "cli-local-sign-in-and-https"
+      ],
+      "reason": "Complete released-client offline sign-in remains open and has no acceptance result."
+    }
+  ],
+  "needs_evidence": {
+    "select-scope": [
+      {
+        "question": "Scope explicitly records that the versions input selects no independent released token-signature validator. Which package and exact released version are authorized for the required JWKS signature, issuer, audience, and lifetime validation? Resolve how it can be selected and recorded without violating the rule against adding unselected packages.",
+        "scenarios": [
+          "stable-bearer-crud",
+          "preview-bearer-crud-and-preconditions",
+          "python-methods-and-key-label-identity",
+          "cli-commands-and-cross-client-readback",
+          "cli-replacement-conflict-limit",
+          "cli-show-list-and-delete-selection",
+          "preview-filter-selection",
+          "preview-continuation-completeness",
+          "stable-empty-filter-result",
+          "preview-empty-filter-result",
+          "stable-missing-authorization",
+          "preview-missing-authorization",
+          "stable-wrong-audience",
+          "preview-wrong-audience",
+          "stable-expired-token",
+          "preview-expired-token",
+          "stable-bad-signature",
+          "preview-bad-signature"
+        ]
+      }
+    ],
+    "discover-behavior": [
+      {
+        "question": "After scope resolves the validator selection, provide released-source analysis establishing signature validation against the advertised jwks_uri plus issuer, audience, and lifetime checks. The build contract requires that package/version as an analyzed clients[].client; current discovery lists PyJWT and cryptography only as dependencies. Resolve how this evidence can be recorded consistently with route-back rules that preserve existing client fields.",
+        "scenarios": [
+          "stable-bearer-crud",
+          "preview-bearer-crud-and-preconditions",
+          "python-methods-and-key-label-identity",
+          "cli-commands-and-cross-client-readback",
+          "cli-replacement-conflict-limit",
+          "cli-show-list-and-delete-selection",
+          "preview-filter-selection",
+          "preview-continuation-completeness",
+          "stable-empty-filter-result",
+          "preview-empty-filter-result",
+          "stable-missing-authorization",
+          "preview-missing-authorization",
+          "stable-wrong-audience",
+          "preview-wrong-audience",
+          "stable-expired-token",
+          "preview-expired-token",
+          "stable-bad-signature",
+          "preview-bad-signature"
+        ]
+      }
+    ]
+  },
+  "tests": [
+    "pwsh -NoProfile -File gate/check.ps1 -Mode quick -Job build-5-quick -Packages azure-double-app-configuration,azure-double -LintContent: passed at 1549adcbc6ef83618a2039afd68925bbe8705b28; fmt=0, clippy=0, test=0, lint_content=0, gate_status=0. Evidence: gate/runs/build-5-quick/run.log.",
+    "pwsh -NoProfile -File gate/check.ps1 -Mode ci -Job build-5-ci: failed at 002929820d7061ac06f1c247648ef56fd44b0025; 11 of 12 steps passed. Coverage rejects the required app-configuration covers comments because the service has no spec pin. Evidence: gate/runs/build-5-ci/run.log.",
+    "git --no-pager diff --check 90118f3d8c852f8e0e33f1a7c992a052160cb8cf HEAD: passed; final worktree is clean.",
+    "Released-client acceptance and control runs were not performed. Existing Rust tests and package checks do not establish any scenario's implemented status."
+  ],
+  "documentation": [
+    "Updated docs/services/app-configuration/README.md to distinguish declared provider behavior from released-client support, record scenario evidence gaps, and preserve explicit exclusions. No emulator behavior was added or changed in this attempt.",
+    "The build remains incomplete pending validator evidence and named released-client acceptance tests. All 25 scenarios are reported without changing their expected results.",
+    "The CI coverage failure cannot be repaired within the permitted paths while preserving operator rule 6: adding a spec pin and removing covers comments are both forbidden. The shared coverage checker needs an authorized treatment of deliberately deferred pins, or the operator must resolve this gate incompatibility. No check was weakened.",
+    "Replace the App Configuration row in docs/supported-functionality.md with: | Azure App Configuration (key-values data plane) | Provider implemented; released-client support not established. Missing: released-client acceptance, Microsoft Entra sign-in evidence, HMAC/key and anonymous authentication, snapshots, revisions, locks, feature flags, replicas, import/export, Resource Manager lookup and configuration-store operations, interactive/device-code sign-in, operations table and REST specification pin | Opt-in App Configuration listener (`--app-configuration-port` or `--app-configuration-origin`) | [Scenario evidence](services/app-configuration/README.md#scenario-evidence) |",
+    "Add beside Storage in docs/providers.md: | [Azure App Configuration](services/app-configuration/README.md) | [azure-double-app-configuration](../crates/azure-double-app-configuration) | Yes; listener off by default | Declares the key-value data plane; released-client support remains unestablished |",
+    "Add to the docs/architecture.md workspace diagram: appconfiguration[\"azure-double-app-configuration<br/>App Configuration key-value provider\"]. Add edges: appconfiguration -- \"implements\" --> contract; appconfiguration -- \"reads tenant snapshots from\" --> directory; appconfiguration -- \"keeps key-values in\" --> state; appconfiguration -- \"reads the service clock from\" --> ambient.",
+    "Add to the docs/architecture.md crate table: | `azure-double-app-configuration` | [crates/azure-double-app-configuration](../crates/azure-double-app-configuration) | The opt-in [Azure App Configuration provider](services/app-configuration/README.md), with key-value state, shared bearer validation, and service-clock timestamps. Released-client support is not established. |",
+    "package.image=sha256:a491d9754d7b2e0169450368e9117c96d8de7cf58d1445bfc519806047bce618; tag=localhost/app-configuration-2:product; built from 1549adcbc6ef83618a2039afd68925bbe8705b28 using container/Containerfile.",
+    "package.suite is unavailable: tests/acceptance/app-configuration/suite.toml does not exist, and no acceptance suite was created while validator selection and analysis remain unresolved.",
+    "No base/change benchmark comparison was performed; performance and approved-budget compliance remain unverified.",
+    "No push, pull request, issue, or external contact occurred."
+  ],
+  "package": {
+    "command": "pwsh -NoProfile -File gate/check.ps1 -Mode package -Job build-5-package",
+    "result": "passed"
+  }
+}

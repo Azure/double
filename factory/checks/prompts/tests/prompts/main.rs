@@ -577,6 +577,10 @@ const TESTS: &[harness::Test] = &[
         walk::finished_run_gets_its_docs_from_its_record,
     ),
     (
+        "fake_dependencies_are_not_clients",
+        walk::fake_dependencies_are_not_clients,
+    ),
+    (
         "version_update_workflow_is_valid",
         version::version_update_workflow_is_valid,
     ),
