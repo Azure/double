@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The service's registration, made before its build when the registry doesn't serve it yet",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service", "short", "provider_crate", "base", "commit"],
+  "properties": {
+    "service": {
+      "description": "The scope's service, which the registry serves at `commit`.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "short": {
+      "description": "The registry's short name for the service.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "provider_crate": {
+      "description": "The service's provider crate directory under `crates/`, or null when its registry entry names none.",
+      "anyOf": [{ "type": "string", "pattern": "^azure-double-[a-z0-9]+(-[a-z0-9]+)*$" }, { "type": "null" }]
+    },
+    "base": {
+      "description": "The commit the step started from: the protocol crates' commit.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "commit": {
+      "description": "The commit that registers the service, or `base` when the registry already served it. The service build starts from it.",
+      "$ref": "common.schema.json#/$defs/sha"
+    }
+  }
+}

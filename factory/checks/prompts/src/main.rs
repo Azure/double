@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 20` to every step, and the version-update
+//!   The service-build workflow passes `--contract 21` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -145,6 +145,12 @@
 //!   starts the build image or the host's cargo. A draft that passes is not a verdict: the
 //!   runner's check after the reply, without `--draft`, decides.
 //!
+//!   From contract 21, the `register-service` command step registers a new service before its
+//!   build, and build-the-fake starts from the commit `--input register-service FILE` gives
+//!   rather than the protocol crates' commit, failing `input-missing` without it. A run that
+//!   started under contract 20 or earlier has no registration step and keeps the protocol
+//!   crates' commit as its base.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -179,6 +185,15 @@
 //!   has no such operation. Discovery's prompt from contract 19 tells the agent to run it and to
 //!   record every listed operation under `external_operations` or `dependencies`. Exit status 2
 //!   is a usage or file error.
+//! - `prompts --register-service --input select-scope FILE --input build-protocol-crates FILE`
+//!   registers the scope's service in the repository whose root is the working directory, which
+//!   is at the protocol crates' commit and clean. For a service `docs/services/services.yaml`
+//!   doesn't serve, it appends the entry, adds and links the provider crate with a declaration
+//!   that serves no route, adds the empty executable test module, commits those files, and
+//!   prints the step output with the new commit. A service the registry already serves gets no
+//!   commit; one an earlier run registered gets that run's commit. Exit status 1 prints one
+//!   `register-service: CODE: DETAIL` line per reason it refuses, such as `name-taken`, and
+//!   writes nothing. Exit status 2 is a usage, file, or Git error.
 //! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage`, for a
 //!   maintainer rather than an agent's step, in the repository that holds the working directory, inside the pinned build image unless
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
@@ -209,6 +224,7 @@ mod proof;
 mod provided;
 mod question;
 mod record;
+mod register;
 mod registry;
 mod rerun;
 mod run;
@@ -244,6 +260,8 @@ const USAGE: &str =
                 [--contract N]
        prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
        prompts --provided-operations --input select-scope FILE
+       prompts --register-service --input select-scope FILE --input build-protocol-crates FILE
+                [--contract N]
        prompts --service-links DIR
        prompts --xtask-coverage [--check | --refresh]";
 
@@ -263,8 +281,10 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows. Contract 19 adds the list of provided operations
-/// to discovery's prompt, and contract 20 adds the step check to the prompts of the agent steps.
-const CURRENT: u8 = 20;
+/// The newest step contract this check knows. Contract 19 adds the list of provided operations
+/// to discovery's prompt, contract 20 adds the step check to the prompts of the agent steps,
+/// and contract 21 registers a new service before its build.
+const CURRENT: u8 = register::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -306,6 +326,10 @@ enum Mode {
     Provided {
         scope: PathBuf,
     },
+    Register {
+        scope: PathBuf,
+        crates: PathBuf,
+    },
     ServiceLinks {
         dir: PathBuf,
     },
@@ -325,7 +349,7 @@ fn arguments() -> Result<Mode, String> {
     let mut shared = Vec::new();
     let mut details = Vec::new();
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
-    let (mut xtask, mut draft) = (false, false);
+    let (mut xtask, mut draft, mut register) = (false, false, false);
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -333,6 +357,7 @@ fn arguments() -> Result<Mode, String> {
             "--replay-demonstrations" => replay = true,
             "--coverage-matrix" => matrix = true,
             "--provided-operations" => provided = true,
+            "--register-service" => register = true,
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
@@ -357,8 +382,9 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
+    let command = acceptance || replay || matrix || provided || register;
     if xtask || !task_flags.is_empty() {
-        let modes = acceptance || replay || matrix || provided || draft || !flags.is_empty();
+        let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
         return xtask_mode(xtask, task_flags, other);
     }
@@ -369,7 +395,7 @@ fn arguments() -> Result<Mode, String> {
         contract(flags.remove("--contract"))?
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
-    if (acceptance || replay || matrix || provided || links) && (draft || !shared.is_empty()) {
+    if (command || links) && (draft || !shared.is_empty()) {
         return Err("`--shared` and `--draft` apply only to a step check".to_owned());
     }
     if !matrix && !details.is_empty() {
@@ -383,6 +409,8 @@ fn arguments() -> Result<Mode, String> {
         }
     } else if provided {
         provided_mode(&inputs)?
+    } else if register {
+        register_mode(&inputs)?
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -423,6 +451,25 @@ fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
             scope: scope.clone(),
         }),
         _ => Err("`--provided-operations` needs `--input select-scope FILE`".to_owned()),
+    }
+}
+
+/// The `--register-service` mode, given only the `select-scope` and `build-protocol-crates`
+/// inputs.
+fn register_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
+    let find = |name: &str| {
+        inputs
+            .iter()
+            .find(|(given, _)| given == name)
+            .map(|(_, path)| path.clone())
+    };
+    match (find("select-scope"), find("build-protocol-crates")) {
+        (Some(scope), Some(crates)) if inputs.len() == 2 => Ok(Mode::Register { scope, crates }),
+        _ => Err(
+            "`--register-service` needs `--input select-scope FILE` and \
+             `--input build-protocol-crates FILE`"
+                .to_owned(),
+        ),
     }
 }
 
@@ -554,6 +601,9 @@ fn check_step(
                 &workflow::root(workflow),
                 draft,
             ));
+        }
+        "register-service" => {
+            defects.extend(register::check(&output, &workflow::root(workflow), &input));
         }
         "build-the-fake" => {
             defects.extend(build_the_fake(
@@ -718,12 +768,22 @@ fn build_the_fake<'v>(
     shared: &[String],
     draft: bool,
 ) -> Result<Vec<Defect>, String> {
+    // From contract 21 the build starts from the registration, which holds the protocol crates.
+    let (from, label) = if contract >= register::FROM {
+        ("register-service", "registration's")
+    } else {
+        ("build-protocol-crates", "protocol crates'")
+    };
     let mut defects = crates::based(
         output,
-        input("build-protocol-crates"),
+        input(from),
+        label,
         &workflow::root(workflow),
         contract >= 4,
     );
+    if contract >= register::FROM && input(from).is_none() {
+        defects.push(defect("input-missing", from));
+    }
     defects.extend(late::build(
         output,
         input("write-and-validate-scenarios"),
@@ -888,6 +948,21 @@ fn skipped(step: &str) {
     }
 }
 
+/// Registers the scope's service in the working directory's repository and prints the step
+/// output, or prints each reason it refuses as `register-service: CODE: DETAIL` and exits 1.
+fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
+    let scope = read_json(scope)?.map_err(|error| format!("select-scope: {error}"))?;
+    let crates = read_json(crates)?.map_err(|error| format!("build-protocol-crates: {error}"))?;
+    match register::run(Path::new("."), &scope, &crates)? {
+        Ok(output) => {
+            writeln!(io::stdout().lock(), "{output}")
+                .map_err(|error| format!("cannot write the output: {error}"))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(refused) => Ok(report("register-service", refused, "")),
+    }
+}
+
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
 /// missing, otherwise 1.
@@ -949,6 +1024,7 @@ fn main() -> ExitCode {
             contract,
         } => coverage_matrix(&inputs, &details, contract),
         Mode::Provided { scope } => provided_operations(&scope),
+        Mode::Register { scope, crates } => register_service(&scope, &crates),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

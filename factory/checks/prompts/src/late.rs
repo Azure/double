@@ -551,7 +551,7 @@ pub(crate) fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<Strin
 
 /// Reads a file's text at `commit`. Only a successful tree lookup with no entry means the
 /// path is absent; failure to read an existing blob is an error.
-fn text_at(root: &Path, commit: &str, path: &str) -> Result<Option<String>, String> {
+pub(crate) fn text_at(root: &Path, commit: &str, path: &str) -> Result<Option<String>, String> {
     let listing = git(
         root,
         &[
@@ -591,7 +591,7 @@ pub(crate) fn manifest_at(
 }
 
 /// Whether the starting commit contains this package and the executable links it directly.
-fn declared_crate(root: &Path, base: &str, directory: &str) -> Result<bool, String> {
+pub(crate) fn declared_crate(root: &Path, base: &str, directory: &str) -> Result<bool, String> {
     const EXECUTABLE: &str = "crates/azure-double/Cargo.toml";
     let manifest = manifest_at(root, base, &format!("crates/{directory}/Cargo.toml"))?;
     let Some(package) = manifest

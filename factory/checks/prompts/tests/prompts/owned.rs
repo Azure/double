@@ -185,6 +185,10 @@ fn validate_against(
         "input-build-protocol-crates",
         &json!({ "base": build["base"], "commit": build["base"], "crates": [] }),
     );
+    let registration = tree.write(
+        "input-register-service",
+        &json!({ "service": service, "base": build["base"], "commit": build["base"] }),
+    );
     let mut args: Vec<String> = validation(tree)
         .into_iter()
         .map(|arg| match arg.as_str() {
@@ -193,6 +197,7 @@ fn validate_against(
             "{input:discover-behavior}" => discovery.display().to_string(),
             "{input:select-scope}" => scope.display().to_string(),
             "{input:build-protocol-crates}" => crates.display().to_string(),
+            "{input:register-service}" => registration.display().to_string(),
             _ => arg,
         })
         .collect();

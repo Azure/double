@@ -95,7 +95,7 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 11 steps\n"
+        "workflow `service-build` is valid: 12 steps\n"
     );
 
     // The passing walk follows the numbered steps, replays the page's demonstrations after the
@@ -123,6 +123,7 @@ fn service_build_validates() {
             "discover-behavior",
             "write-and-validate-scenarios",
             "build-protocol-crates",
+            "register-service",
             "build-the-fake",
             "check-and-repair",
             "run-acceptance",
