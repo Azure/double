@@ -26,6 +26,7 @@ mod authorization;
 mod fetch;
 mod management;
 pub mod registry;
+mod resource_manager;
 pub mod resources;
 pub mod response;
 mod trust;
@@ -37,6 +38,7 @@ pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
+pub use resource_manager::{Dispatch, ResourceManager, Unreachable};
 pub use trust::TrustError;
 
 /// A request whose body the server has read in full.
@@ -520,6 +522,9 @@ pub struct Call<'a> {
     /// The one authorization point. A provider that decides who may call it hands the [`Gate`]
     /// what its own checks found, and answers as the decision says.
     pub gate: &'a Gate,
+    /// Resource Manager, through which the provider sends a request to another provider's route
+    /// in-process with [`ResourceManager::dispatch`].
+    pub resource_manager: &'a dyn ResourceManager,
 }
 
 impl<'a> Call<'a> {
@@ -527,7 +532,8 @@ impl<'a> Call<'a> {
     /// the running hosts and the gate for this request.
     ///
     /// The server builds each call this way. A test that calls a provider without the server
-    /// does the same, and passes [`Gate::standard`] to get the provider's own checks.
+    /// does the same, and passes [`Gate::standard`] to get the provider's own checks. The call
+    /// reaches Resource Manager as [`Unreachable`].
     #[must_use]
     pub fn new(
         route: &'static str,
@@ -542,7 +548,15 @@ impl<'a> Call<'a> {
             request,
             origins,
             gate,
+            resource_manager: &Unreachable,
         }
+    }
+
+    /// The call, reaching Resource Manager through `resource_manager`.
+    #[must_use]
+    pub fn with_resource_manager(mut self, resource_manager: &'a dyn ResourceManager) -> Self {
+        self.resource_manager = resource_manager;
+        self
     }
 }
 

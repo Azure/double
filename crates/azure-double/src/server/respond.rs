@@ -8,15 +8,13 @@ use std::sync::Arc;
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
 use azure_double_provider::authority;
-use azure_double_provider::resources::Resources;
-use azure_double_provider::{
-    APP_SERVICE_TOKEN_PATH, Authorizer, Call, Gate, Host, IMDS_TOKEN_PATH, Origins, Provider,
-};
+use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, IMDS_TOKEN_PATH, Origins, Provider};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 
+use super::resource_manager::Dispatcher;
 use super::routes::{Found, Routes};
 use super::{Services, assets, manage};
 use crate::cli;
@@ -43,15 +41,11 @@ const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
-    routes: Routes,
+    /// The routes, providers, origins, authorization point and resource index that each provider
+    /// call uses, which a dispatched call shares.
+    dispatcher: Arc<Dispatcher>,
     catalog: Catalog,
-    origins: Arc<Origins>,
-    providers: Vec<Arc<dyn Provider>>,
     requests: Arc<Requests>,
-    /// The one authorization point, which each provider call reaches through its gate.
-    authorizer: Arc<dyn Authorizer>,
-    /// The instance's resource index, which each gate asks about Resource Manager writes.
-    resources: Resources,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
     service_clock: ServiceClock,
@@ -69,13 +63,15 @@ impl Served {
         identity_header: Option<String>,
     ) -> Self {
         Self {
-            routes,
+            dispatcher: Arc::new(Dispatcher {
+                routes,
+                providers,
+                origins: Arc::new(origins),
+                authorizer: services.authorizer,
+                resources: services.resources,
+            }),
             catalog,
-            origins: Arc::new(origins),
-            providers,
             requests: services.requests,
-            authorizer: services.authorizer,
-            resources: services.resources,
             clock: SystemClock::new(),
             service_clock: services.service_clock,
             identity_header,
@@ -83,7 +79,7 @@ impl Served {
     }
 
     pub(super) fn origins(&self) -> &Origins {
-        &self.origins
+        &self.dispatcher.origins
     }
 
     /// Answers a request that arrived on the listener for `host`, and records it in the request
@@ -147,12 +143,6 @@ impl Served {
         }
     }
 
-    /// The gate of one provider call: the authorization point, and the resource index it asks
-    /// about Resource Manager writes.
-    fn gate(&self) -> Gate {
-        Gate::new(Arc::clone(&self.authorizer)).with_resources(self.resources.clone())
-    }
-
     /// Answers a request that arrived on the listener for `host`, and says what answered it.
     async fn answer(
         &self,
@@ -160,10 +150,10 @@ impl Served {
         request: Request<Incoming>,
     ) -> (Response<Full<Bytes>>, Answerer) {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
-            let response = manage::respond(&self.catalog, &self.origins, request).await;
+            let response = manage::respond(&self.catalog, &self.dispatcher.origins, request).await;
             return (response, Answerer::Management);
         }
-        let intercepted = self.providers.iter().find_map(|provider| {
+        let intercepted = self.dispatcher.providers.iter().find_map(|provider| {
             provider.intercept(
                 host,
                 request.method(),
@@ -199,6 +189,7 @@ impl Served {
         }
         let (provider, id, params) =
             match self
+                .dispatcher
                 .routes
                 .find(host, request.method(), request.uri().path())
             {
@@ -208,7 +199,7 @@ impl Served {
                     params,
                 } => (provider, id, params),
                 Found::OtherMethods(methods) => {
-                    let response = answer_unread(request, method_not_allowed(&methods)).await;
+                    let response = answer_unread(request, full(method_not_allowed(&methods))).await;
                     return (response, Answerer::Unrouted);
                 }
                 Found::Nothing if host == Host::Portal => {
@@ -218,7 +209,7 @@ impl Served {
                 Found::Nothing => {
                     let response = match self.catalog.roster().not_started_on(host) {
                         Some(service) => service_not_started(&service.message()),
-                        None => not_implemented(request.method(), request.uri().path()),
+                        None => full(not_implemented(request.method(), request.uri().path())),
                     };
                     let response = answer_unread(request, response).await;
                     return (response, Answerer::Unrouted);
@@ -246,15 +237,12 @@ impl Served {
             }
         };
         let request = Request::from_parts(parts, body);
-        let origins = Arc::clone(&self.origins);
-        let gate = self.gate();
+        let dispatcher = Arc::clone(&self.dispatcher);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
-        let handled = tokio::task::spawn_blocking(move || {
-            let call = Call::new(id, &params, &request, &origins, &gate);
-            provider.handle(&call)
-        })
-        .await;
+        let handled =
+            tokio::task::spawn_blocking(move || dispatcher.call(&*provider, id, &params, &request))
+                .await;
         let response = match handled {
             Ok(response) => response.map(Full::new),
             Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
@@ -275,7 +263,7 @@ impl Served {
             return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            let response = status(&self.origins, &self.catalog.roster().report());
+            let response = status(&self.dispatcher.origins, &self.catalog.roster().report());
             return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
@@ -317,15 +305,25 @@ fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Byt
     azure_double_provider::response::json(StatusCode::OK, &body).map(Full::new)
 }
 
+/// `response`, with a body the listener sends.
+fn full(response: Response<Bytes>) -> Response<Full<Bytes>> {
+    response.map(Full::new)
+}
+
 /// Answers 405 with an `Allow` header that lists `methods` in the order their routes are
 /// declared.
-fn method_not_allowed(methods: &[&Method]) -> Response<Full<Bytes>> {
+pub(super) fn method_not_allowed(methods: &[&Method]) -> Response<Bytes> {
     let allow = methods
         .iter()
         .map(|method| method.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
+    let mut response = Response::new(Bytes::from_static(b"Method not allowed.\n"));
+    *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
     response.headers_mut().insert(
         ALLOW,
         HeaderValue::from_str(&allow).expect("method names are valid header text"),
@@ -439,14 +437,14 @@ fn not_found() -> Response<Full<Bytes>> {
 /// path. A `404` would tell a client that the resource doesn't exist, and some clients act on
 /// that: `az group exists` prints `false`. azure-core doesn't retry `501`, so a client reports it
 /// at once.
-fn not_implemented(method: &Method, path: &str) -> Response<Full<Bytes>> {
+pub(super) fn not_implemented(method: &Method, path: &str) -> Response<Bytes> {
     let body = serde_json::json!({
         "error": {
             "code": "NotImplemented",
             "message": format!("Azure Double doesn't emulate {method} {path}."),
         }
     });
-    azure_double_provider::response::json(StatusCode::NOT_IMPLEMENTED, &body).map(Full::new)
+    azure_double_provider::response::json(StatusCode::NOT_IMPLEMENTED, &body)
 }
 
 /// Answers 503 for a request to the listener of a service that isn't running, naming the service

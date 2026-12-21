@@ -37,6 +37,7 @@ mod manage;
 #[cfg(test)]
 mod overlap;
 mod query;
+mod resource_manager;
 mod respond;
 mod routes;
 mod stop;
