@@ -449,6 +449,10 @@ const TESTS: &[harness::Test] = &[
         proof::token_validator_is_a_pinned_client,
     ),
     (
+        "issued_token_validator_is_handed_from_scope_to_build",
+        proof::issued_token_validator_is_handed_from_scope_to_build,
+    ),
+    (
         "implemented_claim_needs_its_tests_run",
         proof::implemented_claim_needs_its_tests_run,
     ),

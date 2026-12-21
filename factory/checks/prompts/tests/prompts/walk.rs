@@ -491,12 +491,11 @@ fn rendered(walk: &Walk, step: &str) -> String {
     fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
 }
 
-/// Clients are only the released SDKs and tools that call the emulated service. The App
-/// Configuration build asked scope and discovery to select a released validator for the
-/// signature, issuer, audience, and lifetime checks the fake makes on the tokens it accepts, and
-/// neither could answer. The build and scope prompts the runner renders say that the crates the
-/// fake uses are internal dependencies, not clients, and the check takes the build that
-/// implements the waiting scenarios without a validator or a question.
+/// The App Configuration build asked scope and discovery to select a released test validator for
+/// tokens the fake only accepts, and neither could answer. The build and scope prompts the runner
+/// renders keep the pinned test validator for tokens the fake issues as a client, need none for
+/// tokens it only accepts, and exclude the crates the fake uses as internal dependencies. The
+/// check takes the build that implements the waiting scenarios without a validator or a question.
 pub(crate) fn fake_dependencies_are_not_clients() {
     let recorded = recorded_app_configuration();
     let asked = &recorded["needs_evidence"]["select-scope"][0];
@@ -515,12 +514,17 @@ pub(crate) fn fake_dependencies_are_not_clients() {
     for step in ["build-the-fake", "select-scope"] {
         let prompt = rendered(&walk, step);
         for rule in [
-            "Clients are only the released SDKs and tools that call the emulated service",
+            "Clients are the released SDKs and tools that call the emulated service, and the pinned test validator for tokens the fake issues, which stays a client",
+            "the fake only accepts",
             "internal dependencies, not clients",
             "`Cargo.lock` pins their versions",
         ] {
             assert!(prompt.contains(rule), "{step} lacks `{rule}`:\n{prompt}");
         }
+        assert!(
+            !prompt.contains("Clients are only"),
+            "{step} excludes the test validator from the clients:\n{prompt}"
+        );
         assert!(
             !prompt.contains("issues or accepts a token"),
             "{step} still asks for a validator of the tokens the fake accepts:\n{prompt}"
