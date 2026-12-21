@@ -1349,7 +1349,9 @@ fn an_optional_input_that_routes_back_is_empty_until_its_step_passes() {
 /// new `notes` then walks the run again before `extra` passes on the new walk. `choose`'s answer
 /// read `extra`, which `choose` declares an optional input and which is absent now, so the walk
 /// reuses the result `choose` passed before `extra` asked. `extra` reads that result, not the
-/// later answer, so the walk reuses `extra`'s question too, and `choose` answers it again.
+/// later answer, so the walk reuses `extra`'s question too, and `choose` answers it again. Under
+/// its own name `choose` reads the result `extra` read when it asked, result 0, not its later
+/// answer, so the question and the step's own output come from one walk.
 #[test]
 fn a_walk_reuses_no_answer_that_read_an_optional_input_absent_now() {
     let s = Scratch::new("optional-routed-walk");
@@ -1377,7 +1379,17 @@ fn a_walk_reuses_no_answer_that_read_an_optional_input_absent_now() {
     let asked = fs::read_to_string(order["inputs"]["extra"].as_str().unwrap()).unwrap();
     assert_eq!(asked, r#"{"needs_evidence": ["Which scope?"]}"#);
     assert_eq!(s.status("r")["walked"], json!({"choose": 0, "extra": 1}));
-    assert_eq!(s.results("r", "choose").len(), 2);
+    let choose = s.results("r", "choose");
+    assert_eq!(choose.len(), 2);
+    let own = order["inputs"]["choose"].as_str().unwrap();
+    assert!(
+        Path::new(own).ends_with(choose[0]["output"].as_str().unwrap()),
+        "{order}"
+    );
+    assert_eq!(
+        fs::read_to_string(own).unwrap(),
+        "{\"expectation\": true}\n"
+    );
 }
 
 /// `extra` also reads `notes`. `choose` answers the question `extra` asked, and the run
@@ -1445,7 +1457,8 @@ fn revalidate_checks_the_result_the_walk_took() {
 /// the second asks both. A `supply` of a new `notes` walks the run again: `scope`'s answers read
 /// `discover`, absent now, so the walk reuses the first `scope`, `discover`, and build results.
 /// The reused first question routes back to `scope`, which reads that question, not the second,
-/// and its answer returns to the build, not on to `discover`, which only the second build asked.
+/// and under its own name the `scope` result the first build read, not a later answer, and its
+/// answer returns to the build, not on to `discover`, which only the second build asked.
 #[test]
 fn a_walk_answers_the_reused_question_and_no_later_one() {
     let s = Scratch::new("route-back-reused");
@@ -1505,6 +1518,12 @@ fn a_walk_answers_the_reused_question_and_no_later_one() {
     assert_eq!(order["step"], "scope", "{order}");
     let asked = fs::read_to_string(order["inputs"]["build"].as_str().unwrap()).unwrap();
     assert_eq!(asked, first);
+    let own = order["inputs"]["scope"].as_str().unwrap();
+    let scope = s.results("r", "scope");
+    assert!(
+        Path::new(own).ends_with(scope[0]["output"].as_str().unwrap()),
+        "{order}"
+    );
     s.submit("r", "scope", r#"{"answered": 3}"#, "1");
     let order = s.next("r");
     assert_eq!(order["step"], "build", "{order}");

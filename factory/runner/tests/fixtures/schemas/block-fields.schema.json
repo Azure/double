@@ -21,6 +21,31 @@
     "numbered_cause": { "type": "object", "properties": { "cause": { "const": 0 } } },
     "numbered_clears": { "type": "object", "properties": { "clears": { "enum": [0, true] } } },
     "numbered_input": { "type": "object", "properties": { "input": { "enum": [1, false] } } },
+    "required_numbered_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "enum": [1, false] } }
+    },
+    "required_string_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "type": "string" } }
+    },
+    "required_nullable_string_input": {
+      "type": "object",
+      "required": ["cause", "clears", "input"],
+      "properties": { "input": { "type": ["string", "null"] } }
+    },
+    "closed_requires_undeclared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears", "note"],
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } }
+    },
+    "unmeasured_cause": {
+      "type": "object",
+      "properties": { "cause": { "type": "string", "minLength": 2, "maxLength": 1 } }
+    },
     "false_cause": { "type": "object", "properties": { "cause": false } },
     "disjoint_cause": {
       "type": "object",

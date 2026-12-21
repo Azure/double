@@ -596,7 +596,7 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently, sit at
 /// a bound, or use an optional field.
-const VALID: [(&str, Edit); 11] = [
+const VALID: [(&str, Edit); 14] = [
     ("service build", |_| {}),
     ("agent step asked again after a commit", |w| {
         step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
@@ -641,6 +641,30 @@ const VALID: [(&str, Edit); 11] = [
         "branch that holds with a fixed block whose input the step reads",
         |w| {
             holds(w, "block-fields.schema.json", "/fixed_read_input");
+        },
+    ),
+    (
+        "branch that holds with an optional input that lists neither a string nor null",
+        |w| {
+            holds(w, "block-fields.schema.json", "/numbered_input");
+        },
+    ),
+    (
+        "branch that holds with a required string input when the step reads a workflow input",
+        |w| {
+            holds(w, "block-fields.schema.json", "/required_string_input");
+        },
+    ),
+    (
+        "branch that holds with a required input that may be null when the step reads no \
+         workflow input",
+        |w| {
+            holds(
+                w,
+                "block-fields.schema.json",
+                "/required_nullable_string_input",
+            );
+            step(w, "select-scope")["inputs"] = json!([]);
         },
     ),
     (
@@ -1244,10 +1268,32 @@ const CASES: &[(&str, &str, Edit)] = &[
         |w| holds(w, "block-fields.schema.json", "/numbered_clears"),
     ),
     (
-        "hold whose input lists neither a string nor null",
-        "step `select-scope`: branch hold `/numbered_input` names a block whose `input` can't be \
-         a string or null",
-        |w| holds(w, "block-fields.schema.json", "/numbered_input"),
+        "hold whose required input lists neither a string nor null",
+        "step `select-scope`: branch hold `/required_numbered_input` names a block whose \
+         required `input` can be neither null nor a workflow input that the step reads",
+        |w| holds(w, "block-fields.schema.json", "/required_numbered_input"),
+    ),
+    (
+        "hold whose required string input names no input of a step that reads no workflow input",
+        "step `select-scope`: branch hold `/required_string_input` names a block whose required \
+         `input` can be neither null nor a workflow input that the step reads",
+        |w| {
+            holds(w, "block-fields.schema.json", "/required_string_input");
+            step(w, "select-scope")["inputs"] = json!([]);
+        },
+    ),
+    (
+        "hold whose closed block requires a field it doesn't declare",
+        "step `select-scope`: branch hold `/closed_requires_undeclared` names a block that \
+         requires `note` and closes its properties without declaring it, so no output can hold \
+         the run",
+        |w| holds(w, "block-fields.schema.json", "/closed_requires_undeclared"),
+    ),
+    (
+        "hold whose cause has a minimum length above its maximum",
+        "step `select-scope`: branch hold `/unmeasured_cause` names a block whose `cause` can't \
+         be a string",
+        |w| holds(w, "block-fields.schema.json", "/unmeasured_cause"),
     ),
     (
         "hold whose cause admits no value",
@@ -1270,7 +1316,7 @@ const CASES: &[(&str, &str, Edit)] = &[
     (
         "hold whose required input names no input the step reads",
         "step `select-scope`: branch hold `/unread_input` names a block whose required `input` \
-         lists no workflow input that the step reads",
+         can be neither null nor a workflow input that the step reads",
         |w| holds(w, "block-fields.schema.json", "/unread_input"),
     ),
     (
@@ -1288,7 +1334,7 @@ const CASES: &[(&str, &str, Edit)] = &[
     (
         "hold whose required input lists null outside its type and an input the step doesn't read",
         "step `select-scope`: branch hold `/typed_null_unread_input` names a block whose required \
-         `input` lists no workflow input that the step reads",
+         `input` can be neither null nor a workflow input that the step reads",
         |w| holds(w, "block-fields.schema.json", "/typed_null_unread_input"),
     ),
     (
@@ -1386,7 +1432,10 @@ const CHECKER_ONLY: &[&str] = &[
     "hold whose cause is an integer",
     "hold whose cause is a constant number",
     "hold whose clears lists no string",
-    "hold whose input lists neither a string nor null",
+    "hold whose required input lists neither a string nor null",
+    "hold whose required string input names no input of a step that reads no workflow input",
+    "hold whose closed block requires a field it doesn't declare",
+    "hold whose cause has a minimum length above its maximum",
     "hold whose cause admits no value",
     "hold whose cause const and enum share no value",
     "hold whose closed block leaves out clears",
@@ -1405,22 +1454,27 @@ const CHECKER_ONLY: &[&str] = &[
 #[test]
 fn validate_reports_each_broken_contract() {
     let scratch = Scratch::new("contract");
+    let mut wrong = Vec::new();
     for (name, edit) in VALID {
         let mut workflow = service_build();
         edit(&mut workflow);
         let output = scratch.validate(&workflow);
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            wrong.push(format!("{name}: refused: {error}"));
+        }
     }
     for (name, finding, edit) in CASES {
         let mut workflow = service_build();
         edit(&mut workflow);
-        let error = rejected(&scratch.validate(&workflow));
-        assert!(error.contains(finding), "{name}: {error}");
+        let output = scratch.validate(&workflow);
+        let error = String::from_utf8_lossy(&output.stderr);
+        if output.status.success() || !error.contains(finding) {
+            let shown = String::from_utf8_lossy(&output.stdout);
+            wrong.push(format!("{name}: {}: {shown}{error}", output.status));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Holds on the blocks of `subset.schema.json`, each with what `runner validate` reports about
@@ -1577,6 +1631,270 @@ fn validate_reads_only_a_stated_subset_of_json_schema_for_a_hold() {
             "{hold}: {error}"
         );
     }
+}
+
+/// The block properties that the generated hold blocks combine, each with a label and its schema,
+/// or `None` where the block doesn't declare it. `versions` is a workflow input that
+/// `select-scope` reads, unless the test empties its inputs, and `target-base` is one it never
+/// reads.
+fn block_fields() -> [Vec<(&'static str, Option<Value>)>; 4] {
+    [
+        vec![
+            ("-", None),
+            ("string", Some(json!({ "type": "string" }))),
+            ("const 0", Some(json!({ "const": 0 }))),
+            (
+                "length 2 to 1",
+                Some(json!({ "type": "string", "minLength": 2, "maxLength": 1 })),
+            ),
+            (
+                "length 1 to 1",
+                Some(json!({ "type": "string", "minLength": 1, "maxLength": 1 })),
+            ),
+        ],
+        vec![("-", None), ("string", Some(json!({ "type": "string" })))],
+        vec![
+            ("-", None),
+            ("false", Some(json!(false))),
+            ("string", Some(json!({ "type": "string" }))),
+            (
+                "string, nullable",
+                Some(json!({ "type": "string", "nullable": true })),
+            ),
+            ("null", Some(json!({ "type": "null" }))),
+            (
+                "string or null",
+                Some(json!({ "type": ["string", "null"] })),
+            ),
+            ("const read", Some(json!({ "const": "versions" }))),
+            ("const unread", Some(json!({ "const": "target-base" }))),
+            (
+                "enum null, unread",
+                Some(json!({ "enum": [null, "target-base"] })),
+            ),
+            (
+                "string, enum null, read",
+                Some(json!({ "type": "string", "enum": [null, "versions"] })),
+            ),
+            (
+                "string, enum null, unread",
+                Some(json!({ "type": "string", "enum": [null, "target-base"] })),
+            ),
+            ("integer", Some(json!({ "type": "integer" }))),
+        ],
+        vec![("-", None), ("string", Some(json!({ "type": "string" })))],
+    ]
+}
+
+/// The `const` or `enum` a generated block lists its values in, with a label, or `None`.
+fn block_listings() -> Vec<(&'static str, Option<(&'static str, Value)>)> {
+    let block = |extra: Value| {
+        let mut block = json!({ "cause": "No outcome.", "clears": "An outcome." });
+        block
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        block
+    };
+    vec![
+        ("-", None),
+        (
+            "const with read input",
+            Some(("const", block(json!({ "input": "versions" })))),
+        ),
+        ("const without input", Some(("const", block(json!({}))))),
+        (
+            "enum of null input with note, unread input",
+            Some((
+                "enum",
+                json!([
+                    block(json!({ "input": null, "note": "n" })),
+                    block(json!({ "input": "target-base" })),
+                ]),
+            )),
+        ),
+    ]
+}
+
+/// Whether the runner holds the run with `block` and its input resumes it: `cause` and `clears`
+/// are strings, and `input` is absent, null, or a workflow input in `resumable`.
+fn holds_the_run(block: &Value, resumable: &[&str]) -> bool {
+    let Some(object) = block.as_object() else {
+        return false;
+    };
+    let text = |field: &str| matches!(object.get(field), Some(Value::String(_)));
+    let resumes = match object.get("input") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(name)) => resumable.contains(&name.as_str()),
+        Some(_) => false,
+    };
+    text("cause") && text("clears") && resumes
+}
+
+/// Blocks to try against each generated schema: every listed block, and blocks with one string
+/// for `cause` and `clears`, every kind of `input`, and a `note` or none. A generated schema
+/// constrains each field by kind and listed values alone, so one value of each kind and each
+/// listed value stand for all the blocks it allows.
+fn candidate_blocks() -> Vec<Value> {
+    let mut blocks: Vec<Value> = Vec::new();
+    for (_, listing) in block_listings() {
+        match listing {
+            Some(("const", block)) => blocks.push(block),
+            Some((_, Value::Array(listed))) => blocks.extend(listed),
+            _ => {}
+        }
+    }
+    let inputs = [
+        None,
+        Some(Value::Null),
+        Some(json!("versions")),
+        Some(json!("target-base")),
+    ];
+    for input in inputs {
+        for note in [None, Some(json!("n"))] {
+            let mut block = json!({ "cause": "c", "clears": "k" });
+            if let Some(input) = &input {
+                block["input"] = input.clone();
+            }
+            if let Some(note) = note {
+                block["note"] = note;
+            }
+            blocks.push(block);
+        }
+    }
+    blocks
+}
+
+/// Every combination of closed properties, required names, field schemas, and listed blocks that
+/// the generated blocks cover, each schema with a label that names its parts.
+fn generated_blocks() -> Vec<(String, Value)> {
+    let names = ["cause", "clears", "input", "note"];
+    let mut blocks = vec![(String::new(), json!({ "type": "object", "properties": {} }))];
+    for (name, choices) in names.into_iter().zip(block_fields()) {
+        let mut grown = Vec::new();
+        for (label, block) in &blocks {
+            for (choice, schema) in &choices {
+                let mut block = block.clone();
+                if let Some(schema) = schema {
+                    block["properties"][name] = schema.clone();
+                }
+                grown.push((format!("{label}{name} {choice}, "), block));
+            }
+        }
+        blocks = grown;
+    }
+    let mut generated = Vec::new();
+    for (label, block) in blocks {
+        for mask in 0..16_u8 {
+            let required: Vec<&str> = (0..4)
+                .filter(|bit| mask & (1 << bit) != 0)
+                .map(|bit| names[bit])
+                .collect();
+            for closed in [false, true] {
+                for (listing, listed) in block_listings() {
+                    // The check refuses a length beside a listed block, which it doesn't measure.
+                    if listed.is_some() && label.starts_with("cause length") {
+                        continue;
+                    }
+                    let mut block = block.clone();
+                    block["required"] = json!(required);
+                    if closed {
+                        block["additionalProperties"] = false.into();
+                    }
+                    if let Some((keyword, value)) = listed {
+                        block[keyword] = value;
+                    }
+                    let label =
+                        format!("{label}required {required:?}, closed {closed}, listed {listing}");
+                    generated.push((label, block));
+                }
+            }
+        }
+    }
+    generated
+}
+
+/// The holds each workflow in the differential test carries. The validator copies the output
+/// schema for each hold it checks, so one schema with thousands of holds runs for minutes.
+const HOLDS_PER_RUN: usize = 32;
+
+/// `runner validate` accepts a hold exactly when some block that the output schema allows holds
+/// the run and resumes it, for every combination of closed properties, required names, field
+/// schemas, listed blocks, and workflow inputs read that the generated blocks cover. boon, a
+/// JSON Schema evaluator, decides which candidate blocks each schema allows.
+#[test]
+fn validate_accepts_a_hold_exactly_when_some_block_can_hold_the_run() {
+    let scratch = Scratch::new("satisfiable");
+    let candidates = candidate_blocks();
+    let blocks = generated_blocks();
+    let mut mismatches = Vec::new();
+    for read in [true, false] {
+        let resumable: &[&str] = if read { &["versions"] } else { &[] };
+        for (chunk, part) in blocks.chunks(HOLDS_PER_RUN).enumerate() {
+            let file = format!("blocks-{read}-{chunk}.schema.json");
+            let mut properties = Map::new();
+            properties.insert(
+                "official_implementation".into(),
+                json!({ "type": "boolean" }),
+            );
+            for (index, (_, block)) in part.iter().enumerate() {
+                properties.insert(format!("p{index}"), block.clone());
+            }
+            let schema = json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": properties,
+            });
+            let path = scratch.0.join("schemas").join(&file);
+            fs::write(&path, schema.to_string()).unwrap();
+            let mut workflow = service_build();
+            let select = step(&mut workflow, "select-scope");
+            select["output_schema"] = format!("schemas/{file}").into();
+            if !read {
+                select["inputs"] = json!([]);
+            }
+            for index in 0..part.len() {
+                let hold = format!("/p{index}");
+                let branch =
+                    json!({ "when": "/official_implementation", "to": "blocked", "hold": hold });
+                push(&mut select["transitions"]["branches"], branch);
+            }
+            let output = scratch.validate(&workflow);
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.success(), error.is_empty(), "{error}");
+            let mut compiler = Compiler::new();
+            let mut schemas = Schemas::new();
+            let path = path.to_str().unwrap();
+            for (index, (label, _)) in part.iter().enumerate() {
+                let finding = error
+                    .lines()
+                    .find(|line| line.contains(&format!("branch hold `/p{index}` ")));
+                if let Some(line) = finding {
+                    assert!(!line.contains(" uses "), "{label}: {line}");
+                }
+                let held = compiler
+                    .compile(&format!("{path}#/properties/p{index}"), &mut schemas)
+                    .unwrap();
+                let satisfiable = candidates.iter().any(|block| {
+                    holds_the_run(block, resumable) && schemas.validate(block, held).is_ok()
+                });
+                if finding.is_none() != satisfiable {
+                    let reads = if read { "versions" } else { "nothing" };
+                    let verdict = finding.unwrap_or("accepted");
+                    mismatches.push(format!(
+                        "{label}, step reads {reads}: satisfiable {satisfiable}, {verdict}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} of {} holds mismatch:\n{}",
+        mismatches.len(),
+        blocks.len() * 2,
+        mismatches.join("\n")
+    );
 }
 
 /// On Windows, `C:x` resolves against drive C's current directory, not the workflow.
