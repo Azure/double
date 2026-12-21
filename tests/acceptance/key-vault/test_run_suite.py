@@ -35,6 +35,8 @@ class ReportTests(unittest.TestCase):
             root = Path(directory)
             for name in ("run_suite.py", "pack.json", "tests.json"):
                 shutil.copyfile(ROOT / name, root / name)
+            # The client image's layout: the shared runner loop sits next to run_suite.py.
+            shutil.copyfile(ROOT.parent / "shared" / "suite_runner.py", root / "suite_runner.py")
             # A process double for the report runner, not a Key Vault client.
             wrapper = root / "driver.py"
             evidence = "request-evidence: " + json.dumps(
