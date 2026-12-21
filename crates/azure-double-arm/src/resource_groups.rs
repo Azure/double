@@ -48,8 +48,8 @@ const LOCATIONS: [&str; 2] = ["westus", "westindia"];
 const GROUP: &str = "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}";
 const GROUPS: &str = "/subscriptions/{subscriptionId}/resourcegroups";
 
-/// The routes this module answers. Resource Manager matches literal segments in any case, so
-/// `resourcegroups` also matches the specification's `resourceGroups`. They name no operation:
+/// The routes this module answers. The Resource Manager host matches literal segments in any
+/// case, so `resourcegroups` also matches `resourceGroups`. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. They name no operation:
 /// the `ResourceGroups` operations are in the `resources` specification at
 /// api-version `2024-11-01`, and the spec pin of Resource Manager holds the `subscriptions` specification.
 pub(crate) fn routes() -> Vec<Route> {

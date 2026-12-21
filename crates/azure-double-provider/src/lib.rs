@@ -130,9 +130,9 @@ pub struct Route {
     /// The path template. Segments are separated by `/`. A segment written `{name}` captures any
     /// non-empty segment, and one written with literal text around the capture, such as
     /// `items(key={key})`, captures the non-empty text between that literal text. Every other
-    /// segment and the literal text around a capture match only themselves, in any ASCII case on the
-    /// [`Host::ResourceManager`] host, whose contract compares the names in a URL without regard to
-    /// case, and in its own case on every other host. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
+    /// segment and the literal text around a capture match only themselves. Literal text matches
+    /// without regard to ASCII case on the [`Host::ResourceManager`] host and in its own case on
+    /// every other host. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
     /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
     /// a route. When a service sends the version as a query parameter, the provider reads it from
     /// the request and answers an unsupported version itself.
