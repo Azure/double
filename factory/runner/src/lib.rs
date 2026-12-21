@@ -7,6 +7,7 @@ mod cli;
 pub mod evidence;
 mod isolate;
 pub mod pointer;
+mod runs_report;
 mod schema {
     pub(crate) mod workflow;
     pub(crate) mod yaml;

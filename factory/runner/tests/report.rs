@@ -1,0 +1,582 @@
+//! `runner report` run as a program on state folders made by the test.
+#![cfg(test)]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+const WORKFLOW: &str = r#"
+name: sample
+inputs: [scope]
+required_checks: []
+start: a
+steps:
+  - id: a
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: b, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: b
+    kind: command
+    command: [git, hash-object, "{input:a}"]
+    inputs: [a]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: c, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: c
+    kind: command
+    command: [git, hash-object, "{input:b}"]
+    inputs: [b]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// A state folder under the system temporary directory, removed when the test ends.
+struct State {
+    root: PathBuf,
+}
+
+impl State {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its scratch directories"
+    )]
+    fn new(name: &str) -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "runner-report-{name}-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("runs")).unwrap();
+        Self { root }
+    }
+
+    fn run(&self, name: &str) -> PathBuf {
+        self.root.join("runs").join(name)
+    }
+
+    /// Writes record version 1 for the run, with the steps in `passed` passed.
+    fn record(&self, name: &str, status: &str, current: &str, passed: &[&str], changed: &[Value]) {
+        self.record_in(WORKFLOW, name, status, current, passed, changed);
+    }
+
+    fn record_in(
+        &self,
+        workflow: &str,
+        name: &str,
+        status: &str,
+        current: &str,
+        passed: &[&str],
+        changed: &[Value],
+    ) {
+        let results: Vec<Value> = passed
+            .iter()
+            .map(|step| {
+                json!({"step": step, "attempt": 1, "inputs": {}, "output": null, "validation": [],
+                    "passed": true, "next": "b", "spent": 0})
+            })
+            .collect();
+        let invocations: Vec<Value> = changed
+            .iter()
+            .map(|change| json!({"command": ["runner"], "at": "2030-01-03T01:00:00Z", "changed": change}))
+            .collect();
+        let record = json!({
+            "run": name, "workflow": workflow,
+            "workdir": "/home/someone/secret-workdir",
+            "status": status, "current": current, "inputs": {},
+            "budget": {"authorized": 0, "spent": 0, "reserved": 0},
+            "pending": null, "blocked": null, "results": results,
+            "transitions": [], "repairs": [], "invocations": invocations,
+        });
+        let dir = self.run(name).join("record");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("1.json"), record.to_string()).unwrap();
+    }
+
+    /// Writes a dispatch attempt; `nano` is the usage it reports, or none for no usage file.
+    fn attempt(&self, run: &Path, step: &str, attempt: u32, nano: Option<u64>, started: &str) {
+        assert!(
+            run.starts_with(&self.root),
+            "a dispatch belongs under the state folder"
+        );
+        let dir = run.join("dispatch").join(step).join(attempt.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        if let Some(nano) = nano {
+            let usage = json!({"totalNanoAiu": nano, "sessionStartTime": started});
+            fs::write(dir.join("usage.json"), usage.to_string()).unwrap();
+        }
+    }
+
+    fn report(&self, json: bool) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_runner"));
+        command
+            .current_dir(&self.root)
+            .args(["report", "--state", "."]);
+        if json {
+            command.arg("--json");
+        }
+        command.output().unwrap()
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn stdout(out: &Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout.clone()).unwrap()
+}
+
+/// The cells of the table row for `run`.
+fn row(table: &str, run: &str) -> Vec<String> {
+    let line = table
+        .lines()
+        .find(|line| line.starts_with('|') && line.split('|').any(|cell| cell.trim() == run))
+        .unwrap_or_else(|| panic!("no row for {run} in\n{table}"));
+    let cells: Vec<&str> = line.trim_matches('|').split(" | ").collect();
+    cells.iter().map(|cell| cell.trim().to_owned()).collect()
+}
+
+/// Two runs of one service: a complete one and one with a single step passed.
+fn two_runs() -> State {
+    let state = State::new("two");
+    let done = state.run("alpha-1");
+    state.record("alpha-1", "complete", "c", &["a", "b", "c"], &[]);
+    state.attempt(
+        &done,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-02T03:05:00.000Z",
+    );
+    state.attempt(
+        &done,
+        "b",
+        1,
+        Some(1_000_000_000),
+        "2030-01-02T04:00:00.000Z",
+    );
+    state.attempt(&done, "b", 2, None, "2030-01-02T04:30:00.000Z");
+    state.attempt(
+        &done,
+        "c",
+        1,
+        Some(3_500_000_000),
+        "2030-01-02T05:00:00.000Z",
+    );
+    fs::write(
+        done.join("guard-ledger.jsonl"),
+        "{\"step\":\"b\",\"at\":\"2030-01-02T04:00:00.1234567Z\"}\n\
+         {\"step\":\"a\",\"at\":\"2030-01-02T03:04:05.5Z\"}\n",
+    )
+    .unwrap();
+    let live = state.run("alpha-2");
+    state.record(
+        "alpha-2",
+        "running",
+        "b",
+        &["a"],
+        &[json!({"acted": {"action": 1}})],
+    );
+    state.attempt(
+        &live,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-03T00:00:00.000Z",
+    );
+    state
+}
+
+#[test]
+fn a_complete_and_an_unfinished_run_show_their_bars_credits_attempts_and_start() {
+    let table = stdout(&two_runs().report(false));
+    let done = row(&table, "alpha-1");
+    assert_eq!(done[0], "alpha");
+    assert_eq!(done[2], "complete");
+    assert_eq!(done[3], "[###] 3/3");
+    assert_eq!(done[5], "6.50");
+    assert_eq!(done[6], "4");
+    assert_eq!(done[7], "2030-01-02T03:04:05Z");
+    assert_eq!(done[8], "none left");
+    let live = row(&table, "alpha-2");
+    assert_eq!(live[2], "running");
+    assert_eq!(live[3], "[#>.] 1/3");
+    assert_eq!(live[4], "b");
+    assert_eq!(live[5], "2.00");
+    assert_eq!(live[6], "1");
+    // No ledger: the start is the earlier of the dispatch and the record's command, and the
+    // run has been going for one hour with one step passed and two to go.
+    assert_eq!(live[7], "2030-01-03T00:00:00Z");
+    assert_eq!(live[8], "~4.00 credits, ~2h 0m");
+    assert!(table.contains("Estimate"), "{table}");
+}
+
+#[test]
+fn a_run_with_a_restore_command_is_reported_and_status_reads_it() {
+    let state = State::new("restore");
+    let run = state.run("beta-1");
+    let restore = json!({"restore": {"record": 3, "step": "a", "reason": "rolled back by hand"}});
+    let unknown = json!({"mystery": {"x": 1}});
+    state.record("beta-1", "running", "a", &[], &[restore, unknown]);
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(1_000_000_000),
+        "2030-01-04T00:00:00.000Z",
+    );
+    let table = stdout(&state.report(false));
+    let cells = row(&table, "beta-1");
+    assert_eq!(cells[2], "running");
+    assert_eq!(cells[5], "1.00");
+    assert!(cells[9].contains("mystery"), "{cells:?}");
+    assert!(!table.contains("rolled back"), "{table}");
+    for command in ["status", "summary"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_runner"))
+            .current_dir(&state.root)
+            .args([command, "--state", ".", "--run", "beta-1"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn backup_copies_inside_a_run_folder_are_not_counted() {
+    let state = State::new("backup");
+    let run = state.run("gamma-1");
+    state.record("gamma-1", "running", "a", &[], &[]);
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(1_000_000_000),
+        "2030-01-04T00:00:00.000Z",
+    );
+    let backup = run.join("state-before-restore-20300104T000000Z");
+    state.attempt(
+        &backup,
+        "a",
+        1,
+        Some(7_000_000_000),
+        "2030-01-04T00:00:00.000Z",
+    );
+    state.attempt(
+        &backup,
+        "a",
+        2,
+        Some(7_000_000_000),
+        "2030-01-04T00:10:00.000Z",
+    );
+    fs::create_dir_all(run.join("operator").join("dispatch").join("a").join("1")).unwrap();
+    let table = stdout(&state.report(false));
+    let cells = row(&table, "gamma-1");
+    assert_eq!(cells[5], "1.00", "{table}");
+    assert_eq!(cells[6], "1", "{table}");
+}
+
+#[test]
+fn the_report_prints_no_absolute_path() {
+    let state = two_runs();
+    let restore = json!({"restore": {"record": 1, "step": "a"}});
+    state.record("alpha-3", "running", "a", &[], &[restore]);
+    for json in [false, true] {
+        let text = stdout(&state.report(json));
+        let root = state.root.to_string_lossy().into_owned();
+        assert!(!text.contains(&root), "{text}");
+        assert!(!text.contains("secret-workdir"), "{text}");
+        assert!(!text.contains("/home"), "{text}");
+        assert!(!text.contains(":\\"), "{text}");
+        assert!(
+            !text
+                .split_whitespace()
+                .any(|word| word.len() > 1 && word.starts_with('/')),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn json_matches_the_table() {
+    let state = two_runs();
+    let table = stdout(&state.report(false));
+    let report: Value = serde_json::from_str(&stdout(&state.report(true))).unwrap();
+    let runs = report["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        let cells = row(&table, run["run"].as_str().unwrap());
+        assert_eq!(cells[0], run["service"].as_str().unwrap());
+        assert_eq!(cells[2], run["status"].as_str().unwrap());
+        let steps = format!("{}/{}", run["steps_passed"], run["steps_total"]);
+        assert!(cells[3].ends_with(&steps), "{cells:?}");
+        assert_eq!(cells[5], format!("{:.2}", run["credits"].as_f64().unwrap()));
+        assert_eq!(cells[6], run["attempts"].to_string());
+        assert_eq!(cells[7], run["started"].as_str().unwrap());
+    }
+    let live = runs.iter().find(|run| run["run"] == "alpha-2").unwrap();
+    assert_eq!(live["estimate"]["credits"].as_f64().unwrap(), 4.0);
+    assert_eq!(live["estimate"]["seconds"], 7200);
+    assert_eq!(live["credits"].as_f64().unwrap(), 2.0);
+}
+
+#[test]
+fn folders_without_a_record_are_counted_and_not_listed() {
+    let state = two_runs();
+    fs::create_dir_all(state.run("notes-only-1")).unwrap();
+    let table = stdout(&state.report(false));
+    assert!(
+        table.contains("1 folders under `runs` have no record"),
+        "{table}"
+    );
+    assert!(!table.contains("notes-only-1"), "{table}");
+}
+
+const BRANCHING: &str = r#"
+name: branching
+inputs: [scope]
+required_checks: []
+start: a
+steps:
+  - id: a
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: b
+      failure: blocked
+      branches:
+        - when: /other
+          to: z
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: z
+    kind: command
+    command: [git, hash-object, "{input:a}"]
+    inputs: [a]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: b
+    kind: command
+    command: [git, hash-object, "{input:a}"]
+    inputs: [a]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+#[test]
+fn the_start_is_the_earliest_of_the_ledger_the_record_and_the_dispatches() {
+    let state = State::new("start");
+    let run = state.run("delta-1");
+    state.record(
+        "delta-1",
+        "running",
+        "b",
+        &["a"],
+        &[json!({"acted": {"action": 1}})],
+    );
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-03T03:00:00.000Z",
+    );
+    fs::write(
+        run.join("guard-ledger.jsonl"),
+        "{\"step\":\"a\",\"at\":\"2030-01-03T05:00:00Z\"}\n",
+    )
+    .unwrap();
+    let cells = row(&stdout(&state.report(false)), "delta-1");
+    // The record's command at 01:00 precedes the ledger's 05:00: four hours, one step, two to go.
+    assert_eq!(cells[7], "2030-01-03T01:00:00Z");
+    assert_eq!(cells[8], "~4.00 credits, ~8h 0m");
+}
+
+#[test]
+fn the_estimate_counts_only_the_steps_the_run_takes() {
+    let state = State::new("branch");
+    let run = state.run("eps-1");
+    state.record_in(
+        BRANCHING,
+        "eps-1",
+        "running",
+        "b",
+        &["a"],
+        &[json!({"acted": {"action": 1}})],
+    );
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-03T00:00:00.000Z",
+    );
+    let cells = row(&stdout(&state.report(false)), "eps-1");
+    // a and b are the path; z is a branch this run doesn't take.
+    assert_eq!(cells[3], "[#>] 1/2");
+    assert_eq!(cells[8], "~2.00 credits, ~1h 0m");
+}
+
+#[test]
+fn a_running_run_with_every_step_passed_has_nothing_left_to_estimate() {
+    let state = State::new("allpassed");
+    let run = state.run("zeta-1");
+    state.record("zeta-1", "running", "c", &["a", "b", "c"], &[]);
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(1_000_000_000),
+        "2030-01-03T00:00:00.000Z",
+    );
+    let cells = row(&stdout(&state.report(false)), "zeta-1");
+    assert_eq!(cells[2], "running");
+    assert_eq!(cells[3], "[###] 3/3");
+    assert_eq!(cells[8], "~0.00 credits, ~0m");
+}
+
+fn runner(state: &State, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_runner"))
+        .current_dir(&state.root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Every command that changes or drives a run, with the flags it needs.
+const WRITING: [&[&str]; 9] = [
+    &["next"],
+    &["run", "--", "true"],
+    &[
+        "submit", "--step", "a", "--output", "out.json", "--spent", "0",
+    ],
+    &["supply", "--input", "scope=scope.txt"],
+    &["authorize", "--amount", "5"],
+    &["settle"],
+    &["revalidate"],
+    &["pin"],
+    &[
+        "act", "--by", "x", "--action", "y", "--reason", "z", "--commit", "c",
+    ],
+];
+
+/// The files in the run's record folder.
+fn versions(state: &State, run: &str) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(state.run(run).join("record"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn an_abandoned_run_is_read_and_no_command_changes_it() {
+    let state = State::new("abandoned");
+    state.record("eta-1", "abandoned", "b", &["a"], &[]);
+    let cells = row(&stdout(&state.report(false)), "eta-1");
+    assert_eq!(cells[2], "abandoned");
+    assert_eq!(cells[8], "none left");
+    let out = runner(&state, &["summary", "--state", ".", "--run", "eta-1"]);
+    assert!(
+        stdout(&out).contains("Terminal state: abandoned."),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        runner(&state, &["status", "--state", ".", "--run", "eta-1"])
+            .status
+            .success()
+    );
+    for command in WRITING {
+        let mut args = vec![command[0], "--state", ".", "--run", "eta-1"];
+        args.extend_from_slice(&command[1..]);
+        let out = runner(&state, &args);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{command:?} succeeded");
+        assert!(error.contains("was abandoned"), "{command:?}: {error}");
+        assert_eq!(versions(&state, "eta-1"), ["1.json"], "{command:?}");
+    }
+}
+
+#[test]
+fn an_unknown_kind_is_read_and_a_command_that_writes_refuses_it() {
+    let state = State::new("unknown");
+    let restore = json!({"restore": {"record": 3, "step": "a", "reason": "by hand"}});
+    let unknown = json!({"mystery": {"x": 1}});
+    state.record("theta-1", "running", "a", &[], &[restore, unknown]);
+    let out = runner(&state, &["summary", "--state", ".", "--run", "theta-1"]);
+    let text = stdout(&out);
+    assert!(
+        text.contains("Restored the run from record version 3, back to step `a`"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Recorded a change of kind `mystery` that this runner doesn't describe"),
+        "{text}"
+    );
+    for command in WRITING {
+        let mut args = vec![command[0], "--state", ".", "--run", "theta-1"];
+        args.extend_from_slice(&command[1..]);
+        let out = runner(&state, &args);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{command:?} succeeded");
+        assert!(error.contains("`mystery`"), "{command:?}: {error}");
+        assert_eq!(versions(&state, "theta-1"), ["1.json"], "{command:?}");
+    }
+}
+
+#[test]
+fn a_malformed_known_kind_is_rejected() {
+    let state = State::new("malformed");
+    state.record(
+        "iota-1",
+        "running",
+        "a",
+        &[],
+        &[json!({"input": {"name": 5}})],
+    );
+    for command in ["status", "summary"] {
+        let out = runner(&state, &[command, "--state", ".", "--run", "iota-1"]);
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{command} succeeded");
+        assert!(error.contains("not valid"), "{command}: {error}");
+    }
+    let table = stdout(&state.report(false));
+    assert!(row(&table, "iota-1")[9].contains("not valid"), "{table}");
+}

@@ -7,6 +7,7 @@ mod finish;
 mod interruption;
 mod pins;
 mod process;
+mod progress;
 mod reask;
 mod recheck;
 mod repairs;
@@ -14,10 +15,11 @@ mod work;
 
 pub(crate) use evidence::ending;
 pub(crate) use interruption::Recovered;
+pub(crate) use progress::Progress;
 
 use process::{limit, outcome};
 
-use super::record::{Block, Cause, Pending, Record, Route, Status, StepResult, Store};
+use super::record::{Block, Cause, Change, Pending, Record, Route, Status, StepResult, Store};
 use crate::schema::{
     workflow::{BLOCKED, Kind, Step, Workflow},
     yaml,
@@ -94,7 +96,36 @@ pub(crate) struct Run {
 }
 
 impl Run {
+    /// Opens a run for a command that changes it. A run an operator ended takes no more
+    /// commands, and a record with a change of a kind this runner doesn't know can only be read:
+    /// either is refused before anything is written.
     pub(crate) fn open(state: &Path, id: &str) -> Result<Self, String> {
+        let run = Self::read(state, id)?;
+        if run.record.status == Status::Abandoned {
+            return Err(format!(
+                "run `{id}` was abandoned, so no command changes it; `status`, `summary`, and \
+                 `report` still read it"
+            ));
+        }
+        let unknown = run
+            .record
+            .invocations
+            .iter()
+            .find_map(|entry| match &entry.changed {
+                Some(other @ Change::Other(_)) => Some(other.kind()),
+                _ => None,
+            });
+        if let Some(kind) = unknown {
+            return Err(format!(
+                "run `{id}`'s record has a `{kind}` change that this runner doesn't know, so no \
+                 command changes the run; `status`, `summary`, and `report` still read it"
+            ));
+        }
+        Ok(run)
+    }
+
+    /// Opens a run to read it, whatever kinds of change its record holds.
+    pub(crate) fn read(state: &Path, id: &str) -> Result<Self, String> {
         let store = Store::open(state, id)?;
         let (version, record) = store.load()?;
         let workflow = parse(&record.workflow)?;
@@ -241,6 +272,9 @@ impl Run {
                     return block
                         .map(Stop::Blocked)
                         .ok_or("blocked without a cause".into());
+                }
+                Status::Abandoned => {
+                    return Err(format!("run `{}` was abandoned", self.record.run));
                 }
                 Status::Running => {}
             }

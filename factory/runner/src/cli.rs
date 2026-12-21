@@ -6,7 +6,7 @@ use crate::{
         machine::{Run, Start, Stop},
         record::{Block, Cause},
     },
-    schema, validate,
+    runs_report, schema, validate,
 };
 use std::{
     env, fmt,
@@ -20,6 +20,8 @@ enum Arity {
     Required,
     Optional,
     Repeated,
+    /// A flag without a value: given or not.
+    Switch,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +77,10 @@ const SOURCE: FlagSpec = FlagSpec::required("--source", "<repository>");
 const BASE: FlagSpec = FlagSpec::required("--base", "<commit>");
 const BRANCH: FlagSpec = FlagSpec::required("--branch", "<name>");
 const DIR: FlagSpec = FlagSpec::required("--dir", "<dir>");
+const JSON: FlagSpec = FlagSpec {
+    arity: Arity::Switch,
+    ..FlagSpec::required("--json", "")
+};
 
 /// The line a command prints on standard output and the status it exits with, or why it failed.
 type Exit = Result<(String, u8), String>;
@@ -176,6 +182,11 @@ const COMMANDS: &[Command] = &[
         options: &[SOURCE, BASE, BRANCH, DIR],
         execute: Execute::Record(isolate),
     },
+    Command {
+        name: "report",
+        options: &[STATE, JSON],
+        execute: Execute::Record(runs),
+    },
 ];
 
 impl Command {
@@ -197,6 +208,7 @@ impl fmt::Display for Command {
                 Arity::Required => write!(f, " {name} {value}")?,
                 Arity::Optional => write!(f, " [{name} {value}]")?,
                 Arity::Repeated => write!(f, " [{name} {value}]...")?,
+                Arity::Switch => write!(f, " [{name}]")?,
             }
         }
         if let Execute::Dispatch(_) = self.execute {
@@ -440,7 +452,8 @@ fn settle(flags: &Flags<'_>) -> Result<String, String> {
 }
 
 fn status(flags: &Flags<'_>) -> Result<String, String> {
-    serde_json::to_string_pretty(&open(flags)?.record).map_err(|error| error.to_string())
+    let run = Run::read(Path::new(flags.one(STATE)), flags.one(RUN))?;
+    serde_json::to_string_pretty(&run.record).map_err(|error| error.to_string())
 }
 
 fn act(flags: &Flags<'_>) -> Result<String, String> {
@@ -451,7 +464,12 @@ fn act(flags: &Flags<'_>) -> Result<String, String> {
 }
 
 fn summary(flags: &Flags<'_>) -> Result<String, String> {
-    Ok(open(flags)?.summary())
+    Ok(Run::read(Path::new(flags.one(STATE)), flags.one(RUN))?.summary())
+}
+
+/// One row for each run in the state directory, as a Markdown table or, with `--json`, as JSON.
+fn runs(flags: &Flags<'_>) -> Result<String, String> {
+    runs_report::report(Path::new(flags.one(STATE)), flags.given(JSON))
 }
 
 /// Creates the repository a run's agents work in, as [`crate::isolate`] describes.
@@ -476,16 +494,19 @@ struct Flags<'a> {
 impl<'a> Flags<'a> {
     fn parse(args: &'a [String], options: &[FlagSpec], line: &'a [String]) -> Option<Self> {
         let mut pairs = Vec::new();
-        for pair in args.chunks(2) {
-            let [name, value] = pair else {
-                return None;
-            };
+        let mut rest = args.iter();
+        while let Some(name) = rest.next() {
             let option = options.iter().find(|option| option.name == name)?;
             if option.arity != Arity::Repeated && pairs.iter().any(|(name, _)| *name == option.name)
             {
                 return None;
             }
-            pairs.push((option.name, value.as_str()));
+            let value = if option.arity == Arity::Switch {
+                ""
+            } else {
+                rest.next()?.as_str()
+            };
+            pairs.push((option.name, value));
         }
         options
             .iter()
@@ -502,6 +523,11 @@ impl<'a> Flags<'a> {
 
     fn optional(&self, option: FlagSpec) -> Option<&str> {
         self.all(option).next()
+    }
+
+    /// Whether a switch was given.
+    fn given(&self, option: FlagSpec) -> bool {
+        self.all(option).next().is_some()
     }
 
     fn all(&self, option: FlagSpec) -> impl Iterator<Item = &str> {

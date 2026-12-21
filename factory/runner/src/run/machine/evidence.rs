@@ -104,6 +104,7 @@ pub(crate) fn ending(record: &Record) -> Ending {
         record.blocked.as_ref().map(|block| block.cause),
     ) {
         (Status::Complete, _) => Ending::Completed,
+        (Status::Abandoned, _) => Ending::Abandoned,
         (Status::Blocked, Some(Cause::Attempts)) => Ending::Failed,
         // A passing step routed to `blocked` stopped the run by design; it did not fail.
         (Status::Blocked, Some(Cause::FailureTransition))
