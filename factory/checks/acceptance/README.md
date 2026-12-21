@@ -9,7 +9,7 @@ Before it starts anything, the check traces each required scenario to its specif
 From the root of an Azure Double checkout, run:
 
 ```console
-cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>] [--control]
+cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>] [--control] [--build-image]
 ```
 
 | Option | Required | Description |
@@ -21,6 +21,7 @@ cargo run --locked -p factory-acceptance-check -- --image <product image> --suit
 | `--timeout` | No | Seconds each runner may take before Podman stops it, as a whole number above zero. Default `600`. |
 | `--control` | No | After the product passes, run the suite against a control product. See [Control run](#control-run). |
 | `--replay` | No | A plan of a service page's demonstrations to run in the product image instead of the suite's clients. See [Replay form](#replay-form). |
+| `--build-image` | No | Run the check's own cargo commands in the pinned build image instead of with the host's cargo. Combines with every form. See [Build image](#build-image). |
 
 For a suite with `addresses`, set the `ACCEPTANCE_TOOLS_IMAGE` environment variable to the suite's `tools` reference. It records that you, not the suite, approve the image that gets `NET_ADMIN`. See [Link-local addresses](#link-local-addresses).
 
@@ -29,7 +30,7 @@ For a suite with `addresses`, set the `ACCEPTANCE_TOOLS_IMAGE` environment varia
 To run the image and suite that a check-and-repair evaluation records, name the evaluation file instead of the image and suite:
 
 ```console
-acceptance --evaluation <evaluation file> --report <report file> [--timeout <seconds>]
+acceptance --evaluation <evaluation file> --report <report file> [--timeout <seconds>] [--build-image]
 ```
 
 The check runs the product image in the evaluation's `package.image` with the suite in its `package.suite`, read relative to the current directory, and turns on `--control`. `--evaluation` can't be combined with `--image` or `--suite`. An evaluation without `package.suite` exits 2 and says to rerun check-and-repair, whose prompt writes the suite and its specification pack. `--image` takes only an image: a value that names an existing file exits 2 and points to `--evaluation`.
@@ -39,7 +40,7 @@ The check runs the product image in the evaluation's `package.image` with the su
 To run a service page's demonstrations on the accepted product, name a plan file:
 
 ```console
-acceptance --replay <plan file> --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>]
+acceptance --replay <plan file> --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>] [--build-image]
 ```
 
 The plan is a JSON object with two arrays: `setup`, the variables a reader sets first, such as `export ENDPOINT=http://127.0.0.1:8080`, and `demonstrations`, the shell commands the page shows in `console` blocks, in page order. Setup runs no command. Each entry must be `NAME=value` or `export NAME=value`, with an upper-case name other than `HOME`, `PATH`, and `PWD`, a value of only letters, digits, and `._:/@%+,=-`, and a name that a demonstration expands as `$NAME` or `${NAME}`. Any other entry is refused before any container starts: the report then records setup status 2 with the reasons, and no demonstration runs. So nothing the page doesn't show can write a configuration file, such as a `.curlrc`, set a variable a program reads without the page expanding it, such as `PYTHONPATH`, or leave a process answering in the product's place. Otherwise the check starts the product and the name recorder from the suite as in [How a run works](#how-a-run-works), steps 2 to 4, and runs the boundary probe of step 6. It then runs one container from the product image in the product's namespace, with Bash as its entry point, a read-only file system with new temporary file systems such as `/tmp`, and only the setup's variables beside the image's own, and doesn't validate the pack or start any client. That container makes a new empty directory under `/tmp` its working and home directory, runs each demonstration there in order in one Bash shell without startup files, and records its exit status and everything it printed. `--timeout` bounds the whole container. `--replay` can't be combined with `--evaluation` or `--control`.
@@ -48,9 +49,33 @@ What a demonstration does itself shows on the page, and the replay doesn't stop 
 
 The report records `setup` as `{"commands", "status", "output"}`, with status 0 when the replay gave the demonstrations the setup's variables and `demonstrations` as one `{"command", "status", "output"}` for each plan command, with a `null` status for a command the container never reached. It records `product`, `images`, `run`, `engine`, `environment`, `inventory`, `destinations`, and `reasons` as an acceptance run does, and `replayed` in place of `accepted`. The check exits 0 when the replay ran inside the boundary with no reasons, whatever each command's status, 1 when it has reasons, and 2 when it couldn't run. The factory's `prompts` check, not this one, compares the page with the transcript.
 
+### Build image
+
+The check runs two cargo commands of its own: the run harness, `cargo xtask run`, and the pack validator, `cargo run -p factory-schemas`. Without `--build-image` they run with the host's cargo, which then compiles with whatever toolchain the host has. With `--build-image` they run in the pinned build image, as the CI job that drives the engine from a container does, so they compile with the toolchain [rust-toolchain.toml](../../../rust-toolchain.toml) pins and this check needs no cargo on the host. The factory's `prompts` check passes `--build-image` from step contract 12, which the service-build workflow's acceptance and replay commands pass, unless `DOUBLE_ACCEPTANCE_HOST_CARGO=1` is set in its environment; that explicit opt-out is the only way such a run keeps the host's cargo.
+
+Each such run provisions its own image from a local toolchain image, and downloads no toolchain. `DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE` names an image on this machine built from [.devcontainer/Containerfile](../../../.devcontainer/Containerfile) with the build arguments [xtask/ci/build-args.sh](../../../xtask/ci/build-args.sh) prints, such as the [dev container](../../../docs/dev-container.md) image; the check never pulls it. That image carries the labels `org.azure.double.base` and `org.azure.double.toolchain`, and the check compares them with the base image [xtask/ci/azure-linux-image](../../../xtask/ci/azure-linux-image) pins and the channel [rust-toolchain.toml](../../../rust-toolchain.toml) pins, both read from the worktree's committed `HEAD`. It fails, naming the missing image or both values of a pin that differs, before it starts a container.
+
+The check clones the committed `HEAD` into a scratch folder, starts a container of the toolchain image as root, and runs [xtask/ci/provision.sh](../../../xtask/ci/provision.sh) `system`, `engine-client`, and `crates` in it with `PORTAL=false`. `system` installs the system packages, and `engine-client` installs the remote Podman client named `podman`, both from the base image's own package repository; with `DOUBLE_INPUT_CACHE`, both install from the cache's system packages with every repository off. `crates` runs `cargo fetch --locked` as `dev`, from crates.io, from the registry a cargo configuration that `DOUBLE_CARGO_CONFIG` names replaces it with, or from the input cache. No step runs rustup, installs cargo-deny, or fetches the advisory database; the check's cargo commands use none of them. Uncommitted changes don't reach the image. Setting both `DOUBLE_INPUT_CACHE` and `DOUBLE_CARGO_CONFIG` is an error. The check commits the container as a temporary image tagged with a key of the toolchain image's ID, the committed tree, and the package source.
+
+So `--build-image` needs, on the machine: rootless Podman; the toolchain image; and either the base image's package repository and a crate source, or an input cache that `cargo xtask input-cache <directory> system` and `cargo xtask input-cache <directory> crates` filled. The system packages include the remote Podman client, so a cache filled before that needs its `system` part filled again.
+
+Each cargo command then runs in a new container of that image with no network, as `dev`, whom `--userns keep-id` maps to the host user, with `CARGO_NET_OFFLINE=true`, `CARGO_INCREMENTAL=0`, and `CARGO_PROFILE_DEV_DEBUG=0`, as the CI job sets. The container mounts the worktree read-only at the same path, or for a Windows drive path such as `C:\src\double`, at `/mnt/c/src/double`, where the Podman machine mounts the drive, and the worktree's `target/hermetic` read-write on top, so the harness's run storage is the worktree's own. The check refuses a network path. It mounts a build cache volume of its own as `CARGO_TARGET_DIR`. Only the run harness gets the engine's socket, so it removes the run's containers through the same engine the check uses; the pack validator, the product, the name recorder, and the clients get none. When the local engine isn't serving its socket, the check starts `podman system service` on a socket in its scratch folder, and fails with the service's output when the service can't start.
+
+Before it starts anything, the check checks that the worktree's `target` and `target/hermetic` are directories inside the worktree that no symbolic link or junction redirects, as the run harness does, and fails otherwise. Each run has its own ID, from the committed tree and a random value, and prints it to standard error as `Build image run ID: <id>`. The check names the container, image, and volume it creates after that ID and labels each of them, and each cargo command's container, with `org.azure.double.acceptance=<id>`.
+
+When the check returns, it stops the service it started and removes the container, image, volume, and scratch folder it created. It removes a resource only when the resource carries its own run's label, so on an engine that several clients share, it never removes another run's resources; a resource with another run's label fails the cleanup instead. Anything an interrupted run leaves behind can be removed by its label, with `label=org.azure.double.acceptance=<id>` for one run or `label=org.azure.double.acceptance` for every run:
+
+```console
+podman rm --force --filter label=org.azure.double.acceptance
+podman image prune --all --force --filter label=org.azure.double.acceptance
+podman volume prune --all --force --filter label=org.azure.double.acceptance
+```
+
+`podman volume prune` removes only anonymous volumes without `--all`, and the build cache volume is a named volume.
+
 ### Run on Windows and macOS
 
-The check needs cargo and rootless Podman on the same Linux system, as on the CI engine host. On Linux, both are on the host, so run the check from a checkout there. On Windows and macOS, run it inside the Podman machine, the Linux virtual machine that Podman uses on those systems, as the machine's own user. This is the one supported way on those systems: the check never runs with a container-engine socket mounted into a container.
+The check needs rootless Podman, and cargo on the same Linux system unless it runs with `--build-image`, as on the CI engine host. On Linux, both are on the host, so run the check from a checkout there. On Windows and macOS without `--build-image`, run it inside the Podman machine, the Linux virtual machine that Podman uses on those systems, as the machine's own user.
 
 [podman-machine.sh](podman-machine.sh) prepares the machine's user, with no system package and no `sudo`, and installs into two places in the user's home:
 
@@ -317,7 +342,7 @@ The unit tests of the probes, the name recorder, the control listener, and the a
 cargo test --locked -p factory-acceptance-check --bin acceptance-tools --test tools
 ```
 
-The other tests start real containers, so they need a running Podman engine, the pinned image that the fixtures name, and the tools image built from [Containerfile](Containerfile). They run only with the `engine` feature. The address tests in [tests/acceptance.rs](tests/acceptance.rs) also need Podman to run rootless, as a suite with `addresses` does, and they read the tools image by digest from `ACCEPTANCE_TOOLS_IMAGE`, which the check also reads as your approval of that image. The commands below read that digest from the image ID the build itself writes with `--iidfile`, so another build under the same tag can't change the image the tests pin.
+The other tests start real containers, so they need a running Podman engine, the pinned image that the fixtures name, and the tools image built from [Containerfile](Containerfile). They run only with the `engine` feature. [tests/build_image_engine.rs](tests/build_image_engine.rs) also needs the toolchain image that `DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE` names, as shown below. The address tests in [tests/acceptance.rs](tests/acceptance.rs) also need Podman to run rootless, as a suite with `addresses` does, and they read the tools image by digest from `ACCEPTANCE_TOOLS_IMAGE`, which the check also reads as your approval of that image. The commands below read that digest from the image ID the build itself writes with `--iidfile`, so another build under the same tag can't change the image the tests pin.
 
 ```bash
 podman pull mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545
@@ -325,6 +350,20 @@ iid="$(mktemp)"
 podman build --build-arg-file <(sh xtask/ci/build-args.sh) --iidfile "$iid" -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
 export ACCEPTANCE_TOOLS_IMAGE="localhost/acceptance-check-tools@$(podman image inspect --format '{{.Digest}}' "$(cat "$iid")")"
 cargo test --locked -p factory-acceptance-check --features engine
+```
+
+[tests/build_image.rs](tests/build_image.rs) runs the check with `--build-image` against stand-ins for Podman and for the tools that provisioning runs, so it needs neither an engine nor a network. It checks the commands the check gives the engine: the provisioning steps and the sources each reaches, the run's names and labels, the mounts and user of each cargo container, the socket service, the ownership check before each removal, the rejection of redirected run storage, and the comparison of the toolchain image's labels with the committed pins:
+
+```console
+cargo test --locked -p factory-acceptance-check --test build_image
+```
+
+[tests/build_image_engine.rs](tests/build_image_engine.rs) runs the check with `--build-image` on a real engine against this worktree, so both cargo commands run in the build image, and checks that the run leaves no labelled resource. It needs the `engine` feature and a toolchain image, and the CI `runtime (acceptance build image)` job runs it:
+
+```bash
+sh xtask/ci/build-args.sh > build-args
+podman build --pull=never --build-arg-file build-args --build-arg INSTALL_CARGO_DENY=false -f .devcontainer/Containerfile -t localhost/double-acceptance-toolchain .devcontainer
+DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE=localhost/double-acceptance-toolchain cargo test --locked -p factory-acceptance-check --features engine --test build_image_engine
 ```
 
 The container tests check the network boundary, the inventory, the client versions in each image, the scenario counts, the trace recorded for a passing run, that two concurrent runs leave each other and a third run's resources alone, that a runner whose results can't be read isn't recorded as run, and that the control run accepts only a recorded failure for each required scenario, rejecting a pass or an error, and rejects a control in which no runner gave results. Every run of the check in the container tests, in `tests/acceptance.rs`, `tests/control_run.rs` and `tests/trace.rs`, sets `CONTAINERS_CONF_OVERRIDE` to a containers.conf file that sets the engine's default capabilities, which `tests/support/mod.rs` writes under the test process's ID. Podman loads that file after its other containers.conf files, so the engine host's own default capability setting doesn't change the capabilities the check's containers start with, and no test changes the host's settings. The address setup test doesn't run the check: it starts its own containers with `podman`, and starts each setup container with `--cap-drop all --cap-add NET_ADMIN`, so that container has exactly `NET_ADMIN`. With Podman's defaults, each session's inventory lists every container it started and adds no reason; with `CAP_NET_ADMIN` added to the defaults, the inventory's findings alone reject a run and a replay, and each reason names only the denied capability. Two control run tests run the check with `--control` and stand-ins for `podman` and `cargo` first on its `PATH`, which pass every call to the real programs: in one, the control product's record lists an added capability, and in the other, the control run's cleanup removes everything and then exits 1. Each finding alone rejects the check. The address tests run [addresses.toml](tests/fixtures/addresses.toml) with and without its two addresses, replay demonstrations that call both addresses, check that each tools container started from the approved image's ID, and run the address setup alone in a disposable namespace, as [Link-local addresses](../../../docs/factory/checks/link-local-addresses.md#sample-suite-and-tests) describes. With the `engine` feature, one run on Azure Linux 4 with Rust 1.100.1, on a virtual x86-64 machine with 16 logical CPUs and 15.6 GiB of memory, took about 2 minutes (135.80 seconds) for `tests/acceptance.rs` and about 35 seconds (35.48 seconds) for `tests/trace.rs`. The whole command took 179 seconds, including 8 seconds to compile.

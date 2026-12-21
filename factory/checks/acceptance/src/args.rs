@@ -3,7 +3,8 @@
 //! `--image` and `--suite` name the product image and the suite file. `--evaluation` names a
 //! check-and-repair evaluation file instead, and the check reads the image and suite from its
 //! `package.image` and `package.suite` and turns on the control run. `--replay` names a file of
-//! demonstrations to replay on the image instead of running the suite's clients.
+//! demonstrations to replay on the image instead of running the suite's clients. `--build-image`
+//! runs the check's own cargo commands in the pinned build image instead of with the host's cargo.
 //!
 //! `ACCEPTANCE_TOOLS_IMAGE` names, by digest, the tools image the operator approves for a suite
 //! with addresses, whose setup container runs that image with `NET_ADMIN`.
@@ -33,6 +34,8 @@ pub struct Args {
     pub replay: Option<PathBuf>,
     /// The tools image the operator approves for address setup, from `ACCEPTANCE_TOOLS_IMAGE`.
     pub tools: Option<String>,
+    /// Whether the check's cargo commands run in the pinned build image.
+    pub build_image: bool,
 }
 
 /// Reads the arguments after the program name.
@@ -44,10 +47,15 @@ pub fn parse() -> Result<Args, String> {
     let tools = env::var(TOOLS_VARIABLE).ok().filter(|t| !t.is_empty());
     let mut found = BTreeMap::new();
     let mut control = false;
+    let mut build_image = false;
     let mut args = env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--control" {
             control = true;
+            continue;
+        }
+        if flag == "--build-image" {
+            build_image = true;
             continue;
         }
         let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -75,7 +83,9 @@ pub fn parse() -> Result<Args, String> {
                 "--evaluation supplies the image and suite, so leave out {flag}"
             ));
         }
-        return evaluation(Path::new(&path), report, timeout, tools);
+        let mut args = evaluation(Path::new(&path), report, timeout, tools)?;
+        args.build_image = build_image;
+        return Ok(args);
     }
     let mut take = |flag: &str| found.remove(flag).ok_or_else(|| format!("missing {flag}"));
     let image = take("--image")?;
@@ -97,6 +107,7 @@ pub fn parse() -> Result<Args, String> {
         control,
         replay,
         tools,
+        build_image,
     })
 }
 
@@ -133,5 +144,6 @@ fn evaluation(
         control: true,
         replay: None,
         tools,
+        build_image: false,
     })
 }

@@ -1,0 +1,656 @@
+//! Where the check's own cargo commands run: the run harness, `cargo xtask run`, and the pack
+//! validator, `cargo run -p factory-schemas`.
+//!
+//! With `--build-image` they run in a build image, as the CI job that drives the engine from a
+//! container does. The check provisions the image for this run with `xtask/ci/provision.sh`, the
+//! script the isolated run uses, from a clone of the worktree's committed `HEAD`. It starts from
+//! the local image [`TOOLCHAIN_IMAGE`] names, which already has the pinned toolchain, such as
+//! the dev container image, after checking that the image's labels name the base image and
+//! toolchain the commit pins. It never pulls an image or downloads a tool: it installs the
+//! system packages and the remote engine client from the image's own package repository, or
+//! from the input cache, and fetches the locked crates from the configured source only. Each
+//! cargo command then runs in a container of that image as `dev`, mapped to the engine's user,
+//! with no network, the worktree mounted read-only, the worktree's `target/hermetic` mounted
+//! read-write, so the harness's run storage is the worktree's own, and a build cache volume.
+//! Only the harness's containers get the engine's socket. Without the flag they run with the
+//! host's cargo.
+//!
+//! The check names its engine resources and checks their ownership as the run harness does,
+//! with a run ID that no other client of the engine shares. Every resource, the cargo
+//! containers too, carries the label [`LABEL`] with the run ID, so an operator can remove what
+//! a killed check left behind, and the check removes only resources that carry it. It removes
+//! the image, the volume, the provisioning container, and the engine service it started when
+//! it returns.
+
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::engine::{output, podman};
+use crate::ownership;
+
+/// Where the engine's socket is mounted in the harness's containers.
+const SOCKET: &str = "/run/podman/podman.sock";
+/// Where the run's build cache is mounted in each container.
+const TARGET: &str = "/cargo-target";
+/// The environment of each container, as the CI job sets it.
+const ENV: [&str; 6] = [
+    "HOME=/home/dev",
+    "PATH=/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "CARGO_NET_OFFLINE=true",
+    "CARGO_INCREMENTAL=0",
+    "CARGO_PROFILE_DEV_DEBUG=0",
+    "CARGO_TARGET_DIR=/cargo-target",
+];
+/// The variable that names the local image with the toolchain `rust-toolchain.toml` pins.
+pub const TOOLCHAIN_IMAGE: &str = "DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE";
+/// The label on every engine resource the check creates for its build image, set to the run ID.
+pub const LABEL: &str = "org.azure.double.acceptance";
+/// The labels of an image built from `.devcontainer/Containerfile` that name its base image and
+/// its Rust toolchain.
+const PINS: [&str; 2] = ["org.azure.double.base", "org.azure.double.toolchain"];
+
+/// Where the check's cargo commands run.
+#[derive(Clone, Debug)]
+pub enum Cargo {
+    /// The host's cargo.
+    Host,
+    /// A container of the provisioned build image.
+    Image(Image),
+}
+
+/// A provisioned build image and how a container of it sees the worktree and the engine.
+#[derive(Clone, Debug)]
+pub struct Image {
+    tag: String,
+    label: String,
+    userns: String,
+    workdir: String,
+    volumes: Vec<String>,
+    socket: String,
+}
+
+/// The engine resources, engine service, and scratch directory the check created for its build
+/// image, each removed when dropped. A resource is removed only while it carries the run's label.
+#[derive(Debug, Default)]
+pub struct Build {
+    id: String,
+    resources: Vec<(&'static str, String)>,
+    service: Option<Child>,
+    scratch: Option<PathBuf>,
+}
+
+impl Build {
+    /// Records the `kind` resource `name` that the check just created, and fails unless it
+    /// carries the run's label.
+    fn created(&mut self, kind: &'static str, name: &str) -> Result<(), String> {
+        self.resources.push((kind, name.to_owned()));
+        if ownership::owned("podman", LABEL, &self.id, kind, name)? {
+            Ok(())
+        } else {
+            Err(format!("the created {kind} {name} is not found"))
+        }
+    }
+
+    /// Removes the `kind` resource `name` if it carries the run's label.
+    fn remove(&mut self, kind: &'static str, name: &str) -> Result<(), String> {
+        self.resources
+            .retain(|(k, n)| (*k, n.as_str()) != (kind, name));
+        if !ownership::owned("podman", LABEL, &self.id, kind, name)? {
+            return Ok(());
+        }
+        let args = match kind {
+            "container" => ["container", "rm", "--force", "--time", "0", name].to_vec(),
+            "image" => ["image", "rm", "--no-prune", name].to_vec(),
+            _ => [kind, "rm", name].to_vec(),
+        };
+        podman(&args).map(drop)
+    }
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.service {
+            stop(child);
+        }
+        while let Some((kind, name)) = self.resources.last().cloned() {
+            if let Err(e) = self.remove(kind, &name) {
+                let _ = writeln!(io::stderr(), "cleanup: {e}");
+            }
+        }
+        if let Some(dir) = &self.scratch
+            && let Err(e) = fs::remove_dir_all(dir)
+        {
+            let _ = writeln!(io::stderr(), "cleanup: {}: {e}", dir.display());
+        }
+    }
+}
+
+/// Stops the engine service: a signal to end, then a kill if it doesn't within five seconds.
+fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+        for _ in 0..50 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+impl Cargo {
+    /// A `cargo` command that runs in the check's working directory without the engine.
+    pub fn command(&self) -> Command {
+        self.cargo(false)
+    }
+
+    /// A `cargo` command for the run harness, which drives the engine.
+    pub fn harness(&self) -> Command {
+        self.cargo(true)
+    }
+
+    fn cargo(&self, engine: bool) -> Command {
+        let Self::Image(image) = self else {
+            return Command::new("cargo");
+        };
+        let mut command = Command::new("podman");
+        command
+            .args(["run", "--rm", "--interactive", "--pull=never"])
+            .args(["--label", &image.label])
+            .args([
+                "--network",
+                "none",
+                "--user",
+                "dev",
+                "--userns",
+                &image.userns,
+            ])
+            .args(["--workdir", &image.workdir]);
+        for volume in &image.volumes {
+            command.args(["--volume", volume]);
+        }
+        if engine {
+            command
+                .arg("--volume")
+                .arg(format!("{}:{SOCKET}", image.socket))
+                .arg("--env")
+                .arg(format!("CONTAINER_HOST=unix://{SOCKET}"));
+        }
+        for var in ENV {
+            command.args(["--env", var]);
+        }
+        command.args([&image.tag, "cargo"]);
+        command
+    }
+}
+
+/// The worktree the check runs in, as the engine's host sees it.
+struct Worktree {
+    /// The worktree's root.
+    root: PathBuf,
+    /// The check's working directory, relative to the root.
+    relative: PathBuf,
+    /// The harness's run storage, `target/hermetic`, checked to be the worktree's own.
+    hermetic: PathBuf,
+}
+
+/// The build image for the worktree that holds the current directory, as [`image`] gives it,
+/// and what the check created for it. Everything the check needs from the machine is checked
+/// before the first engine command.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment; a Unix \
+              socket path must stay short, so the engine service's socket lives in the system's \
+              temporary directory, as the CI job's does"
+)]
+pub fn build_image() -> Result<(Cargo, Build), String> {
+    let cwd = env::current_dir().map_err(|e| e.to_string())?;
+    let root = cwd.ancestors().find(|p| p.join(".git").exists());
+    let root = root.ok_or("the current directory is not in a worktree")?;
+    let toolchain = env::var(TOOLCHAIN_IMAGE)
+        .ok()
+        .filter(|image| !image.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "--build-image needs {TOOLCHAIN_IMAGE} to name a local image with the Rust \
+                 toolchain rust-toolchain.toml pins, such as the dev container image built from \
+                 .devcontainer/Containerfile; the check downloads no toolchain"
+            )
+        })?;
+    let sources = Sources::new(
+        env::var_os("DOUBLE_INPUT_CACHE").as_deref(),
+        env::var_os("DOUBLE_CARGO_CONFIG"),
+    )?;
+    let canonical = root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    let worktree = Worktree {
+        root: host(&canonical),
+        relative: cwd
+            .strip_prefix(root)
+            .map_err(|e| format!("{}: {e}", cwd.display()))?
+            .to_owned(),
+        hermetic: host(&ownership::storage(&canonical, true)?),
+    };
+    let id = ownership::run_id(&canonical);
+    let _ = writeln!(io::stderr(), "Build image run ID: {id}");
+    let mut build = Build::default();
+    build.id = id;
+    let scratch = env::temp_dir().join(format!("double-acceptance-{}", build.id));
+    private_dir(&scratch)?;
+    build.scratch = Some(scratch.clone());
+    let cargo = image(&worktree, &scratch, &toolchain, &sources, &mut build)?;
+    Ok((cargo, build))
+}
+
+/// `path` without the `\\?\` prefix that canonical Windows drive paths carry, which other
+/// programs don't read.
+fn host(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(local) if !local.starts_with(r"UNC\") => PathBuf::from(local),
+        _ => path.to_owned(),
+    }
+}
+
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+#[cfg(not(unix))]
+fn private_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Provisions the build image for `worktree`, and finds or starts the engine service the
+/// harness's containers reach. `scratch` is a private directory the check removes.
+fn image(
+    worktree: &Worktree,
+    scratch: &Path,
+    toolchain: &str,
+    sources: &Sources,
+    build: &mut Build,
+) -> Result<Cargo, String> {
+    let mount = mount(&worktree.root)?;
+    let mut workdir = mount.clone();
+    for part in worktree.relative.components() {
+        workdir.push('/');
+        workdir.push_str(&part.as_os_str().to_string_lossy());
+    }
+    let (tag, user) = provision(&worktree.root, scratch, toolchain, sources, build)?;
+    let label = format!("{LABEL}={}", build.id);
+    let volume = ownership::resource_name(&build.id, "volume", "acceptance-target")?;
+    podman(&["volume", "create", "--label", &label, &volume])?;
+    build.created("volume", &volume)?;
+    let socket = socket(scratch, build)?;
+    Ok(Cargo::Image(Image {
+        tag,
+        label,
+        userns: format!("keep-id:uid={},gid={}", user.0, user.1),
+        workdir,
+        volumes: vec![
+            format!("{}:{mount}:ro", worktree.root.display()),
+            format!("{}:{mount}/target/hermetic", worktree.hermetic.display()),
+            format!("{volume}:{TARGET}"),
+        ],
+        socket,
+    }))
+}
+
+/// The commit or tree `rev` names in the repository at `dir`.
+fn revision(dir: &Path, rev: &str) -> Result<String, String> {
+    output(
+        Command::new("git")
+            .current_dir(dir)
+            .args(["rev-parse", rev]),
+    )
+}
+
+/// Where provisioning gets its packages, as the isolated run takes them: the input cache that
+/// `DOUBLE_INPUT_CACHE` names, mounted read-only at `/input-cache`, or the Cargo settings file
+/// that `DOUBLE_CARGO_CONFIG` names, copied in as the `dev` user's, so `cargo fetch` reads the
+/// machine's configured package source. One of them is required, so no crate comes from a
+/// registry the machine didn't configure.
+#[derive(Debug, Default)]
+struct Sources {
+    cache: Option<String>,
+    config: Option<PathBuf>,
+}
+
+impl Sources {
+    fn new(cache: Option<&OsStr>, config: Option<OsString>) -> Result<Self, String> {
+        let Some(cache) = cache else {
+            let config = config.ok_or(
+                "--build-image fetches the locked crates only from a configured source: set \
+                 DOUBLE_CARGO_CONFIG to a Cargo settings file that names it, or \
+                 DOUBLE_INPUT_CACHE to a filled input cache",
+            )?;
+            return Ok(Self {
+                cache: None,
+                config: Some(PathBuf::from(config)),
+            });
+        };
+        if config.is_some() {
+            return Err("set DOUBLE_INPUT_CACHE or DOUBLE_CARGO_CONFIG, not both".to_owned());
+        }
+        let path = cache
+            .to_str()
+            .filter(|path| Path::new(path).has_root())
+            .ok_or_else(|| {
+                format!(
+                    "DOUBLE_INPUT_CACHE names a directory by its full path on the engine's \
+                     host, not {}",
+                    cache.display()
+                )
+            })?;
+        Ok(Self {
+            cache: Some(format!("{path}:/input-cache:ro")),
+            config: None,
+        })
+    }
+
+    /// What the provisioned packages depend on: the cache's mount or the settings' text.
+    fn key(&self) -> Result<Vec<u8>, String> {
+        match (&self.cache, &self.config) {
+            (Some(cache), _) => Ok(cache.clone().into_bytes()),
+            (None, Some(config)) => {
+                fs::read(config).map_err(|e| format!("{}: {e}", config.display()))
+            }
+            (None, None) => Ok(Vec::new()),
+        }
+    }
+}
+
+/// A clone of the worktree's `HEAD` in `scratch`, with its commit and tree.
+fn checkout(root: &Path, scratch: &Path) -> Result<(PathBuf, String, String), String> {
+    let checkout = scratch.join("checkout");
+    output(
+        Command::new("git")
+            .args([
+                "-c",
+                "core.autocrlf=false",
+                "clone",
+                "--quiet",
+                "--no-local",
+            ])
+            .args(["--depth", "1", "--no-tags"])
+            .arg(root)
+            .arg(&checkout),
+    )?;
+    let commit = revision(&checkout, "HEAD")?;
+    let tree = revision(&checkout, "HEAD^{tree}")?;
+    if commit != revision(root, "HEAD")? {
+        return Err(format!(
+            "the clone of {} is not at its HEAD",
+            root.display()
+        ));
+    }
+    Ok((checkout, commit, tree))
+}
+
+/// The ID of the local `toolchain` image, after checking that its labels name the base image
+/// and Rust toolchain that the clone at `checkout`, of `commit`, pins.
+fn toolchain_image(toolchain: &str, checkout: &Path, commit: &str) -> Result<String, String> {
+    let Ok(text) = podman(&["image", "inspect", toolchain]) else {
+        return Err(format!(
+            "the image {toolchain} that {TOOLCHAIN_IMAGE} names isn't on this machine, and the \
+             check pulls none: build it from .devcontainer/Containerfile with the arguments \
+             xtask/ci/build-args.sh prints"
+        ));
+    };
+    let data: Value = serde_json::from_str(&text).map_err(|e| format!("{toolchain}: {e}"))?;
+    let read = |file: &str| {
+        fs::read_to_string(checkout.join(file)).map_err(|e| format!("{commit}:{file}: {e}"))
+    };
+    let pinned: toml::Table = toml::from_str(&read("rust-toolchain.toml")?)
+        .map_err(|e| format!("{commit}:rust-toolchain.toml: {e}"))?;
+    let pins = [
+        read("xtask/ci/azure-linux-image")?.trim().to_owned(),
+        pinned["toolchain"]["channel"]
+            .as_str()
+            .ok_or_else(|| format!("{commit}:rust-toolchain.toml names no channel"))?
+            .to_owned(),
+    ];
+    let labels = &data[0]["Config"]["Labels"];
+    let built = PINS.map(|label| labels[label].as_str().unwrap_or("none").to_owned());
+    if built != pins {
+        return Err(format!(
+            "the image {toolchain} has the base image {} and Rust toolchain {}, and commit \
+             {commit} pins {} and {}: build it again from .devcontainer/Containerfile with the \
+             arguments xtask/ci/build-args.sh prints",
+            built[0], built[1], pins[0], pins[1]
+        ));
+    }
+    data[0]["Id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("the engine reports no ID for {toolchain}"))
+}
+
+/// Provisions the build image in a networked container of the local `toolchain` image with
+/// `xtask/ci/provision.sh`, as the isolated run does, from a clone of the worktree's `HEAD`, and
+/// returns its tag and the IDs of its `dev` user. The `crates` step downloads no tool, so the
+/// container reaches only the image's package repository and the configured crate source. The
+/// tag names the inputs, the toolchain image, the commit's tree, and the package source, and the
+/// run ID.
+fn provision(
+    root: &Path,
+    scratch: &Path,
+    toolchain: &str,
+    sources: &Sources,
+    build: &mut Build,
+) -> Result<(String, (String, String)), String> {
+    let (checkout, commit, tree) = checkout(root, scratch)?;
+    let inputs = [
+        toolchain_image(toolchain, &checkout, &commit)?.into_bytes(),
+        tree.clone().into_bytes(),
+        sources.key()?,
+    ];
+    let key = ownership::hash(&inputs.join(&0));
+    let tag = ownership::resource_name(&build.id, "image", &format!("acceptance-{key}"))?;
+    let _ = writeln!(
+        io::stderr(),
+        "Provisioning the build image {tag} at {commit}"
+    );
+    let name = ownership::resource_name(&build.id, "container", "acceptance-provision")?;
+    let label = format!("{LABEL}={}", build.id);
+    let mut run = vec![
+        "run",
+        "--pull=never",
+        "--detach",
+        "--name",
+        &name,
+        "--label",
+        &label,
+        "--user",
+        "root",
+    ];
+    if let Some(volume) = &sources.cache {
+        run.extend(["--volume", volume]);
+    }
+    run.extend([toolchain, "sleep", "infinity"]);
+    podman(&run)?;
+    build.created("container", &name)?;
+    podman(&["cp", &checkout.to_string_lossy(), &format!("{name}:/build")])?;
+    let script = "/build/xtask/ci/provision.sh";
+    let dev = [
+        "--user",
+        "dev",
+        "--env",
+        "HOME=/home/dev",
+        "--workdir",
+        "/build",
+    ];
+    podman(&[
+        "exec",
+        "--env",
+        "PORTAL=false",
+        &name,
+        "bash",
+        script,
+        "system",
+    ])?;
+    if let Some(config) = &sources.config {
+        let settings = "/home/dev/.cargo/config.toml";
+        podman(&[
+            "cp",
+            &config.to_string_lossy(),
+            &format!("{name}:{settings}"),
+        ])?;
+        podman(&["exec", &name, "chown", "dev:dev", settings])?;
+    }
+    podman(&["exec", &name, "bash", script, "engine-client"])?;
+    podman(
+        &[
+            &["exec", "--env", "PORTAL=false"][..],
+            &dev,
+            &[&name, "bash", script, "crates", &commit, &tree],
+        ]
+        .concat(),
+    )?;
+    let uid = podman(&["exec", &name, "id", "-u", "dev"])?;
+    let gid = podman(&["exec", &name, "id", "-g", "dev"])?;
+    podman(&["commit", "--change", &format!("LABEL {label}"), &name, &tag])?;
+    build.created("image", &tag)?;
+    build.remove("container", &name)?;
+    Ok((tag, (uid, gid)))
+}
+
+/// The engine's socket as the engine's host sees it, where container mounts are resolved.
+///
+/// A remote engine, such as a Podman machine, serves the socket its client reaches it through,
+/// so the check uses that socket. A local engine's socket is used when it accepts a connection,
+/// as a running `podman.socket` unit's does. Otherwise the check starts `podman system service`
+/// on a socket in `scratch` and stops it when the check returns.
+fn socket(scratch: &Path, build: &mut Build) -> Result<String, String> {
+    let format = "{{.Host.ServiceIsRemote}} {{.Host.RemoteSocket.Path}}";
+    let info = podman(&["info", "--format", format])?;
+    let (remote, path) = info.split_once(' ').unwrap_or((&info, ""));
+    let path = path.trim().trim_start_matches("unix://");
+    if remote == "true" {
+        if path.is_empty() {
+            return Err(format!("the remote engine reports no socket: {info}"));
+        }
+        return Ok(path.to_owned());
+    }
+    if !path.is_empty() && serving(Path::new(path)) {
+        return Ok(path.to_owned());
+    }
+    let private = scratch.join("podman.sock");
+    let log = scratch.join("service.log");
+    let errors = File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let child = Command::new("podman")
+        .args(["system", "service", "--time=0"])
+        .arg(format!("unix://{}", private.display()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(errors)
+        .spawn()
+        .map_err(|e| format!("the engine service could not start: {e}"))?;
+    let child = build.service.insert(child);
+    for _ in 0..100 {
+        if serving(&private) {
+            return Ok(private.to_string_lossy().into_owned());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            let said = fs::read_to_string(&log).unwrap_or_default();
+            return Err(format!(
+                "the engine service could not start: podman system service exited with \
+                 {status}: {}",
+                said.trim()
+            ));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!(
+        "the engine service could not start: no socket at {} after 10 seconds",
+        private.display()
+    ))
+}
+
+/// Whether a service accepts connections on the socket at `path`.
+#[cfg(unix)]
+fn serving(path: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(path).is_ok()
+}
+
+/// Whether a service created the socket at `path`. A local engine on this platform is a test's
+/// stand-in, since the engine of a Windows host is a Podman machine and is remote.
+#[cfg(not(unix))]
+fn serving(path: &Path) -> bool {
+    path.exists()
+}
+
+/// Where a container sees the worktree at `root`: the same path, or for a Windows drive path,
+/// the path under `/mnt` where a Podman machine mounts the drive. A Podman machine mounts no
+/// network share, so a UNC path is refused.
+fn mount(root: &Path) -> Result<String, String> {
+    let text = root.to_string_lossy().replace('\\', "/");
+    let text = match (text.strip_prefix("//?/UNC/"), text.strip_prefix("//?/")) {
+        (Some(share), _) => format!("//{share}"),
+        (None, Some(local)) => local.to_owned(),
+        (None, None) => text,
+    };
+    match text.as_bytes() {
+        [drive, b':', rest @ ..] if drive.is_ascii_alphabetic() => Ok(format!(
+            "/mnt/{}{}",
+            char::from(drive.to_ascii_lowercase()),
+            String::from_utf8_lossy(rest).trim_end_matches('/')
+        )),
+        [b'/', b'/', ..] => Err(format!(
+            "{} is a network path, which a Podman machine can't mount; use a worktree on a drive",
+            root.display()
+        )),
+        _ => Ok(text.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_drives_map_under_mnt() {
+        assert_eq!(
+            mount(Path::new(r"Q:\wt\double")).unwrap(),
+            "/mnt/q/wt/double"
+        );
+        assert_eq!(
+            mount(Path::new(r"c:\Users\a b\double\")).unwrap(),
+            "/mnt/c/Users/a b/double"
+        );
+        assert_eq!(
+            mount(Path::new(r"\\?\D:\src\double")).unwrap(),
+            "/mnt/d/src/double"
+        );
+        assert_eq!(
+            mount(Path::new("/home/dev/double")).unwrap(),
+            "/home/dev/double"
+        );
+    }
+
+    #[test]
+    fn network_paths_are_refused() {
+        let error = mount(Path::new(r"\\server\share\double")).unwrap_err();
+        assert!(error.contains("network path"), "{error}");
+        mount(Path::new(r"\\?\UNC\server\share\double")).unwrap_err();
+    }
+}

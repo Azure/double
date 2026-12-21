@@ -1,10 +1,11 @@
 //! `prompts --run-acceptance` runs the acceptance check on the package the evaluation built.
 use crate::{
     stand_in,
-    support::{Tree, fixture},
+    support::{Tree, WORKFLOW, fixture},
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
+use yaml_rust2::YamlLoader;
 
 /// The suite the evaluation fixture names, relative to the service worktree.
 pub(crate) const SUITE: &str = "tests/acceptance/resource-groups/suite.toml";
@@ -81,4 +82,73 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     ]);
     assert_eq!(usage.code, Some(2), "{}", usage.stderr);
     assert!(usage.stderr.contains("suite"), "{}", usage.stderr);
+}
+
+/// The workflow's acceptance and replay commands pass contract 12, so the acceptance check runs
+/// its cargo commands in the pinned build image. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a
+/// run pinned to a workflow whose commands pass no contract keeps the host's cargo.
+pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
+    let tree = Tree::new("adapter-image");
+    let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
+    let inputs = [
+        (
+            "{input:check-and-repair}",
+            tree.write("evaluation", &fixture("check-and-repair")),
+        ),
+        (
+            "{input:write-service-docs}",
+            tree.write("docs", &fixture("write-service-docs")),
+        ),
+        (
+            "{input:run-acceptance}",
+            tree.write("acceptance", &fixture("run-acceptance")),
+        ),
+    ];
+    let text = fs::read_to_string(tree.work().join(WORKFLOW)).unwrap();
+    let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+    for (step, record) in [
+        ("run-acceptance", "args"),
+        ("replay-demonstrations", "replay-args"),
+    ] {
+        let command = workflow["steps"]
+            .as_vec()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(step))
+            .unwrap()["command"]
+            .as_vec()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|arg| {
+                let arg = arg.as_str().unwrap();
+                inputs
+                    .iter()
+                    .find(|(name, _)| *name == arg)
+                    .map_or_else(|| arg.to_owned(), |(_, path)| path.display().to_string())
+            })
+            .collect::<Vec<_>>();
+        let at = command.iter().position(|arg| arg == "--contract").unwrap();
+        let pinned = [&command[..at], &command[at + 2..]].concat();
+        for (args, vars, image) in [
+            (&command, &[][..], true),
+            (
+                &command,
+                &[("DOUBLE_ACCEPTANCE_HOST_CARGO", "1")][..],
+                false,
+            ),
+            (&pinned, &[][..], false),
+        ] {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let ran = tree.prompts_env(&args, vars);
+            assert_eq!(ran.code, Some(0), "{step}: {}", ran.stderr);
+            let recorded = fs::read_to_string(suite.with_extension(format!("toml.{record}")));
+            let recorded: Vec<String> = serde_json::from_str(&recorded.unwrap()).unwrap();
+            assert_eq!(
+                recorded.iter().any(|arg| arg == "--build-image"),
+                image,
+                "{step} with {vars:?} ran acceptance {recorded:?}"
+            );
+        }
+    }
 }

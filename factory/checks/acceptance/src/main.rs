@@ -23,15 +23,21 @@
 //! page's setup assigns, so the page's output can be compared with what the product printed.
 //! Setup that is anything but such assignments runs nothing. The report is then a transcript; its
 //! exit status is 0 when the replay ran inside the boundary, whatever the commands printed.
+//!
+//! `--build-image` runs the check's own cargo commands, the run harness and the pack validator,
+//! in the pinned build image instead of with the host's cargo; see `toolchain`.
 
 mod args;
 mod control;
 mod engine;
 mod link_local;
+#[path = "../../../../xtask/src/run/ownership.rs"]
+mod ownership;
 mod replay;
 mod session;
 mod setup;
 mod suite;
+mod toolchain;
 mod trace;
 mod verdict;
 mod versions;
@@ -46,11 +52,13 @@ use serde_json::{Value, json};
 use args::Args;
 use engine::{Run, podman};
 use session::Product;
+use toolchain::Cargo;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
-     [--timeout SECONDS] [--control]\n       \
-     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS]\n       \
-     acceptance --replay FILE --image IMAGE --suite FILE --report FILE|- [--timeout SECONDS]";
+     [--timeout SECONDS] [--control] [--build-image]\n       \
+     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS] [--build-image]\n       \
+     acceptance --replay FILE --image IMAGE --suite FILE --report FILE|- [--timeout SECONDS] \
+     [--build-image]";
 
 fn main() -> ExitCode {
     match check() {
@@ -68,15 +76,22 @@ fn check() -> Result<bool, String> {
     let text =
         fs::read_to_string(&args.suite).map_err(|e| format!("{}: {e}", args.suite.display()))?;
     let suite = suite::parse(&text)?;
+    // What the check created for its build image is removed when the check returns.
+    let (cargo, _build) = if args.build_image {
+        let (cargo, build) = toolchain::build_image()?;
+        (cargo, Some(build))
+    } else {
+        (Cargo::Host, None)
+    };
     if let Some(plan) = &args.replay {
-        return replayed(&args, &suite, plan);
+        return replayed(&args, &suite, plan, &cargo);
     }
     let pack = args
         .suite
         .parent()
         .unwrap_or(Path::new(""))
         .join(&suite.pack);
-    let (trace, untraced) = trace::trace(&suite, &pack)?;
+    let (trace, untraced) = trace::trace(&suite, &pack, &cargo)?;
     let clients: Vec<Value> = suite
         .client
         .iter()
@@ -101,7 +116,7 @@ fn check() -> Result<bool, String> {
     if !suite.link_local().is_empty() {
         session::rootless()?;
     }
-    let mut run = Run::start()?;
+    let mut run = Run::start(&cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     report["run"] = json!(run.id);
     report["engine"] = json!(podman(&["--version"]).unwrap_or_default());
@@ -140,14 +155,14 @@ fn check() -> Result<bool, String> {
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.
     if reasons.is_empty() && args.control {
-        control::control(&suite, &args.timeout, &mut report, &mut reasons);
+        control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
     finish(&args, report, &reasons, &summary, "accepted")
 }
 
 /// Replays the demonstrations in the `plan` file on the product, under its setup, and reports the
 /// transcript. The verdict says only whether the replay ran inside the boundary.
-fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, String> {
+fn replayed(args: &Args, suite: &suite::Suite, plan: &Path, cargo: &Cargo) -> Result<bool, String> {
     let text = fs::read_to_string(plan).map_err(|e| format!("{}: {e}", plan.display()))?;
     let plan: replay::Plan =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", plan.display()))?;
@@ -163,7 +178,7 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, Stri
     if !suite.link_local().is_empty() {
         session::rootless()?;
     }
-    let mut run = Run::start()?;
+    let mut run = Run::start(cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     let mut report = json!({"suite": {"name": suite.name, "version": suite.version,
         "file": args.suite}, "product": args.image, "run": run.id,

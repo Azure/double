@@ -3,12 +3,19 @@
 #
 #   system                   Installs the system packages and adds the dev user. Runs as root.
 #   packages <commit> <tree> Installs the tools and the locked packages. Runs as dev in /build.
+#   crates <commit> <tree>   Fetches the locked crates with the toolchain the image already has,
+#                            and downloads no tool. Fails when the image lacks the toolchain
+#                            that rust-toolchain.toml pins. Runs as dev in /build.
 #   fill-system              Downloads the system packages to /out for `cargo xtask input-cache`.
 #                            Runs as root in a fresh container of the pinned image.
+#   engine-client            Installs the remote engine client, named podman, for a container
+#                            that drives the host's engine through its socket. Runs as root,
+#                            after the system step.
 #
 # When the run mounts an input cache at /input-cache, the system and packages steps install the
-# system packages, the crates, and the portal's npm packages from it and from no registry, and
-# fail naming each package the cache lacks.
+# system packages, the remote engine client, the crates, and the portal's npm packages from it
+# and from no registry, and fail naming each package the cache lacks. The engine-client step
+# then checks that the system step installed the client from the cache.
 set -euo pipefail
 
 cache=/input-cache
@@ -21,15 +28,26 @@ missing() {
     exit 1
 }
 
-# Names the image, the machine, and the system package list, so the cache keeps a separate list
+# The remote engine client that the engine-client step installs.
+engine_client_packages() {
+    printf '%s\n' podman-remote
+}
+
+# The system packages and the remote engine client, which the cache keeps together.
+cached_packages() {
+    system_packages
+    engine_client_packages
+}
+
+# Names the image, the machine, and the cached package list, so the cache keeps a separate list
 # of downloads for each.
 system_key() {
-    { cat "$here/azure-linux-image"; uname -m; system_packages; } | sha256sum | cut -d' ' -f1
+    { cat "$here/azure-linux-image"; uname -m; cached_packages; } | sha256sum | cut -d' ' -f1
 }
 
 fill_system() {
     local packages cache_dir
-    mapfile -t packages < <(system_packages)
+    mapfile -t packages < <(cached_packages)
     mkdir -p /out/packages
     # Downloads what `tdnf install` would install here, so the cache holds the same packages that
     # a run with a network installs.
@@ -208,11 +226,24 @@ provision_system() {
     else
         bash "$here/prepare.sh" system
     fi
-    useradd --create-home dev
+    # An image built from .devcontainer/Containerfile already has the dev user.
+    id dev >/dev/null 2>&1 || useradd --create-home dev
     install -d -o dev -g dev /home/dev/.cargo
     chown -R dev:dev /build
 }
 
+# Checks, without the network, that the image has the toolchain rust-toolchain.toml pins.
+installed_toolchain() {
+    local channel
+    channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+    if ! rustup run "$channel" rustc --version >/dev/null 2>&1; then
+        echo "The image lacks the Rust toolchain $channel that rust-toolchain.toml pins. Build it from .devcontainer/Containerfile with the arguments xtask/ci/build-args.sh prints." >&2
+        exit 1
+    fi
+}
+
+# Installs the tools and fetches the locked packages, or with `crates` as $3, only fetches the
+# locked crates with the toolchain the image has.
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
     export PATH="$HOME/.cargo/bin:$PATH"
@@ -222,9 +253,16 @@ provision_packages() {
             restore_npm
         fi
     fi
-    # The offline run includes the portal-assets step and the portal tests, which need the
-    # installed dependencies.
-    bash "$here/prepare.sh" tools
+    if [[ ${3:-} == crates ]]; then
+        # rustup installs no toolchain or component the image lacks.
+        export RUSTUP_AUTO_INSTALL=0
+        installed_toolchain
+        cargo fetch --locked
+    else
+        # The offline run includes the portal-assets step and the portal tests, which need the
+        # installed dependencies.
+        bash "$here/prepare.sh" tools
+    fi
     if [[ -d $cache ]]; then
         git checkout -- portal/package-lock.json
         rm -rf "$HOME/.cache/input-cache-npm"
@@ -245,17 +283,38 @@ provision_packages() {
     cargo metadata --offline --locked --format-version 1 >/dev/null
 }
 
-# xtask/tests/input_cache.rs sources the script to test its functions, so the steps run only
-# when the script runs as a program.
+# With an input cache, the system step installed the client from it with every repository off.
+provision_engine_client() {
+    local packages package
+    mapfile -t packages < <(engine_client_packages)
+    if [[ -d $cache ]]; then
+        for package in "${packages[@]}"; do
+            rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
+        done
+    else
+        tdnf install -y "${packages[@]}"
+        tdnf clean all
+    fi
+    ln -sf /usr/bin/podman-remote /usr/local/bin/podman
+}
+
+main() {
+    case ${1:-} in
+        system) provision_system ;;
+        packages) cd /build && provision_packages "$2" "$3" ;;
+        crates) cd /build && provision_packages "$2" "$3" crates ;;
+        fill-system) fill_system ;;
+        engine-client) provision_engine_client ;;
+        *)
+            echo "Usage: provision.sh system|packages <commit> <tree>|crates <commit> <tree>|fill-system|engine-client" >&2
+            exit 2
+            ;;
+    esac
+}
+
+# The tests source the script to run its functions, so the steps run only when the script runs
+# as a program.
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
     return 0
 fi
-case ${1:-} in
-    system) provision_system ;;
-    packages) cd /build && provision_packages "$2" "$3" ;;
-    fill-system) fill_system ;;
-    *)
-        echo "Usage: provision.sh system|packages <commit> <tree>|fill-system" >&2
-        exit 2
-        ;;
-esac
+main "$@"

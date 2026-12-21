@@ -93,6 +93,10 @@
 //!   failed before. The build's check reads `--input select-scope` and `--input
 //!   discover-behavior` for this rule, and the scenarios check already reads both.
 //!
+//!   From contract 12, acceptance runs inside the CI build image unless
+//!   `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out: the acceptance and replay modes pass the
+//!   `acceptance` check `--build-image`. A run on an earlier contract keeps the host's cargo.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -103,10 +107,10 @@
 //!   a file in the repository. The check also reads the step's earlier result as
 //!   `--input STEP FILE`, and fails a reply that changes any of its fields other than
 //!   `evidence_answers` and `gaps`.
-//! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
+//! - `prompts --run-acceptance --evaluation FILE [--contract N]` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
-//! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE` replays the
-//!   demonstrations of the page the docs output names, read from the working directory, on the
+//! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
+//!   [--contract N]` replays the demonstrations of the page the docs output names, read from the working directory, on the
 //!   image the acceptance report accepted with the suite the evaluation recorded. It runs the
 //!   `acceptance` check's `--replay` mode, prints the transcript, and exits with its status.
 //! - `prompts --coverage-matrix --input NAME FILE... [--details ROW]...` prints a service page's
@@ -167,8 +171,9 @@ use std::{
 const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
                 [--shared PATH]...
-       prompts --run-acceptance --evaluation FILE
+       prompts --run-acceptance --evaluation FILE [--contract N]
        prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
+                [--contract N]
        prompts --coverage-matrix --input NAME FILE... [--details ROW]...
        prompts --service-links DIR";
 
@@ -213,11 +218,13 @@ enum Mode {
     },
     Acceptance {
         evaluation: PathBuf,
+        contract: u8,
     },
     Replay {
         docs: PathBuf,
         evaluation: PathBuf,
         acceptance: PathBuf,
+        contract: u8,
     },
     Matrix {
         inputs: Vec<(String, PathBuf)>,
@@ -268,7 +275,7 @@ fn arguments() -> Result<Mode, String> {
         }
     }
     let links = flags.contains_key("--service-links");
-    let contract = if acceptance || replay || links {
+    let contract = if links {
         None
     } else {
         flags.remove("--contract")
@@ -301,10 +308,12 @@ fn arguments() -> Result<Mode, String> {
             docs: take("--docs")?.into(),
             evaluation: take("--evaluation")?.into(),
             acceptance: take("--acceptance")?.into(),
+            contract,
         }
     } else if acceptance {
         Mode::Acceptance {
             evaluation: take("--evaluation")?.into(),
+            contract,
         }
     } else {
         Mode::Step {
@@ -669,12 +678,16 @@ fn main() -> ExitCode {
                 &format!("step `{step}` output passed its checks"),
             )
         }),
-        Mode::Acceptance { evaluation } => run::acceptance(&evaluation),
+        Mode::Acceptance {
+            evaluation,
+            contract,
+        } => run::acceptance(&evaluation, contract),
         Mode::Replay {
             docs,
             evaluation,
             acceptance,
-        } => run::replay(&docs, &evaluation, &acceptance),
+            contract,
+        } => run::replay(&docs, &evaluation, &acceptance, contract),
         Mode::Matrix { inputs, details } => coverage_matrix(&inputs, &details),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());

@@ -30,6 +30,16 @@ path = "tests/acceptance.rs"
 required-features = ["engine"]
 
 [[test]]
+name = "build_image"
+path = "tests/build_image.rs"
+harness = false
+
+[[test]]
+name = "build_image_engine"
+path = "tests/build_image_engine.rs"
+required-features = ["engine"]
+
+[[test]]
 name = "control_run"
 path = "tests/control_run.rs"
 required-features = ["engine"]

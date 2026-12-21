@@ -43,6 +43,7 @@
           { "context": "runtime (concurrent worktrees)", "integration_id": 15368 },
           { "context": "runtime (dev container CLI)", "integration_id": 15368 },
           { "context": "runtime (input cache)", "integration_id": 15368 },
+          { "context": "runtime (acceptance build image)", "integration_id": 15368 },
           { "context": "Check the built portal pages", "integration_id": 15368 }
         ]
       }

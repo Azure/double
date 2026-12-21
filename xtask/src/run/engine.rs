@@ -4,8 +4,6 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::num::NonZeroU16;
 use std::process::{Command, Output};
 
-use serde_json::Value;
-
 use super::{Kind, Resource, Result, Runtime};
 
 /// The label that marks an engine resource with the ID of the run that created it.
@@ -54,26 +52,13 @@ pub(super) fn create(runtime: Runtime, id: &str, r: &Resource) -> Result<()> {
 }
 
 pub(super) fn owned(runtime: Runtime, id: &str, r: &Resource) -> Result<bool> {
-    let kind = r.kind.name();
-    let out = output(runtime, &[kind, "exists", &r.name])?;
-    if out.status.code() == Some(1) {
-        return Ok(false);
-    }
-    require_success(runtime, out)?;
-    let data: Value = serde_json::from_slice(&invoke(runtime, &[kind, "inspect", &r.name])?)?;
-    let labels = match r.kind {
-        Kind::Network => &data[0]["labels"],
-        Kind::Image | Kind::Container => &data[0]["Config"]["Labels"],
-        _ => &data[0]["Labels"],
-    };
-    if labels[LABEL] != id {
-        return Err(format!(
-            "refusing to remove or adopt {}: ownership label mismatch",
-            r.name
-        )
-        .into());
-    }
-    Ok(true)
+    Ok(super::ownership::owned(
+        runtime.name(),
+        LABEL,
+        id,
+        r.kind.name(),
+        &r.name,
+    )?)
 }
 
 pub(super) fn publish(

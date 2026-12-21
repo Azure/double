@@ -24,14 +24,32 @@ fn on_path(program: &str) -> Command {
     command
 }
 
+/// The contract from which the acceptance check runs its cargo commands in the pinned build image.
+const BUILD_IMAGE: u8 = 12;
+
+/// The `acceptance` command, which under `contract` 12 or later runs its cargo commands in the
+/// pinned build image, unless `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out and keeps the host's cargo.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn acceptance_check(contract: u8) -> Command {
+    let mut command = on_path("acceptance");
+    let host = std::env::var_os("DOUBLE_ACCEPTANCE_HOST_CARGO").is_some_and(|value| value == "1");
+    if contract >= BUILD_IMAGE && !host {
+        command.arg("--build-image");
+    }
+    command
+}
+
 /// Runs `acceptance` on the image and suite the evaluation recorded, with the control run,
 /// prints its report, and returns its exit status, so a rejection reaches the runner as a
 /// failed command.
-pub(crate) fn acceptance(evaluation: &Path) -> Result<ExitCode, String> {
+pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, String> {
     let (image, suite) = package(evaluation)?;
     let image = image.ok_or("the evaluation records no package.image")?;
     let report = scratch("acceptance");
-    let mut command = on_path("acceptance");
+    let mut command = acceptance_check(contract);
     command
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report)
@@ -46,6 +64,7 @@ pub(crate) fn replay(
     docs: &Path,
     evaluation: &Path,
     acceptance: &Path,
+    contract: u8,
 ) -> Result<ExitCode, String> {
     let docs = json(docs)?;
     let doc = text(&docs, "doc");
@@ -70,7 +89,7 @@ pub(crate) fn replay(
     )
     .map_err(|error| format!("cannot write {}: {error}", plan.display()))?;
     let report = scratch("replay");
-    let mut command = on_path("acceptance");
+    let mut command = acceptance_check(contract);
     command
         .arg("--replay")
         .arg(&plan)

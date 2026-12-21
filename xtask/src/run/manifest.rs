@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::ownership::{check_dir, resource_name, run_id, storage, tree_hash};
 use super::{Kind, Port, Result, Runtime, State};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -25,22 +26,7 @@ pub(super) struct Resource {
 
 impl Resource {
     pub fn new(id: &str, kind: Kind, role: &str) -> Result<Self> {
-        if role.is_empty()
-            || role.len() > 32
-            || role.starts_with('-')
-            || role.ends_with('-')
-            || !role
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-        {
-            return Err(
-                "use 1 to 32 lowercase letters or digits, with optional interior hyphens".into(),
-            );
-        }
-        let name = match kind {
-            Kind::Image => format!("localhost/double-{role}:{id}"),
-            _ => format!("double-{id}-{role}"),
-        };
+        let name = resource_name(id, kind.name(), role)?;
         Ok(Self {
             kind,
             role: role.into(),
@@ -59,52 +45,14 @@ pub(super) struct Manifest {
     version: u64,
 }
 
-fn tree_hash(root: &Path) -> String {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for &byte in root.as_os_str().as_encoded_bytes() {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
-    }
-    format!("{hash:016x}")
-}
-
-fn check_dir(dir: &Path) -> Result<()> {
-    if !dir.symlink_metadata()?.file_type().is_dir() || dir.canonicalize()? != dir {
-        return Err("run storage must be a worktree-local directory".into());
-    }
-    Ok(())
-}
-
-fn storage(root: &Path, create: bool) -> Result<PathBuf> {
-    let mut dir = root.to_owned();
-    for component in ["target", "hermetic"] {
-        dir.push(component);
-        if create {
-            match fs::create_dir(&dir) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-                result => result?,
-            }
-        }
-        check_dir(&dir)?;
-    }
-    Ok(dir)
-}
-
 fn parse_version(name: &str) -> Option<u64> {
     name.strip_suffix(".json")?.parse().ok()
 }
 
 impl Manifest {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "tooling draws a unique name, not a reproducible value"
-    )]
     pub fn start(root: &Path, runtime: Runtime) -> Result<Self> {
         let base = storage(root, true)?;
-        let id = format!(
-            "{}-{:016x}",
-            tree_hash(root),
-            RandomState::new().hash_one(root)
-        );
+        let id = run_id(root);
         let dir = base.join(&id);
         fs::create_dir(&dir)?;
         fs::create_dir(dir.join("manifest"))?;

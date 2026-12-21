@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::toolchain::Cargo;
+
 /// The label that marks every engine resource a run owns.
 const LABEL: &str = "org.azure.double.run";
 
@@ -42,9 +44,10 @@ pub fn podman(args: &[&str]) -> Result<String, String> {
     output(Command::new("podman").args(args))
 }
 
-fn xtask(args: &[&str]) -> Result<String, String> {
+fn xtask(cargo: &Cargo, args: &[&str]) -> Result<String, String> {
     output(
-        Command::new("cargo")
+        cargo
+            .harness()
             .args(["xtask", "run"])
             .args(args)
             .args(["--runtime", "podman"]),
@@ -62,17 +65,20 @@ pub struct Run {
     /// The address setup container, the only one allowed an added capability, when the suite
     /// has addresses.
     pub setup: Option<String>,
+    /// Where the harness's commands run.
+    cargo: Cargo,
 }
 
 impl Run {
     /// Starts a harness run for the worktree that holds the current directory.
-    pub fn start() -> Result<Self, String> {
-        let id = xtask(&["start"])?;
+    pub fn start(cargo: &Cargo) -> Result<Self, String> {
+        let id = xtask(cargo, &["start"])?;
         Ok(Self {
             id,
             started: Vec::new(),
             roles: BTreeMap::new(),
             setup: None,
+            cargo: cargo.clone(),
         })
     }
 
@@ -82,7 +88,7 @@ impl Run {
         reason = "tooling reads its configuration from its own command line and environment"
     )]
     pub fn directory(&self, role: &str) -> Result<PathBuf, String> {
-        let name = xtask(&["create", &self.id, "directory", role])?;
+        let name = xtask(&self.cargo, &["create", &self.id, "directory", role])?;
         let cwd = env::current_dir().map_err(|e| e.to_string())?;
         let root = cwd.ancestors().find(|p| p.join(".git").exists());
         let root = root.ok_or("the current directory is not in a worktree")?;
@@ -105,7 +111,7 @@ impl Run {
         network: &str,
         env: &BTreeMap<String, String>,
     ) -> Result<Command, String> {
-        let name = xtask(&["reserve", &self.id, "container", role])?;
+        let name = xtask(&self.cargo, &["reserve", &self.id, "container", role])?;
         let mut command = Command::new("podman");
         command
             .args(["run", "--pull=never", "--no-hosts", "--http-proxy=false"])
@@ -122,6 +128,6 @@ impl Run {
 
     /// Removes everything the harness recorded for the run.
     pub fn cleanup(&self) -> Result<String, String> {
-        xtask(&["cleanup", &self.id])
+        xtask(&self.cargo, &["cleanup", &self.id])
     }
 }
