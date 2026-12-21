@@ -2400,6 +2400,7 @@ dependencies = [
  "azure-double-service-registry",
  "flate2",
  "proc-macro2",
+ "regex",
  "rustix",
  "serde_json",
  "sha2",
