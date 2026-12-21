@@ -44,15 +44,19 @@ impl Registry {
     pub(crate) fn read(file: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(file)
             .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-        let entries = azure_double_service_registry::services(&text)
-            .map_err(|error| format!("{} {error}", file.display()))?;
+        Self::parse(&text, &file.display().to_string())
+    }
+
+    /// The registry in `text`, read from `file`, under the same rules as [`Registry::load`].
+    pub(crate) fn parse(text: &str, file: &str) -> Result<Self, String> {
+        let entries = azure_double_service_registry::services(text)
+            .map_err(|error| format!("{file} {error}"))?;
         let mut services = Vec::new();
         for entry in &entries {
             let (Some(short), Some(name)) = (entry["short"].as_str(), entry["name"].as_str())
             else {
                 return Err(format!(
-                    "{}: every service needs a `short` and a `name`",
-                    file.display()
+                    "{file}: every service needs a `short` and a `name`"
                 ));
             };
             let aliases = entry["aliases"].as_vec().map_or(&[][..], Vec::as_slice);
@@ -61,7 +65,7 @@ impl Registry {
                 .chain(aliases.iter().filter_map(|alias| alias.as_str()))
                 .map(folded)
                 .collect();
-            let at = |error: String| format!("{}: {short}: {error}", file.display());
+            let at = |error: String| format!("{file}: {short}: {error}");
             let paths = azure_double_service_registry::paths(entry).map_err(at)?;
             let provider_crate =
                 azure_double_service_registry::provider_crate(entry).map_err(at)?;
@@ -141,6 +145,13 @@ impl Registry {
             .iter()
             .find(|service| service.short == short)
             .map(|service| service.name.as_str())
+    }
+
+    /// The provider crate directory of every service that registers one.
+    pub(crate) fn crates(&self) -> impl Iterator<Item = &str> {
+        self.services
+            .iter()
+            .filter_map(|service| service.provider_crate.as_deref())
     }
 
     /// Whether `short` is a registered short name, exactly.

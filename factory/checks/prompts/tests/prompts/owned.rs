@@ -169,6 +169,46 @@ fn validate_against(
     service: &str,
     vars: &[(&str, &str)],
 ) -> Checked {
+    let registration =
+        json!({ "service": service, "base": build["base"], "commit": build["base"] });
+    let based = Based {
+        crates: build["base"].as_str().unwrap_or_default(),
+        registration: Some(&registration),
+    };
+    validate_based(tree, build, listed, contract, service, vars, &based)
+}
+
+/// The commits a build-the-fake check reads the build's start from: the protocol crates'
+/// commit, and the registration's output, or `none` for no registration.
+pub(crate) struct Based<'a> {
+    pub(crate) crates: &'a str,
+    pub(crate) registration: Option<&'a Value>,
+}
+
+/// Runs the workflow's build-the-fake check on a build from `base` to `head`, with the
+/// protocol crates' commit and the registration `based` gives.
+pub(crate) fn check_based(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    service: &str,
+    contract: &str,
+    based: &Based<'_>,
+) -> Checked {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    validate_based(tree, &build, &build, contract, service, &[], based)
+}
+
+fn validate_based(
+    tree: &Tree,
+    build: &Value,
+    listed: &Value,
+    contract: &str,
+    service: &str,
+    vars: &[(&str, &str)],
+    based: &Based<'_>,
+) -> Checked {
     let mut build = build.clone();
     for entry in build["scenarios"].as_array_mut().unwrap() {
         if entry["status"] == "not-implemented" {
@@ -183,7 +223,15 @@ fn validate_against(
     let scope = tree.write("input-select-scope", &json!({ "operations": [] }));
     let crates = tree.write(
         "input-build-protocol-crates",
-        &json!({ "base": build["base"], "commit": build["base"], "crates": [] }),
+        &json!({ "base": based.crates, "commit": based.crates, "crates": [] }),
+    );
+    let registration = based.registration.map_or_else(
+        || "none".to_owned(),
+        |registration| {
+            tree.write("input-register-service", registration)
+                .display()
+                .to_string()
+        },
     );
     let mut args: Vec<String> = validation(tree)
         .into_iter()
@@ -193,6 +241,7 @@ fn validate_against(
             "{input:discover-behavior}" => discovery.display().to_string(),
             "{input:select-scope}" => scope.display().to_string(),
             "{input:build-protocol-crates}" => crates.display().to_string(),
+            "{input:register-service}" => registration.clone(),
             _ => arg,
         })
         .collect();

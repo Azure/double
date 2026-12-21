@@ -219,9 +219,16 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
         json!({ "base": base, "commit": base, "crates": [] }).to_string(),
     )
     .unwrap();
+    let registration = scratch.root.join("registration.json");
+    fs::write(
+        &registration,
+        json!({ "service": "graph", "base": base, "commit": base }).to_string(),
+    )
+    .unwrap();
     let given = [
         ("write-and-validate-scenarios", scenarios),
         ("build-protocol-crates", crates),
+        ("register-service", registration),
         ("discover-behavior", discovery),
         ("select-scope", scope),
         ("target-base", target),

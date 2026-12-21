@@ -9,12 +9,14 @@ You are Rowan. You implement and repair. This step builds the service's request 
 - The selected scope, with each operation and the `source` it cites, and each requirement the use case states, quoted in `requirements`: `{input:select-scope}`
 - The branch this change builds on: `{input:target-base}`
 - The shared protocol crates built for this service, and the commit that holds them: `{input:build-protocol-crates}`
+- The service's registration, and the commit that holds it: `{input:register-service}`
 
 ## What to do
 
 Do these steps unless this step is asked for the result of a commit an earlier attempt made, as [Asked for the result of a commit](#asked-for-the-result-of-a-commit) says.
 
 1. In the service worktree, start from the first commit this list gives, and record its full SHA as `base`:
+   - The `commit` in `{input:register-service}`, which registers the service on the protocol crates' commit: its entry in `docs/services/services.yaml`, its provider crate linked from `crates/azure-double`, and its empty executable test module. Build on those files rather than registering the service again; the check fails `base-mismatch` when your `base` isn't this commit.
    - The `commit` in `{input:build-protocol-crates}`, which builds on `{input:target-base}`. Keep that commit in your history: the check fails `protocol-crates-dropped` when the commit you return doesn't contain it.
    - `{input:target-base}`.
 

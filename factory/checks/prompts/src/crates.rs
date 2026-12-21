@@ -964,12 +964,14 @@ fn alone(root: &Path, commit: &str, crates: &[&Value], members: &BTreeSet<String
     defects
 }
 
-/// The service build starts from the commit that holds the protocol crates. When `in_repository`,
-/// as from contract 4, where the build's commit is read from the repository at `root`, the
-/// commit it returns must also contain that commit.
+/// The service build starts from the commit that holds the protocol crates, or from contract 21
+/// the commit that holds the service's registration: the `commit` of `crates`, the output of
+/// the step `from` names. When `in_repository`, as from contract 4, where the build's commit
+/// is read from the repository at `root`, the commit it returns must also contain that commit.
 pub(crate) fn based(
     build: &Value,
     crates: Option<&Value>,
+    from: &str,
     root: &Path,
     in_repository: bool,
 ) -> Vec<Defect> {
@@ -985,7 +987,7 @@ pub(crate) fn based(
     if !base.is_empty() && base != holding {
         defects.push(defect(
             "base-mismatch",
-            format!("the build starts from {base}, not the protocol crates' commit {holding}"),
+            format!("the build starts from {base}, not the {from} commit {holding}"),
         ));
     }
     let commit = text(build, "commit");
@@ -995,7 +997,7 @@ pub(crate) fn based(
     {
         defects.push(defect(
             "protocol-crates-dropped",
-            format!("{commit} doesn't contain the protocol crates' commit {holding}"),
+            format!("{commit} doesn't contain the {from} commit {holding}"),
         ));
     }
     defects

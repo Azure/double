@@ -14,7 +14,9 @@
 # `commit` of Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which
 # is the newest one when it emulates several, the specification `files` at that commit, and, as
 # `optional_version`, the operations whose final version segment a route may leave out.
-# `cargo xtask coverage` reads each pin (../xtask.md).
+# `cargo xtask coverage` reads each pin (../xtask.md). The service-build workflow's
+# register-service step appends the entry of a service the registry doesn't serve, without
+# a `source`, which a maintainer may add; the service's build may not.
 services:
   - short: entra
     name: Microsoft Entra ID

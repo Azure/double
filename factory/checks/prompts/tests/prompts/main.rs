@@ -39,6 +39,7 @@ mod proof;
 mod protocols;
 mod providers;
 mod questions;
+mod register;
 mod replay;
 mod rerun;
 mod stand_in;
@@ -788,6 +789,46 @@ const TESTS: &[harness::Test] = &[
     (
         "provider_must_not_be_the_service_under_build",
         providers::provider_must_not_be_the_service_under_build,
+    ),
+    (
+        "new_service_build_passes_ownership_after_registration",
+        register::new_service_build_passes_ownership_after_registration,
+    ),
+    (
+        "registration_is_idempotent",
+        register::registration_is_idempotent,
+    ),
+    (
+        "registration_refuses_a_taken_name",
+        register::registration_refuses_a_taken_name,
+    ),
+    (
+        "registration_check_refuses_more_than_registration",
+        register::registration_check_refuses_more_than_registration,
+    ),
+    (
+        "pinned_build_needs_no_registration",
+        register::pinned_build_needs_no_registration,
+    ),
+    (
+        "contract_21_build_starts_from_the_registration",
+        register::contract_21_build_starts_from_the_registration,
+    ),
+    (
+        "registration_refuses_each_unready_tree",
+        register::registration_refuses_each_unready_tree,
+    ),
+    (
+        "registration_refuses_a_short_name_that_isnt_a_module",
+        register::registration_refuses_a_short_name_that_isnt_a_module,
+    ),
+    (
+        "failed_registration_commit_leaves_the_tree_clean",
+        register::failed_registration_commit_leaves_the_tree_clean,
+    ),
+    (
+        "registration_check_refuses_each_hand_made_registration",
+        register::registration_check_refuses_each_hand_made_registration,
     ),
     (
         "build_changes_only_its_service_files",

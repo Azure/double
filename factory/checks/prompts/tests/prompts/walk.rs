@@ -625,15 +625,24 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
     let workflow = walk.tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let start = current.find("  # 4. Build the shared crate").unwrap();
-    let end = current.find("  # 5. Build the fake").unwrap();
+    let end = current.find("  # 6. Build the fake").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: build-protocol-crates", "success: build-the-fake")
-        .replace(", build-protocol-crates, target-base]", ", target-base]")
+        .replace(
+            ", build-protocol-crates, register-service, target-base]",
+            ", target-base]",
+        )
         .replace(
             "--input, build-protocol-crates, \"{input:build-protocol-crates}\", ",
             "",
-        );
+        )
+        .replace(
+            "--input, register-service, \"{input:register-service}\", ",
+            "",
+        )
+        .replace("--contract, \"21\"", "--contract, \"19\"");
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
+    assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();
     let out = checked(&walk.run("rg-pinned-build"));
     assert_eq!(out.code, Some(0), "{}", out.stderr);
@@ -674,9 +683,9 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let workflow = work.join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let start = current
-        .find("  # 8. Write the service's user documentation")
+        .find("  # 9. Write the service's user documentation")
         .unwrap();
-    let end = current.find("  # 10. Publish results").unwrap();
+    let end = current.find("  # 11. Publish results").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: write-service-docs", "success: publish-results")
         .replace(", write-service-docs, target-base", ", target-base");

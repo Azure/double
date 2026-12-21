@@ -36,7 +36,7 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "20";
+pub(crate) const CONTRACT: &str = "21";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
@@ -62,11 +62,17 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
         "discover-behavior" => &["select-scope"],
         "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
         "build-protocol-crates" => &["discover-behavior", "select-scope"],
+        "register-service" => &[
+            "select-scope",
+            "build-protocol-crates",
+            "write-and-validate-scenarios",
+        ],
         "build-the-fake" => &[
             "write-and-validate-scenarios",
             "discover-behavior",
             "select-scope",
             "build-protocol-crates",
+            "register-service",
         ],
         "check-and-repair" => &["write-and-validate-scenarios"],
         "run-acceptance" => &[
