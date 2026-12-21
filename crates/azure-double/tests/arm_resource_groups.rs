@@ -34,6 +34,11 @@ const FOREIGN: &str = "bbbbbbbb-0000-4000-8000-000000000003";
 const UNKNOWN: &str = "cccccccc-0000-4000-8000-000000000004";
 const WARNED: &str = "aaaaaaaa-0000-4000-8000-000000000005";
 const GONE: &str = "aaaaaaaa-0000-4000-8000-000000000006";
+/// The case named in the `501` for a `$top` outside the specification's positive `int32`.
+const TOP_OUT_OF_RANGE: &str = "with a $top that isn't one integer from 1 to 2147483647";
+/// The case named in the `501` for a `continuation` that doesn't decode to a group name.
+const MALFORMED_CURSOR: &str =
+    "with a continuation that isn't lowercase hexadecimal spelling a valid group name";
 /// The version Azure CLI 2.94.1 sends for resource groups.
 const VERSION: &str = "api-version=2024-11-01";
 /// The instant every test stops the service clock at before it issues a token.
@@ -630,7 +635,7 @@ fn a_list_selects_groups_by_tag() {
 }
 
 /// A `$filter` the Azure CLI doesn't send, an empty, bare or repeated one, an empty tag value, a
-/// percent-encoded field name, and the paging options each get Azure Double's `501`.
+/// percent-encoded field name, and Azure's `$skiptoken` each get Azure Double's `501`.
 #[test]
 fn a_list_option_without_evidence_is_not_emulated() {
     let server = Server::start();
@@ -663,8 +668,6 @@ fn a_list_option_without_evidence_is_not_emulated() {
             format!("&%24filter={}", encoded("tagname eq 'zzz'")),
             "with a percent-encoded query field name",
         ),
-        ("&$top=1".to_owned(), "with $top"),
-        ("&$top".to_owned(), "with $top"),
         ("&$skiptoken=x".to_owned(), "with $skiptoken"),
     ] {
         assert_not_emulated(&listed(&server, FIRST, &query, &token), case);
@@ -692,6 +695,138 @@ fn a_list_passes_the_gateway_checks() {
     assert_eq!(anonymous.status, 401, "{}", anonymous.body);
     assert_eq!(anonymous.json()["error"]["code"], "AuthenticationFailed");
 }
+
+/// `$top` sets the page size, and following each `nextLink` as it is returns the next groups in
+/// name order with the same filter: a group the filter doesn't select, sorted after the first
+/// match, never appears, a group created before the cursor between pages doesn't appear, and the
+/// last page has no `nextLink`. Each link carries one cursor.
+#[test]
+fn a_list_pages_through_next_links() {
+    let server = Server::start();
+    let token = server.token();
+    for (name, tags) in [
+        ("a1", json!({"team": "x"})),
+        ("a2", json!({})),
+        ("a3", json!({"team": "x"})),
+        ("a4", json!({"team": "x"})),
+    ] {
+        let created = server.send(
+            "PUT",
+            &group(FIRST, name),
+            &json!({"location": "westus", "tags": tags}),
+            Some(&token),
+        );
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+    let origin = server.instance.endpoint("resourceManager");
+    let follow = |answer: &Answer| -> Option<Answer> {
+        let link = answer.json().get("nextLink")?.as_str()?.to_owned();
+        let path = link
+            .strip_prefix(origin.trim_end_matches('/'))
+            .expect("a link on this server");
+        assert_eq!(path.matches("continuation=").count(), 1, "{path}");
+        Some(server.send("GET", path, &Value::Null, Some(&token)))
+    };
+
+    let filter = format!("&$filter={}&$top=1", encoded("tagname eq 'team'"));
+    let mut pages = vec![listed(&server, FIRST, &filter, &token)];
+    let earlier = server.send(
+        "PUT",
+        &group(FIRST, "a0"),
+        &json!({"location": "westus", "tags": {"team": "x"}}),
+        Some(&token),
+    );
+    assert_eq!(earlier.status, 201, "{}", earlier.body);
+    while let Some(next) = follow(pages.last().expect("a page")) {
+        pages.push(next);
+    }
+    let selected: Vec<Vec<String>> = pages.iter().map(names).collect();
+    assert_eq!(selected, [["a1"], ["a3"], ["a4"]]);
+
+    let mut pages = vec![listed(&server, FIRST, "&$top=3", &token)];
+    while let Some(next) = follow(pages.last().expect("a page")) {
+        pages.push(next);
+    }
+    let all: Vec<Vec<String>> = pages.iter().map(names).collect();
+    assert_eq!(all, [vec!["a0", "a1", "a2"], vec!["a3", "a4"]]);
+}
+
+/// A `$top` that isn't one integer from 1 to 2147483647, and a `continuation` that is repeated
+/// or isn't lowercase hexadecimal spelling a valid group name in UTF-8, get Azure Double's `501`.
+#[test]
+fn a_page_option_without_evidence_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    for (query, case) in [
+        ("&$top=0", TOP_OUT_OF_RANGE),
+        ("&$top=-1", TOP_OUT_OF_RANGE),
+        ("&$top=x", TOP_OUT_OF_RANGE),
+        ("&$top=", TOP_OUT_OF_RANGE),
+        ("&$top", TOP_OUT_OF_RANGE),
+        ("&$top=1&$top=2", "with more than one $top"),
+        ("&%24top=1", "with a percent-encoded query field name"),
+        ("&continuation=6", MALFORMED_CURSOR),
+        ("&continuation=6G", MALFORMED_CURSOR),
+        ("&continuation=4A", MALFORMED_CURSOR),
+        ("&continuation=", MALFORMED_CURSOR),
+        ("&continuation=c2bd", MALFORMED_CURSOR),
+        (
+            "&continuation=61&continuation=62",
+            "with more than one continuation",
+        ),
+    ] {
+        assert_not_emulated(&listed(&server, FIRST, query, &token), case);
+    }
+}
+
+/// The pinned specification defines `$top` as `int32`, so the largest page size served is
+/// 2147483647 on every build; a larger `$top`, or `0`, gets Azure Double's `501`.
+#[test]
+fn a_top_outside_positive_int32_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "a1"),
+        &json!({"location": "westus"}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    for query in ["&$top=2147483648", "&$top=0", "&$top=18446744073709551616"] {
+        assert_not_emulated(&listed(&server, FIRST, query, &token), TOP_OUT_OF_RANGE);
+    }
+    assert_eq!(
+        names(&listed(&server, FIRST, "&$top=2147483647", &token)),
+        ["a1"]
+    );
+}
+
+/// A `continuation` is honored whoever made it: a well-formed cursor that names a valid group,
+/// even one that doesn't exist and that no `nextLink` carried, starts the page after that name.
+#[test]
+fn a_well_formed_cursor_is_honored_whoever_made_it() {
+    let server = Server::start();
+    let token = server.token();
+    for name in ["a1", "a2", "a3"] {
+        let created = server.send(
+            "PUT",
+            &group(FIRST, name),
+            &json!({"location": "westus"}),
+            Some(&token),
+        );
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+    // `6131` is `a1` and `613135` is `a15`, which no group has.
+    assert_eq!(
+        names(&listed(&server, FIRST, "&continuation=6131", &token)),
+        ["a2", "a3"]
+    );
+    assert_eq!(
+        names(&listed(&server, FIRST, "&continuation=613135", &token)),
+        ["a2", "a3"]
+    );
+}
+
 /// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` and
 /// `DELETE` of a group stay unrouted, and a `HEAD` isn't a write, so none is an event.
 #[test]
