@@ -163,7 +163,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
     }
 }
 
-/// The newest step contract this check knows. Contract 9 adds routed questions.
+/// The newest step contract this check knows.
 const CURRENT: u8 = 10;
 
 /// The steps that route back to select-scope and discover-behavior with questions.

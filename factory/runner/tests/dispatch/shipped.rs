@@ -96,14 +96,14 @@ fn workflow(work: &Path) -> String {
         .trim();
     format!(
         "name: flow
-inputs: [write-and-validate-scenarios, discover-behavior]
+inputs: [write-and-validate-scenarios, discover-behavior, select-scope]
 required_checks: [scenarios]
 start: build
 steps:
   - id: build
     kind: agent
     agent: Rowan
-    inputs: [write-and-validate-scenarios, discover-behavior]
+    inputs: [write-and-validate-scenarios, discover-behavior, select-scope]
     ask_again_after_commit: true
     output_schema: result.schema.json
     {validation}
@@ -179,6 +179,8 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     fs::write(&scenarios, scenarios_for(&build).to_string()).unwrap();
     let discovery = scratch.root.join("discovery.json");
     fs::write(&discovery, json!({ "read": [READ] }).to_string()).unwrap();
+    let scope = scratch.root.join("scope.json");
+    fs::write(&scope, json!({}).to_string()).unwrap();
 
     let prompts = prompts_binary();
     scratch.use_checks(prompts.parent().unwrap());
@@ -191,8 +193,10 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     }));
     let scenarios = format!("write-and-validate-scenarios={}", scenarios.display());
     let discovery = format!("discover-behavior={}", discovery.display());
+    let scope = format!("select-scope={}", scope.display());
     let args = ["--workflow", "flow.yaml", "--budget", "20"];
-    let args = [&args[..], &["--input", &scenarios, "--input", &discovery]].concat();
+    let inputs = ["--input", &scenarios, "--input", &discovery, "--input", &scope];
+    let args = [&args[..], &inputs[..]].concat();
     let out = scratch.launch("shipped-unlisted", &args);
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
     assert!(out.status.success(), "{shown}");
