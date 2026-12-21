@@ -86,7 +86,9 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
 
 /// The workflow's acceptance and replay commands pass contract 12, so the acceptance check runs
 /// its cargo commands in the pinned build image. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a
-/// run pinned to a workflow whose commands pass no contract keeps the host's cargo.
+/// run on an earlier contract, or pinned to a workflow whose commands pass no contract, keeps the
+/// host's cargo unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the
+/// check runs.
 pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
     let tree = Tree::new("adapter-image");
     let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
@@ -130,24 +132,42 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
             .collect::<Vec<_>>();
         let at = command.iter().position(|arg| arg == "--contract").unwrap();
         let pinned = [&command[..at], &command[at + 2..]].concat();
+        let mut earlier = command.clone();
+        "10".clone_into(&mut earlier[at + 1]);
+        let host = ("DOUBLE_ACCEPTANCE_HOST_CARGO", "1");
+        let opt_in = ("DOUBLE_ACCEPTANCE_BUILD_IMAGE", "1");
         for (args, vars, image) in [
-            (&command, &[][..], true),
-            (
-                &command,
-                &[("DOUBLE_ACCEPTANCE_HOST_CARGO", "1")][..],
-                false,
-            ),
-            (&pinned, &[][..], false),
+            (&command, &[][..], Some(true)),
+            (&command, &[host][..], Some(false)),
+            (&command, &[opt_in][..], Some(true)),
+            (&pinned, &[][..], Some(false)),
+            (&pinned, &[opt_in][..], Some(true)),
+            (&earlier, &[][..], Some(false)),
+            (&earlier, &[opt_in][..], Some(true)),
+            (&earlier, &[host, opt_in][..], None),
+            (&command, &[host, opt_in][..], None),
         ] {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let record = suite.with_extension(format!("toml.{record}"));
+            let _ = fs::remove_file(&record);
             let ran = tree.prompts_env(&args, vars);
-            assert_eq!(ran.code, Some(0), "{step}: {}", ran.stderr);
-            let recorded = fs::read_to_string(suite.with_extension(format!("toml.{record}")));
-            let recorded: Vec<String> = serde_json::from_str(&recorded.unwrap()).unwrap();
+            let Some(image) = image else {
+                assert_eq!(ran.code, Some(2), "{step} with {vars:?}: {}", ran.stderr);
+                assert!(
+                    ran.stderr.contains("DOUBLE_ACCEPTANCE_HOST_CARGO=1 and DOUBLE_ACCEPTANCE_BUILD_IMAGE=1 are both set"),
+                    "{step} with {vars:?}: {}",
+                    ran.stderr
+                );
+                assert!(!record.exists(), "{step} with {vars:?} ran acceptance");
+                continue;
+            };
+            assert_eq!(ran.code, Some(0), "{step} with {vars:?}: {}", ran.stderr);
+            let recorded: Vec<String> =
+                serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
             assert_eq!(
                 recorded.iter().any(|arg| arg == "--build-image"),
                 image,
-                "{step} with {vars:?} ran acceptance {recorded:?}"
+                "{step} {args:?} with {vars:?} ran acceptance {recorded:?}"
             );
         }
     }

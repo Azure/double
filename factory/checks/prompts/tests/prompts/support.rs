@@ -217,13 +217,15 @@ impl Tree {
     }
 
     /// Runs `prompts` in the copy with `args` and the environment variables `vars`. The
-    /// acceptance check's opt-out from the build image is set only when `vars` sets it.
+    /// acceptance check's opt-out from and opt-in to the build image are set only when `vars` sets
+    /// them.
     pub(crate) fn prompts_env(&self, args: &[&str], vars: &[(&str, &str)]) -> Checked {
         let out = Command::new(env!("CARGO_BIN_EXE_prompts"))
             .args(args)
             .current_dir(self.work())
             .env("PATH", self.path())
             .env_remove("DOUBLE_ACCEPTANCE_HOST_CARGO")
+            .env_remove("DOUBLE_ACCEPTANCE_BUILD_IMAGE")
             .envs(vars.iter().copied())
             .stdin(Stdio::null())
             .output()

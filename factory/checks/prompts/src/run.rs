@@ -29,17 +29,26 @@ const BUILD_IMAGE: u8 = 12;
 
 /// The `acceptance` command, which under `contract` 12 or later runs its cargo commands in the
 /// pinned build image, unless `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out and keeps the host's cargo.
+/// `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts a run on an earlier contract in; it changes only where
+/// cargo runs, not what is checked. Setting both is an error.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment"
 )]
-fn acceptance_check(contract: u8) -> Command {
+fn acceptance_check(contract: u8) -> Result<Command, String> {
+    let set = |name| std::env::var_os(name).is_some_and(|value| value == "1");
+    let host = set("DOUBLE_ACCEPTANCE_HOST_CARGO");
+    let image = set("DOUBLE_ACCEPTANCE_BUILD_IMAGE");
+    if host && image {
+        return Err("DOUBLE_ACCEPTANCE_HOST_CARGO=1 and DOUBLE_ACCEPTANCE_BUILD_IMAGE=1 are both set; \
+             set at most one: the first keeps the host's cargo, the second runs cargo in the build image"
+            .to_owned());
+    }
     let mut command = on_path("acceptance");
-    let host = std::env::var_os("DOUBLE_ACCEPTANCE_HOST_CARGO").is_some_and(|value| value == "1");
-    if contract >= BUILD_IMAGE && !host {
+    if image || (contract >= BUILD_IMAGE && !host) {
         command.arg("--build-image");
     }
-    command
+    Ok(command)
 }
 
 /// Runs `acceptance` on the image and suite the evaluation recorded, with the control run,
@@ -49,7 +58,7 @@ pub(crate) fn acceptance(evaluation: &Path, contract: u8) -> Result<ExitCode, St
     let (image, suite) = package(evaluation)?;
     let image = image.ok_or("the evaluation records no package.image")?;
     let report = scratch("acceptance");
-    let mut command = acceptance_check(contract);
+    let mut command = acceptance_check(contract)?;
     command
         .args(["--image", &image, "--suite", &suite, "--report"])
         .arg(&report)
@@ -89,7 +98,7 @@ pub(crate) fn replay(
     )
     .map_err(|error| format!("cannot write {}: {error}", plan.display()))?;
     let report = scratch("replay");
-    let mut command = acceptance_check(contract);
+    let mut command = acceptance_check(contract)?;
     command
         .arg("--replay")
         .arg(&plan)

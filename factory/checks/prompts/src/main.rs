@@ -95,7 +95,9 @@
 //!
 //!   From contract 12, acceptance runs inside the CI build image unless
 //!   `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out: the acceptance and replay modes pass the
-//!   `acceptance` check `--build-image`. A run on an earlier contract keeps the host's cargo.
+//!   `acceptance` check `--build-image`. A run on an earlier contract keeps the host's cargo
+//!   unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in, which changes only where cargo runs.
+//!   Setting both variables exits 2.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
