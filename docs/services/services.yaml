@@ -76,6 +76,7 @@ services:
     name: Managed identities for Azure resources
     source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview
     aliases: []
+    provider_crate: azure-double-managed-identity
     paths:
       - crates/azure-double/src/managed_identity.rs
       - crates/azure-double/src/managed_identity/**

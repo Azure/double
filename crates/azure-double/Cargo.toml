@@ -28,6 +28,7 @@ azure-double-flags = { version = "0.1.0", path = "../azure-double-flags" }
 azure-double-guid = { version = "0.1.0", path = "../azure-double-guid" }
 azure-double-keyvault = { version = "0.1.0", path = "../azure-double-keyvault" }
 azure-double-mail = { version = "0.1.0", path = "../azure-double-mail" }
+azure-double-managed-identity = { version = "0.1.0", path = "../azure-double-managed-identity" }
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }

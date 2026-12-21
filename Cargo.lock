@@ -115,6 +115,7 @@ dependencies = [
  "azure-double-guid",
  "azure-double-keyvault",
  "azure-double-mail",
+ "azure-double-managed-identity",
  "azure-double-monitor",
  "azure-double-provider",
  "azure-double-state",
@@ -261,6 +262,13 @@ dependencies = [
  "azure-double-state",
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "azure-double-managed-identity"
+version = "0.1.0"
+dependencies = [
+ "azure-double-provider",
 ]
 
 [[package]]
