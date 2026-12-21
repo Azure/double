@@ -9,7 +9,7 @@
     "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
     "count": { "type": "integer", "minimum": 0 },
     "evidence_question": {
-      "description": "Information the build needs and an earlier step should have produced, such as how the service treats an empty list or a paging token.",
+      "description": "Information the build or the scenarios need and an earlier step should have produced, such as how the service treats an empty list or a paging token.",
       "type": "object",
       "additionalProperties": false,
       "required": ["question"],
@@ -19,7 +19,7 @@
       }
     },
     "evidence_answers": {
-      "description": "One entry for each question the build routed back to this step, with the question as the build wrote it: the `answer` and the locations that settle it, or a `gap` that says no source settles it, with the locations read. From contract 7, each location is an `https://` URL or the path of a file in this repository.",
+      "description": "One entry for each question the build or the scenarios routed back to this step, with the question as that step wrote it: the `answer` and the locations that settle it, or a `gap` that says no source settles it, with the locations read. From contract 7, each location is an `https://` URL or the path of a file in this repository.",
       "type": "array",
       "items": {
         "type": "object",

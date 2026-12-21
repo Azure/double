@@ -34,6 +34,7 @@ mod owned;
 mod pack;
 mod proof;
 mod providers;
+mod questions;
 mod replay;
 mod rerun;
 mod stand_in;
@@ -135,6 +136,30 @@ const TESTS: &[harness::Test] = &[
     (
         "question_without_a_waiting_scenario_keeps_the_package_failure",
         late::question_without_a_waiting_scenario_keeps_the_package_failure,
+    ),
+    (
+        "question_result_passes_from_contract_9",
+        questions::question_result_passes_from_contract_9,
+    ),
+    (
+        "question_result_must_ask_through_a_route_back",
+        questions::question_result_must_ask_through_a_route_back,
+    ),
+    (
+        "repeated_question_names_the_gap",
+        questions::repeated_question_names_the_gap,
+    ),
+    (
+        "scope_answers_a_scenarios_question",
+        questions::scope_answers_a_scenarios_question,
+    ),
+    (
+        "declined_build_question_routes_back_and_builds",
+        walk::declined_build_question_routes_back_and_builds,
+    ),
+    (
+        "unanswered_build_question_fails_naming_it",
+        walk::unanswered_build_question_fails_naming_it,
     ),
     (
         "routed_back_questions_need_an_answer_or_a_gap",
@@ -734,6 +759,12 @@ fn main() -> ExitCode {
         && mode == "dispatch"
     {
         return stand_in::dispatch(script, order);
+    }
+    if let [.., mode, script] = args.as_slice()
+        && mode == "copilot"
+        && args.iter().any(|arg| arg == "--usage-output-file")
+    {
+        return stand_in::copilot(&args, script);
     }
     harness::main(TESTS, &args)
 }

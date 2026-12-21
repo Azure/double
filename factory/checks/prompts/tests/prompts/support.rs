@@ -22,6 +22,7 @@ const FILES: &[&str] = &[
     "docs/design/ambient-conditions.md",
     "docs/design/principles.md",
     "docs/services/services.yaml",
+    "factory/plugin.json",
 ];
 
 /// Directories copied whole, relative to the repository root.
@@ -53,7 +54,11 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
         "select-scope" => &["use-case"],
         "discover-behavior" => &["select-scope"],
         "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
-        "build-the-fake" => &["write-and-validate-scenarios", "discover-behavior"],
+        "build-the-fake" => &[
+            "write-and-validate-scenarios",
+            "discover-behavior",
+            "select-scope",
+        ],
         "check-and-repair" => &["write-and-validate-scenarios"],
         "run-acceptance" => &[
             "check-and-repair",

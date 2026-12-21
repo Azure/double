@@ -11,6 +11,11 @@
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
 //!   `<script>.log`.
+//! - Given `copilot <script>` as its last arguments by `copilot-dispatch --copilot <this binary>`,
+//!   it is Copilot: it reads the work order beside its `--usage-output-file`, appends the order to
+//!   `<script>.log`, and replies with the step's next entry in the script as the dispatch
+//!   stand-in picks one. A string entry is the whole reply; any other entry is the JSON result
+//!   that ends the reply. It reports one AI credit spent.
 use crate::support::{Tree, fixture};
 use serde_json::{Value, json};
 use std::{
@@ -96,5 +101,39 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     let output = &outputs[earlier.min(outputs.len() - 1)];
     fs::write(order["output"].as_str().unwrap(), output.to_string()).unwrap();
     println!("{}", json!({ "spent": 1 }));
+    ExitCode::SUCCESS
+}
+
+/// Copilot's part, under `copilot-dispatch`: replies to the work order with the script's entry.
+pub(crate) fn copilot(args: &[String], script: &str) -> ExitCode {
+    let usage = flag(args, "--usage-output-file");
+    let order = std::path::Path::new(usage).with_file_name("order.json");
+    let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
+    let step = order["step"].as_str().unwrap().to_owned();
+    let log = format!("{script}.log");
+    let earlier = fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| serde_json::from_str::<Value>(line).unwrap()["step"] == step.as_str())
+        .count();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .unwrap();
+    writeln!(file, "{order}").unwrap();
+    drop(file);
+    let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
+    let outputs = script[&step].as_array().unwrap();
+    let entry = &outputs[earlier.min(outputs.len() - 1)];
+    let reply = entry
+        .as_str()
+        .map_or_else(|| format!("```json\n{entry}\n```\n"), str::to_owned);
+    fs::write(
+        usage,
+        json!({ "totalNanoAiu": 1_000_000_000_u64 }).to_string(),
+    )
+    .unwrap();
+    print!("{reply}");
     ExitCode::SUCCESS
 }

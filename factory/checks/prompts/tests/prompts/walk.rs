@@ -1,6 +1,7 @@
 //! The production workflow under the real runner, with stand-ins for agents and acceptance.
 use crate::{
     adapter::script_acceptance,
+    questions::{DECLINED, declined_question},
     support::{Tree, WORKFLOW, authorized, checked, fixture, repo, scenario},
 };
 use serde_json::{Map, Value, json};
@@ -20,7 +21,8 @@ const AGENT_STEPS: &[&str] = &[
     "publish-results",
 ];
 
-/// Resolves the Cargo-built runner without copying it into temporary storage.
+/// Resolves the Cargo-built runner without copying it into temporary storage. The build also
+/// puts `copilot-dispatch` beside it.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
@@ -34,6 +36,8 @@ pub(crate) fn build_runner() -> PathBuf {
             "factory-runner",
             "--bin",
             "runner",
+            "--bin",
+            "copilot-dispatch",
             "--message-format=json",
         ])
         .arg("--manifest-path")
@@ -77,7 +81,7 @@ impl Walk {
             let mut outputs =
                 given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
             if *step == "build-the-fake" {
-                for output in &mut outputs {
+                for output in outputs.iter_mut().filter(|output| output.is_object()) {
                     output["commit"] = json!(base);
                     output["base"] = json!(base);
                 }
@@ -139,6 +143,31 @@ impl Walk {
             .arg("--")
             .arg(env::current_exe().unwrap())
             .arg("dispatch")
+            .arg(&self.script);
+        command.output().unwrap()
+    }
+
+    /// Runs the workflow to its end with `copilot-dispatch` as the dispatch program and this
+    /// binary standing in for Copilot, so each agent's reply goes through the dispatcher.
+    fn run_copilot(&self, run: &str) -> Output {
+        let dispatch = self
+            .runner
+            .with_file_name(format!("copilot-dispatch{}", env::consts::EXE_SUFFIX));
+        let mut command = self.runner_command();
+        command
+            .env_remove("COPILOT_HOME")
+            .args(["run", "--state", &self.state(), "--run", run])
+            .args(["--workflow", WORKFLOW, "--budget", "1000", "--workdir"])
+            .arg(self.tree.work());
+        for input in &self.inputs {
+            command.args(["--input", input]);
+        }
+        command
+            .arg("--")
+            .arg(dispatch)
+            .arg("--copilot")
+            .arg(env::current_exe().unwrap())
+            .args(["--plugin-dir", "factory", "copilot"])
             .arg(&self.script);
         command.output().unwrap()
     }
@@ -569,4 +598,112 @@ pub(crate) fn fake_dependencies_are_not_clients() {
     walk.tree
         .check_with("build-the-fake", &built, &inputs)
         .passes("build-the-fake");
+}
+
+/// The scope's reply to a routed-back `question`: its fixture with `entry` as the one answer.
+fn scope_answering(question: &str, entry: &Value) -> Value {
+    let mut scope = fixture("select-scope");
+    let mut entry = entry.clone();
+    entry["question"] = json!(question);
+    scope["evidence_answers"] = json!([entry]);
+    scope
+}
+
+/// The steps a completed run dispatches after the build passes.
+const AFTER_BUILD: [&str; 3] = ["check-and-repair", "write-service-docs", "publish-results"];
+
+/// The recorded build reply that declined the work and asked the operator whether to follow the
+/// use case's stated requirements reaches a build: the dispatcher routes its question back to
+/// scope, which owns requirement authority, scope answers it, and the build runs again with the
+/// answer and the run completes.
+pub(crate) fn declined_build_question_routes_back_and_builds() {
+    let question = declined_question();
+    let scope = scope_answering(
+        question,
+        &json!({
+            "answer": "Follow the issue comment's stated requirements: a maintainer's requirement \
+                       is a choice the run follows unless locked evidence contradicts it, and one \
+                       without a source stays unresolved with Azure validation open.",
+            "sources": [
+                "factory/prompts/service-build/open-choices.md",
+                "docs/design/principles.md"
+            ]
+        }),
+    );
+    let answers = [
+        ("select-scope", vec![fixture("select-scope"), scope]),
+        (
+            "build-the-fake",
+            vec![json!(DECLINED), fixture("build-the-fake")],
+        ),
+    ];
+    let walk = Walk::new("walk-question", &fixture("references"), &answers);
+    let out = checked(&walk.run_copilot("rg-question"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-question` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "select-scope",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+    let orders = walk.orders();
+    let asked =
+        fs::read_to_string(orders[4]["inputs"]["build-the-fake"].as_str().unwrap()).unwrap();
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    assert_eq!(
+        asked["needs_evidence"]["select-scope"][0]["question"], question,
+        "{asked}"
+    );
+}
+
+/// When scope can't answer the routed-back question and records a gap, the build that asks it
+/// again fails, and the run stops naming the question and the gap.
+pub(crate) fn unanswered_build_question_fails_naming_it() {
+    let question = declined_question();
+    let scope = scope_answering(
+        question,
+        &json!({
+            "gap": "No Microsoft source or design rule settles whether to follow the comment.",
+            "sources": ["docs/design/principles.md"]
+        }),
+    );
+    let answers = [
+        ("select-scope", vec![fixture("select-scope"), scope]),
+        ("build-the-fake", vec![json!(DECLINED)]),
+    ];
+    let walk = Walk::new("walk-question-gap", &fixture("references"), &answers);
+    let out = checked(&walk.run_copilot("rg-gap"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], "build-the-fake", "{blocked}");
+    let status = walk.runner("rg-gap", "status", &[]);
+    assert!(
+        status.contains(&format!("reply-asks-question: {question}")),
+        "{status}"
+    );
+    assert!(status.contains("recorded a gap"), "{status}");
+    let steps = walk.steps();
+    assert_eq!(
+        steps[..5],
+        [
+            "select-scope",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "build-the-fake",
+            "select-scope"
+        ]
+    );
+    assert!(
+        steps[5..].iter().all(|step| step == "build-the-fake"),
+        "{steps:?}"
+    );
 }
