@@ -162,6 +162,14 @@ const TESTS: &[harness::Test] = &[
         walk::unanswered_build_question_fails_naming_it,
     ),
     (
+        "scenarios_question_routes_back_and_resumes",
+        walk::scenarios_question_routes_back_and_resumes,
+    ),
+    (
+        "rerun_after_a_question_keeps_the_coverage_check",
+        walk::rerun_after_a_question_keeps_the_coverage_check,
+    ),
+    (
         "routed_back_questions_need_an_answer_or_a_gap",
         early::routed_back_questions_need_an_answer_or_a_gap,
     ),

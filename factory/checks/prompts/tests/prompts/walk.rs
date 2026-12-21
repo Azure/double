@@ -1,7 +1,8 @@
 //! The production workflow under the real runner, with stand-ins for agents and acceptance.
 use crate::{
     adapter::script_acceptance,
-    questions::{DECLINED, declined_question},
+    questions::{DECLINED, asked, declined_question},
+    rerun::prior,
     support::{Tree, WORKFLOW, authorized, checked, fixture, repo, scenario},
 };
 use serde_json::{Map, Value, json};
@@ -602,11 +603,32 @@ pub(crate) fn fake_dependencies_are_not_clients() {
 
 /// The scope's reply to a routed-back `question`: its fixture with `entry` as the one answer.
 fn scope_answering(question: &str, entry: &Value) -> Value {
-    let mut scope = fixture("select-scope");
+    answering("select-scope", question, entry)
+}
+
+/// `step`'s reply to a routed-back `question`: its fixture with `entry` as the one answer.
+fn answering(step: &str, question: &str, entry: &Value) -> Value {
+    let mut reply = fixture(step);
     let mut entry = entry.clone();
     entry["question"] = json!(question);
-    scope["evidence_answers"] = json!([entry]);
-    scope
+    reply["evidence_answers"] = json!([entry]);
+    reply
+}
+
+/// A behavior question the scenarios step can't settle from its inputs, and discovery's answer.
+const LIST_QUESTION: &str = "Before I lock the list scenarios: does Resource Manager return an \
+                             empty `value` array or leave `value` out when a subscription has no \
+                             resource groups?";
+
+fn discovery_answering_the_list_question() -> Value {
+    answering(
+        "discover-behavior",
+        LIST_QUESTION,
+        &json!({
+            "answer": "It returns an empty `value` array; the list response schema requires it.",
+            "sources": ["https://learn.microsoft.com/rest/api/resources/resource-groups/list"]
+        }),
+    )
 }
 
 /// The steps a completed run dispatches after the build passes.
@@ -621,9 +643,9 @@ pub(crate) fn declined_build_question_routes_back_and_builds() {
     let scope = scope_answering(
         question,
         &json!({
-            "answer": "Follow the issue comment's stated requirements: a maintainer's requirement \
-                       is a choice the run follows unless locked evidence contradicts it, and one \
-                       without a source stays unresolved with Azure validation open.",
+            "answer": "Build every locked scenario. The issue comment's stated requirements are \
+                       no reason to stop: one that no source supports stays unresolved, with its \
+                       scenario open and Azure validation open.",
             "sources": [
                 "factory/prompts/service-build/open-choices.md",
                 "docs/design/principles.md"
@@ -705,5 +727,124 @@ pub(crate) fn unanswered_build_question_fails_naming_it() {
     assert!(
         steps[5..].iter().all(|step| step == "build-the-fake"),
         "{steps:?}"
+    );
+}
+
+/// A scenarios reply that ends with a behavior question routes back to discovery through the
+/// real dispatcher. Discovery answers it, the scenarios step runs again with the answer and with
+/// no earlier scenarios to keep, and the run reaches the build and completes.
+pub(crate) fn scenarios_question_routes_back_and_resumes() {
+    let answers = [
+        (
+            "discover-behavior",
+            vec![
+                fixture("discover-behavior"),
+                discovery_answering_the_list_question(),
+            ],
+        ),
+        (
+            "write-and-validate-scenarios",
+            vec![
+                json!(LIST_QUESTION),
+                fixture("write-and-validate-scenarios"),
+            ],
+        ),
+    ];
+    let walk = Walk::new("walk-scenarios-question", &fixture("references"), &answers);
+    let out = checked(&walk.run_copilot("rg-scenarios-question"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+    let orders = walk.orders();
+    let asked = fs::read_to_string(
+        orders[3]["inputs"]["write-and-validate-scenarios"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    assert_eq!(
+        asked["needs_evidence"]["discover-behavior"][0]["question"], LIST_QUESTION,
+        "{asked}"
+    );
+    assert!(
+        orders[4]["inputs"]
+            .get("write-and-validate-scenarios")
+            .is_none(),
+        "the question was read as earlier scenarios: {}",
+        orders[4]
+    );
+}
+
+/// A scenarios rerun that asks a question and then drops coverage still fails the coverage
+/// check: after the route back, the rerun reads the last scenario set the step wrote, not the
+/// question, as the set it replaces.
+pub(crate) fn rerun_after_a_question_keeps_the_coverage_check() {
+    const STEP: &str = "write-and-validate-scenarios";
+    let walk = Walk::new("walk-question-rerun", &fixture("references"), &[]);
+    let work = walk.tree.work();
+    let mut start = vec!["--workflow", WORKFLOW, "--budget", "1000", "--workdir"];
+    let dir = work.display().to_string();
+    start.push(&dir);
+    for input in &walk.inputs {
+        start.extend(["--input", input]);
+    }
+    walk.runner("rq", "start", &start);
+    let order =
+        |walk: &Walk| -> Value { serde_json::from_str(&walk.runner("rq", "next", &[])).unwrap() };
+    let submit = |walk: &Walk, step: &str, output: &Value| {
+        let file = walk.tree.write(&format!("{step}-output"), output);
+        let file = file.display().to_string();
+        let args = ["--step", step, "--output", &file, "--spent", "1"];
+        walk.runner("rq", "submit", &args);
+    };
+    assert_eq!(order(&walk)["step"], "select-scope");
+    submit(&walk, "select-scope", &fixture("select-scope"));
+    assert_eq!(order(&walk)["step"], "discover-behavior");
+    submit(&walk, "discover-behavior", &fixture("discover-behavior"));
+    assert_eq!(order(&walk)["step"], STEP);
+    let earlier = prior();
+    submit(&walk, STEP, &earlier);
+    assert_eq!(order(&walk)["step"], "build-the-fake");
+    walk.runner("rq", "settle", &[]);
+
+    // A newer reference decision runs the scenarios again, and this time they ask a question.
+    let references = walk.tree.root.join("files").join("references-2.json");
+    let mut decision = fixture("references");
+    decision["decision"] = json!(
+        "The maintainer still authorizes no reference run against Azure for this build, so \
+         scenarios lock from the published contract and released-client analysis."
+    );
+    fs::write(&references, decision.to_string()).unwrap();
+    let supplied = format!("references={}", references.display());
+    walk.runner("rq", "supply", &["--input", &supplied]);
+    assert_eq!(order(&walk)["step"], STEP);
+    submit(&walk, STEP, &asked(LIST_QUESTION, "discover-behavior"));
+    let routed = order(&walk);
+    assert_eq!(routed["step"], "discover-behavior", "{routed}");
+    submit(
+        &walk,
+        "discover-behavior",
+        &discovery_answering_the_list_question(),
+    );
+
+    let rerun = order(&walk);
+    assert_eq!(rerun["step"], STEP, "{rerun}");
+    let own = fs::read_to_string(rerun["inputs"][STEP].as_str().unwrap()).unwrap();
+    let own: Value = serde_json::from_str(&own).unwrap();
+    assert_eq!(own, earlier, "the rerun didn't read the last scenario set");
+    submit(&walk, STEP, &fixture(STEP));
+    let status = walk.runner("rq", "status", &[]);
+    assert!(
+        status.contains("scenario-dropped: rg-list-after-delete"),
+        "{status}"
     );
 }

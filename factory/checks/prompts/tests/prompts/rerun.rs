@@ -9,7 +9,7 @@ const STEP: &str = "write-and-validate-scenarios";
 
 /// The fixture set with one more required scenario: listing checked against the delete
 /// requirement, a pairing no other fixture scenario covers.
-fn prior() -> Value {
+pub(crate) fn prior() -> Value {
     let mut prior = fixture(STEP);
     let mut extra = scenario(&mut prior, "rg-list-follows-next-link").clone();
     extra["case"]["id"] = json!("rg-list-after-delete");
