@@ -80,6 +80,8 @@ steps:
     kind: agent
     agent: Rowan
     inputs: [write-and-validate-scenarios, discover-behavior, select-scope, target-base]
+    # Contract 10: a check that exits 3 after the attempt committed asks once more for the scenario list.
+    ask_again_after_commit: true
     output_schema: schemas/build.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "10", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock, --shared, crates/azure-double/tests/management.rs, --shared, docs/management-reference.md]
     transitions:

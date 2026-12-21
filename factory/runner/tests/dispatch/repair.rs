@@ -292,8 +292,8 @@ pub(crate) fn repair_prompt_quotes_check_output_as_data() {
     );
 }
 
-/// One build step whose check exits 3 when the output's `items` list is empty, and which has a
-/// single attempt.
+/// One build step whose check exits 3 when the output's `items` list is empty, which opts in to
+/// being asked again after a commit, and which has a single attempt.
 const LISTED: &str = r#"
 name: flow
 inputs: [scope]
@@ -304,6 +304,7 @@ steps:
     kind: agent
     agent: Rowan
     inputs: [scope]
+    ask_again_after_commit: true
     output_schema: result.schema.json
     validation: [listed, listed, build.json, "{output}"]
     checks: [scenarios]
@@ -318,8 +319,13 @@ const UNLISTED: &str = "{\"items\": []}\n";
 /// A scratch run of `LISTED` whose working directory is a Git repository with one commit, and
 /// a copy of this binary as the check program `listed`.
 fn listed(test: &str) -> Scratch {
+    listed_in(test, LISTED)
+}
+
+/// A scratch run of `workflow`, set up as `listed` sets up `LISTED`.
+fn listed_in(test: &str, workflow: &str) -> Scratch {
     let scratch = Scratch::new(test);
-    fs::write(scratch.work.join("flow.yaml"), LISTED).unwrap();
+    fs::write(scratch.work.join("flow.yaml"), workflow).unwrap();
     commit_all(&scratch.work, "Base");
     let dir = scratch.root.join("checks");
     fs::create_dir_all(&dir).unwrap();
@@ -392,6 +398,34 @@ pub(crate) fn missing_list_without_new_commits_fails_the_attempt() {
     blocked_on_attempts(&scratch.start("no-commits", "20"));
     assert_eq!(scratch.dispatched_steps(), ["build"]);
     assert_eq!(asked_again(&scratch, "no-commits"), [false]);
+}
+
+/// Without `ask_again_after_commit`, status 3 is an ordinary failure: an attempt that committed
+/// work and whose check exits 3 takes the failure transition and uses the step's only attempt.
+pub(crate) fn status_three_without_opting_in_fails_the_attempt() {
+    let workflow = LISTED.replace("    ask_again_after_commit: true\n", "");
+    assert_ne!(workflow, LISTED);
+    let scratch = listed_in("not-opted-in", &workflow);
+    let work = scratch.work.to_str().unwrap();
+    scratch.answers(&json!({
+        "build": [
+            { "output": UNLISTED, "spent": 1, "commit": work },
+            { "output": BUILD, "spent": 1 },
+        ],
+    }));
+    blocked_on_attempts(&scratch.start("not-opted-in", "20"));
+    assert_eq!(scratch.dispatched_steps(), ["build"]);
+    assert_eq!(asked_again(&scratch, "not-opted-in"), [false]);
+    let transitions = &scratch.status("not-opted-in")["transitions"];
+    assert_eq!(
+        (
+            &transitions[0]["from"],
+            &transitions[0]["to"],
+            &transitions[0]["passed"]
+        ),
+        (&json!("build"), &json!("build"), &json!(false)),
+        "{transitions}"
+    );
 }
 
 /// The step is asked again only once: a second empty list fails the attempt, even though that

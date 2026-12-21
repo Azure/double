@@ -273,6 +273,7 @@ impl Run {
         );
         let command = step.kind == Some(Kind::Command);
         let agent = step.kind == Some(Kind::Agent);
+        let asks_again = agent && step.ask_again_after_commit;
         let (tried, counted) = self.attempts(id, &inputs);
         if counted >= limit {
             let when = "a corrected input after diagnosis".to_owned();
@@ -307,7 +308,7 @@ impl Run {
             reserved: needed,
             prompt,
             checking: None,
-            head: if agent { self.head() } else { None },
+            head: if asks_again { self.head() } else { None },
             answers,
         };
         self.record.pending = Some(pending.clone());

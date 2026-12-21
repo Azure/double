@@ -558,8 +558,11 @@ type Edit = fn(&mut Value);
 
 /// Edited copies that are still valid, because they spell the same values differently or sit at
 /// a bound.
-const VALID: [(&str, Edit); 3] = [
+const VALID: [(&str, Edit); 4] = [
     ("service build", |_| {}),
+    ("agent step asked again after a commit", |w| {
+        step(w, "build-the-fake")["ask_again_after_commit"] = true.into();
+    }),
     ("whole number written as a float", |w| {
         step(w, "select-scope")["limits"]["spending"] = 5.0.into();
     }),
@@ -584,6 +587,20 @@ fn push(list: &mut Value, item: impl Into<Value>) {
 
 /// Edited copies of the fixture, each broken in one way, with the finding the validator reports.
 const CASES: &[(&str, &str, Edit)] = &[
+    (
+        "command step asked again after a commit",
+        "only an agent step may set `ask_again_after_commit`",
+        |w| {
+            step(w, "check-and-repair")["ask_again_after_commit"] = true.into();
+        },
+    ),
+    (
+        "asked again after a commit as text",
+        "invalid type: string",
+        |w| {
+            step(w, "build-the-fake")["ask_again_after_commit"] = "yes".into();
+        },
+    ),
     ("extra top-level field", "unknown field `owner`", |w| {
         w["owner"] = "factory".into();
     }),

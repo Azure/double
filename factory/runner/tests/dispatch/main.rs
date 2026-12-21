@@ -225,6 +225,10 @@ const TESTS: &[harness::Test] = &[
         repair::missing_list_without_new_commits_fails_the_attempt,
     ),
     (
+        "status_three_without_opting_in_fails_the_attempt",
+        repair::status_three_without_opting_in_fails_the_attempt,
+    ),
+    (
         "second_missing_list_fails_the_attempt",
         repair::second_missing_list_fails_the_attempt,
     ),

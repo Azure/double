@@ -130,6 +130,9 @@ fn contract(workflow: &Workflow, step: &Step, dir: &Path) -> Vec<String> {
     }
     findings.extend(transitions(workflow, step, schema.as_ref()));
     findings.extend(limits(step));
+    if step.ask_again_after_commit && step.kind != Some(Kind::Agent) {
+        findings.push("only an agent step may set `ask_again_after_commit`".into());
+    }
     match &step.after_interruption {
         None => findings.push("no behavior after interruption".into()),
         Some(Interruption::Verify { command }) if !has_program(command) => {

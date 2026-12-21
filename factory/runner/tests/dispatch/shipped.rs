@@ -85,7 +85,8 @@ fn copy_inputs(work: &Path) {
 }
 
 /// A workflow with one build step whose check is the production build-the-fake check, as the
-/// production workflow runs it, and which has a single attempt.
+/// production workflow runs it, which opts in to being asked again after a commit as the
+/// production step does, and which has a single attempt.
 fn workflow(work: &Path) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
     let validation = production
@@ -103,6 +104,7 @@ steps:
     kind: agent
     agent: Rowan
     inputs: [write-and-validate-scenarios, discover-behavior]
+    ask_again_after_commit: true
     output_schema: result.schema.json
     {validation}
     checks: [scenarios]
@@ -111,6 +113,14 @@ steps:
     after_interruption: {{ mode: rerun }}
 "
     )
+}
+
+/// Makes the production build-the-fake prompt the prompt of the flow's `build` step.
+fn production_prompt(work: &Path) {
+    let prompts = work.join("factory/prompts");
+    fs::create_dir_all(prompts.join("flow")).unwrap();
+    let from = prompts.join("service-build/build-the-fake.md");
+    fs::copy(from, prompts.join("flow/build.md")).unwrap();
 }
 
 /// The build-the-fake output the Graph run returned, based on `base` and committed at the head
@@ -148,11 +158,13 @@ fn scenarios_for(build: &Value) -> Value {
 
 /// A build that committed its Graph files and returned an empty scenario list fails the shipped
 /// check with exit status 3, so the runner asks the step once for the list instead of using its
-/// only attempt; the answer that lists the committed work passes the same check.
+/// only attempt. The production prompt the second dispatch reads names the commit and asks for its
+/// result without new work, and the answer that lists the same commit passes the same check.
 pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let scratch = Scratch::new("shipped-unlisted");
     let work = scratch.work.clone();
     copy_inputs(&work);
+    production_prompt(&work);
     fs::write(work.join("flow.yaml"), workflow(&work)).unwrap();
     for path in CHANGED {
         let file = work.join(path);
@@ -186,9 +198,10 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     assert!(out.status.success(), "{shown}");
 
     assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
-    let repairs = &scratch.dispatches()[1]["repairs"];
-    let expected = repairs[0]["expected"].as_str().unwrap();
-    assert!(expected.contains(&head(&work)), "{expected}");
+    let committed = head(&work);
+    let second = &scratch.dispatches()[1];
+    asks_for_the_commit(second, &committed);
+    let repairs = &second["repairs"];
     let actual = repairs[0]["actual"].as_str().unwrap();
     assert!(
         actual.contains("exited with status 3") && actual.contains("scenarios-unlisted"),
@@ -196,4 +209,36 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     );
     let status = scratch.status("shipped-unlisted");
     assert_eq!(status["status"], "complete", "{status}");
+    let answer = fs::read(second["output"].as_str().unwrap()).unwrap();
+    let answer: Value = serde_json::from_slice(&answer).unwrap();
+    assert_eq!(answer["commit"], json!(committed), "{answer}");
+    assert_eq!(head(&work), committed);
+}
+
+/// Asserts that the second dispatch's rendered prompt, the production build prompt with its
+/// repair task, asks for the result of `commit` and tells the build to leave it unchanged.
+fn asks_for_the_commit(dispatch: &Value, commit: &str) {
+    let prompt = fs::read_to_string(dispatch["prompt"].as_str().unwrap()).unwrap();
+    let (template, repair) = prompt
+        .split_once("## Earlier attempts failed their checks")
+        .unwrap();
+    assert!(template.starts_with("# Build the fake"), "{template}");
+    let section = template
+        .split_once("## Asked for the result of a commit")
+        .unwrap()
+        .1;
+    for wanted in [
+        "Don't do steps 1 to 10 again",
+        "don't start from",
+        "Leave the service worktree and the named commit unchanged",
+        "make no new commit",
+        "Return the complete result for the named commit",
+    ] {
+        assert!(section.contains(wanted), "{wanted:?} is not in:\n{section}");
+    }
+    let expected = dispatch["repairs"][0]["expected"].as_str().unwrap();
+    for text in [repair, expected] {
+        assert!(text.contains(commit), "{commit} is not in:\n{text}");
+        assert!(text.contains("make no new commit"), "{text}");
+    }
 }

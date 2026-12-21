@@ -1,7 +1,8 @@
-//! Asking an agent step again for a list its output left out. When an attempt committed work
-//! and its check rejects the output only because a list that describes that work is missing,
-//! another full attempt would redo work that already stands. The step is asked once more, with
-//! a repair task that names the commit, and that attempt's output is checked as usual.
+//! Asking an agent step again for a list its output left out. When an attempt of an agent step
+//! with `ask_again_after_commit` committed work and its check rejects the output only because a
+//! list that describes that work is missing, another full attempt would redo work that already
+//! stands. The step is asked once more, with a repair task that names the commit, and that
+//! attempt's output is checked as usual. Without the opt-in, status 3 is an ordinary failure.
 use super::Run;
 use super::evidence::resolve;
 use super::process::{Ended, limit, outcome};
@@ -23,7 +24,9 @@ pub(super) fn expected(program: &[String], asked: Option<&str>) -> String {
     match asked {
         Some(head) => format!(
             "{expected}. The attempt's commits stand at `{head}` and its check found only a list \
-             missing, so the step is asked once for the result that describes that commit"
+             missing, so the step is asked once for the result that describes that commit. Leave the \
+             working tree and that commit unchanged, make no new commit, and return the complete \
+             result for that commit"
         ),
         None => expected,
     }
@@ -78,8 +81,9 @@ impl Run {
     }
 
     /// The commit the step is asked to describe when the check of `pending` exited `UNLISTED`:
-    /// `HEAD` moved since the attempt began, so the attempt committed work, and the attempt
-    /// doesn't itself answer an ask. `None` otherwise, and the failure counts as any other.
+    /// the step opts in with `ask_again_after_commit`, so its attempt recorded the `HEAD` it
+    /// began at, `HEAD` moved since, so the attempt committed work, and the attempt doesn't itself
+    /// answer an ask. `None` otherwise, and the failure counts as any other.
     pub(super) fn ask_again(&self, pending: &Pending, unlisted: bool) -> Option<String> {
         let began = pending
             .head
