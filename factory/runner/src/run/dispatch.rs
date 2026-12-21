@@ -13,7 +13,10 @@
 //! program that exits without reporting a start or spending, and without output, ends the same
 //! way, with its error output as the reason, as when a wrapper script can't find the program it
 //! calls. Work stopped at its time limit, or left pending by a runner that stopped, is charged
-//! its reservation when it reported nothing, because it may still have spent. A
+//! its reservation when it reported nothing, because it may still have spent. While it works,
+//! a program may print `{"spending": N}`, the spending so far; work stopped at its time limit
+//! together with every process it started, without a `spent` line, is charged the last such
+//! amount, since nothing it started can spend any more. A
 //! program that gave the agent its prompt in a file, because it was too long for a command
 //! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
 mod tree;
@@ -147,6 +150,12 @@ fn dispatch(
             tail(&files.stderr)
         ));
     }
+    // Once the program and every process it started were stopped at the limit, nothing more
+    // can spend, so the spending it last reported while it worked is what the work spent.
+    let spent = match &status {
+        Ended::Stopped(Ok(())) => report.spent.or(report.spending),
+        _ => report.spent,
+    };
     let failure = match status {
         Ended::Stopped(tree) => Some(format!(
             "`{shown}` ran past the step's {} minute limit and was stopped{}",
@@ -167,7 +176,7 @@ fn dispatch(
     };
     let bytes = fs::read(&output).ok();
     let failure = failure.map(|detail| (program.to_vec(), detail));
-    let passed = run.complete(&step, bytes.as_deref(), report.spent, failure)?;
+    let passed = run.complete(&step, bytes.as_deref(), spent, failure)?;
     let verdict = if run.record.pending.is_some() {
         "finished, and its check waits for `runner pin`"
     } else if passed {

@@ -186,6 +186,7 @@ An agent step's prompt comes from `DIR/factory/prompts/WORKFLOW/STEP.md` when th
 - prints `{"started": true}` on a line of standard output before it starts anything that can spend;
 - writes the work's result to the order's `output` file;
 - may print `{"spent": UNITS}` on a line of standard output; the runner takes the last line that holds `spent`, and without one the whole reservation counts as spent;
+- may print `{"spending": UNITS}` on a line of standard output while it works, with what the work has spent so far. When the runner stops the program at the step's `minutes` limit together with every process it started, and the program printed no `spent`, the last `spending` counts as spent in place of the whole reservation, because nothing it started can spend any more. Otherwise `spending` changes nothing;
 - may print `{"started": false, "reason": "..."}` instead when it couldn't start the work at all, for example because the agent host is missing;
 - exits with status 0 when the work finished.
 

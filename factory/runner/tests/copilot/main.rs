@@ -14,6 +14,7 @@ mod dispatch;
 mod harness;
 mod models;
 mod replies;
+mod spending;
 mod stand_in;
 mod streams;
 mod support;
@@ -178,6 +179,14 @@ const TESTS: &[harness::Test] = &[
     (
         "record_without_a_message_keeps_no_output",
         streams::record_without_a_message_keeps_no_output,
+    ),
+    (
+        "time_limit_stop_charges_recorded_spending",
+        spending::time_limit_stop_charges_recorded_spending,
+    ),
+    (
+        "recorded_spending_matches_the_usage_report",
+        spending::recorded_spending_matches_the_usage_report,
     ),
 ];
 

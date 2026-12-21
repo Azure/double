@@ -117,6 +117,18 @@ impl Scratch {
     /// Starts `run` of the flow workflow with `copilot-dispatch` as its dispatch program, given
     /// `extra` after the options that point it at the stand-in, and waits for it to finish.
     pub(crate) fn run(&self, run: &str, extra: &[&str]) -> Output {
+        self.runner(run, extra).output().unwrap()
+    }
+
+    /// Starts `run` as [`Scratch::run`] does, with a minute of `minute` seconds, so the step's
+    /// time limit passes quickly.
+    pub(crate) fn run_with_minute(&self, run: &str, minute: &str, extra: &[&str]) -> Output {
+        let mut runner = self.runner(run, extra);
+        runner.env("FACTORY_RUNNER_MINUTE", minute);
+        runner.output().unwrap()
+    }
+
+    fn runner(&self, run: &str, extra: &[&str]) -> Command {
         let state = self.state.to_str().unwrap();
         let mut runner = self.process(env!("CARGO_BIN_EXE_runner"));
         runner
@@ -133,7 +145,7 @@ impl Scratch {
             .arg(env!("CARGO_BIN_EXE_copilot-dispatch"))
             .args(options())
             .args(extra);
-        runner.output().unwrap()
+        runner
     }
 
     /// Continues `run` with `copilot-dispatch` as its dispatch program, given `extra` after the
