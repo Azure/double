@@ -8,10 +8,8 @@ use crate::{
         record::{Cause, Change, Ending, Followup, Invocation, Record, Status},
     },
 };
-use std::{
-    path::Path,
-    process::{Command, Stdio},
-};
+
+pub(super) use crate::isolate::resolve;
 
 /// `command` as the record keeps it, with the time the runner received it.
 pub(super) fn invocation(
@@ -117,26 +115,5 @@ pub(crate) fn ending(record: &Record) -> Ending {
         (Status::Blocked, _) => Ending::Blocked,
         (Status::Running, _) if record.pending.is_some() => Ending::Interrupted,
         (Status::Running, _) => Ending::NotFinished,
-    }
-}
-
-/// The full ID of `commit` in `workdir`'s Git repository.
-pub(super) fn resolve(workdir: &Path, commit: &str) -> Result<String, String> {
-    let unknown = || format!("`{commit}` is not a commit in `{}`", workdir.display());
-    if commit.starts_with('-') {
-        return Err(unknown());
-    }
-    let out = Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("{commit}^{{commit}}"))
-        .current_dir(workdir)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("can't run git in `{}`: {error}", workdir.display()))?;
-    let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if out.status.success() && !id.is_empty() {
-        Ok(id)
-    } else {
-        Err(unknown())
     }
 }

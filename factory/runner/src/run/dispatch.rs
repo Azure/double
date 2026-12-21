@@ -198,7 +198,7 @@ fn start(
         .split_first()
         .ok_or_else(|| std::io::Error::other("no dispatch program"))?;
     let mut command = Command::new(name);
-    command
+    crate::isolate::scrub(&mut command)
         .args(args)
         .arg(&files.order)
         .current_dir(workdir)

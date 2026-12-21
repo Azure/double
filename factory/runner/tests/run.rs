@@ -81,8 +81,14 @@ impl Scratch {
     /// Runs the runner in the work directory. The Git commands its steps run read no user or
     /// system configuration, so a setting such as line-ending conversion adds no warnings.
     fn runner(&self, args: &[&str]) -> Output {
+        self.runner_with(args, &[])
+    }
+
+    /// Like [`Self::runner`], with the extra environment variables `vars`.
+    fn runner_with(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_runner"))
             .args(args)
+            .envs(vars.iter().copied())
             .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove(MINUTE)
@@ -577,6 +583,324 @@ fn start_refuses_a_read_before_its_step_passes() {
         "{stderr}"
     );
     assert!(!s.state.join("runs/r").exists());
+}
+
+/// Starts run `r` with `--workdir dir` and `rest` after the workflow, from the working tree.
+fn command_in(s: &Scratch, verb: &str, dir: &Path, rest: &[&str]) -> Output {
+    fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();
+    let mut args = vec![
+        verb,
+        "--state",
+        s.state.to_str().unwrap(),
+        "--run",
+        "r",
+        "--workflow",
+        "r.yaml",
+        "--budget",
+        "9",
+        "--input",
+        "scope=scope.txt",
+        "--workdir",
+        dir.to_str().unwrap(),
+    ];
+    args.extend_from_slice(rest);
+    s.runner(&args)
+}
+
+fn start_in(s: &Scratch, dir: &Path) -> Output {
+    command_in(s, "start", dir, &[])
+}
+
+/// `start` refuses a run directory unless it is outside every repository, or a repository of its
+/// own with no remote, no ref beyond one local branch, and a parent outside every repository. A
+/// linked worktree, a repository with alternates, the main checkout with a remote, an ordinary
+/// clone, and an isolated directory inside another checkout are refused with the name of
+/// `runner isolate`, and `run --workflow` refuses them the same way. A directory
+/// `runner isolate` made outside every repository starts the run.
+#[test]
+fn start_refuses_a_workdir_that_shares_a_repository() {
+    let s = Scratch::new("shared-workdir");
+    let source = s.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "--quiet"]);
+    fs::write(source.join("a.txt"), "a").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "--quiet", "--message", "base"]);
+    let source_arg = source.to_str().unwrap();
+
+    let worktree = s.root.join("worktree");
+    git(
+        &source,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    let alternates = s.root.join("alternates");
+    git(
+        &s.root,
+        &[
+            "clone",
+            "--quiet",
+            "--shared",
+            source_arg,
+            alternates.to_str().unwrap(),
+        ],
+    );
+    let inside = worktree.join("sub");
+    fs::create_dir_all(&inside).unwrap();
+
+    let clone = s.root.join("clone");
+    git(
+        &s.root,
+        &["clone", "--quiet", source_arg, clone.to_str().unwrap()],
+    );
+    let nested = source.join("nested");
+    let made = s.runner(&[
+        "isolate",
+        "--source",
+        source_arg,
+        "--base",
+        "HEAD",
+        "--branch",
+        "factory/n",
+        "--dir",
+        s.root.join("moved").to_str().unwrap(),
+    ]);
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    fs::rename(s.root.join("moved"), &nested).unwrap();
+    git(&source, &["remote", "add", "origin", source_arg]);
+
+    let out = command_in(&s, "run", &worktree, &["--", "true"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("runner isolate"));
+    assert!(s.state.read_dir().unwrap().next().is_none());
+
+    for shared in [&worktree, &alternates, &inside, &clone, &source, &nested] {
+        let out = start_in(&s, shared);
+        assert_eq!(out.status.code(), Some(1), "{}", shared.display());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("runner isolate"), "{stderr}");
+        assert!(s.state.read_dir().unwrap().next().is_none());
+    }
+
+    let isolated = s.root.join("isolated");
+    let made = s.runner(&[
+        "isolate",
+        "--source",
+        source_arg,
+        "--base",
+        "HEAD",
+        "--branch",
+        "factory/r",
+        "--dir",
+        isolated.to_str().unwrap(),
+    ]);
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let out = start_in(&s, &isolated);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The Git variables that redirect a command are removed from the environment of the commands a
+/// run launches, so a step finds the repository `start` approved and not another one named by
+/// the variable: here the source, which holds a commit the isolated directory doesn't.
+#[cfg(unix)]
+#[test]
+fn steps_do_not_inherit_git_redirects() {
+    let s = Scratch::new("redirects");
+    let source = s.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "--quiet"]);
+    fs::write(source.join("a.txt"), "a").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "--quiet", "--message", "base"]);
+    let isolated = s.root.join("isolated");
+    let made = s.runner(&[
+        "isolate",
+        "--source",
+        source.to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--branch",
+        "factory/r",
+        "--dir",
+        isolated.to_str().unwrap(),
+    ]);
+    assert!(made.status.success());
+    fs::write(source.join("b.txt"), "b").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "--quiet", "--message", "parked"]);
+    let parked = git(&source, &["rev-parse", "HEAD"]);
+
+    let workflow = r#"
+name: redirects
+inputs: [scope]
+required_checks: [scenarios]
+start: look
+steps:
+  - id: look
+    kind: command
+    command: [sh, -c, 'git cat-file -t PARKED > seen.txt 2>&1; cat "$0"', "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: write, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: write
+    kind: agent
+    agent: Sage
+    inputs: [look]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, expected.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: write }
+    limits: { attempts: 2, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+"#
+    .replace("PARKED", parked.trim());
+    fs::write(s.work.join("r.yaml"), workflow).unwrap();
+    let redirected = |args: &[&str]| {
+        s.runner_with(
+            args,
+            &[
+                ("GIT_DIR", source.join(".git").to_str().unwrap()),
+                (
+                    "GIT_OBJECT_DIRECTORY",
+                    source.join(".git/objects").to_str().unwrap(),
+                ),
+            ],
+        )
+    };
+    let state = s.state.to_str().unwrap();
+    let started = redirected(&[
+        "start",
+        "--state",
+        state,
+        "--run",
+        "r",
+        "--workflow",
+        "r.yaml",
+        "--budget",
+        "9",
+        "--input",
+        "scope=scope.txt",
+        "--workdir",
+        isolated.to_str().unwrap(),
+    ]);
+    assert!(
+        started.status.success(),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let next = redirected(&["next", "--state", state, "--run", "r"]);
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    let seen = fs::read_to_string(isolated.join("seen.txt")).unwrap();
+    assert!(
+        !seen.starts_with("commit"),
+        "the step saw the source's commit: {seen}"
+    );
+}
+
+/// The dispatch program the runner launches for an agent step finds the repository `start`
+/// approved too, whatever `GIT_DIR` and `GIT_WORK_TREE` name.
+#[cfg(unix)]
+#[test]
+fn dispatch_program_does_not_inherit_git_redirects() {
+    let s = Scratch::new("dispatch-redirects");
+    let source = s.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "--quiet"]);
+    fs::write(source.join("a.txt"), "a").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "--quiet", "--message", "base"]);
+    let isolated = s.root.join("isolated");
+    let made = s.runner(&[
+        "isolate",
+        "--source",
+        source.to_str().unwrap(),
+        "--base",
+        "HEAD",
+        "--branch",
+        "factory/r",
+        "--dir",
+        isolated.to_str().unwrap(),
+    ]);
+    assert!(made.status.success());
+    fs::write(source.join("b.txt"), "b").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "--quiet", "--message", "parked"]);
+    let parked = git(&source, &["rev-parse", "HEAD"]);
+
+    fs::write(s.work.join("r.yaml"), SAMPLE).unwrap();
+    let script = format!(
+        "env | grep -E '^GIT_(DIR|WORK_TREE)=' > seen-vars.txt; git cat-file -t {} > seen-git.txt 2>&1",
+        parked.trim()
+    );
+    let ran = s.runner_with(
+        &[
+            "run",
+            "--state",
+            s.state.to_str().unwrap(),
+            "--run",
+            "r",
+            "--workflow",
+            "r.yaml",
+            "--budget",
+            "9",
+            "--input",
+            "scope=scope.txt",
+            "--workdir",
+            isolated.to_str().unwrap(),
+            "--",
+            "sh",
+            "-c",
+            &script,
+            "sh",
+        ],
+        &[
+            ("GIT_DIR", source.join(".git").to_str().unwrap()),
+            ("GIT_WORK_TREE", source.to_str().unwrap()),
+        ],
+    );
+    let vars = fs::read_to_string(isolated.join("seen-vars.txt"))
+        .unwrap_or_else(|why| panic!("the dispatch program did not run: {why}\n{ran:?}"));
+    assert_eq!(vars, "", "the dispatch program inherited a Git redirect");
+    let seen = fs::read_to_string(isolated.join("seen-git.txt")).unwrap();
+    assert!(
+        !seen.starts_with("commit"),
+        "the dispatch program saw the source's commit: {seen}"
+    );
+}
+/// A work directory that does not exist, or that can't be inspected, is refused before the run
+/// is recorded, so the state directory stays empty.
+#[test]
+fn start_refuses_a_missing_work_directory() {
+    let s = Scratch::new("missing-workdir");
+    let out = start_in(&s, &s.root.join("absent"));
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("can't inspect"), "{stderr}");
+    assert!(s.state.read_dir().unwrap().next().is_none());
 }
 
 /// A run of a workflow that sets no budget needs `--budget`; without it, `start` refuses the

@@ -4,7 +4,7 @@
 
 ## Run it
 
-Give `copilot-dispatch` and its options after `--` on the `runner run` command line:
+Give `copilot-dispatch` and its options after `--` on the `runner run` command line. The run's `--workdir` is a directory that [`runner isolate`](../../factory/runner/README.md#give-a-run-its-own-repository) made. That repository holds only the run's target base and its own branch, with no remote and no recorded path to the source, so the agent cannot find another run's commits through it; an agent that knows the source's path on disk can still read it. `runner` refuses a linked worktree, a repository with alternate object stores or any remote or more than one local branch, a repository whose top-level directory is inside another repository, and any directory Git cannot inspect. A run directory under a home directory that is itself a Git repository is refused, so put run directories elsewhere:
 
 ```text
 runner run ... -- copilot-dispatch [--copilot PROGRAM] [--plugin-dir DIR] [--credits-per-unit CREDITS] [--model-for AGENT=MODEL]... [--repair-model MODEL] [COPILOT-ARG]...

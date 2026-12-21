@@ -97,6 +97,7 @@ runner pin --state STATE --run RUN
 runner status --state STATE --run RUN
 runner act --state STATE --run RUN --by WHO --action WHAT --reason WHY --commit COMMIT
 runner summary --state STATE --run RUN
+runner isolate --source REPO --base COMMIT --branch NAME --dir DIR
 ```
 
 `start` validates the workflow, then keeps its full text in the record, so a later edit to the file doesn't change a run in progress. `RUN` uses ASCII letters, digits, and hyphens. `--budget` defaults to the workflow's `budget`; a workflow without one needs `--budget`. Commands and validators run in `--workdir`, which defaults to the current directory. `start` checks every input name and reads every input file before it creates the run directory, and each supplied input is copied into the run. If `start` stops after it creates `STATE/runs/RUN/` but before it writes the first record version, running `start` again with the same `RUN` takes that directory over.
@@ -260,6 +261,14 @@ When the block came from finished work, the run keeps that attempt's result and 
 ### Dispatch agent steps to Copilot
 
 The `copilot-dispatch` executable is a dispatch program that runs each agent step as one call to the [GitHub Copilot command-line program](https://docs.github.com/copilot/how-tos/copilot-cli), with the step's agent loaded from the factory's plugin. Give it after `--`, as in `runner run ... -- copilot-dispatch --model MODEL --allow-all`. [Dispatch agent steps to Copilot](../../docs/factory/copilot-dispatch.md) describes its options, what it gives the agent, how it chooses each agent's model, and what it reports as the step's spending.
+
+### Give a run its own repository
+
+`runner isolate --source REPO --base COMMIT --branch NAME --dir DIR` creates `DIR`, which must not exist, as a new repository that holds `COMMIT` and its history, checked out on the new branch `NAME`, and prints the commit's full ID. Use it to make the `--workdir` of each run.
+
+Worktrees of one repository share its object store and its branches, so an agent in one run's worktree can `git log`, `git show`, or `git cherry-pick` a branch another run parked there and reuse work it was never given. The new repository is filled by a fetch of the base alone, so it holds only the objects the base reaches. Another run's branch isn't in it, and neither is another run's commit by ID, because Git has no copy to find. It has no remote, no alternates, and no recorded path to the source, so an agent cannot find another run's commit through it. This is not a file-system boundary: an agent that knows the source's path on disk can still fetch from it. Object-level isolation is part of the design because a shared store would keep every commit reachable by ID. `isolate` refuses a `--dir` inside a Git repository, and the runner removes `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE` from every command it launches, so the repository that is checked is the repository the agents use. `start` and `run --workflow` refuse a `--workdir` that is a linked worktree, a repository with alternates, any remote, or a ref beyond one local branch, a repository whose top-level directory is inside another repository, or a directory Git fails to inspect; Git's message is part of the error. A run directory under a home directory that is itself a Git repository is refused, so put run directories elsewhere. The run's commits stay on `NAME`, and the operator publishes them with `git fetch DIR NAME:NAME` in the source repository. The command takes no lock: it creates `DIR` itself, so when two invocations name one path exactly one succeeds, and a failed invocation removes only what it created. The fetch writes no `FETCH_HEAD`, so nothing records the source. `start` and `run --workflow` refuse a `--workdir` that does not exist or that can't be inspected, before they record the run. Runs don't wait for each other.
+
+The error that `runner start` and `runner run --workflow` give for a refused `--workdir` names this command. A directory outside every Git repository, or one that is a repository with no remote and a single local branch whose top-level directory is outside every other repository, such as one this command made, starts the run.
 
 ### Show what happened in a pull request
 

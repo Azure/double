@@ -5,6 +5,7 @@
 //! `runner summary` prints, so a check can look for each part in a pull request description.
 mod cli;
 pub mod evidence;
+mod isolate;
 pub mod pointer;
 mod schema {
     pub(crate) mod workflow;
