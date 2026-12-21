@@ -52,6 +52,57 @@ pub(crate) fn dispatch_uses_runner_work_order() {
     );
 }
 
+/// A prompt that cites `{check}` gets the step's validation command as an agent runs it on a
+/// draft: each input at its retained file, `{output}` at a draft path in the worktree, and
+/// `--draft` last.
+pub(crate) fn dispatch_renders_the_step_check() {
+    let scratch = Scratch::new("check");
+    let flow = "name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: only
+steps:
+  - id: only
+    kind: agent
+    agent: Sage
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, diff, --no-index, --quiet, \"{input:scope}\", \"{output}\"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: only }
+    limits: { attempts: 1, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+";
+    fs::write(scratch.work.join("flow.yaml"), flow).unwrap();
+    scratch.prompt("only", "Write `{draft}`.\nRun {check}\nDone.\n");
+    scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
+    let out = scratch.start("check", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let order = &scratch.dispatches()[0];
+    let scope = order["inputs"]["scope"].as_str().unwrap();
+    let prompt = read(&order["prompt"]);
+    let command = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("Run "))
+        .unwrap();
+    let words: Vec<&str> = command.split(' ').collect();
+    let draft = words[words.len() - 2];
+    assert!(
+        draft.ends_with("/target/factory-draft/only.json"),
+        "{prompt}"
+    );
+    assert_eq!(
+        words[..words.len() - 2],
+        ["git", "diff", "--no-index", "--quiet", scope]
+    );
+    assert_eq!(words[words.len() - 1], "--draft");
+    assert!(
+        prompt.starts_with(&format!("Write `{draft}`.\n")),
+        "{prompt}"
+    );
+}
+
 /// A run takes every step to completion, records each check, and settles reported spending.
 pub(crate) fn run_completes_a_workflow() {
     let scratch = Scratch::new("complete");

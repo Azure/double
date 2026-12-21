@@ -39,6 +39,10 @@ const TESTS: &[harness::Test] = &[
         "dispatch_uses_runner_work_order",
         run::dispatch_uses_runner_work_order,
     ),
+    (
+        "dispatch_renders_the_step_check",
+        run::dispatch_renders_the_step_check,
+    ),
     ("run_completes_a_workflow", run::run_completes_a_workflow),
     (
         "resume_after_kill_skips_completed_steps",
@@ -239,6 +243,10 @@ const TESTS: &[harness::Test] = &[
     (
         "shipped_check_asks_a_committed_build_for_its_list",
         shipped::shipped_check_asks_a_committed_build_for_its_list,
+    ),
+    (
+        "agent_runs_the_step_check_on_its_draft",
+        shipped::agent_runs_the_step_check_on_its_draft,
     ),
     (
         "revalidate_keeps_a_passing_step",

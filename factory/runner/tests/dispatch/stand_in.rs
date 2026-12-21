@@ -12,6 +12,8 @@
 //!   `DIR`, or each file `"paths"` lists, and commits it, as an agent that commits its work,
 //!   before it writes the output. `{head}` in the output becomes the commit `HEAD` names in that
 //!   tree, or in the tree `"at": DIR` names when the answer commits nothing.
+//! - `"check": {...}` in an answer runs the check command the prompt shows on a draft, as `run_check`
+//!   describes, before the answer's output is written.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
 //! - `"say": {...}` in any answer prints that object as the last line of standard output, as a
 //!   dispatch program's report; a hanging answer prints it after the release.
@@ -89,6 +91,9 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
         }
         crate::support::commit_all(dir, "Work");
     }
+    if let Some(check) = answer.get("check") {
+        run_check(script_path(&log), &order, check);
+    }
     if let Some(output) = answer["output"].as_str() {
         let output = match answer["commit"].as_str().or(answer["at"].as_str()) {
             Some(dir) => output.replace("{head}", &crate::support::head(Path::new(dir))),
@@ -108,6 +113,47 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
 
 fn script_path(log: &str) -> &str {
     log.strip_suffix(".log").unwrap()
+}
+
+/// `"check": {"first": "...", "fixed": "...", "dir": DIR}` makes the answer work as an agent
+/// that follows its prompt's check section: it writes `first` as its draft, runs the command the
+/// prompt shows on a line that starts with `prompts `, in `DIR`, and expects it to fail, keeping
+/// that report in `<script>.first`. It then writes `fixed`, expects the command to pass, and
+/// replies with `fixed`.
+fn run_check(script: &str, order: &Value, check: &Value) {
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    let line = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("prompts "))
+        .unwrap();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let at = words.iter().position(|word| *word == "--output").unwrap();
+    let draft = Path::new(words[at + 1]);
+    fs::create_dir_all(draft.parent().unwrap()).unwrap();
+    let run = || {
+        Command::new(words[0])
+            .args(&words[1..])
+            .current_dir(check["dir"].as_str().unwrap())
+            .output()
+            .unwrap()
+    };
+    fs::write(draft, check["first"].as_str().unwrap()).unwrap();
+    let first = run();
+    assert!(!first.status.success());
+    fs::write(format!("{script}.first"), &first.stderr).unwrap();
+    fs::write(draft, check["fixed"].as_str().unwrap()).unwrap();
+    let second = run();
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    fs::write(
+        order["output"].as_str().unwrap(),
+        check["fixed"].as_str().unwrap(),
+    )
+    .unwrap();
 }
 
 fn hang(script: &str, answer: &Value, order: &Value) -> ExitCode {

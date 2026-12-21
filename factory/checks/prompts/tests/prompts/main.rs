@@ -125,6 +125,10 @@ const TESTS: &[harness::Test] = &[
         image::docs_check_runs_the_content_lint_in_the_build_image,
     ),
     (
+        "draft_check_skips_what_needs_the_build_image",
+        image::draft_check_skips_what_needs_the_build_image,
+    ),
+    (
         "coverage_refuses_settings_that_keep_crates_io",
         image::coverage_refuses_settings_that_keep_crates_io,
     ),

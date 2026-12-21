@@ -84,11 +84,14 @@ fn copy_inputs(work: &Path) {
     }
 }
 
-/// The production build-the-fake step's `inputs` list, as written, such as
+/// The production `step`'s `inputs` list, as written, such as
 /// `[write-and-validate-scenarios, target-base]`.
-fn production_inputs(work: &Path) -> String {
+fn production_inputs(work: &Path, step: &str) -> String {
     let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
-    let step = production.split("  - id: build-the-fake").nth(1).unwrap();
+    let step = production
+        .split(&format!("  - id: {step}\n"))
+        .nth(1)
+        .unwrap();
     let line = step
         .lines()
         .find(|line| line.trim_start().starts_with("inputs:"));
@@ -110,7 +113,7 @@ fn workflow(work: &Path) -> String {
         .find(|line| line.contains("--step, build-the-fake,"))
         .unwrap()
         .trim();
-    let inputs = production_inputs(work);
+    let inputs = production_inputs(work, "build-the-fake");
     format!(
         "name: flow
 inputs: {inputs}
@@ -226,7 +229,7 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
         .map(String::from)
         .to_vec();
-    for name in production_inputs(&work)
+    for name in production_inputs(&work, "build-the-fake")
         .trim_matches(['[', ']'])
         .split(", ")
     {
@@ -282,4 +285,108 @@ fn asks_for_the_commit(dispatch: &Value, commit: &str) {
         assert!(text.contains(commit), "{commit} is not in:\n{text}");
         assert!(text.contains("make no new commit"), "{text}");
     }
+}
+
+/// The scenarios step's production validation and prompt in a one-step flow.
+fn scenarios_workflow(work: &Path) -> String {
+    let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let validation = production
+        .lines()
+        .find(|line| line.contains("--step, write-and-validate-scenarios,"))
+        .unwrap()
+        .trim();
+    let inputs = production_inputs(work, "write-and-validate-scenarios");
+    format!(
+        "name: flow
+inputs: {inputs}
+required_checks: [scenarios]
+start: write-and-validate-scenarios
+steps:
+  - id: write-and-validate-scenarios
+    kind: agent
+    agent: Sage
+    inputs: {inputs}
+    reads_own_output: true
+    output_schema: result.schema.json
+    {validation}
+    checks: [scenarios]
+    transitions: {{ success: complete, failure: write-and-validate-scenarios }}
+    limits: {{ attempts: 1, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+"
+    )
+}
+
+/// An agent whose first scenarios draft paraphrases a requirement, so the shipped check reports
+/// `requirement-narrowed`, runs the check command its prompt gives, corrects the draft, and
+/// replies. The step passes on its only attempt.
+pub(crate) fn agent_runs_the_step_check_on_its_draft() {
+    let scratch = Scratch::new("shipped-draft");
+    let work = scratch.work.clone();
+    copy_inputs(&work);
+    let prompts = work.join("factory/prompts");
+    fs::create_dir_all(prompts.join("flow")).unwrap();
+    fs::copy(
+        prompts.join("service-build/write-and-validate-scenarios.md"),
+        prompts.join("flow/write-and-validate-scenarios.md"),
+    )
+    .unwrap();
+    fs::write(work.join("flow.yaml"), scenarios_workflow(&work)).unwrap();
+
+    let fixtures = repo().join("factory/fixtures/prompts/service-build");
+    let kept = |from: &str, to: &str| {
+        let file = scratch.root.join(to);
+        fs::copy(fixtures.join(from), &file).unwrap();
+        file
+    };
+    let fixed =
+        fs::read_to_string(fixtures.join("returned/write-and-validate-scenarios.json")).unwrap();
+    let paraphrase = "the poller reaches a terminal state";
+    assert!(fixed.contains(paraphrase));
+    let narrowed = fixed.replace(paraphrase, "the delete completes");
+
+    let binary = prompts_binary();
+    scratch.use_checks(binary.parent().unwrap());
+    scratch.answers(&json!({
+        "write-and-validate-scenarios": [{
+            "check": { "first": narrowed, "fixed": fixed, "dir": work },
+            "spent": 1
+        }],
+    }));
+    let given = [
+        (
+            "references",
+            kept("inputs/references.json", "references.json"),
+        ),
+        (
+            "discover-behavior",
+            kept("returned/discover-behavior.json", "discovery.json"),
+        ),
+        (
+            "select-scope",
+            kept("returned/select-scope.json", "scope.json"),
+        ),
+    ];
+    let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
+        .map(String::from)
+        .to_vec();
+    for (name, file) in &given {
+        args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = scratch.launch("shipped-draft", &args);
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{shown}");
+
+    assert_eq!(scratch.dispatched_steps(), ["write-and-validate-scenarios"]);
+    let first = fs::read_to_string(scratch.root.join("script.json.first")).unwrap();
+    assert!(
+        first.contains("write-and-validate-scenarios: requirement-narrowed: rg-delete: poller"),
+        "{first}"
+    );
+    let status = scratch.status("shipped-draft");
+    assert_eq!(status["status"], "complete", "{status}");
+    let results = status["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{status}");
+    assert_eq!(results[0]["passed"], true, "{status}");
 }

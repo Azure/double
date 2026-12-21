@@ -2,7 +2,7 @@
 //! returns against that step's contract.
 //!
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
-//!   [--shared PATH]...` checks one step's output. It validates the output against the schema
+//!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
 //!   the workflow gives for the step, then applies the rules a schema can't state, which compare
 //!   the output with the inputs it was built from. Exit status 0 prints
 //!   ``step `ID` output passed its checks``. Exit status 1 prints one `ID: CODE: DETAIL` line per
@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 19` to every step, and the version-update
+//!   The service-build workflow passes `--contract 20` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -134,6 +134,15 @@
 //!   lines into two paragraphs. A co-author that the body repeats and the final block lists
 //!   passes.
 //!
+//!   From contract 20, an agent step's prompt gives the agent its step check as `{check}` to run on
+//!   a draft before it replies. `--draft` makes the check skip what builds crates or needs the
+//!   build image: write-service-docs' `cargo xtask coverage --check` and `cargo xtask
+//!   lint-content`, build-the-fake's `cargo xtask coverage --check`, and build-protocol-crates'
+//!   crate build. It reports every other defect the full check reports, prints one
+//!   `ID: skipped: NAME: WHY` line on standard output for each check it left out, and never
+//!   starts the build image or the host's cargo. A draft that passes is not a verdict: the
+//!   runner's check after the reply, without `--draft`, decides.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -227,7 +236,7 @@ use std::{
 
 const USAGE: &str =
     "usage: prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
-                [--shared PATH]...
+                [--shared PATH]... [--draft]
        prompts --run-acceptance --evaluation FILE [--contract N]
        prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
                 [--contract N]
@@ -252,8 +261,8 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows. Contract 19 adds the list of provided operations
-/// to discovery's prompt.
-const CURRENT: u8 = 19;
+/// to discovery's prompt, and contract 20 adds the step check to the prompts of the agent steps.
+const CURRENT: u8 = 20;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -275,6 +284,7 @@ enum Mode {
         contract: u8,
         inputs: Vec<(String, PathBuf)>,
         shared: Vec<String>,
+        draft: bool,
     },
     Acceptance {
         evaluation: PathBuf,
@@ -313,7 +323,7 @@ fn arguments() -> Result<Mode, String> {
     let mut shared = Vec::new();
     let mut details = Vec::new();
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
-    let mut xtask = false;
+    let (mut xtask, mut draft) = (false, false);
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -322,6 +332,7 @@ fn arguments() -> Result<Mode, String> {
             "--coverage-matrix" => matrix = true,
             "--provided-operations" => provided = true,
             "--xtask-coverage" => xtask = true,
+            "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
             "--input" => {
                 let name = args.next().ok_or("`--input` needs a name and a file")?;
@@ -345,7 +356,7 @@ fn arguments() -> Result<Mode, String> {
         }
     }
     if xtask || !task_flags.is_empty() {
-        let modes = acceptance || replay || matrix || provided || !flags.is_empty();
+        let modes = acceptance || replay || matrix || provided || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
         return xtask_mode(xtask, task_flags, other);
     }
@@ -356,8 +367,8 @@ fn arguments() -> Result<Mode, String> {
         contract(flags.remove("--contract"))?
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
-    if (acceptance || replay || matrix || provided || links) && !shared.is_empty() {
-        return Err("`--shared` applies only to a step check".to_owned());
+    if (acceptance || replay || matrix || provided || links) && (draft || !shared.is_empty()) {
+        return Err("`--shared` and `--draft` apply only to a step check".to_owned());
     }
     if !matrix && !details.is_empty() {
         return Err("`--details` applies only to `--coverage-matrix`".to_owned());
@@ -394,6 +405,7 @@ fn arguments() -> Result<Mode, String> {
             contract,
             inputs,
             shared,
+            draft,
         }
     };
     match flags.keys().next() {
@@ -481,6 +493,7 @@ fn check_step(
     contract: u8,
     inputs: &[(String, PathBuf)],
     shared: &[String],
+    draft: bool,
 ) -> Result<Vec<Defect>, String> {
     let schema = workflow::output_schema(workflow, step)?;
     let mut defects = Vec::new();
@@ -530,7 +543,7 @@ fn check_step(
         "build-protocol-crates" if contract >= 16 && input("select-scope").is_none() => {
             defects.push(defect("input-missing", "select-scope"));
         }
-        "build-protocol-crates" if defects.is_empty() => {
+        "build-protocol-crates" if defects.is_empty() && !draft => {
             defects.extend(crates::built(
                 &output,
                 input("discover-behavior"),
@@ -541,7 +554,9 @@ fn check_step(
         }
         "build-protocol-crates" => {}
         "build-the-fake" => {
-            defects.extend(build_the_fake(&output, workflow, contract, &input, shared)?);
+            defects.extend(build_the_fake(
+                &output, workflow, contract, &input, shared, draft,
+            )?);
             if contract >= 10 {
                 let root = workflow::root(workflow);
                 defects.extend(late::unlisted(&output, &root, &defects));
@@ -562,10 +577,11 @@ fn check_step(
             defects.extend(official::check(step, &output, workflow, contract, &input)?);
         }
         "write-service-docs" => {
-            let (registry, place) = (Registry::load(workflow)?, operations::place(contract)?);
-            let lint = contract >= operations::BUILD_IMAGE;
+            let registry = Registry::load(workflow)?;
+            let place = operations::place(contract)?;
+            let tasks = (!draft).then_some((place, contract >= operations::BUILD_IMAGE));
             defects.extend(docs::check(
-                &registry, &output, workflow, contract, input, place, lint,
+                &registry, &output, workflow, contract, input, tasks,
             ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
@@ -698,6 +714,7 @@ fn build_the_fake<'v>(
     contract: u8,
     input: &dyn Fn(&str) -> Option<&'v Value>,
     shared: &[String],
+    draft: bool,
 ) -> Result<Vec<Defect>, String> {
     let mut defects = crates::based(
         output,
@@ -735,7 +752,11 @@ fn build_the_fake<'v>(
             &registry,
             &workflow::root(workflow),
             shared,
-            operations::place(contract)?,
+            if draft {
+                None
+            } else {
+                Some(operations::place(contract)?)
+            },
         ));
     }
     if contract >= trailers::FROM {
@@ -835,6 +856,33 @@ fn provided_operations(scope: &Path) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Prints, on standard output, each check a draft run leaves out for `step` because it builds
+/// crates or needs the build image, so a clean draft is not read as a complete check.
+fn skipped(step: &str) {
+    let tasks: &[(&str, &str)] = match step {
+        "write-service-docs" => &[
+            (
+                "operations-check",
+                "`cargo xtask coverage --check` on the page's operations table needs the build image",
+            ),
+            (
+                "content-lint",
+                "`cargo xtask lint-content` needs the build image",
+            ),
+        ],
+        "build-the-fake" => &[(
+            "operations-check",
+            "`cargo xtask coverage --check` on the build commit needs the build image",
+        )],
+        "build-protocol-crates" => &[("crates-built", "building the protocol crates needs cargo")],
+        _ => &[],
+    };
+    let mut stdout = io::stdout().lock();
+    for (code, why) in tasks {
+        let _ = writeln!(stdout, "{step}: skipped: {code}: {why}");
+    }
+}
+
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
 /// missing, otherwise 1.
@@ -866,13 +914,20 @@ fn main() -> ExitCode {
             contract,
             inputs,
             shared,
-        } => check_step(&workflow, &step, &output, contract, &inputs, &shared).map(|defects| {
-            report(
-                &step,
-                defects,
-                &format!("step `{step}` output passed its checks"),
-            )
-        }),
+            draft,
+        } => check_step(&workflow, &step, &output, contract, &inputs, &shared, draft).map(
+            |defects| {
+                if draft {
+                    skipped(&step);
+                }
+                let kind = if draft { "draft" } else { "output" };
+                report(
+                    &step,
+                    defects,
+                    &format!("step `{step}` {kind} passed its checks"),
+                )
+            },
+        ),
         Mode::Acceptance {
             evaluation,
             contract,

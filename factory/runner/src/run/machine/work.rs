@@ -107,19 +107,33 @@ impl Run {
             .map(|source| source.id.as_str())
             .chain([id])
             .collect();
-        let contract = self.step(id)?.contract();
+        let step = self.step(id)?;
+        let contract = step.contract();
+        let draft = self.draft(id);
+        let check = step
+            .validation
+            .as_ref()
+            .filter(|_| text.contains("{check}"))
+            .map(|argv| self.draft_check(argv, inputs, &draft));
         let text: String = text
             .split_inclusive('\n')
             .filter(|line| {
                 cited(line).all(|name| inputs.contains_key(name) || routed.contains(&name))
                     && conditions(line).all(|(_, condition)| condition.admits(contract))
+                    && (check.is_some() || !(line.contains("{check}") || line.contains("{draft}")))
             })
             .map(|line| {
                 let line = conditions(line)
                     .filter(|(_, condition)| !matches!(condition, Condition::Named))
                     .fold(line.to_owned(), |line, (tag, _)| line.replacen(tag, "", 1));
-                match contract {
+                let line = match contract {
                     Some(number) => line.replace("{contract}", &number.to_string()),
+                    None => line,
+                };
+                match &check {
+                    Some(check) => line
+                        .replace("{check}", check)
+                        .replace("{draft}", &draft.display().to_string()),
                     None => line,
                 }
             })
@@ -134,6 +148,43 @@ impl Run {
         expanded.push_str(&self.repair_section(id, inputs));
         let relative = format!("{}/prompt.md", self.dispatch(id));
         self.store.retain(&relative, expanded.as_bytes()).map(Some)
+    }
+
+    /// Where step `id`'s agent writes a draft of its output to run `{check}` on: a file in the
+    /// worktree's ignored `target` folder, so the draft is never committed.
+    fn draft(&self, id: &str) -> PathBuf {
+        self.record
+            .workdir
+            .join("target")
+            .join("factory-draft")
+            .join(format!("{id}.json"))
+    }
+
+    /// The step's validation command as an agent runs it on its draft: the same arguments with
+    /// `{output}` at the draft's path and every input at its retained file, followed by
+    /// `--draft`, so the check leaves out what builds crates or needs the build image. The
+    /// check after the agent replies stays the only verdict.
+    fn draft_check(
+        &self,
+        argv: &[String],
+        inputs: &BTreeMap<String, String>,
+        draft: &Path,
+    ) -> String {
+        let _ = draft.parent().map(fs::create_dir_all);
+        let draft = draft.display().to_string();
+        self.expand(argv, inputs, None)
+            .into_iter()
+            .map(|arg| {
+                if arg == "{output}" {
+                    draft.clone()
+                } else {
+                    arg
+                }
+            })
+            .chain(["--draft".to_owned()])
+            .map(|arg| quoted(&arg))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// The dispatched work awaiting a result for step `id`.
@@ -234,6 +285,14 @@ impl Run {
         let file = reported(&folder.join("stdout.log")).prompt?;
         Some(self.store.citation(Path::new(&file)).unwrap_or(file))
     }
+}
+
+/// `arg` as one word of a shell command line.
+fn quoted(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains(|c: char| c.is_whitespace() || "\"'$`&|;<>()".contains(c)) {
+        return arg.to_owned();
+    }
+    format!("\"{}\"", arg.replace('"', "\\\""))
 }
 
 /// The input names that `line` cites as `{input:NAME}`.
