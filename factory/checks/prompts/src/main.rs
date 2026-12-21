@@ -11,9 +11,9 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 12` to every step. A validation that passes
-//!   none is checked under contract 1, which holds a step to the base fields and rules and not
-//!   to the fields and rules a later contract adds.
+//!   The service-build and version-update workflows pass `--contract 12` to every step. A
+//!   validation that passes none is checked under contract 1, which holds a step to the base
+//!   fields and rules and not to the fields and rules a later contract adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -65,7 +65,10 @@
 //!   that started under contract 11 or earlier accepts any version, as its scope could list only
 //!   one. A rerun compares a prior case's coverage at each version it lists, so reordering the
 //!   list or splitting it across scenarios keeps the coverage; a run that started under
-//!   contract 11 or earlier compares the whole `api_version` as one version.
+//!   contract 11 or earlier compares the whole `api_version` as one version. From contract 12
+//!   the version-update exercise-candidate check also proves a scenario at a candidate API
+//!   version when any version its traced case lists is one; a run that started under
+//!   contract 11 or earlier compares the whole `api_version`.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
 //!   the repository's `HEAD`, whose package passed, and whose only other defects are the

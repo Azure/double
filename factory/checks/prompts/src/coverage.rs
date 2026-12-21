@@ -25,7 +25,8 @@ fn entries(case: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// The versions a case's `api_version` lists, in order: each nonempty entry, `omitted` kept.
-/// Coverage and the rerun comparison both read a case's versions through it.
+/// Coverage, the rerun comparison, and the version-update candidate run read a case's versions
+/// through it.
 pub(crate) fn listed(case: &Value) -> impl Iterator<Item = &str> {
     entries(case).filter(|version| !version.is_empty())
 }

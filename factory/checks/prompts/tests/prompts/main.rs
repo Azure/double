@@ -787,6 +787,10 @@ const TESTS: &[harness::Test] = &[
         version::candidate_run_uses_the_candidate_client,
     ),
     (
+        "candidate_run_reads_each_listed_api_version",
+        version::candidate_run_reads_each_listed_api_version,
+    ),
+    (
         "candidate_control_needs_a_recorded_failure",
         version::candidate_control_needs_a_recorded_failure,
     ),
