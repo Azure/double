@@ -531,6 +531,10 @@ const TESTS: &[harness::Test] = &[
         providers::provider_must_be_registered,
     ),
     (
+        "provider_must_not_be_the_service_under_build",
+        providers::provider_must_not_be_the_service_under_build,
+    ),
+    (
         "build_changes_only_its_service_files",
         owned::build_changes_only_its_service_files,
     ),
