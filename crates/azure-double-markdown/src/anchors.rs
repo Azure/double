@@ -139,25 +139,85 @@ fn uncommented(html: &str, comment: &mut bool) -> String {
 }
 
 /// Returns the `id` of each HTML element on the line, and the `name` of each
-/// `<a>` element, with or without quotes.
+/// `<a>` element.
+///
+/// Each tag is read the way HTML reads it: its name, then its attributes, each
+/// a name, optional whitespace around `=`, and a value in double quotes, in
+/// single quotes, or unquoted up to whitespace or `>`. Names compare without
+/// case, and when an element repeats an attribute, the first one counts. Text
+/// inside an attribute's value is never a tag or an attribute of its own.
 fn explicit(line: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for (start, _) in line.match_indices('<') {
-        let tag = &line[start + 1..];
-        if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    let mut rest = line;
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start + 1..];
+        let name_end = rest
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+            .unwrap_or(rest.len());
+        let name = &rest[..name_end];
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
             continue;
         }
-        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
-        let mut attributes = tag.split_whitespace();
-        let anchor = attributes.next() == Some("a");
-        for attribute in attributes {
-            let value = attribute
-                .strip_prefix("id=")
-                .or_else(|| attribute.strip_prefix("name=").filter(|_| anchor));
-            found.extend(value.map(|value| value.trim_matches(['"', '\'', '/']).to_owned()));
+        let anchor = name.eq_ignore_ascii_case("a");
+        let (attributes, after) = attributes(&rest[name_end..]);
+        let wanted = |key: &str| {
+            attributes
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, value)| (*value).to_owned())
+        };
+        found.extend(wanted("id"));
+        if anchor {
+            found.extend(wanted("name"));
         }
+        rest = after;
     }
+    found.retain(|value| !value.is_empty());
     found
+}
+
+/// Returns the attributes of a tag whose name `tag` follows, as name and value
+/// pairs, and the text after the tag's `>`. A value whose quote doesn't close
+/// on the line is left out.
+fn attributes(tag: &str) -> (Vec<(&str, &str)>, &str) {
+    let mut found = Vec::new();
+    let mut rest = tag;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        if let Some(after) = rest.strip_prefix('>') {
+            return (found, after);
+        }
+        if rest.is_empty() {
+            return (found, rest);
+        }
+        let first = rest.chars().next().map_or(0, char::len_utf8);
+        let end = rest[first..]
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>' | '='))
+            .map_or(rest.len(), |end| end + first);
+        let name = &rest[..end];
+        rest = rest[end..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let Some(value) = rest.strip_prefix('=') else {
+            found.push((name, ""));
+            continue;
+        };
+        rest = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let value = if let Some(quote @ ('"' | '\'')) = rest.chars().next() {
+            let Some(close) = rest[1..].find(quote) else {
+                return (found, "");
+            };
+            let value = &rest[1..=close];
+            rest = &rest[close + 2..];
+            value
+        } else {
+            let end = rest
+                .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                .unwrap_or(rest.len());
+            let value = &rest[..end];
+            rest = &rest[end..];
+            value
+        };
+        found.push((name, value));
+    }
 }
 
 #[cfg(test)]
@@ -303,6 +363,27 @@ mod tests {
         check("<!--\n<a id=\"hidden\"></a>\n-->\n", &[], &["hidden"]);
         check("# Same\n## Same\n", &["same", "same-1"], &[]);
         check("<div id=\"box\">\n</div>\n", &["box"], &[]);
+    }
+
+    #[test]
+    fn an_html_attribute_is_read_whole() {
+        check(
+            concat!(
+                "<a id = \"release\"></a>\n\n",
+                "<span title=\" id=phantom \"></span>\n\n",
+                "<span id='single'></span> <span id=bare></span>\n\n",
+                "<SPAN ID=\"upper\"></SPAN> <A NAME=\"named\"></A>\n\n",
+                "<abbr name=\"abbreviation\">x</abbr>\n\n",
+                "<span title=\"a>b\" id=\"after-gt\"></span>\n\n",
+                "<span title=\"<b id=inner>\" id=\"outer\"></span>\n\n",
+                "<span id=\"first\" id=\"second\"></span>\n\n",
+                "<span data-id=\"data\" id=\"\"></span>\n",
+            ),
+            &[
+                "release", "single", "bare", "upper", "named", "after-gt", "outer", "first",
+            ],
+            &["phantom", "abbreviation", "inner", "second", "data", ""],
+        );
     }
 
     #[test]

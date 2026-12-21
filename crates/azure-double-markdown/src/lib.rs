@@ -27,9 +27,12 @@
 //!   container, an unclosed fence runs to the end of its container, and a fence line inside an
 //!   indented code block opens no fence.
 //! - The `id` of an HTML element and the `name` of an `<a>` element are anchors, unless they are
-//!   in an HTML comment.
+//!   in an HTML comment. Attributes are read whole: names in any case, spaces around `=`, and
+//!   values in double quotes, single quotes, or none, so text inside another attribute's value
+//!   is no anchor.
 //!
-//! It doesn't handle an `id` in a tag that spans lines, or a footnote reference in a heading.
+//! It doesn't handle an `id` in a tag that spans lines, an `id` on an element that GitHub's
+//! renderer removes, such as `<abbr>`, or a footnote reference in a heading.
 //!
 //! ```
 //! let page = "# The _Guide_\n\nTools &amp; tips\n---\n\n```\n# Not a heading\n```\n";
