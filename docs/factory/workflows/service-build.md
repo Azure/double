@@ -35,6 +35,17 @@ A service-build run whose pinned workflow predates the write-service-docs step f
 
 1. Commit the current `factory/workflows/`, `factory/schemas/`, `factory/prompts/`, and `docs/services/services.yaml` to the finished run's working-directory branch, so the runner finds the docs prompt and schema there and the check and `prompts --coverage-matrix` resolve each provider through the registry. Build `prompts` from a commit that contains the write-service-docs check, not from the finished run's older check source, and put it on `PATH`. An older `prompts` checks only the page's schema.
 2. Run `runner status --state STATE --run RUN`. For each of select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, check-and-repair, and run-acceptance, take the `output` of the last `results[]` entry for that step with `passed: true`. The path is relative to `STATE`.
+
+   ![The first lines of runner status for a run that is still building: the run name, a status of running at build-the-fake, the input versions, the budget, and the first recorded result.](../../images/factory-runner-status-in-progress.png)
+
+   For a run that is still building, `runner status` prints the status and current step, the latest version of each input, the budget, and then each recorded result.
+
+   ![The first lines of runner status for a finished run: a status and current step of complete, the input versions, the budget, and the first recorded result.](../../images/factory-runner-status-completed.png)
+
+   For a finished run, `runner status` prints `complete` as both the status and the current step; the `output` paths in `results` are relative to `STATE`.
+
+   Both screenshots leave out the `workflow` and `workdir` fields, which hold the workflow text and a folder on the machine that ran it, and stop after thirty lines.
+
 3. Start the docs run under a new run name:
 
    ```text

@@ -198,6 +198,14 @@ The first pull request targets the project's base branch. Each later pull reques
 
 A service pull request shows how the factory built it. For each workflow run, its description includes the output of `runner summary`: the runner commands in the order they ran, the state the run ended in, and each action taken after it ended with the commit that action produced. The [evidence check](../../factory/checks/evidence/README.md) compares the description with the run's record and the pull request's commits.
 
+![The output of runner summary for a run that has not finished: the four commands that ran, in order, with their times, then a terminal state of not finished at step build-the-fake and no actions after the run ended.](../images/factory-runner-summary-in-progress.png)
+
+For a run still working on its build step, `runner summary` lists the commands that ran and the step the run is waiting at.
+
+![The output of runner summary for a finished run: the two commands that ran, then a terminal state of completed and no actions after the run ended.](../images/factory-runner-summary-completed.png)
+
+For a finished run, `runner summary` ends with the terminal state `completed` and lists no actions after it.
+
 To see how the [summary interprets recorded program paths](../../factory/runner/README.md#show-what-happened-in-a-pull-request), copy the [sample record](../../factory/checks/evidence/tests/fixtures/blocked-record.json) into a temporary state directory. From the repository root, run:
 
 ```bash
