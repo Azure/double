@@ -130,7 +130,7 @@ jobs:
           fetch-depth: 2
 
       # A pull request that changes only documentation leaves the artifacts alone. The job still
-      # starts and passes, so its required check reports, but it skips the steps that take time.
+      # starts and passes, so its check reports, but it skips the steps that take time.
       - name: Decide whether the change can affect the artifacts
         id: scope
         run: bash xtask/ci/artifact-scope.sh "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
