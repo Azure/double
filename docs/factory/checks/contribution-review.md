@@ -2,7 +2,7 @@
 
 The contribution-review check reads the commits between two revisions and reports two things a reviewer needs before reading any code. First, it lists each changed file that sets rules for agents or contributors, such as `AGENTS.md`, an agent definition, or a CI workflow. A maintainer approves those changes, because a change to a rule changes how every later change is made. Second, for each package whose code changed, it names the test and documentation updates in the same change and says which of the two is missing.
 
-The check looks only at file paths. It confirms that a test update and a documentation update are present. Whether they cover the changed behavior is for the reviewer to decide by reading them. The check is one of the [factory checks](../README.md#checks-and-required-artifacts), and its code is in [factory/checks/contribution-review](../../../factory/checks/contribution-review).
+Without `--since`, the check looks only at file paths. With `--since`, it also compares where the branch changed each file. It confirms that a test update and a documentation update are present. Whether they cover the changed behavior is for the reviewer to decide by reading them. The check is one of the [factory checks](../README.md#checks-and-required-artifacts), and its code is in [factory/checks/contribution-review](../../../factory/checks/contribution-review).
 
 ## Run the check
 
@@ -19,9 +19,26 @@ The check compares head with its *merge base*: the last commit that head and bas
 |---|---|
 | 0 | Every package with a code change also has a test update and a documentation update, or no code changed. |
 | 1 | A package's code changed without a test update, a documentation update, or both. The check also exits with 1 when Git can't resolve a revision or isn't available, and prints the reason on standard error, such as `` `main` isn't a commit in this repository ``. |
-| 2 | The arguments are wrong: `--base` or `--head` is missing, repeated, or has no value, or another argument is given. The check prints its usage line on standard error. |
+| 2 | The arguments are wrong: `--base` or `--head` is missing, repeated, or has no value, `--since` is repeated or has no value, or another argument is given. The check prints its usage line on standard error. |
 
 Rule changes don't change the exit code. They're listed for a maintainer whatever the code result is.
+
+## Review a fix
+
+Add `--since <revision>`, the head that the previous review read, to review only what the fix changed:
+
+```powershell
+target/debug/contribution-review --base main --head HEAD --since <previously reviewed head>
+```
+
+The report names the earlier head in a line after the revision line. The rule has four parts:
+
+- The earlier branch change, from the merge base of base and the earlier head to the earlier head, is applied to the merge base of base and head, as `git merge-tree --write-tree --merge-base=<earlier merge base> <merge base> <earlier head>` does. The result is what head would be if the fix had changed nothing. Changes that came from base through a rebase or a merge are already in head's merge base, so they match on both sides and never count.
+- A file is in the fix when head differs from that result at the path, or when applying the earlier change conflicts there, so a fix that only moves an added line is in the fix, and so is a file the fix reverts to base. A file that only base changed isn't. When a rebase or merge resolved an overlapping change by hand, Git reports a conflict and the file is listed.
+- Code, test, and documentation completeness is judged on those files alone, so a fix that changes code needs its own test update and documentation update.
+- Maintainer review required still lists every rule file the branch changes from its merge base with base, whether or not the fix touched it, because a maintainer approves the whole pull request in every round.
+
+An unknown `--since` revision fails like an unknown `--base`. The `--since` option needs Git 2.40 or later, which added `merge-tree --write-tree --merge-base=`. A path where applying the earlier change conflicts is shown as `conflicted` under other changes, even when the fix also changed it, and never counts as a test or documentation update. A fix with no changes reports `The fix changed no files.`
 
 ## Read the report
 

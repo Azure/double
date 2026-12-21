@@ -85,7 +85,7 @@ impl Review {
                         docs: Vec::new(),
                     }),
                 },
-                Kind::Test | Kind::Docs if change.status != "deleted" => {
+                Kind::Test | Kind::Docs if !matches!(change.status, "deleted" | "conflicted") => {
                     support.push((change, class.kind, package));
                 }
                 Kind::Test | Kind::Docs | Kind::Other => {}
@@ -127,6 +127,23 @@ impl Review {
         }
     }
 
+    /// Lists every rule file in `branch`, the branch's whole change from its merge base, instead
+    /// of only those in the fix. A re-review keeps asking a maintainer to approve every rule
+    /// change in the pull request, whatever the fix touched.
+    pub fn with_rules_of(mut self, branch: &[Change]) -> Self {
+        self.rules = branch
+            .iter()
+            .filter_map(|change| {
+                classify::classify(&change.path).rule.map(|kind| Rule {
+                    path: change.path.clone(),
+                    status: change.status,
+                    kind,
+                })
+            })
+            .collect();
+        self
+    }
+
     /// Whether every package with a code change also has a test update and a documentation
     /// update.
     pub fn complete(&self) -> bool {
@@ -137,7 +154,16 @@ impl Review {
 
     /// Writes the report. Rule changes come first because a maintainer must approve them
     /// whatever else the change does.
-    pub fn render(&self, base: &Revision, head: &Revision, from: &str) -> String {
+    ///
+    /// A re-review names the earlier reviewed head in `since`, and the report then lists only
+    /// what the fix changed.
+    pub fn render(
+        &self,
+        base: &Revision,
+        head: &Revision,
+        from: &str,
+        since: Option<&Revision>,
+    ) -> String {
         let mut lines = vec![
             "# Contribution review".to_owned(),
             String::new(),
@@ -150,8 +176,25 @@ impl Review {
                 short(from)
             ),
         ];
+        if let Some(since) = since {
+            lines.extend([
+                String::new(),
+                format!(
+                    "Re-review since `{}` ({}). The code, test, and documentation sections list only \
+                     the files the fix changed since that head, without changes that came from \
+                     base. Maintainer review required lists every rule file the branch changes.",
+                    since.name,
+                    short(&since.commit)
+                ),
+            ]);
+        }
         if self.empty {
-            lines.extend([String::new(), "No files changed.".to_owned()]);
+            let text = if since.is_some() {
+                "The fix changed no files."
+            } else {
+                "No files changed."
+            };
+            lines.extend([String::new(), text.to_owned()]);
         }
         if !self.rules.is_empty() {
             lines.extend([

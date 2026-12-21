@@ -90,6 +90,57 @@ pub fn changes(from: &str, to: &str) -> Result<Vec<Change>, String> {
     Ok(changes)
 }
 
+/// The paths a fix changed between a branch's earlier head and its later head.
+///
+/// The earlier branch's own change, from `old_from` (its merge base with the target) to
+/// `old_head`, is applied to `new_from`, the later head's merge base. That is what the later head
+/// would be if the fix had changed nothing. A path is in the fix when the later head differs from
+/// that result at the path, or when applying the change conflicts there. Changes that came from
+/// the target through a rebase or a merge are in `new_from`, so they match on both sides, and
+/// the position of every changed line counts. A path where the apply conflicts has the status
+/// `conflicted`, even when the later head also changed it, and never counts as a test or
+/// documentation update.
+pub fn fix_changes(
+    old_from: &str,
+    old_head: &str,
+    new_from: &str,
+    new_head: &str,
+) -> Result<Vec<Change>, String> {
+    let out = Command::new("git")
+        .args(["merge-tree", "--write-tree", "--name-only", "-z"])
+        .arg(format!("--merge-base={old_from}"))
+        .args([new_from, old_head])
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    let conflict = out.status.code() == Some(1);
+    if !out.status.success() && !conflict {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("git merge-tree: {}", stderr.trim()));
+    }
+    let mut parts = out.stdout.split(|byte| *byte == 0);
+    let tree = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+    let conflicted: Vec<String> = if conflict {
+        parts
+            .take_while(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut fixed = changes(&tree, new_head)?;
+    for path in conflicted {
+        match fixed.iter_mut().find(|change| change.path == path) {
+            Some(change) => change.status = "conflicted",
+            None => fixed.push(Change {
+                path,
+                status: "conflicted",
+            }),
+        }
+    }
+    fixed.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(fixed)
+}
+
 /// Every file in a commit, relative to the repository root.
 pub fn files(commit: &str) -> Result<Vec<String>, String> {
     let out = git(&["ls-tree", "-r", "--full-tree", "--name-only", "-z", commit])?;

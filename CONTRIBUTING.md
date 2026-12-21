@@ -119,6 +119,8 @@ The contribution review decides whether a pull request needs a person. A pull re
 - If a maintainer asked to review, that maintainer approved the current head.
 - The CLA check and the CI checks pass, and the branch is up to date with its base.
 
+After the first review, each later review is a *re-review* that checks only the fixes. The [re-review rules](.github/skills/contribution-review/SKILL.md#review-the-contribution) say what it covers, which problems become linked follow-up issues instead of blocking the merge, and which findings block in any round.
+
 When a pull request is ready for review, [CODEOWNERS](.github/CODEOWNERS) on its target branch has GitHub request a review from the `@Azure/double` team. That request doesn't block the merge. Only people with write access merge, and they check the conditions above. A contributor without write access asks a maintainer to merge.
 
 [Branch rules](docs/continuous-integration.md#branch-rules) lists the rules for `main` and says how a repository admin applies them.
