@@ -24,6 +24,8 @@ const PRINCIPAL: &str = "3333cccc-3333-4333-8333-33333333cccc";
 const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+/// The public cloud's Resource Manager audience, which every Resource Manager route accepts.
+const RESOURCE_MANAGER_AUDIENCE: &str = "https://management.azure.com/";
 const API_VERSION: &str = "2026-05-15";
 const SECRET: &str = "synthetic-client-secret";
 
@@ -78,14 +80,31 @@ impl Server {
             .parse()
             .expect("numeric port");
         import(&portal);
-        Self {
+        let server = Self {
             _instance: instance,
             port,
             resource_manager: address("resourceManager"),
-            arm_token: token(&authority, RESOURCE_MANAGER_APPLICATION),
+            arm_token: token(&authority, RESOURCE_MANAGER_AUDIENCE),
             vault_token: token(&authority, VAULT_APPLICATION),
             vaults,
+        };
+        for group in ["sample-group", "pinned-group"] {
+            server.create_group(group);
         }
+        server
+    }
+
+    /// Creates resource group `group` in the subscription, where the tests create their vaults.
+    fn create_group(&self, group: &str) {
+        let (status, _, body) = exchange(
+            &self.resource_manager,
+            &self.resource_manager,
+            "PUT",
+            &format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{group}?api-version=2024-11-01"),
+            &json!({"location": "westus"}),
+            Some(&self.arm_token),
+        );
+        assert_eq!(status, 201, "{body}");
     }
 
     fn vault_path(group: &str, name: &str) -> String {
@@ -177,7 +196,8 @@ fn import(portal: &str) {
                     "endDateTime": "2099-01-01T00:00:00Z"}]}],
             "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
                 {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION},
-                {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION}]
+                {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION,
+                    "servicePrincipalNames": [RESOURCE_MANAGER_APPLICATION, RESOURCE_MANAGER_AUDIENCE]}]
         }
     });
     let (status, _, body) = exchange(

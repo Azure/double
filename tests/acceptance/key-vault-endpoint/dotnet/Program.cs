@@ -25,7 +25,8 @@ const string Client = "22222222-2222-4222-8222-222222222222";
 // in capitals, because object IDs are GUIDs and any letter case names the same object.
 const string Principal = "3333cccc-3333-4333-8333-33333333cccc";
 const string Subscription = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const string ResourceManagerApplication = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+// The public cloud's Resource Manager audience, as ArmEnvironment.AzurePublicCloud names it.
+const string ResourceManagerAudience = "https://management.azure.com/";
 const string VaultName = "endpoint-vault";
 
 var failures = 0;
@@ -47,12 +48,20 @@ var credentialOptions = new ClientSecretCredentialOptions { AuthorityHost = new 
 credentialOptions.AddPolicy(credentialHosts, HttpPipelinePosition.PerRetry);
 var credential = new ClientSecretCredential(Tenant, Client, Environment.GetEnvironmentVariable("CLIENT_SECRET"),
     credentialOptions);
-var arm = new ArmClient(credential, Subscription, Recorded(new ArmClientOptions
+var armOptions = new ArmClientOptions
 {
-  Environment = new ArmEnvironment(new Uri(args[0]), ResourceManagerApplication)
-}));
-var group = arm.GetResourceGroupResource(
-    ResourceGroupResource.CreateResourceIdentifier(Subscription, "endpoint-group"));
+  Environment = new ArmEnvironment(new Uri(args[0]), ResourceManagerAudience)
+};
+// Azure Double serves resource groups at api-version 2024-11-01 only, the version Azure CLI 2.94.1
+// sends; this client's default for resource groups is older.
+armOptions.SetApiVersion(ResourceGroupResource.ResourceType, "2024-11-01");
+var arm = new ArmClient(credential, Subscription, Recorded(armOptions));
+var subscription = arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(Subscription));
+var createdGroup = await subscription.GetResourceGroups().CreateOrUpdateAsync(WaitUntil.Completed,
+    "endpoint-group", new ResourceGroupData(AzureLocation.WestUS));
+var group = createdGroup.Value;
+Check("dotnet.group-create", createdGroup.HasCompleted && group.Data.Name == "endpoint-group",
+    $"Azure.ResourceManager created {group.Id}, where the vault is created");
 
 var properties = new KeyVaultProperties(Guid.Parse(Tenant), new KeyVaultSku(KeyVaultSkuFamily.A, KeyVaultSkuName.Standard))
 {

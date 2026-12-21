@@ -27,6 +27,8 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+/// The public cloud's Resource Manager audience, which every Resource Manager route accepts.
+const RESOURCE_MANAGER_AUDIENCE: &str = "https://management.azure.com/";
 const SUBSCRIPTION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 /// The vault name the scenarios configure under the wildcard origin.
 const VAULT: &str = "contoso";
@@ -320,7 +322,7 @@ fn a_vault_named_for_the_configured_vault_is_refused_and_the_endpoint_keeps_its_
     assert_eq!(status, 200, "{body}");
     let authority = plain_address(&json!(started.authority));
     let vault_token = token(&authority, VAULT_APPLICATION);
-    let arm_token = token(&authority, RESOURCE_MANAGER_APPLICATION);
+    let arm_token = token(&authority, RESOURCE_MANAGER_AUDIENCE);
     let trusts_root = client(&export_root(&started.state));
     let configured = format!("{VAULT}.vault.azure-double.localhost");
     let port = started.port;
@@ -380,7 +382,7 @@ fn a_configured_vault_name_held_by_a_created_vault_is_refused_and_the_endpoint_k
     import_tenant(&started.portal);
     let authority = plain_address(&json!(started.authority));
     let vault_token = token(&authority, VAULT_APPLICATION);
-    let arm_token = token(&authority, RESOURCE_MANAGER_APPLICATION);
+    let arm_token = token(&authority, RESOURCE_MANAGER_AUDIENCE);
     let policies = json!([{"tenantId": TENANT, "objectId": PRINCIPAL,
         "permissions": {"secrets": ["get", "set"]}}]);
     let (status, body) = create_vault(&started, &arm_token, VAULT, &policies);
@@ -432,8 +434,19 @@ fn vault_path(name: &str) -> String {
     )
 }
 
-/// Creates vault `name` through the Resource Manager with access policies `policies`.
+/// Creates vault `name` through the Resource Manager with access policies `policies`, in
+/// `sample-group`, which it creates first.
 fn create_vault(started: &Started, arm_token: &str, name: &str, policies: &Value) -> (u16, Value) {
+    let (status, body) = plain_request(
+        &started.resource_manager,
+        "PUT",
+        &format!(
+            "/subscriptions/{SUBSCRIPTION}/resourcegroups/sample-group?api-version=2024-11-01"
+        ),
+        &json!({"location": "westus"}),
+        Some(arm_token),
+    );
+    assert!(status == 200 || status == 201, "{body}");
     plain_request(
         &started.resource_manager,
         "PUT",
@@ -540,7 +553,8 @@ fn import_tenant(portal: &str) {
                         "endDateTime": "2099-01-01T00:00:00Z"}]}],
                 "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
                     {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION},
-                    {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION}]
+                    {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION,
+                    "servicePrincipalNames": [RESOURCE_MANAGER_APPLICATION, RESOURCE_MANAGER_AUDIENCE]}]
             }
         }),
     );
