@@ -12,6 +12,8 @@ The configuration is Azure Double setup data, not an Azure API. The service vali
 
 The provider serves `GET /metadata/identity/oauth2/token` with `Metadata: true` and `GET /MSI/token` with `X-IDENTITY-HEADER`. The listener checks those headers before the provider runs. IMDS requests use `api-version=2018-02-01`; App Service requests use `api-version=2019-08-01`. Both endpoints require `resource` and return the signed access token and documented response fields as JSON strings.
 
+Without a host identity configuration, a token request that passes the listener's header check returns HTTP 400 with string `error` and `error_description` fields, following the [IMDS HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference).
+
 The authority signs version 1.0 access tokens with the tenant's issuer and publishes the matching signing key through its local OpenID Connect metadata. A resource can validate the signature, issuer, audience, and lifetime without an outbound request. Azure Double runs both paths on the managed identity listener, including the local App Service demonstration endpoint.
 
 ## Specification operations

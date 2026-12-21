@@ -77,8 +77,6 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
         assert_ne!(port_of(host, other), port, "{name}: {ready}");
     }
 
-    // This build has no managed identity provider, so a request that passes the listener's
-    // checks gets the standard unrouted answer, the same one every listener but the portal gives.
     let header = identity_header(&ready);
     for path in [IMDS_TOKEN, APP_SERVICE_TOKEN, "/", "/api/status"] {
         let (status, head, body) = request(
@@ -87,9 +85,15 @@ fn the_listener_runs_at_its_origin_and_readiness_lists_it() {
             path,
             &[("Metadata", "true"), ("X-IDENTITY-HEADER", &header)],
         );
-        assert_eq!(status, 501, "{path}: {head}");
         assert!(head.contains("content-type: application/json"), "{head}");
         let body: Value = serde_json::from_slice(&body).expect("a JSON body");
+        if [IMDS_TOKEN, APP_SERVICE_TOKEN].contains(&path) {
+            assert_eq!(status, 400, "{path}: {head}");
+            assert!(body["error"].is_string(), "{body}");
+            assert!(body["error_description"].is_string(), "{body}");
+            continue;
+        }
+        assert_eq!(status, 501, "{path}: {head}");
         let named = path.split('?').next().unwrap_or(path);
         assert_eq!(
             body,
@@ -114,7 +118,7 @@ fn the_listener_listens_on_the_address_its_origin_names() {
     assert_eq!(host_entry(&ready)["host"], "127.0.0.2", "{ready}");
 
     let (status, head, _) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
     assert!(
         !answers_at(&ready, "127.0.0.1", port),
         "the listener doesn't answer at 127.0.0.1:{port}"
@@ -135,7 +139,7 @@ fn another_listener_at_the_same_port_on_another_address_isnt_this_one() {
     assert_eq!(endpoint(&ready), origin, "{ready}");
 
     let (status, head, body) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
     let mut answer = format!("{head}\r\n\r\n").into_bytes();
     answer.extend(&body);
     // Three connections: the bare connection, the IMDS request, and the probe.
@@ -244,10 +248,10 @@ fn the_listener_checks_the_app_service_secret() {
         APP_SERVICE_TOKEN,
         &[("X-IDENTITY-HEADER", "synthetic-secret")],
     );
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
     // The secret guards only the App Service path; IMDS has none.
     let (status, head, _) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    assert_eq!(status, 400, "{head}");
 }
 
 /// The request log says the secret check answered a refused App Service request, so a person
@@ -374,8 +378,11 @@ fn the_banner_lists_the_listener_and_the_app_service_settings() {
          banner says to leave it unset:\n{text}"
     );
 
-    let (status, head, _) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    let (status, head, body) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
+    assert_eq!(status, 400, "{head}");
+    let body: Value = serde_json::from_slice(&body).expect("the 400 body is JSON");
+    assert!(body["error"].is_string(), "{body}");
+    assert!(body["error_description"].is_string(), "{body}");
 }
 
 /// The listener answers an IMDS token request whose `Metadata` header isn't `true`, in lowercase,
@@ -405,8 +412,11 @@ fn an_imds_request_without_the_metadata_header_gets_bad_request_102() {
             })
         );
     }
-    let (status, head, _) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
-    assert_eq!(status, 501, "{head}");
+    let (status, head, body) = request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
+    assert_eq!(status, 400, "{head}");
+    let body: Value = serde_json::from_slice(&body).expect("the 400 body is JSON");
+    assert!(body["error"].is_string(), "{body}");
+    assert!(body["error_description"].is_string(), "{body}");
 
     let portal_port = port_of(
         "127.0.0.1",
