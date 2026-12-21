@@ -140,8 +140,16 @@ const TESTS: &[harness::Test] = &[
         streams::recorded_session_keeps_the_reply,
     ),
     (
-        "reply_short_of_its_record_keeps_no_output",
-        streams::reply_short_of_its_record_keeps_no_output,
+        "reply_that_lost_events_keeps_its_record",
+        streams::reply_that_lost_events_keeps_its_record,
+    ),
+    (
+        "recorded_reply_without_a_result_keeps_no_output",
+        streams::recorded_reply_without_a_result_keeps_no_output,
+    ),
+    (
+        "recorded_reply_passes_the_attempt",
+        streams::recorded_reply_passes_the_attempt,
     ),
     (
         "unfinished_or_unreadable_record_keeps_no_output",

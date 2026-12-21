@@ -1,6 +1,7 @@
 //! Copilot's report, in its process logs, that it dropped events from a session's stream, and
 //! Copilot's own record of that session. After a drop, the printed reply can be missing parts
-//! and still parse, unless the session's record shows the reply whole.
+//! and still parse, so the session's record either shows the printed reply whole or holds the
+//! whole reply in its place.
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,7 +14,8 @@ use std::{
 /// own that carry none of the reply.
 const ROUTER: &str = "[rust:copilot_sdk::router]";
 
-/// The reason this program gives when Copilot dropped events from the reply's stream.
+/// The reason this program gives when Copilot dropped events from the reply's stream and its
+/// record of the session doesn't hold the reply whole.
 const INCOMPLETE: &str = "reply-incomplete";
 
 /// How long each log in a folder was before a call, so the call's own lines can be told from
@@ -36,13 +38,20 @@ impl Logs {
         }
     }
 
-    /// The `reply-incomplete` reason when the lines logged since [`Logs::before`] say Copilot
-    /// dropped events from a session's stream and Copilot's record of that session, under
-    /// `home`, doesn't show `reply` whole: how many events it dropped, which logs say so, and
-    /// what the record lacks. Copilot 1.0.125 writes each drop as a router warning that says
-    /// `dropped events`, names the session as `"session_id":"ID"`, and counts the events as
-    /// `"dropped":N`.
-    pub(super) fn incomplete(&self, reply: &str, home: Option<&Path>) -> Option<String> {
+    /// What the lines logged since [`Logs::before`] mean for `reply`, the reply Copilot printed.
+    /// When they say Copilot dropped events from a session's stream, Copilot's record of that
+    /// session, under `home`, decides: a record whose last assistant message `reply` ends with
+    /// leaves `reply` as it is, and a record that holds that message whole while `reply` lost
+    /// part of it gives the message in its place, with a note that says where it came from. The
+    /// error is the `reply-incomplete` reason when no record shows the reply whole: how many
+    /// events Copilot dropped, which logs say so, and what the record lacks. Copilot 1.0.125
+    /// writes each drop as a router warning that says `dropped events`, names the session as
+    /// `"session_id":"ID"`, and counts the events as `"dropped":N`.
+    pub(super) fn reply(
+        &self,
+        reply: &str,
+        home: Option<&Path>,
+    ) -> Result<Option<Recorded>, String> {
         let mut events = 0;
         let mut named = Vec::new();
         let mut sessions = BTreeSet::new();
@@ -69,35 +78,74 @@ impl Logs {
             }
         }
         if named.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let why = sessions.iter().find_map(|session| match (session, home) {
-            (None, _) => Some(
-                "the warning names no session whose name holds only letters, digits, and hyphens"
-                    .to_owned(),
-            ),
-            (Some(_), None) => {
-                Some("neither `COPILOT_HOME` nor a home directory locates its record".to_owned())
-            }
-            (Some(id), Some(home)) => whole(reply, home, id).err(),
-        })?;
         let events = if events == 0 {
             "events".to_owned()
         } else {
             format!("{events} events")
         };
-        Some(format!(
-            "{INCOMPLETE}: Copilot dropped {events} from the stream it prints the reply from, \
-             as {} says, and {why}, so the reply can be missing parts and the step has no output",
+        let dropped = format!(
+            "Copilot dropped {events} from the stream it prints the reply from, as {} says",
             named.join(" and ")
-        ))
+        );
+        let incomplete = |why: String| {
+            format!(
+                "{INCOMPLETE}: {dropped}, and {why}, so the reply can be missing parts and the \
+                 step has no output"
+            )
+        };
+        let mut records = Vec::new();
+        for session in &sessions {
+            let record = match (session, home) {
+                (None, _) => Err(
+                    "the warning names no session whose name holds only letters, \
+                                  digits, and hyphens"
+                        .to_owned(),
+                ),
+                (Some(_), None) => {
+                    Err("neither `COPILOT_HOME` nor a home directory locates its record".to_owned())
+                }
+                (Some(id), Some(home)) => last(home, id),
+            };
+            records.push(record.map_err(incomplete)?);
+        }
+        let printed = reply.trim_end();
+        let short = records
+            .iter()
+            .find(|(message, _)| !printed.ends_with(message.as_str()));
+        match (short, records.as_slice()) {
+            (None, _) => Ok(None),
+            // The record of the reply's own session holds the reply whole, so it stands in for
+            // the printed reply that lost part of it.
+            (Some(_), [(message, path)]) => Ok(Some(Recorded {
+                reply: format!("{message}\n"),
+                note: format!(
+                    "{dropped}, so the reply is the last assistant message in its record of the \
+                     session, `{}`",
+                    path.display()
+                ),
+            })),
+            (Some((_, path)), _) => Err(incomplete(format!(
+                "the printed reply doesn't end with the last assistant message in `{}`",
+                path.display()
+            ))),
+        }
     }
 }
 
-/// Whether Copilot's record of session `id` under `home`, `session-state/ID/events.jsonl`,
-/// shows `reply` whole: every line is a JSON event, the session shut down, the session's last
-/// assistant message has text, and `reply` ends with it. The error says what the record lacks.
-fn whole(reply: &str, home: &Path, id: &str) -> Result<(), String> {
+/// The reply Copilot's record of the session holds, in place of the printed reply that lost part
+/// of it, and the note that says why.
+pub(super) struct Recorded {
+    pub(super) reply: String,
+    pub(super) note: String,
+}
+
+/// The last assistant message in Copilot's record of session `id` under `home`,
+/// `session-state/ID/events.jsonl`, with the record's path, when the record shows the session
+/// finished: every line is a JSON event, the session shut down, and the session's last assistant
+/// message has text. The error says what the record lacks.
+fn last(home: &Path, id: &str) -> Result<(String, PathBuf), String> {
     let path = home.join("session-state").join(id).join("events.jsonl");
     let shown = path.display();
     let text = fs::read_to_string(&path).map_err(|error| {
@@ -130,13 +178,7 @@ fn whole(reply: &str, home: &Path, id: &str) -> Result<(), String> {
     let last = last
         .ok_or_else(|| format!("`{shown}` has no assistant message"))?
         .ok_or_else(|| format!("`{shown}` ends with an assistant message that has no text"))?;
-    if reply.trim_end().ends_with(&last) {
-        Ok(())
-    } else {
-        Err(format!(
-            "the printed reply doesn't end with the last assistant message in `{shown}`"
-        ))
-    }
+    Ok((last, path))
 }
 
 /// The files in `dir`, sorted, or none when it can't be read.
