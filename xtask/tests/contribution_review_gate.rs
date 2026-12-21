@@ -5,11 +5,14 @@
 //! Actions uses for the step's shell, with a stand-in `gh`, and check the output
 //! the agent job's condition reads.
 
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+
 use std::fs;
-use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output};
+use std::process::{Command, Output};
 
 use yaml_rust2::{Yaml, YamlLoader};
 
@@ -61,38 +64,6 @@ fn actions_shell(shell: &str) -> &'static [&'static str] {
     }
 }
 
-/// A folder this test run created, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        let base = std::env::temp_dir();
-        for attempt in 0.. {
-            let dir = base.join(format!("review-gate-{name}-{}-{attempt}", process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("some attempt finds a free name")
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Runs the policy step with a `gh` whose body is `gh_body`, and returns the
 /// step's result and the `readable` value it wrote, if any.
 #[expect(
@@ -100,7 +71,7 @@ impl Drop for Scratch {
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn run_policy_step(name: &str, gh_body: &str) -> (Output, Option<String>) {
-    let scratch = Scratch::new(name);
+    let scratch = Scratch::new("review-gate", name);
     let bin = scratch.path("bin");
     fs::create_dir(&bin).expect("the stand-in folder is created");
     let gh = bin.join("gh");
