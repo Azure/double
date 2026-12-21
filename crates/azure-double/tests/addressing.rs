@@ -9,17 +9,17 @@
 //! runs them one after another in one test. Every test file runs in the same process at the same
 //! time, so no other test may bind those ports.
 
-use crate::support::authority::{form, parameter};
 use crate::support::child;
+use crate::support::graph::{self, Graph};
 use crate::support::tls_client;
 use crate::support::unseeded;
 use std::net::TcpStream;
 use std::process::ExitStatus;
 use std::sync::Arc;
 
+use azure_double_provider::cloud::CloudProfile;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use child::{Child, HANG_LIMIT};
-use ring::digest;
 use rustls::pki_types::ServerName;
 use rustls::{CertificateError, ClientConfig, ClientConnection};
 use serde_json::{Value, json};
@@ -34,11 +34,9 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
-const GRAPH_PRINCIPAL: &str = "88888888-8888-4888-8888-888888888888";
-const USER: &str = "99999999-9999-4999-8999-999999999999";
-const PASSWORD: &str = "synthetic-user-password";
-const CALLBACK: &str = "http://127.0.0.1:5381/callback";
-const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+/// The service time a test that signs in stops the clock at, inside every fixture credential's
+/// validity window.
+const ISSUED: &str = "2030-01-02T03:04:05Z";
 
 #[test]
 fn each_addressing_serves_its_names_over_https_with_its_profile() {
@@ -300,8 +298,17 @@ fn a_version_one_token_names_the_own_clouds_issuer() {
         port_of(&server, "keyVault"),
     );
     let trusts_root = client(&export_root(BIN, &state));
-    import_own_cloud_tenant(&server);
+    import_signing_client(&server);
+    server.stop_clock_at(ISSUED);
     let issuer = format!("https://sts.team.localhost/{TENANT}/");
+
+    let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+    let vault = token(&trusts_root, authority, VAULT_APPLICATION);
+    for bearer in [&arm, &vault] {
+        let claims = claims(bearer.strip_prefix("Bearer ").expect("a bearer header"));
+        assert_eq!(claims["ver"], "1.0", "{claims}");
+        assert_eq!(claims["iss"], issuer, "{claims}");
+    }
     let metadata = published(get_at(
         &trusts_root,
         "localhost",
@@ -309,14 +316,6 @@ fn a_version_one_token_names_the_own_clouds_issuer() {
         &format!("/{TENANT}/.well-known/openid-configuration"),
     ));
     assert_eq!(metadata["issuer"], issuer, "{metadata}");
-
-    let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
-    let vault = token(&trusts_root, authority, VAULT_APPLICATION);
-    for bearer in [&arm, &vault] {
-        let claims = claims(bearer);
-        assert_eq!(claims["ver"], "1.0", "{claims}");
-        assert_eq!(claims["iss"], issuer, "{claims}");
-    }
     create_sample_vault(&trusts_root, "management.team.localhost", management, &arm);
     let (status, head, body) = request_at(
         &trusts_root,
@@ -333,38 +332,51 @@ fn a_version_one_token_names_the_own_clouds_issuer() {
     assert_eq!(status, 200, "{head}\n{}", String::from_utf8_lossy(&body));
 }
 
-/// Under Azure Double's own cloud a delegated scope without a resource identifier, such as
-/// `User.Read`, asks Microsoft Graph at `graph.<suffix>`, the cloud's Graph resource ID, never the
-/// public `graph.microsoft.com`, and Graph accepts the token.
+/// A delegated scope without a resource identifier, such as `User.Read`, asks the serving cloud's
+/// Microsoft Graph: `graph.microsoft.com` by default and `graph.<suffix>` under Azure Double's own
+/// cloud. The v1.0 tokens the code and its refresh token redeem for name that cloud's issuer, and
+/// Microsoft Graph accepts both.
 #[test]
-fn a_scope_without_a_resource_asks_the_own_clouds_graph() {
-    let state = StateHome::new("addressing-own-graph-scope");
-    let server = own_cloud(&state);
-    let (authority, graph) = (port_of(&server, "authority"), port_of(&server, "graph"));
-    let trusts_root = client(&export_root(BIN, &state));
-    import_own_cloud_tenant(&server);
-
-    let delegated = delegated_token(&trusts_root, authority, "openid User.Read");
-    let claims = claims(&delegated);
-    assert_eq!(claims["aud"], "https://graph.team.localhost", "{claims}");
-    assert_eq!(
-        claims["iss"],
-        format!("https://sts.team.localhost/{TENANT}/"),
-        "{claims}"
-    );
-    let (status, head, body) = request_at(
-        &trusts_root,
-        "graph.team.localhost",
-        graph,
-        "GET",
-        "/v1.0/me",
-        &[("Authorization", delegated.as_str())],
-        b"",
-    );
-    let body = String::from_utf8_lossy(&body);
-    assert_eq!(status, 200, "{head}\n{body}");
-    let me: Value = serde_json::from_str(&body).expect("the signed-in user");
-    assert_eq!(me["id"], USER, "{me}");
+fn a_scope_without_a_resource_asks_the_clouds_graph_on_sign_in_and_refresh() {
+    let own = CloudProfile::azure_double("team.localhost").expect("a valid name suffix");
+    for (cloud, audience, issuer) in [
+        (
+            CloudProfile::public(),
+            "https://graph.microsoft.com",
+            format!("https://sts.windows.net/{TENANT}/"),
+        ),
+        (
+            own,
+            "https://graph.team.localhost",
+            format!("https://sts.team.localhost/{TENANT}/"),
+        ),
+    ] {
+        let graph = Graph::start_in(&cloud, |_, _| {});
+        graph.stop_clock_at(ISSUED);
+        let redeemed = graph.redeem(&graph.sign_in_for("User.Read offline_access"));
+        assert_eq!(redeemed.status, 200, "{audience}: {}", redeemed.body);
+        let refresh_token = redeemed.json()["refresh_token"]
+            .as_str()
+            .expect("a refresh token")
+            .to_owned();
+        let refreshed = graph.refresh(&refresh_token, "User.Read");
+        assert_eq!(refreshed.status, 200, "{audience}: {}", refreshed.body);
+        for answer in [redeemed, refreshed] {
+            let token = answer.json()["access_token"]
+                .as_str()
+                .expect("an access token")
+                .to_owned();
+            let claims = claims(&token);
+            assert_eq!(claims["ver"], "1.0", "{claims}");
+            assert_eq!(claims["aud"], audience, "{claims}");
+            assert_eq!(claims["iss"], issuer, "{claims}");
+            let me = graph
+                .instance
+                .graph("GET", "/v1.0/me", Some(&format!("Bearer {token}")));
+            assert_eq!(me.status, 200, "{audience}: {}", me.text());
+            assert_eq!(me.json()["id"], graph::USER, "{audience}");
+        }
+    }
 }
 
 /// A vault created through the Resource Manager is served at `<vault>.vault.<suffix>` on the Key
@@ -838,115 +850,9 @@ fn own_cloud(state: &StateHome) -> Server {
     )
 }
 
-/// Imports what [`import_signing_client`] imports, under Azure Double's own cloud at
-/// `team.localhost`: a user who signs in with a password, the application's redirect URI, and the
-/// Microsoft Graph service principal named by Graph's resource ID in that cloud, with consent for
-/// the application to read the signed-in user.
-fn import_own_cloud_tenant(server: &Server) {
-    let portal = server.ready["endpoints"]["portal"]
-        .as_str()
-        .expect("a portal address");
-    let tenant = json!({
-        "organization": {"id": TENANT, "displayName": "Synthetic Tenant",
-            "verifiedDomains": [{"name": "contoso.example", "isDefault": true}]},
-        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "Synthetic Subscription"}],
-        "users": [{"id": USER, "accountEnabled": true, "userType": "Member",
-            "displayName": "Synthetic Member", "userPrincipalName": "member@contoso.example",
-            "passwordProfile": {"password": PASSWORD}}],
-        "applications": [{"id": "44444444-4444-4444-8444-444444444444", "appId": CLIENT,
-            "web": {"redirectUris": [CALLBACK]},
-            "passwordCredentials": [{"keyId": "66666666-6666-4666-8666-666666666666",
-                "secretText": SECRET, "startDateTime": "2020-01-01T00:00:00Z",
-                "endDateTime": "2099-01-01T00:00:00Z"}]}],
-        "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
-            {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION},
-            {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION},
-            {"id": GRAPH_PRINCIPAL, "appId": "00000003-0000-0000-c000-000000000000",
-                "servicePrincipalNames": ["https://graph.team.localhost"]}],
-        "oauth2PermissionGrants": [{"id": "graph-consent", "clientId": PRINCIPAL,
-            "resourceId": GRAPH_PRINCIPAL, "consentType": "AllPrincipals", "scope": "User.Read"}]
-    })
-    .to_string();
-    stdout(&run(&[
-        "tenant",
-        "import",
-        "--document",
-        &tenant,
-        "--portal",
-        portal,
-    ]));
-}
-
-/// A bearer header with a delegated token for `scopes`: the user [`import_own_cloud_tenant`]
-/// imports signs in at the authority at `localhost:<authority>` with an authorization code and
-/// PKCE, and the application redeems the code.
-fn delegated_token(trusts_root: &Arc<ClientConfig>, authority: u16, scopes: &str) -> String {
-    let challenge = URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, VERIFIER.as_bytes()));
-    let path = format!(
-        "/{TENANT}/oauth2/v2.0/authorize?{}",
-        form(&[
-            ("client_id", CLIENT),
-            ("redirect_uri", CALLBACK),
-            ("response_type", "code"),
-            ("scope", scopes),
-            ("code_challenge", &challenge),
-            ("code_challenge_method", "S256"),
-        ])
-    );
-    let credentials = form(&[
-        ("username", "member@contoso.example"),
-        ("password", PASSWORD),
-    ]);
-    let urlencoded = [("Content-Type", "application/x-www-form-urlencoded")];
-    let (status, head, body) = request_at(
-        trusts_root,
-        "localhost",
-        authority,
-        "POST",
-        &path,
-        &urlencoded,
-        credentials.as_bytes(),
-    );
-    assert_eq!(status, 302, "{head}\n{}", String::from_utf8_lossy(&body));
-    let location = head
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("location")
-                .then(|| value.trim().to_owned())
-        })
-        .unwrap_or_else(|| panic!("a callback location: {head}"));
-    let code = parameter(&location, "code");
-    let redemption = form(&[
-        ("grant_type", "authorization_code"),
-        ("client_id", CLIENT),
-        ("client_secret", SECRET),
-        ("redirect_uri", CALLBACK),
-        ("code", &code),
-        ("code_verifier", VERIFIER),
-    ]);
-    let (status, head, body) = request_at(
-        trusts_root,
-        "localhost",
-        authority,
-        "POST",
-        &format!("/{TENANT}/oauth2/v2.0/token"),
-        &urlencoded,
-        redemption.as_bytes(),
-    );
-    let body = String::from_utf8_lossy(&body);
-    assert_eq!(status, 200, "{head}\n{body}");
-    let body: Value = serde_json::from_str(&body).expect("a token response");
-    let token = body["access_token"].as_str().expect("an access token");
-    format!("Bearer {token}")
-}
-
-/// The claims of the token in a bearer header.
-fn claims(bearer: &str) -> Value {
-    let payload = bearer
-        .strip_prefix("Bearer ")
-        .and_then(|token| token.split('.').nth(1))
-        .expect("a JWT");
+/// The claims of a token, read without checking its signature.
+fn claims(token: &str) -> Value {
+    let payload = token.split('.').nth(1).expect("a JWT");
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64url"))
         .expect("JSON claims")
 }
@@ -1080,5 +986,21 @@ impl Server {
             _child: child,
             ready,
         }
+    }
+
+    /// Stops the server's service clock at `instant`, written `YYYY-MM-DDTHH:MM:SSZ`.
+    fn stop_clock_at(&self, instant: &str) {
+        let portal = self.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("a portal address");
+        stdout(&run(&["time", "stop", "--portal", portal]));
+        stdout(&run(&[
+            "time",
+            "set",
+            "--instant",
+            instant,
+            "--portal",
+            portal,
+        ]));
     }
 }

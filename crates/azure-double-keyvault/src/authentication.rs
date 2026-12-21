@@ -204,24 +204,20 @@ fn verify(vault: &KeyVault, call: &Call<'_>, expected: &Expected<'_>, now: i64) 
         return None;
     }
     let fetch = |url: &str| authority::fetch(&vault.authority_cache, call.origins, url, now);
-    let authority = expected.authority.trim_end_matches('/');
-    let metadata = fetch(&format!(
-        "{authority}/{tenant_id}/v2.0/.well-known/openid-configuration"
-    ))
-    .ok()?;
-    // Each token version's issuer is the one its own metadata document publishes. The v1.0
-    // document names the cloud's security token service, which the authority's cloud decides.
-    let issuer = match claims["ver"].as_str()? {
-        "2.0" => metadata["issuer"].as_str()?.to_owned(),
-        "1.0" => fetch(&format!(
-            "{authority}/{tenant_id}/.well-known/openid-configuration"
-        ))
-        .ok()?["issuer"]
-            .as_str()?
-            .to_owned(),
+    // Each token version is checked against its own metadata document, as
+    // Microsoft.IdentityModel's AadIssuerValidator does. The v1.0 document names the cloud's
+    // security token service, which the authority's cloud decides, and the same signing keys.
+    let version = match claims["ver"].as_str()? {
+        "2.0" => "v2.0/",
+        "1.0" => "",
         _ => return None,
     };
-    if claims["iss"] != issuer {
+    let metadata = fetch(&format!(
+        "{}/{tenant_id}/{version}.well-known/openid-configuration",
+        expected.authority.trim_end_matches('/')
+    ))
+    .ok()?;
+    if claims["iss"].as_str()? != metadata["issuer"].as_str()? {
         return None;
     }
     let keys = fetch(metadata["jwks_uri"].as_str()?).ok()?;

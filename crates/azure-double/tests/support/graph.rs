@@ -5,7 +5,11 @@
 //! Microsoft Graph's service principal with no application roles. A test adds the applications,
 //! roles, and cases only it needs before the tenant is imported, so each ID here means the same
 //! thing in every test that uses it.
+//!
+//! The instance serves the public cloud unless a test starts it in another cloud, and the Microsoft
+//! Graph service principal is named by that cloud's Graph resource ID.
 
+use azure_double_provider::cloud::CloudProfile;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::digest;
 use serde_json::{Value, json};
@@ -48,8 +52,20 @@ impl Graph {
 
     /// Starts an instance and imports the base tenant after `extend` uses its origins.
     pub fn start_with_instance(extend: impl FnOnce(&Instance, &mut Value)) -> Self {
+        Self::start_in(&CloudProfile::public(), extend)
+    }
+
+    /// Starts an instance that serves `cloud`: the public cloud with the default addressing, and
+    /// Azure Double's own cloud with `--addressing named` and its name suffix. It imports the
+    /// base tenant after `extend` uses its origins.
+    pub fn start_in(cloud: &CloudProfile, extend: impl FnOnce(&Instance, &mut Value)) -> Self {
+        let addressing = match cloud.suffix.as_deref() {
+            Some(suffix) => vec!["--addressing", "named", "--name-suffix", suffix],
+            None => vec![],
+        };
+        let graph_names = cloud.accepted_graph_audiences();
         let graph = Self {
-            instance: Instance::start(BIN, &[]),
+            instance: Instance::start(BIN, &addressing),
             password: random(),
             secret: random(),
             unassigned_secret: random(),
@@ -74,8 +90,7 @@ impl Graph {
                 {"id":UNASSIGNED_SP,"appId":UNASSIGNED,"displayName":"Unassigned Client",
                     "servicePrincipalNames":[UNASSIGNED]},
                 {"id":GRAPH_SP,"appId":GRAPH,"displayName":"Microsoft Graph",
-                    "servicePrincipalNames":
-                        [GRAPH,"https://graph.microsoft.com","https://graph.microsoft.com/"],
+                    "servicePrincipalNames":graph_names,
                     "appRoles":[]}],
             "appRoleAssignments":[],
             "oauth2PermissionGrants":[{"id":"graph-consent","clientId":CLIENT_SP,
@@ -105,8 +120,20 @@ impl Graph {
         access_token(&issued)
     }
 
+    /// Stops the instance's service clock at `instant`, written `YYYY-MM-DDTHH:MM:SSZ`.
+    pub fn stop_clock_at(&self, instant: &str) {
+        self.instance.run_json(&["time", "stop"]);
+        self.instance
+            .run_json(&["time", "set", "--instant", instant]);
+    }
+
     /// Signs the member in to `CLIENT` for Microsoft Graph and returns the authorization code.
     pub fn sign_in(&self) -> String {
+        self.sign_in_for("https://graph.microsoft.com/User.Read")
+    }
+
+    /// Signs the member in to `CLIENT` for the scopes `scope` and returns the authorization code.
+    pub fn sign_in_for(&self, scope: &str) -> String {
         let challenge =
             URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, VERIFIER.as_bytes()));
         let path = format!(
@@ -115,7 +142,7 @@ impl Graph {
                 ("client_id", CLIENT),
                 ("redirect_uri", CALLBACK),
                 ("response_type", "code"),
-                ("scope", "https://graph.microsoft.com/User.Read"),
+                ("scope", scope),
                 ("code_challenge", &challenge),
                 ("code_challenge_method", "S256"),
             ])
@@ -144,6 +171,17 @@ impl Graph {
             ("redirect_uri", CALLBACK),
             ("code", code),
             ("code_verifier", VERIFIER),
+        ])
+    }
+
+    /// The token endpoint's answer to redeeming the refresh token `refresh_token` for `scope`.
+    pub fn refresh(&self, refresh_token: &str, scope: &str) -> Answer {
+        self.token(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", CLIENT),
+            ("client_secret", &self.secret),
+            ("refresh_token", refresh_token),
+            ("scope", scope),
         ])
     }
 
