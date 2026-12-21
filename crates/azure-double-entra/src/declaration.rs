@@ -97,6 +97,7 @@ mod tests {
 
     use azure_double_ambient::ServiceClock;
     use azure_double_directory::{DIRECTORY, Directory};
+    use azure_double_provider::cloud::CloudProfile;
     use azure_double_provider::registry::{CLOCK, Handles, Registry};
     use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Request, http};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -140,6 +141,7 @@ mod tests {
         let token = issuer
             .issue_app_token(&AppTokenRequest {
                 authority: AUTHORITY,
+                cloud: &CloudProfile::public(),
                 tenant_id: TENANT,
                 service_principal_id: IDENTITY,
                 resource: "https://vault.local",

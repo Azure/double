@@ -73,7 +73,7 @@ impl<D: DirectoryRead> Entra<D> {
         let app_id = text(resource.graph(), "appId");
         let version = versions::requested(tenant, app_id);
         let mut claims = json!({
-            "iss":version.issuer(origin,tenant_id),
+            "iss":version.issuer(call.origins.cloud(),origin,tenant_id),
             "iat":now,"nbf":now,"exp":now+3600,"tid":tenant_id,"oid":principal.id(),
             "sub":principal.id(),"ver":version.claim()
         });
@@ -144,8 +144,11 @@ impl<D: DirectoryRead> AppTokenIssuer for Entra<D> {
             resource_application: application.as_ref(),
             assignments: &assignments,
         };
-        let token_issuer =
-            TokenVersion::of(application.as_ref()).issuer(request.authority, tenant_id);
+        let token_issuer = TokenVersion::of(application.as_ref()).issuer(
+            request.cloud,
+            request.authority,
+            tenant_id,
+        );
         let issued = app_token_claims(
             &token_issuer,
             tenant_id,
@@ -171,6 +174,7 @@ mod tests {
     use std::sync::Arc;
 
     use azure_double_directory::Directory;
+    use azure_double_provider::cloud::CloudProfile;
     use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider as _, Request, http};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ring::signature;
@@ -211,9 +215,14 @@ mod tests {
         Entra::new(directory)
     }
 
-    fn request<'a>(identity: &'a str, resource: &'a str) -> AppTokenRequest<'a> {
+    fn request<'a>(
+        cloud: &'a CloudProfile,
+        identity: &'a str,
+        resource: &'a str,
+    ) -> AppTokenRequest<'a> {
         AppTokenRequest {
             authority: AUTHORITY,
+            cloud,
             tenant_id: TENANT,
             service_principal_id: identity,
             resource,
@@ -263,8 +272,9 @@ mod tests {
     #[test]
     fn issues_a_version_one_token_for_a_resource_without_a_requested_version() {
         let entra = authority();
+        let public = CloudProfile::public();
         let response = entra
-            .issue_app_token(&request(IDENTITY, "https://vault.local/.default"))
+            .issue_app_token(&request(&public, IDENTITY, "https://vault.local/.default"))
             .expect("token issues");
         assert_eq!(response.token_type, "Bearer");
         assert_eq!(response.expires_in, 3600);
@@ -291,8 +301,9 @@ mod tests {
     #[test]
     fn issues_a_version_two_token_when_the_resource_requests_it() {
         let entra = authority();
+        let public = CloudProfile::public();
         let response = entra
-            .issue_app_token(&request(IDENTITY, "api://synthetic"))
+            .issue_app_token(&request(&public, IDENTITY, "api://synthetic"))
             .expect("token issues");
         let claims = verified(&entra, &response.access_token);
         assert_eq!(claims["iss"], format!("{AUTHORITY}{TENANT}/v2.0"));
@@ -307,9 +318,10 @@ mod tests {
     #[test]
     fn declines_requests_the_tenant_cannot_resolve() {
         let entra = authority();
+        let public = CloudProfile::public();
         let other = AppTokenRequest {
             tenant_id: "00000000-0000-4000-8000-000000000001",
-            ..request(IDENTITY, "https://vault.local")
+            ..request(&public, IDENTITY, "https://vault.local")
         };
         assert_eq!(
             entra.issue_app_token(&other),
@@ -317,21 +329,22 @@ mod tests {
         );
         assert_eq!(
             entra.issue_app_token(&request(
+                &public,
                 "00000000-0000-4000-8000-000000000002",
                 "https://vault.local"
             )),
             Err(IssueError::UnknownIdentity)
         );
         assert_eq!(
-            entra.issue_app_token(&request(WORKLOAD, "https://vault.local")),
+            entra.issue_app_token(&request(&public, WORKLOAD, "https://vault.local")),
             Err(IssueError::NotManagedIdentity)
         );
         assert_eq!(
-            entra.issue_app_token(&request(IDENTITY, "https://unknown.example")),
+            entra.issue_app_token(&request(&public, IDENTITY, "https://unknown.example")),
             Err(IssueError::UnknownResource)
         );
         let issued = entra
-            .issue_app_token(&request(IDENTITY, "https://vault.local"))
+            .issue_app_token(&request(&public, IDENTITY, "https://vault.local"))
             .expect("a managed identity with an assignment receives a token");
         assert_eq!(issued.resource, "https://vault.local");
     }

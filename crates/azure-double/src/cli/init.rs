@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::usage_error;
 use serde_json::{Value, json};
 
@@ -83,6 +84,11 @@ fn write(directory: &std::path::Path) -> io::Result<PathBuf> {
 fn seed() -> Value {
     let client = "33333333-3333-4333-8333-333333333333";
     let arm = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+    // The Azure CLI asks for a Resource Manager audience the default setup publishes, so the
+    // seed names Resource Manager by each one the public profile accepts.
+    let public = CloudProfile::public();
+    let mut names = vec![arm];
+    names.extend(public.accepted_resource_manager_audiences());
     json!({
         "organization": {
             "id": "11111111-1111-4111-8111-111111111111",
@@ -102,9 +108,7 @@ fn seed() -> Value {
             {"id": "77777777-7777-4777-8777-777777777777", "appId": client},
             {
                 "id": "88888888-8888-4888-8888-888888888888", "appId": arm,
-                "servicePrincipalNames": [arm, "https://management.azure.com/",
-                    "https://management.azure.com", "https://management.core.windows.net/",
-                    "https://management.core.windows.net"]
+                "servicePrincipalNames": names
             }
         ],
         "subscriptions": [{

@@ -204,14 +204,21 @@ fn verify(vault: &KeyVault, call: &Call<'_>, expected: &Expected<'_>, now: i64) 
         return None;
     }
     let fetch = |url: &str| authority::fetch(&vault.authority_cache, call.origins, url, now);
+    let authority = expected.authority.trim_end_matches('/');
     let metadata = fetch(&format!(
-        "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
-        expected.authority.trim_end_matches('/')
+        "{authority}/{tenant_id}/v2.0/.well-known/openid-configuration"
     ))
     .ok()?;
+    // Each token version's issuer is the one its own metadata document publishes. The v1.0
+    // document names the cloud's security token service, which the authority's cloud decides.
     let issuer = match claims["ver"].as_str()? {
         "2.0" => metadata["issuer"].as_str()?.to_owned(),
-        "1.0" => format!("https://sts.windows.net/{tenant_id}/"),
+        "1.0" => fetch(&format!(
+            "{authority}/{tenant_id}/.well-known/openid-configuration"
+        ))
+        .ok()?["issuer"]
+            .as_str()?
+            .to_owned(),
         _ => return None,
     };
     if claims["iss"] != issuer {

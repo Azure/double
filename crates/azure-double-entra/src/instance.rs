@@ -10,6 +10,7 @@
 //! (`ClientApplication._get_instance_metadata` in `msal/application.py`), raises on any status but
 //! success, and reads only `metadata`.
 
+use azure_double_provider::cloud::MSAL_DISCOVERY_HOST;
 use azure_double_provider::{Call, Host, Response, http::StatusCode};
 use serde_json::json;
 
@@ -18,11 +19,6 @@ use super::{
     respond::{coded_error, error, json_response},
     value,
 };
-
-/// The host MSAL for Python 1.39.0 sends instance discovery to, and names in the alias lookup's
-/// authorization endpoint, for an authority whose host isn't a Microsoft cloud's
-/// (`_get_instance_discovery_host` in `msal/authority.py`).
-const WORLD_WIDE: &str = "login.microsoftonline.com";
 
 /// An authority's scheme, host, and port, as an authorization endpoint or an origin names them.
 struct Instance<'a> {
@@ -67,7 +63,7 @@ impl<'a> Instance<'a> {
 
     fn is_world_wide(&self) -> bool {
         self.scheme.eq_ignore_ascii_case("https")
-            && self.host.eq_ignore_ascii_case(WORLD_WIDE)
+            && self.host.eq_ignore_ascii_case(MSAL_DISCOVERY_HOST)
             && self.effective_port() == Some(443)
     }
 }

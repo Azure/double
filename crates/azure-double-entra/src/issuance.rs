@@ -13,6 +13,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use azure_double_provider::cloud::CloudProfile;
 use serde_json::{Map, Value};
 
 /// Identifies the managed identity, the tenant and the resource for one app-only token.
@@ -20,6 +21,8 @@ use serde_json::{Map, Value};
 pub struct AppTokenRequest<'a> {
     /// The authority origin the caller reaches, ending with `/`. Token issuers derive from it.
     pub authority: &'a str,
+    /// The cloud whose identities the instance serves, which names a v1.0 token's issuer.
+    pub cloud: &'a CloudProfile,
     /// The tenant ID: the tenant document's `organization.id`.
     pub tenant_id: &'a str,
     /// The object ID of the identity's service principal.
@@ -130,11 +133,12 @@ impl TokenVersion {
         }
     }
 
-    /// The `iss` claim of a token in this format: the issuer of the matching metadata document.
+    /// The `iss` claim of a token in this format: the issuer of the matching metadata document,
+    /// which for version 1.0 is the security token service of `cloud`.
     #[must_use]
-    pub fn issuer(self, authority: &str, tenant_id: &str) -> String {
+    pub fn issuer(self, cloud: &CloudProfile, authority: &str, tenant_id: &str) -> String {
         match self {
-            Self::V1 => v1_issuer(tenant_id),
+            Self::V1 => cloud.v1_issuer(tenant_id),
             Self::V2 => v2_issuer(authority, tenant_id),
         }
     }
@@ -144,15 +148,6 @@ impl TokenVersion {
 #[must_use]
 pub fn v2_issuer(authority: &str, tenant_id: &str) -> String {
     format!("{authority}{tenant_id}/v2.0")
-}
-
-/// The issuer that the authority's v1.0 metadata document publishes for a tenant.
-///
-/// The global service's v1.0 metadata names its security token service, not the authority host,
-/// as the issuer, so the value does not depend on the authority origin.
-#[must_use]
-pub fn v1_issuer(tenant_id: &str) -> String {
-    format!("https://sts.windows.net/{tenant_id}/")
 }
 
 /// The resource identifier named by a `resource` value or a `/.default` scope.
@@ -331,11 +326,12 @@ fn role_values(subject: &AppTokenSubject<'_>) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
+    use azure_double_provider::cloud::CloudProfile;
     use serde_json::{Value, json};
 
     use super::{
         AppTokenSubject, IssueError, NOT_BEFORE_SKEW, TokenVersion, app_token_claims,
-        resource_identifier, v1_issuer, v2_issuer,
+        resource_identifier, v2_issuer,
     };
 
     const TENANT: &str = "8b0d3f1e-2c4a-4e6b-9d7f-1a3c5e7b9d0f";
@@ -613,14 +609,14 @@ mod tests {
                 "discovery-v1",
                 &format!("/{TENANT}/.well-known/openid-configuration")
             ),
-            v1_issuer(TENANT)
+            CloudProfile::public().v1_issuer(TENANT)
         );
         assert_eq!(
-            TokenVersion::V1.issuer("https://login.local/", TENANT),
-            v1_issuer(TENANT)
+            TokenVersion::V1.issuer(&CloudProfile::public(), "https://login.local/", TENANT),
+            format!("https://sts.windows.net/{TENANT}/")
         );
         assert_eq!(
-            TokenVersion::V2.issuer("https://login.local/", TENANT),
+            TokenVersion::V2.issuer(&CloudProfile::public(), "https://login.local/", TENANT),
             v2_issuer("https://login.local/", TENANT)
         );
     }
