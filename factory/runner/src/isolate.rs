@@ -14,6 +14,7 @@
 //! environment from pointing a launched command at a different repository than the one it
 //! approved.
 use std::{
+    collections::HashSet,
     fs,
     path::Path,
     process::{Command, Stdio},
@@ -103,44 +104,41 @@ pub(crate) fn isolate(
         .map_err(|error| format!("can't resolve `{}`: {error}", source.display()))?
         .display()
         .to_string();
-    let made = claim(dir)?;
-    fill(&from, &id, branch, dir).inspect_err(|_| {
-        discard(dir, made);
-    })?;
+    claim(dir)?;
+    fill(&from, &id, branch, dir).inspect_err(|_| discard(dir))?;
     Ok(id)
 }
 
-/// Creates `dir`, and its missing parents, so that only one caller can claim `dir` itself: the
-/// final `create_dir` fails if the directory exists. Returns the outermost directory that was
-/// missing, so a failed attempt can remove what it made and nothing a rival claimed.
-fn claim(dir: &Path) -> Result<&Path, String> {
-    let fail = |error: std::io::Error| format!("can't create `{}`: {error}", dir.display());
-    let first = dir
-        .ancestors()
-        .take_while(|path| !path.as_os_str().is_empty() && !path.exists())
-        .last()
-        .unwrap_or(dir);
-    if let Some(parent) = dir.parent() {
-        fs::create_dir_all(parent).map_err(fail)?;
-    }
-    match fs::create_dir(dir) {
-        Ok(()) => Ok(first),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(format!("`{}` already exists", dir.display()))
-        }
-        Err(error) => Err(fail(error)),
+/// Creates the missing parents of `dir`, then `dir` itself, so that only one caller can claim
+/// `dir`: the final `create_dir` fails if the directory exists.
+fn claim(dir: &Path) -> Result<(), String> {
+    make_parents(dir)?;
+    take(dir)
+}
+
+fn make_parents(dir: &Path) -> Result<(), String> {
+    match dir.parent() {
+        Some(parent) => fs::create_dir_all(parent)
+            .map_err(|error| format!("can't create `{}`: {error}", parent.display())),
+        None => Ok(()),
     }
 }
 
-/// Removes `dir`, which this call claimed, then the parents down from `outermost` that are left
-/// empty; `remove_dir` never removes a directory another call has put something in.
-fn discard(dir: &Path, outermost: &Path) {
-    let _ = fs::remove_dir_all(dir);
-    for path in dir.ancestors().skip(1) {
-        if !path.starts_with(outermost) || fs::remove_dir(path).is_err() {
-            break;
+fn take(dir: &Path) -> Result<(), String> {
+    fs::create_dir(dir).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("`{}` already exists", dir.display())
+        } else {
+            format!("can't create `{}`: {error}", dir.display())
         }
-    }
+    })
+}
+
+/// Removes `dir`, which this call claimed. Parent directories stay, even when this call made
+/// them and they are empty: a sibling call may have made its own parent just now and be about to
+/// claim its destination in it, so removing one could fail that call.
+fn discard(dir: &Path) {
+    let _ = fs::remove_dir_all(dir);
 }
 
 fn fill(from: &str, id: &str, branch: &str, dir: &Path) -> Result<(), String> {
@@ -168,6 +166,10 @@ fn fill(from: &str, id: &str, branch: &str, dir: &Path) -> Result<(), String> {
 ///
 /// - Its objects and refs are its own: it isn't a linked worktree and has no alternates.
 /// - It has no remote, and no ref beyond one local branch, so it holds no other run's branch.
+/// - Every object in its store is reachable from that branch or the index. An object no ref
+///   reaches, such as a commit left by a deleted branch or fetched by ID, is another run's work
+///   that `git show` finds by ID. Comparing the store's object list with the reachable list is
+///   exact and needs no knowledge of how the directory was made; any Git error refuses.
 /// - The directory above the repository is outside every repository, so `git -C ..` reaches
 ///   nothing.
 pub(crate) fn require_isolated(dir: &Path) -> Result<(), String> {
@@ -229,10 +231,42 @@ pub(crate) fn require_isolated(dir: &Path) -> Result<(), String> {
     if refs.len() > 1 || refs.iter().any(|name| !name.starts_with("refs/heads/")) {
         return Err(refuse("has refs beyond one local branch"));
     }
+    require_no_stray_objects(dir)
+        .map_err(&unknown)?
+        .map_or(Ok(()), |extra| {
+            Err(refuse(&format!(
+                "holds objects no ref reaches, such as {extra}"
+            )))
+        })?;
     match Path::new(top).parent() {
         Some(parent) => require_outside(parent, dir),
         None => Ok(()),
     }
+}
+
+/// The first object in the store of the repository at `dir` that no ref or index entry reaches,
+/// or `None` when every object is reachable.
+fn require_no_stray_objects(dir: &Path) -> Result<Option<String>, String> {
+    let all = git(
+        dir,
+        &[
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ],
+    )?;
+    let reachable = git(
+        dir,
+        &["rev-list", "--objects", "--all", "--indexed-objects"],
+    )?;
+    let reachable: HashSet<&str> = reachable
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    Ok(all
+        .lines()
+        .find(|id| !reachable.contains(id.trim()))
+        .map(str::to_owned))
 }
 
 /// Fails when `above`, the directory that holds `dir`, is inside a Git repository.
@@ -277,4 +311,35 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         args.join(" "),
         String::from_utf8_lossy(&out.stderr).trim()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test owns its scratch directory"
+    )]
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("isolate-unit-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    /// A failed call removes only its own destination, even when its sibling has made their
+    /// shared parent and not yet claimed its destination there.
+    #[test]
+    fn a_failed_call_leaves_its_siblings_parent() {
+        let root = scratch("siblings");
+        let (failing, sibling) = (root.join("runs").join("one"), root.join("runs").join("two"));
+        make_parents(&sibling).unwrap();
+        claim(&failing).unwrap();
+        discard(&failing);
+        assert!(!failing.exists());
+        assert!(root.join("runs").is_dir());
+        take(&sibling).unwrap();
+        assert!(sibling.is_dir());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

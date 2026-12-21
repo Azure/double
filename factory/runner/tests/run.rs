@@ -716,6 +716,61 @@ fn start_refuses_a_workdir_that_shares_a_repository() {
     );
 }
 
+/// A repository with one branch and no remote still holds another run's work when an object no
+/// ref reaches is in its store, such as the commit of a deleted branch. `start` refuses it and
+/// records nothing; a directory `runner isolate` made starts the run.
+#[test]
+fn start_refuses_a_store_with_unreachable_objects() {
+    let s = Scratch::new("stray-objects");
+    let source = s.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "--quiet"]);
+    fs::write(source.join("a.txt"), "a").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "--quiet", "--message", "base"]);
+    let isolate = |name: &str| {
+        let dir = s.root.join(name);
+        let made = s.runner(&[
+            "isolate",
+            "--source",
+            source.to_str().unwrap(),
+            "--base",
+            "HEAD",
+            "--branch",
+            "factory/r",
+            "--dir",
+            dir.to_str().unwrap(),
+        ]);
+        assert!(made.status.success());
+        dir
+    };
+    let stray = isolate("stray");
+    let own = git(&stray, &["branch", "--show-current"]);
+    git(&stray, &["checkout", "--quiet", "-b", "other"]);
+    fs::write(stray.join("b.txt"), "another run's work").unwrap();
+    git(&stray, &["add", "--all"]);
+    git(&stray, &["commit", "--quiet", "--message", "other"]);
+    git(&stray, &["checkout", "--quiet", own.trim()]);
+    git(
+        &stray,
+        &["branch", "--quiet", "--delete", "--force", "other"],
+    );
+
+    let out = start_in(&s, &stray);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no ref reaches"), "{stderr}");
+    assert!(stderr.contains("runner isolate"), "{stderr}");
+    assert!(s.state.read_dir().unwrap().next().is_none());
+
+    let out = start_in(&s, &isolate("fresh"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// The Git variables that redirect a command are removed from the environment of the commands a
 /// run launches, so a step finds the repository `start` approved and not another one named by
 /// the variable: here the source, which holds a commit the isolated directory doesn't.
