@@ -216,17 +216,26 @@ impl Error for SuffixError {}
 
 /// Whether `suffix` is lowercase DNS labels, at least one, followed by `.localhost`.
 fn valid_suffix(suffix: &str) -> bool {
-    let Some(labels) = suffix.strip_suffix(".localhost") else {
-        return false;
-    };
-    suffix.len() <= 253
-        && labels.split('.').all(|label| {
+    suffix.strip_suffix(".localhost").is_some()
+        && !suffix.bytes().any(|byte| byte.is_ascii_uppercase())
+        && dns_name(suffix)
+}
+
+/// Whether `name` is a DNS name by RFC 1123.
+///
+/// The name has at most 253 characters, in dot-separated labels of 1 to 63 ASCII letters,
+/// digits, and hyphens that neither start nor end with a hyphen. Case and which names a caller
+/// accepts are the caller's policy.
+#[must_use]
+pub fn dns_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.split('.').all(|label| {
             (1..=63).contains(&label.len())
                 && !label.starts_with('-')
                 && !label.ends_with('-')
                 && label
                     .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         })
 }
 

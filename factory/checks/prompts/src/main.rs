@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 16` to every step, and the version-update
+//!   The service-build workflow passes `--contract 17` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -123,6 +123,11 @@
 //!   under `left_out` each transport variant an analyzed client lists. A run that started under
 //!   contract 15 or earlier is not asked for either.
 //!
+//!   From contract 17, build-the-fake lists a listener for each protocol other than HTTP that an
+//!   implemented scenario speaks, and names the runner for each scenario over a mounted file
+//!   system or a block device. A run that started under contract 16 or earlier is not asked for
+//!   them.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -172,6 +177,7 @@ mod docs;
 mod external;
 mod forms;
 mod late;
+mod listeners;
 mod markdown;
 mod official;
 mod operations;
@@ -231,7 +237,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 16;
+const CURRENT: u8 = 17;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -654,7 +660,8 @@ fn discover<'v>(
 }
 
 /// The build's defects: its base against the protocol crates, its scenarios against discovery,
-/// and from contract 4 the paths its commit changes.
+/// from contract 4 the paths its commit changes, and from contract 17 its listeners and the
+/// runners it names.
 fn build_the_fake<'v>(
     output: &Value,
     workflow: &Path,
@@ -675,10 +682,27 @@ fn build_the_fake<'v>(
         contract >= 2,
     ));
     if contract >= 4 {
+        let registry = Registry::load(workflow)?;
+        if contract >= 17 {
+            for name in ["select-scope", "discover-behavior"] {
+                if input(name).is_none() {
+                    defects.push(defect("input-missing", name));
+                }
+            }
+            if let (Some(scope), Some(_)) = (input("select-scope"), input("discover-behavior")) {
+                defects.extend(listeners::addressed(
+                    output,
+                    input("write-and-validate-scenarios"),
+                    scope,
+                    input("discover-behavior"),
+                    &registry,
+                ));
+            }
+        }
         defects.extend(late::owned(
             output,
             input("write-and-validate-scenarios"),
-            &Registry::load(workflow)?,
+            &registry,
             &workflow::root(workflow),
             shared,
             operations::place(contract)?,

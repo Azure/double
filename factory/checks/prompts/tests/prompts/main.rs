@@ -634,6 +634,22 @@ const TESTS: &[harness::Test] = &[
         protocols::matrix_layout_follows_the_contract,
     ),
     (
+        "listener_serves_each_protocol",
+        protocols::listener_serves_each_protocol,
+    ),
+    (
+        "listener_follows_the_scope_operation",
+        protocols::listener_follows_the_scope_operation,
+    ),
+    (
+        "listener_port_and_tls_match_one_transport",
+        protocols::listener_port_and_tls_match_one_transport,
+    ),
+    (
+        "listeners_are_asked_from_contract_17",
+        protocols::listeners_are_asked_from_contract_17,
+    ),
+    (
         "route_in_the_name_joins_a_pinned_scope",
         coverage::route_in_the_name_joins_a_pinned_scope,
     ),
@@ -968,6 +984,10 @@ const TESTS: &[harness::Test] = &[
     (
         "pinned_build_starts_from_the_target_base",
         walk::pinned_build_starts_from_the_target_base,
+    ),
+    (
+        "pinned_build_skips_listeners_and_runners",
+        walk::pinned_build_skips_listeners_and_runners,
     ),
     (
         "pinned_run_gets_its_contract_instructions",
