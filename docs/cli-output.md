@@ -15,8 +15,9 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Commands:
-  init   Create an editable tenant seed for the Azure CLI.
-  start  Run Azure Double on this machine.
+  init    Create an editable tenant seed for the Azure CLI.
+  start   Run Azure Double on this machine.
+  status  Check that this machine is ready for the running Azure Double.
   Run 'azure-double start --help' for its options.
 
 Command groups:
@@ -83,8 +84,9 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Commands:
-  init   Create an editable tenant seed for the Azure CLI.
-  start  Run Azure Double on this machine.
+  init    Create an editable tenant seed for the Azure CLI.
+  start   Run Azure Double on this machine.
+  status  Check that this machine is ready for the running Azure Double.
   Run 'azure-double start --help' for its options.
 
 Command groups:

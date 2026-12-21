@@ -252,7 +252,7 @@ The listener validates requests. Token issuance requires a provider route, which
 
 ## Choose the addressing
 
-`--addressing` chooses how `start` names the services that have neither a port option nor an origin option. Both setups serve Resource Manager, the sign-in authority, and Microsoft Graph over HTTPS, and Azure Double's own cloud serves Key Vault over HTTPS too, with a certificate that `start` issues from the [installation root](manage-installation-root.md) and keeps in Azure Double's own state.
+`--addressing` chooses how `start` names the services that have neither a port option nor an origin option. Both setups serve Resource Manager, the sign-in authority, and Microsoft Graph over HTTPS, and Azure Double's own cloud serves Key Vault over HTTPS too, with a certificate that `start` issues from the [installation root](manage-installation-root.md) and keeps in Azure Double's own state. [`azure-double status`](cli.md#check-readiness) reports whether this machine is ready for the running instance's addressing: whether the system trust store holds the root and whether each served name other than `localhost` and IP addresses, and a sample name under the [vault names](services/key-vault/vaults.md), resolves to loopback.
 
 | Setup | Option | Resource Manager | Sign-in authority | Microsoft Graph | Key Vault | Identities |
 |---|---|---|---|---|---|---|

@@ -22,6 +22,7 @@ mod portal;
 mod start;
 
 pub(crate) use cloud::Registration;
+pub(crate) use start::endpoints;
 
 /// The command groups that are part of the command line itself, as name and summary. A provider's
 /// group with the same name is never run.
@@ -52,8 +53,9 @@ Azure Double is a test double. It never stands in for Azure in production.
 Usage: azure-double [--help | --version]
 
 Commands:
-  init   Create an editable tenant seed for the Azure CLI.
-  start  Run Azure Double on this machine.
+  init    Create an editable tenant seed for the Azure CLI.
+  start   Run Azure Double on this machine.
+  status  Check that this machine is ready for the running Azure Double.
   Run 'azure-double start --help' for its options.
 
 Command groups:
@@ -110,6 +112,9 @@ fn dispatch(
     // command line and before it binds a listener.
     if option.as_deref().is_some_and(|command| command == "start") {
         return start::run(args, registry, environment);
+    }
+    if option.as_deref().is_some_and(|command| command == "status") {
+        return cloud::status(args, environment);
     }
     if option.as_deref().is_some_and(|command| command == "init") {
         return init::run(args);

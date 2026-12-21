@@ -266,11 +266,7 @@ impl Served {
             return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            let response = status(
-                self.origins.get(Host::Portal).unwrap_or_default(),
-                &self.catalog.roster().report(),
-                cli::Registration::of(&self.origins).map(|cloud| cloud.to_json()),
-            );
+            let response = status(&self.origins, &self.catalog.roster().report());
             return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
@@ -284,27 +280,32 @@ impl Served {
     }
 }
 
-/// The status report. `cloud` is the registration of the cloud the running hosts serve, when
+/// The status report of the hosts at `origins`. `addressing` says how they're named: `named` for
+/// Azure Double's own cloud, or `localhost` for the default. `endpoints` gives each running host's
+/// origin, as `start --output json` does, which `azure-double status` reads to check that
+/// each name resolves. `cloud` is the registration of the cloud the running hosts serve, when
 /// Resource Manager, the authority, and Microsoft Graph run, which `azure-double cloud register`
 /// reads.
-fn status(
-    portal: &str,
-    providers: &serde_json::Value,
-    cloud: Option<serde_json::Value>,
-) -> Response<Full<Bytes>> {
-    let cloud = cloud
-        .map(|cloud| format!(",\"cloud\":{cloud}"))
-        .unwrap_or_default();
-    let body = format!(
-        "{{\"status\":\"ready\",\"version\":\"{}\",\"portal\":{{\"status\":\"running\",\"address\":\"{portal}\"}},\"capabilities\":{},\"providers\":{providers}{cloud}}}\n",
-        env!("AZURE_DOUBLE_BUILD_VERSION"),
-        serde_json::Value::from(cli::CAPABILITIES),
-    );
-    let mut response = Response::new(Full::new(Bytes::from(body)));
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    response
+fn status(origins: &Origins, providers: &serde_json::Value) -> Response<Full<Bytes>> {
+    let portal = origins.get(Host::Portal).unwrap_or_default();
+    let addressing = if origins.cloud().suffix.is_some() {
+        "named"
+    } else {
+        "localhost"
+    };
+    let mut body = serde_json::json!({
+        "status": "ready",
+        "version": env!("AZURE_DOUBLE_BUILD_VERSION"),
+        "portal": {"status": "running", "address": portal},
+        "capabilities": cli::CAPABILITIES,
+        "providers": providers,
+        "addressing": addressing,
+        "endpoints": cli::endpoints(origins),
+    });
+    if let Some(cloud) = cli::Registration::of(origins) {
+        body["cloud"] = cloud.to_json();
+    }
+    azure_double_provider::response::json(StatusCode::OK, &body).map(Full::new)
 }
 
 /// Answers 405 with an `Allow` header that lists `methods` in the order their routes are

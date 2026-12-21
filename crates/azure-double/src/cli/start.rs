@@ -31,6 +31,8 @@ mod managed_identity;
 mod origin;
 mod plan;
 mod report;
+
+pub(crate) use report::endpoints;
 mod seed;
 
 use managed_identity::HttpOrigin;

@@ -88,6 +88,67 @@ pub(super) const NO_STATE_DIRECTORY: &str = "Azure Double keeps the installation
 an absolute path. Neither XDG_STATE_HOME nor LOCALAPPDATA is an absolute path, so set one of \
 them.";
 
+/// Whether the system trust store holds the installation root, as `azure-double status`
+/// reports it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RootTrust {
+    /// The system trust store holds the root with this fingerprint.
+    Trusted(String),
+    /// The system trust store doesn't hold the root with this fingerprint, or there's no root.
+    Untrusted(Option<String>),
+    /// The root with this fingerprint exists, but Azure Double doesn't read this system's trust
+    /// store, as on Windows and macOS.
+    Unchecked(String),
+    /// Why the system trust store can't be checked.
+    Unknown(String),
+}
+
+/// The bundle of certificate authorities for TLS servers that Azure Linux 4 builds from its
+/// system trust store, which OpenSSL and the programs that use the system trust store read.
+pub(super) const SYSTEM_BUNDLE: &str = "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem";
+
+/// Whether `bundle`, the system certificate bundle, such as [`SYSTEM_BUNDLE`], holds the
+/// installation root in `state`. It reads the bundle `trust` rebuilds, not the anchor directory,
+/// so an anchor whose rebuild failed doesn't count. It changes nothing and runs as any user.
+/// Without that bundle, the answer is unknown, whether or not there's a root, since `trust`
+/// can't add one there.
+pub(super) fn system_trust(state: &Path, bundle: &Path) -> RootTrust {
+    let bundle_name = bundle.display();
+    let contents = match fs::read_to_string(bundle) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return RootTrust::Unknown(format!(
+                "This system has no certificate bundle at {bundle_name}, the Azure Linux 4 \
+                 system trust store that Azure Double checks."
+            ));
+        }
+        Err(error) => {
+            return RootTrust::Unknown(format!("Cannot read {bundle_name}: {error}"));
+        }
+    };
+    let root = match InstallationRoot::load(state) {
+        Ok(Some(root)) => root,
+        Ok(None) => return RootTrust::Untrusted(None),
+        Err(error) => return RootTrust::Unknown(error.to_string()),
+    };
+    match root.is_in_pem_bundle(&contents) {
+        Some(true) => RootTrust::Trusted(root.fingerprint()),
+        Some(false) => RootTrust::Untrusted(Some(root.fingerprint())),
+        None => RootTrust::Unknown(format!("{bundle_name} isn't a PEM certificate bundle.")),
+    }
+}
+
+/// Whether there's an installation root in `state`, on a system whose trust store Azure Double
+/// doesn't read: [`RootTrust::Unchecked`] with its fingerprint, or [`RootTrust::Untrusted`]
+/// without a root, which no trust store can hold.
+pub(super) fn installed_root(state: &Path) -> RootTrust {
+    match InstallationRoot::load(state) {
+        Ok(Some(root)) => RootTrust::Unchecked(root.fingerprint()),
+        Ok(None) => RootTrust::Untrusted(None),
+        Err(error) => RootTrust::Unknown(error.to_string()),
+    }
+}
+
 /// Where `trust --browser-profile` gets the installation root.
 #[derive(Clone, Copy)]
 enum RootSource<'a> {

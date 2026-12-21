@@ -99,10 +99,8 @@ The response body includes the provider roster:
 
 ```json
 {
-  "status": "ready",
-  "version": "0.1.0",
-  "portal": {"status": "running", "address": "http://127.0.0.1:7400/"},
   "capabilities": ["directory check"],
+  "portal": {"address": "http://127.0.0.1:7400/", "status": "running"},
   "providers": {
     "integrations": [],
     "notStarted": [],
@@ -118,7 +116,9 @@ The response body includes the provider roster:
       {"name": "graph", "reason": "asked", "summary": "Microsoft Graph v1.0 reads."},
       {"name": "faults", "reason": "core", "summary": "The instance's fault rules."}
     ]
-  }
+  },
+  "status": "ready",
+  "version": "0.1.0"
 }
 ```
 
