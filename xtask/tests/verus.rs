@@ -1,22 +1,23 @@
 //! Exercise the verification command in a disposable checkout of the pilot.
 
+#[path = "support/scratch.rs"]
+mod scratch;
+
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::Command;
+
+use scratch::Scratch;
 
 const PROOF: &str = "crates/azure-double-state/verus/Cargo.toml";
 const SOURCE: &str = "crates/azure-double-state/src/lib.rs";
 
-struct Pilot(PathBuf);
-
-impl Pilot {
-    fn new(name: &str) -> Self {
-        let dir =
-            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("verus-{name}-{}", process::id()));
+impl Scratch {
+    fn pilot(name: &str) -> Self {
+        let dir = Self::new("xtask-verus", name);
         let git = Command::new("git")
             .args(["clone", "--quiet", "--no-local", "--depth=1", "--no-tags"])
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
-            .arg(&dir)
+            .arg(dir.as_ref())
             .output()
             .expect("git starts");
         assert!(
@@ -24,17 +25,17 @@ impl Pilot {
             "{}",
             String::from_utf8_lossy(&git.stderr)
         );
-        Self(dir)
+        dir
     }
 
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-        command.current_dir(&self.0).arg("verus");
+        command.current_dir(self).arg("verus");
         command
     }
 
     fn rejects(&self, file: &str, from: &str, to: &str, expected: &str) {
-        let path = self.0.join(file);
+        let path = self.path(file);
         let original = fs::read_to_string(&path).expect("read the pilot input");
         let changed = original.replacen(from, to, 1);
         assert_ne!(changed, original, "no {from} in {file}");
@@ -47,15 +48,9 @@ impl Pilot {
     }
 }
 
-impl Drop for Pilot {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).expect("remove the disposable checkout");
-    }
-}
-
 #[test]
 fn checks_the_opt_in_and_production_target_before_starting_verus() {
-    let pilot = Pilot::new("inventory");
+    let pilot = Scratch::pilot("inventory");
     for setting in ["", "verify = false"] {
         pilot.rejects(
             PROOF,
@@ -94,7 +89,7 @@ fn checks_the_opt_in_and_production_target_before_starting_verus() {
 #[test]
 fn verus_rechecks_the_decision_and_rejects_each_fault() {
     const PINS: &str = "xtask/ci/verus.toml";
-    let pilot = Pilot::new("verification");
+    let pilot = Scratch::pilot("verification");
     let output = pilot.command().output().unwrap();
     assert!(
         output.status.success(),
@@ -107,7 +102,7 @@ fn verus_rechecks_the_decision_and_rejects_each_fault() {
     assert!(result["verified"].as_u64().unwrap() > 0);
     assert_eq!(result["errors"], 0);
     assert!(result["duration_ms"].as_u64().unwrap() > 0);
-    let pins: toml::Table = fs::read_to_string(pilot.0.join(PINS))
+    let pins: toml::Table = fs::read_to_string(pilot.path(PINS))
         .unwrap()
         .parse()
         .unwrap();
