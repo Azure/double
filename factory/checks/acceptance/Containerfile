@@ -1,6 +1,7 @@
-# The acceptance check's tools image: the name recorder, the environment probes, and the control
-# listener, built from src/tools.rs. A suite names this image as `tools`. Build it from the
-# repository root with:
+# The acceptance check's tools image: the name recorder, the environment probes, the control
+# listener, the namespace holder, and the link-local address setup, built from src/tools.rs and
+# the address grammar it shares with the check, src/link_local.rs. A suite names this image as
+# `tools`. Build it from the repository root with:
 #
 #   podman build --build-arg-file <(sh xtask/ci/build-args.sh) -t localhost/acceptance-check-tools -f factory/checks/acceptance/Containerfile factory/checks/acceptance
 #
@@ -28,9 +29,14 @@ RUN : "${RUST_TOOLCHAIN:?pass the build arguments that xtask/ci/build-args.sh pr
     && ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
     && rm rustup-init
 
-COPY src/tools.rs /src/tools.rs
+COPY src/tools.rs src/link_local.rs /src/
 RUN rustc --edition 2024 -C opt-level=2 -o /acceptance-tools /src/tools.rs
 
 FROM ${AZURE_LINUX_IMAGE}
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# The address setup mode adds a suite's link-local addresses with iproute2's /usr/sbin/ip.
+RUN tdnf install -y iproute && tdnf clean all
 
 COPY --from=build /acceptance-tools /usr/local/bin/acceptance-tools

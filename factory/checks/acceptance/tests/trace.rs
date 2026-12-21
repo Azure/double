@@ -144,6 +144,43 @@ fn invalid_pack_cannot_run() {
     assert!(!report.exists(), "no report for a run that couldn't start");
 }
 
+/// Removes a test's own directory when the test ends, whether it passes or not.
+struct Private(PathBuf);
+
+impl Drop for Private {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn unknown_suite_keys_are_still_refused() {
+    // `addresses` is a suite key, so a misspelled key that would silently add nothing, or a key
+    // the check doesn't define, still stops the check before a container starts. The suite is
+    // read before its pack, so the copies need no pack beside them.
+    let dir = Private(Path::new(env!("CARGO_TARGET_TMPDIR")).join(scratch("unknown-keys")));
+    fs::create_dir_all(&dir.0).expect("create the test directory");
+    let text = fs::read_to_string(fixture("pass.toml")).expect("read the suite");
+    for key in ["adresses", "networks"] {
+        let edited = dir.0.join(format!("{key}.toml"));
+        let line = format!("{key} = [\"169.254.169.254\"]\n");
+        fs::write(&edited, format!("{line}{text}")).expect("write the edited suite");
+        let report = dir.0.join(format!("{key}.json"));
+        let output = check(&edited, &report);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{key}: {stderr}");
+        assert!(
+            stderr.contains("invalid suite") && stderr.contains(&format!("unknown field `{key}`")),
+            "{key}: {stderr}"
+        );
+        assert!(!stderr.contains("Run ID:"), "{key}: {stderr}");
+        assert!(
+            !report.exists(),
+            "{key}: no report for a run that couldn't start"
+        );
+    }
+}
+
 /// Runs the check on an evaluation file: `--evaluation` names it, and `--report -` means standard
 /// output only. `cwd` is the service worktree that relative suite paths start from.
 fn evaluated(cwd: &Path, evaluation: &Value) -> Output {

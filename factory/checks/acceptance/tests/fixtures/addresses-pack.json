@@ -1,0 +1,58 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "product-answers",
+        "kind": "positive",
+        "initial_state": "The product serves a directory on 127.0.0.1:8080, and the suite lists status.sample.test in hosts.",
+        "action": "GET http://status.sample.test:8080/.",
+        "expected_result": "Status 200 with a directory listing.",
+        "source": {
+          "location": "https://docs.python.org/3.12/library/http.server.html#http.server.SimpleHTTPRequestHandler.do_GET",
+          "license": "PSF-2.0",
+          "version": "3.12"
+        },
+        "comparison_rules": "Compare the status code exactly, and require the body to be a directory listing titled Directory listing for /.",
+        "api_version": "HTTP/1.0",
+        "conditions": "No external network.",
+        "client": { "name": "python", "version": "3.12.16" }
+      }
+    },
+    {
+      "case": {
+        "id": "link-local-answers",
+        "kind": "positive",
+        "initial_state": "The suite adds 169.254.169.254 to the shared loopback interface, and the product serves a directory on 169.254.169.254:80.",
+        "action": "GET http://169.254.169.254/.",
+        "expected_result": "Status 200 with a directory listing from the link-local address.",
+        "source": {
+          "location": "https://docs.python.org/3.12/library/http.server.html#http.server.SimpleHTTPRequestHandler.do_GET",
+          "license": "PSF-2.0",
+          "version": "3.12"
+        },
+        "comparison_rules": "Compare the status code exactly, and require the body to be a directory listing titled Directory listing for /.",
+        "api_version": "HTTP/1.0",
+        "conditions": "No external network; the suite lists 169.254.169.254/32 in addresses.",
+        "client": { "name": "python", "version": "3.12.16" }
+      }
+    },
+    {
+      "case": {
+        "id": "second-link-local-answers",
+        "kind": "positive",
+        "initial_state": "The suite adds 169.254.170.2 to the shared loopback interface after 169.254.169.254, and the product serves a directory on 169.254.170.2:80.",
+        "action": "GET http://169.254.170.2/.",
+        "expected_result": "Status 200 with a directory listing from the second link-local address.",
+        "source": {
+          "location": "https://docs.python.org/3.12/library/http.server.html#http.server.SimpleHTTPRequestHandler.do_GET",
+          "license": "PSF-2.0",
+          "version": "3.12"
+        },
+        "comparison_rules": "Compare the status code exactly, and require the body to be a directory listing titled Directory listing for /.",
+        "api_version": "HTTP/1.0",
+        "conditions": "No external network; the suite lists 169.254.170.2 in addresses.",
+        "client": { "name": "python", "version": "3.12.16" }
+      }
+    }
+  ]
+}

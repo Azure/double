@@ -1,0 +1,62 @@
+# A sample suite whose product answers on a link-local address, as a cloud host's fixed endpoint
+# does. Python's standard HTTP server stands in for the product, and a Python client is the test
+# runner; both use the pinned Azure Linux image the other samples use. A suite with addresses names
+# its tools image by digest, so the tests replace `tools` with the digest Podman gives the local
+# build of the check's Containerfile.
+name = "sample-addresses"
+version = "1"
+pack = "addresses-pack.json"
+tools = "localhost/acceptance-check-tools"
+hosts = ["status.sample.test"]
+addresses = ["169.254.169.254/32", "169.254.170.2"]
+ready_seconds = 60
+required = ["product-answers", "link-local-answers", "second-link-local-answers"]
+
+[product]
+# The product listens on port 80 at each address its arguments name before it listens on its
+# ready port on 127.0.0.1, so it's ready only once those listeners exist. A suite without the
+# addresses leaves them out of the arguments.
+args = ["python3", "-c", '''
+import http.server, sys, threading
+
+def listen(host, port):
+    return http.server.ThreadingHTTPServer((host, port), http.server.SimpleHTTPRequestHandler)
+
+for host in sys.argv[1:]:
+    threading.Thread(target=listen(host, 80).serve_forever, daemon=True).start()
+listen("127.0.0.1", 8080).serve_forever()
+''', "169.254.169.254", "169.254.170.2"]
+ready = 8080
+
+[[client]]
+name = "runner"
+image = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545"
+results = "/tmp/results.json"
+versions = { python = "3.12.16" }
+version_command = ["python3", "-c", "import importlib.metadata as m, platform, sys\nfor name in sys.argv[1:]: print(platform.python_version() if name == 'python' else m.version(name))"]
+args = ["python3", "-c", '''
+import errno, json, urllib.request
+
+def case(id, url):
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            body = response.read().decode("utf-8", "replace")
+            # The pack expects status 200 with the server's directory listing for the root.
+            listed = response.status == 200 and "<title>Directory listing for /</title>" in body
+            return {"id": id, "outcome": "passed" if listed else "failed"}
+    except OSError as error:
+        # A call that gets no answer is the case's recorded failure, as a control run requires.
+        # urllib wraps a connection error; the detail names the socket's error code.
+        reason = getattr(error, "reason", error)
+        code = errno.errorcode.get(getattr(reason, "errno", None), type(reason).__name__)
+        return {"id": id, "outcome": "failed", "detail": f"{url}: {code}: {error}"}
+
+cases = [
+    # The recorder answers the suite's hosts with 127.0.0.1 in the holder's namespace too.
+    case("product-answers", "http://status.sample.test:8080/"),
+    case("link-local-answers", "http://169.254.169.254/"),
+    case("second-link-local-answers", "http://169.254.170.2/"),
+]
+with open("/tmp/results.json", "w") as results:
+    json.dump({"cases": cases}, results)
+''']

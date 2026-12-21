@@ -44,6 +44,7 @@ The factory reads published Azure specifications, service documentation, and the
 | [Factory design](docs/factory/README.md) | The factory architecture: its components, how a service is built and checked, and the acceptance environment |
 | [Find pull requests ready for review](docs/factory/checks/pr-dispatch.md) | How to list review candidates without posting to GitHub |
 | [Factory workflows](docs/factory/workflows/README.md) | How the factory chooses a workflow, and one page for each workflow |
+| [Link-local addresses](docs/factory/checks/link-local-addresses.md) | How an acceptance suite lists the fixed link-local addresses that released clients call by default, how the check adds them with no route off the host, and what the report records about the container that adds them |
 | [Source-similarity check](docs/factory/checks/source-similarity.md) | How to run the check that reports code spans matching reference sources, what counts as a match, and how to read its report |
 | [Copilot dispatch](docs/factory/copilot-dispatch.md) | How `runner run` carries out each agent step with one call to the GitHub Copilot command-line program, how to choose each agent's model, and how the call's AI credits become the step's spending |
 | [Client endpoint probes](docs/client-endpoints.md) | Which released Azure clients accept plain-HTTP endpoints, the settings each needs, the exact error when a client refuses, and how to run the probes |

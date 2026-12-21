@@ -3,7 +3,7 @@
 //!
 //! The acceptance check runs this program from the suite's `tools` image, which
 //! [the Containerfile](../Containerfile) builds. It uses only the standard library, so `rustc`
-//! builds it with no crates. It has four modes:
+//! builds it with no crates. It has six modes:
 //!
 //! - `recorder HOST...` answers DNS lookups on 127.0.0.1, UDP port 53. Each `HOST` resolves to
 //!   127.0.0.1, every other name is reported as not existing, and nothing is forwarded. It
@@ -16,8 +16,16 @@
 //!   as it accepts it, so no request gets an answer. The acceptance check runs it as the control
 //!   product. IPv6 may be off in the namespace, so an address it can't bind is reported on
 //!   standard error, and the mode fails only when it binds neither address.
+//! - `hold` sleeps until it is stopped. With no network of its own, it owns the run's network
+//!   namespace while the address setup runs, before the product joins.
+//! - `addresses ADDRESS...` adds each address, a link-local IPv4 address written bare or with a
+//!   `/32` suffix, to the loopback interface with [`IP`]. It checks every argument before it adds
+//!   any, and passes `ip` only fixed words and the addresses it parsed. It needs `NET_ADMIN`,
+//!   which the acceptance check grants this mode's container alone.
 //!
 //! Both probes print one JSON object with what they observed and a list of findings.
+
+mod link_local;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -26,9 +34,11 @@ use std::io::{self, Write};
 use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
 };
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::thread;
 use std::time::Duration;
+
+use link_local::link_local;
 
 /// The name the boundary probe looks up last, as `MARKER` in `main.rs`.
 const MARKER: &str = "boundary.acceptance.invalid";
@@ -36,6 +46,8 @@ const MARKER: &str = "boundary.acceptance.invalid";
 const EXTERNAL: [&str; 2] = ["1.1.1.1", "2606:4700:4700::1111"];
 /// The pause between attempts while a probe waits.
 const PAUSE: Duration = Duration::from_millis(500);
+/// The iproute2 program the `addresses` mode runs, installed in the tools image.
+const IP: &str = "/usr/sbin/ip";
 
 #[expect(
     clippy::disallowed_methods,
@@ -47,9 +59,11 @@ fn main() -> ExitCode {
         Some((mode, hosts)) if mode == "recorder" => record(hosts),
         Some((mode, rest)) if mode == "boundary" || mode == "readiness" => probe(mode, rest),
         Some((mode, rest)) if mode == "control" => control(rest),
+        Some((mode, [])) if mode == "hold" => hold(),
+        Some((mode, rest)) if mode == "addresses" && !rest.is_empty() => addresses(rest),
         _ => Err(
             "usage: acceptance-tools recorder HOST... | boundary|readiness SECONDS PORT... \
-             | control PORT"
+             | control PORT | hold | addresses ADDRESS..."
                 .into(),
         ),
     };
@@ -60,6 +74,33 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Sleeps until the engine stops the container.
+fn hold() -> ! {
+    loop {
+        thread::park();
+    }
+}
+
+/// Adds each address to the loopback interface, after every one of them parses.
+fn addresses(args: &[String]) -> Result<(), String> {
+    let parsed = args
+        .iter()
+        .map(|a| link_local(a))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    for address in parsed {
+        let prefix = format!("{address}/32");
+        let status = Command::new(IP)
+            .args(["address", "add", &prefix, "dev", "lo", "scope", "host"])
+            .status()
+            .map_err(|e| format!("{IP}: {e}"))?;
+        if !status.success() {
+            return Err(format!("{IP} could not add {prefix} to lo: {status}"));
+        }
+        writeln!(io::stdout(), "added {prefix} to lo").map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// A DNS question: the name in lowercase, its record type, and where the question ends.
