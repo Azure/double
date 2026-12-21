@@ -480,6 +480,31 @@ fn musl_step(arch: &str, failing: &[&str]) {
         );
     }
     assert_eq!(urls, expected);
+    // The first host gets one short attempt, so a runner that can't reach it moves on to the
+    // second, which keeps every retry.
+    let mut calls: Vec<Vec<String>> = vec![Vec::new()];
+    for argument in scratch.lines("curl-arguments") {
+        let last = argument.starts_with("https://");
+        calls.last_mut().expect("a call").push(argument);
+        if last {
+            calls.push(Vec::new());
+        }
+    }
+    let option = |call: &[String], name: &str| {
+        let at = call.iter().position(|argument| argument == name);
+        at.and_then(|at| call.get(at + 1)).cloned()
+    };
+    let limits: Vec<(Option<String>, Option<String>)> = calls
+        .iter()
+        .filter(|call| !call.is_empty())
+        .map(|call| (option(call, "--retry"), option(call, "--connect-timeout")))
+        .collect();
+    let limit = |retry: &str, timeout: &str| (Some(retry.to_owned()), Some(timeout.to_owned()));
+    let mut expected = vec![limit("0", "10")];
+    if !failing.is_empty() {
+        expected.push(limit("5", "20"));
+    }
+    assert_eq!(limits, expected);
     let checked = scratch.lines("checked");
     assert_eq!(checked.len(), 1, "{checked:?}");
     assert!(

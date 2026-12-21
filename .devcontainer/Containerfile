@@ -16,6 +16,9 @@ ARG RUST_TOOLCHAIN
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 ARG CARGO_DENY_VERSION=0.22.3
+# Set to false to skip installing cargo-deny, which takes minutes to compile. The portal checks in CI
+# skip it, because they never run cargo deny.
+ARG INSTALL_CARGO_DENY=true
 # A sparse index URL, such as sparse+https://example.com/index/, of a crates.io
 # mirror. When set, Cargo downloads crates through the mirror.
 ARG CARGO_REGISTRY_MIRROR=
@@ -47,6 +50,9 @@ RUN mkdir -p .cargo/registry .cargo/advisory-dbs \
     && ./rustup-init -y --no-modify-path --profile minimal \
         --default-toolchain "$RUST_TOOLCHAIN" --component clippy --component rustfmt \
     && rm rustup-init \
-    && cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked \
+    && if [ "$INSTALL_CARGO_DENY" = true ]; then \
+        cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked; \
+    fi \
     && rm -rf .cargo/registry/* \
-    && rustc --version && cargo clippy --version && cargo fmt --version && cargo deny --version
+    && rustc --version && cargo clippy --version && cargo fmt --version \
+    && if [ "$INSTALL_CARGO_DENY" = true ]; then cargo deny --version; fi
