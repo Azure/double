@@ -10,7 +10,7 @@ The proof has its own [lockfile](../crates/azure-double-state/verus/Cargo.lock).
 
 **Prepare with network access.** Run these blocks in one Bash session at the repository root on an x86-64 Linux host with Podman. Stop on any error and follow the cleanup step below. Build the [dev image](dev-container.md) with the guide's `podman build` command. Give it a tag unique to this run and set `image` to that tag. The image needs `unzip`. If it's missing, add it to the `tdnf install` command in a disposable copy of the [Containerfile](../.devcontainer/Containerfile) and rebuild the image. Set `version` and `checksum` to `version` and `x86-linux-sha256` in [the verifier pins](../xtask/ci/verus.toml).
 
-The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [download helper](../xtask/ci/prepare.sh) checks the archive before extraction.
+The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [preparation helpers](../xtask/ci/prepare.sh) retry failed downloads and check the verifier archive before extraction.
 
 ```bash
 set -o pipefail
@@ -22,10 +22,10 @@ git bundle create - HEAD | podman run --rm -i "$@" --env version="$version" --en
   cat > /tmp/double.bundle
   git clone --quiet /tmp/double.bundle .
   git rev-parse HEAD
-  cargo fetch --locked
-  cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
-  cargo deny fetch db
   source xtask/ci/prepare.sh
+  retry cargo fetch --locked
+  retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
+  retry cargo deny fetch db
   archive="verus-$version-x86-linux.zip"
   download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
   unzip -q "$HOME/$archive" -d "$HOME"
