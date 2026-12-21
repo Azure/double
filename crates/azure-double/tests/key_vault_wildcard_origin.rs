@@ -733,6 +733,7 @@ fn export_root(state: &Scratch) -> CertificateDer<'static> {
     CertificateDer::from_pem_slice(&output.stdout).expect("the export is one PEM certificate")
 }
 
+// Not `Instance`: these tests pass the exact `start` arguments, with no free port added.
 /// A server started by a test, with the JSON object from its first line. Dropping it kills and
 /// reaps the process.
 struct Server {

@@ -4,6 +4,12 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need only the process and its endpoints"
+)]
+mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
@@ -15,7 +21,7 @@ use std::thread;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 
-use child::Child;
+use instance::Instance;
 
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
 const PRINCIPAL: &str = "33333333-3333-4333-8333-333333333333";
@@ -23,7 +29,7 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 
 struct Server {
-    _child: Child,
+    _instance: Instance,
     address: String,
     portal: String,
     authority: String,
@@ -39,22 +45,8 @@ impl Server {
     }
 
     fn start_with(purge_protection: bool) -> Self {
-        let mut child = Child::spawn(unseeded::command(env!("CARGO_BIN_EXE_azure-double")).args([
-            "start",
-            "--portal-port",
-            "0",
-            "--resource-manager-port",
-            "0",
-            "--authority-port",
-            "0",
-            "--graph-port",
-            "0",
-            "--key-vault-port",
-            "0",
-            "--output",
-            "json",
-        ]));
-        let ready = child.ready();
+        let instance = Instance::start(env!("CARGO_BIN_EXE_azure-double"), &[]);
+        let ready = instance.ready.clone();
         let origin = ready["endpoints"]["keyVault"]
             .as_str()
             .expect("Key Vault endpoint");
@@ -74,7 +66,7 @@ impl Server {
         );
         configure(portal, authority, &secret, purge_protection);
         Self {
-            _child: child,
+            _instance: instance,
             address: origin
                 .strip_prefix("http://")
                 .expect("HTTP test endpoint")

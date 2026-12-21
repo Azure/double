@@ -8,6 +8,9 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
+mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
@@ -20,6 +23,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use child::{Child, HANG_LIMIT};
+use instance::{run_start, start_command};
 
 #[cfg(target_os = "linux")]
 #[path = "start/listeners.rs"]
@@ -376,7 +380,7 @@ fn an_origin_that_isnt_https_or_has_more_than_a_host_and_port_is_refused() {
         "https://localhost:port",
         "https://[::1]:8443",
     ] {
-        let (status, stdout, stderr) = run_start(&["--authority-origin", origin]);
+        let (status, stdout, stderr) = run_start(BIN, &["--authority-origin", origin]);
         assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
         assert_eq!(stdout, "", "{origin}");
         assert_eq!(
@@ -391,12 +395,15 @@ fn an_origin_that_isnt_https_or_has_more_than_a_host_and_port_is_refused() {
 
 #[test]
 fn a_listener_takes_a_port_or_an_origin_but_not_both() {
-    let (status, stdout, stderr) = run_start(&[
-        "--authority-port",
-        "0",
-        "--authority-origin",
-        "https://localhost:0",
-    ]);
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &[
+            "--authority-port",
+            "0",
+            "--authority-origin",
+            "https://localhost:0",
+        ],
+    );
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -410,7 +417,7 @@ fn a_listener_takes_a_port_or_an_origin_but_not_both() {
 /// option.
 #[test]
 fn the_portal_has_no_origin_option() {
-    let (status, stdout, stderr) = run_start(&["--portal-origin", "https://localhost:0"]);
+    let (status, stdout, stderr) = run_start(BIN, &["--portal-origin", "https://localhost:0"]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -466,8 +473,10 @@ fn devops_refuses_wildcard_and_nonlocal_https_origins() {
             "devops.example.invalid=missing.pem,missing-key.pem",
         ),
     ] {
-        let (status, stdout, stderr) =
-            run_start(&["--devops-origin", origin, "--host-certificate", mapping]);
+        let (status, stdout, stderr) = run_start(
+            BIN,
+            &["--devops-origin", origin, "--host-certificate", mapping],
+        );
         assert_eq!(status.code(), Some(2), "{stderr}");
         assert!(stdout.is_empty(), "nothing is reported ready");
         assert!(stderr.contains("must use localhost"), "{stderr}");
@@ -491,7 +500,7 @@ fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_va
             "Microsoft Graph",
         ),
     ] {
-        let (status, stdout, stderr) = run_start(&[option, origin]);
+        let (status, stdout, stderr) = run_start(BIN, &[option, origin]);
         assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
         assert_eq!(stdout, "", "{origin}");
         assert_eq!(
@@ -510,7 +519,7 @@ fn a_wildcard_origin_is_one_leading_label_under_a_concrete_local_name_for_key_va
         "https://*.*.localhost:0",
         "https://contoso.*.localhost:0",
     ] {
-        let (status, stdout, stderr) = run_start(&["--key-vault-origin", origin]);
+        let (status, stdout, stderr) = run_start(BIN, &["--key-vault-origin", origin]);
         assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
         assert_eq!(stdout, "", "{origin}");
         assert_eq!(
@@ -534,12 +543,15 @@ fn a_wildcard_host_certificate_name_is_one_leading_label_under_a_concrete_local_
         "*.*.vault.azure-double.localhost",
     ] {
         let mapping = format!("{name}=missing.pem,missing-key.pem");
-        let (status, stdout, stderr) = run_start(&[
-            "--key-vault-origin",
-            "https://*.vault.azure-double.localhost:0",
-            "--host-certificate",
-            &mapping,
-        ]);
+        let (status, stdout, stderr) = run_start(
+            BIN,
+            &[
+                "--key-vault-origin",
+                "https://*.vault.azure-double.localhost:0",
+                "--host-certificate",
+                &mapping,
+            ],
+        );
         assert_eq!(status.code(), Some(2), "{name}: {stderr}");
         assert_eq!(stdout, "", "{name}");
         assert_eq!(
@@ -556,8 +568,10 @@ fn a_wildcard_host_certificate_name_is_one_leading_label_under_a_concrete_local_
 
 #[test]
 fn a_host_certificate_needs_an_https_listener() {
-    let (status, stdout, stderr) =
-        run_start(&["--host-certificate", "localhost=local.pem,local-key.pem"]);
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &["--host-certificate", "localhost=local.pem,local-key.pem"],
+    );
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -569,12 +583,15 @@ fn a_host_certificate_needs_an_https_listener() {
 
 #[test]
 fn a_public_certificate_mapping_is_refused_even_on_a_local_listener() {
-    let (status, stdout, stderr) = run_start(&[
-        "--graph-origin",
-        "https://localhost:0",
-        "--host-certificate",
-        "graph.microsoft.com=missing.pem,missing-key.pem",
-    ]);
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &[
+            "--graph-origin",
+            "https://localhost:0",
+            "--host-certificate",
+            "graph.microsoft.com=missing.pem,missing-key.pem",
+        ],
+    );
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert!(stderr.contains("must be localhost"), "{stderr}");
@@ -583,7 +600,7 @@ fn a_public_certificate_mapping_is_refused_even_on_a_local_listener() {
 /// Azure Double records the roots to trust only for its HTTPS listeners, so a root needs one.
 #[test]
 fn a_trust_root_needs_an_https_listener() {
-    let (status, stdout, stderr) = run_start(&["--trust-root", "run-root.pem"]);
+    let (status, stdout, stderr) = run_start(BIN, &["--trust-root", "run-root.pem"]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -697,35 +714,9 @@ fn a_host_certificate_that_cant_be_read_stops_start() {
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }
 
-/// Runs `start` with `args` and every listener's port option that `args` doesn't replace set to
-/// 0, for a command that's expected to stop before it's ready.
-fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    Child::spawn(&mut start_command(args)).exit_within(HANG_LIMIT)
-}
-
 /// [`run_start`], with `state` as the state directory that holds the installation root.
 fn run_start_in(state: &std::path::Path, args: &[&str]) -> (ExitStatus, String, String) {
-    Child::spawn(start_command(args).env("XDG_STATE_HOME", state)).exit_within(HANG_LIMIT)
-}
-
-fn start_command(args: &[&str]) -> Command {
-    let mut command = unseeded::command(BIN);
-    command.arg("start");
-    if !args.contains(&"--portal-port") {
-        command.args(["--portal-port", "0"]);
-    }
-    for (port, origin) in [
-        ("--resource-manager-port", "--resource-manager-origin"),
-        ("--authority-port", "--authority-origin"),
-        ("--graph-port", "--graph-origin"),
-        ("--key-vault-port", "--key-vault-origin"),
-    ] {
-        if !args.contains(&port) && !args.contains(&origin) {
-            command.args([port, "0"]);
-        }
-    }
-    command.args(args);
-    command
+    Child::spawn(start_command(BIN, args).env("XDG_STATE_HOME", state)).exit_within(HANG_LIMIT)
 }
 
 /// SIGINT stops the server within its drain limit, even while a client holds a connection open,

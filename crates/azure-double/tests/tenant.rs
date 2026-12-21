@@ -6,17 +6,18 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
+mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 
 use serde_json::{Value, json};
 
-use child::{Child, HANG_LIMIT};
+use instance::{Instance, send, stderr};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "96105bea-7666-4165-8e4e-220407addb9b";
@@ -114,7 +115,7 @@ impl Drop for DocumentFile {
 /// read back the IDs the seed chose.
 #[test]
 fn the_seed_imports_with_one_command_and_reads_back_everywhere() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "tenant",
         "import",
@@ -180,7 +181,7 @@ fn the_seed_imports_with_one_command_and_reads_back_everywhere() {
 /// lists as tables.
 #[test]
 fn commands_print_text_for_a_person() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&["tenant", "import", "--document", &seed()]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
 
@@ -260,7 +261,7 @@ fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
         std::process::id()
     ));
     std::fs::write(&path, document.to_string()).expect("the document is written");
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "tenant",
         "import",
@@ -350,7 +351,7 @@ fn seeded_subscriptions_read_back_the_same_through_the_api_and_the_commands() {
 /// would leave a dangling reference is refused with what still refers to it.
 #[test]
 fn changes_are_conditional_and_refusals_say_what_to_do() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&["tenant", "import", "--document", &seed()]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
 
@@ -431,7 +432,7 @@ fn changes_are_conditional_and_refusals_say_what_to_do() {
 /// and the document they hand back imports again without changes.
 #[test]
 fn members_read_back_as_relative_references() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let mut document = read_seed();
     let nora = "d812a5cc-e55c-4c24-8182-de5ed43b6b9b";
     document["groups"][1]["members@odata.bind"] = json!([format!(
@@ -542,7 +543,7 @@ fn the_import_lists_each_field_it_changes() {
         expected[path] = json!(change);
     }
 
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "tenant",
         "import",
@@ -556,7 +557,7 @@ fn the_import_lists_each_field_it_changes() {
     reply.as_object_mut().and_then(|reply| reply.remove("etag"));
     assert_eq!(reply, import_reply(expected.clone()));
 
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&["tenant", "import", "--document", file.path()]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = String::from_utf8(output.stdout).expect("UTF-8");
@@ -572,12 +573,12 @@ fn the_import_lists_each_field_it_changes() {
 /// page can't plant a tenant in the directory.
 #[test]
 fn another_origin_cannot_import_a_tenant() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let body = std::fs::read_to_string(seed()).expect("the seed is readable");
     let body =
         json!({ "document": serde_json::from_str::<Value>(&body).expect("JSON") }).to_string();
     let refused = send(
-        server.port(),
+        server.port("portal"),
         "POST",
         "/api/management/tenants",
         &[
@@ -608,7 +609,7 @@ fn directory_check_and_import_agree_at_the_body_limit() {
     let mut document: Value = serde_json::from_str(&text).expect("JSON");
     document["organization"]["displayName"] = json!("");
     let unpadded = json!({ "document": document }).to_string().len();
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     for (extra, code) in [(1, 1), (0, 0)] {
         document["organization"]["displayName"] = json!("a".repeat(BODY_LIMIT - unpadded + extra));
         assert_eq!(
@@ -646,146 +647,5 @@ fn directory_check_and_import_agree_at_the_body_limit() {
                 "{report}"
             );
         }
-    }
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// An instance started by a test, with the portal address from its first line. Dropping it kills
-/// and reaps the process.
-struct Server {
-    _child: Child,
-    portal: String,
-}
-
-impl Server {
-    fn start() -> Self {
-        let mut args = vec!["start"];
-        for option in [
-            "--portal-port",
-            "--resource-manager-port",
-            "--authority-port",
-            "--graph-port",
-            "--key-vault-port",
-        ] {
-            args.extend([option, "0"]);
-        }
-        args.extend(["--output", "json"]);
-        let mut child = Child::spawn(unseeded::command(BIN).args(&args));
-        let ready = child.ready();
-        let portal = ready["endpoints"]["portal"]
-            .as_str()
-            .expect("a portal endpoint")
-            .to_owned();
-        Self {
-            _child: child,
-            portal,
-        }
-    }
-
-    fn port(&self) -> u16 {
-        self.portal
-            .strip_prefix("http://127.0.0.1:")
-            .and_then(|rest| rest.strip_suffix('/'))
-            .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{} is http://127.0.0.1:<port>/", self.portal))
-    }
-
-    /// Calls the management API the way a script does.
-    fn call(&self, method: &str, path: &str, if_match: Option<&str>, body: Option<&str>) -> Answer {
-        let mut headers = vec![("Accept", "application/json")];
-        if body.is_some() {
-            headers.push(("Content-Type", "application/json"));
-        }
-        if let Some(version) = if_match {
-            headers.push(("If-Match", version));
-        }
-        send(
-            self.port(),
-            method,
-            path,
-            &headers,
-            body.unwrap_or_default().as_bytes(),
-        )
-    }
-
-    /// Runs a generated command against this instance.
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(BIN)
-            .args(args)
-            .args(["--portal", &self.portal])
-            .stdin(Stdio::null())
-            .output()
-            .expect("azure-double runs")
-    }
-}
-
-/// A response: the status code, the lowercase header block, and the body.
-struct Answer {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
-}
-
-impl Answer {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body)
-            .unwrap_or_else(|error| panic!("{error}: {}", self.text()))
-    }
-
-    fn text(&self) -> String {
-        format!("{}\n\n{}", self.head, String::from_utf8_lossy(&self.body))
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.head
-            .lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
-    }
-}
-
-/// Sends one HTTP/1.1 request with these headers and a `Host` header.
-fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
-    stream
-        .set_read_timeout(Some(HANG_LIMIT))
-        .expect("the timeout is valid");
-    let mut lines = vec![
-        format!("{method} {path} HTTP/1.1"),
-        format!("Host: 127.0.0.1:{port}"),
-    ];
-    lines.extend(
-        headers
-            .iter()
-            .map(|(name, value)| format!("{name}: {value}")),
-    );
-    lines.push(format!("Content-Length: {}", body.len()));
-    lines.push("Connection: close\r\n\r\n".to_owned());
-    stream
-        .write_all(lines.join("\r\n").as_bytes())
-        .expect("the head is sent");
-    stream.write_all(body).expect("the body is sent");
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .expect("the listener answers");
-    let end = response
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .expect("a header block");
-    let head = String::from_utf8(response[..end].to_vec())
-        .expect("text")
-        .to_lowercase();
-    let status = head
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .expect("a status code");
-    Answer {
-        status,
-        head,
-        body: response[end + 4..].to_vec(),
     }
 }

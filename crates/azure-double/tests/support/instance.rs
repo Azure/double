@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 use serde_json::Value;
 
@@ -28,24 +28,9 @@ impl Instance {
 
     /// Starts `bin` as [`Instance::start`] does, with the environment variables `variables` set.
     pub fn start_with(bin: &'static str, extra: &[&str], variables: &[(&str, &OsStr)]) -> Self {
-        let mut args = vec!["start"];
-        for (option, origin) in [
-            ("--portal-port", None),
-            ("--resource-manager-port", Some("--resource-manager-origin")),
-            ("--authority-port", Some("--authority-origin")),
-            ("--graph-port", Some("--graph-origin")),
-            ("--key-vault-port", Some("--key-vault-origin")),
-        ] {
-            if origin.is_some_and(|origin| extra.contains(&origin)) {
-                continue;
-            }
-            args.extend([option, "0"]);
-        }
-        args.extend(extra);
-        args.extend(["--output", "json"]);
         let mut child = Child::spawn(
-            unseeded::command(bin)
-                .args(&args)
+            start_command(bin, extra)
+                .args(["--output", "json"])
                 .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
                 .env_remove("AZURE_DOUBLE_GRAPH_SEED")
                 .envs(variables.iter().copied()),
@@ -65,19 +50,30 @@ impl Instance {
             .unwrap_or_else(|| panic!("an endpoint for {host}: {}", self.ready))
     }
 
-    /// The port of the plain HTTP listener for `host`.
+    /// The port of the plain HTTP listener for `host`, which is on `127.0.0.1` or `localhost`.
     pub fn port(&self, host: &str) -> u16 {
         let endpoint = self.endpoint(host);
-        let address = if matches!(host, "portal" | "managedIdentity") {
-            "127.0.0.1"
-        } else {
-            "localhost"
-        };
         endpoint
-            .strip_prefix(&format!("http://{address}:"))
+            .strip_prefix("http://127.0.0.1:")
+            .or_else(|| endpoint.strip_prefix("http://localhost:"))
             .and_then(|rest| rest.strip_suffix('/'))
             .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{endpoint} is http://{address}:<port>/"))
+            .unwrap_or_else(|| panic!("{endpoint} is a loopback HTTP endpoint with a port"))
+    }
+
+    /// Sends a request with no body to the listener of `host`.
+    pub fn send(&self, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
+        send(self.port(host), method, path, headers, b"")
+    }
+
+    /// Calls Microsoft Graph the way a client does, with an `Authorization` header when it has a
+    /// token.
+    pub fn graph(&self, method: &str, path: &str, authorization: Option<&str>) -> Answer {
+        let mut headers = vec![("Accept", "application/json")];
+        if let Some(authorization) = authorization {
+            headers.push(("Authorization", authorization));
+        }
+        self.send("graph", method, path, &headers)
     }
 
     /// Calls the management API the way a script does.
@@ -126,6 +122,38 @@ impl Instance {
         serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
     }
+}
+
+/// The `start` command for `bin` with every listener on a free port, then `extra`. A listener that
+/// `extra` gives a port, or an origin such as `--authority-origin`, doesn't get a free port, as
+/// `start` takes one or the other.
+pub fn start_command(bin: &str, extra: &[&str]) -> Command {
+    let mut command = unseeded::command(bin);
+    command.arg("start");
+    for (port, origin) in [
+        ("--portal-port", None),
+        ("--resource-manager-port", Some("--resource-manager-origin")),
+        ("--authority-port", Some("--authority-origin")),
+        ("--graph-port", Some("--graph-origin")),
+        ("--key-vault-port", Some("--key-vault-origin")),
+    ] {
+        if !extra.contains(&port) && origin.is_none_or(|origin| !extra.contains(&origin)) {
+            command.args([port, "0"]);
+        }
+    }
+    command.args(extra);
+    command
+}
+
+/// Runs `start` as [`start_command`] builds it, for a command that's expected to stop before it's
+/// ready, and returns its status, standard output, and standard error.
+pub fn run_start(bin: &str, extra: &[&str]) -> (ExitStatus, String, String) {
+    Child::spawn(&mut start_command(bin, extra)).exit_within(HANG_LIMIT)
+}
+
+/// The standard error of `output`, as text.
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// A response: the status code, the header block, and the body.
