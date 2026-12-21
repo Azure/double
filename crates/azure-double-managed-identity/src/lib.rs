@@ -11,7 +11,7 @@ use std::time::UNIX_EPOCH;
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::{Collection, DIRECTORY, Directory};
 use azure_double_entra::{APP_TOKEN_ISSUER, AppTokenIssuer, AppTokenRequest, IssueError};
-use azure_double_provider::registry::{Built, Declaration, CLOCK};
+use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
     Response, Route,
@@ -32,13 +32,16 @@ const DOCUMENT: Field = Field {
 /// The service's registered declaration.
 #[must_use]
 pub fn declaration() -> Declaration {
-    Declaration::new("managed-identity", "Managed identities for Azure resources.", |handles| {
-        let directory = handles.require(&DIRECTORY)?;
-        let clock = handles.require(&CLOCK)?;
-        let issuer = handles.get(&APP_TOKEN_ISSUER);
-        Ok(Built::new()
-            .provider(Box::new(ManagedIdentity::new(directory, clock, issuer))))
-    })
+    Declaration::new(
+        "managed-identity",
+        "Managed identities for Azure resources.",
+        |handles| {
+            let directory = handles.require(&DIRECTORY)?;
+            let clock = handles.require(&CLOCK)?;
+            let issuer = handles.get(&APP_TOKEN_ISSUER);
+            Ok(Built::new().provider(Box::new(ManagedIdentity::new(directory, clock, issuer))))
+        },
+    )
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .integrates(&APP_TOKEN_ISSUER)
@@ -120,7 +123,11 @@ impl ManagedIdentity {
             .map(|(_, value)| percent_decode_str(value).decode_utf8_lossy().into_owned())
     }
 
-    fn assigned_identity(&self, configuration: &Configuration, client_id: Option<&str>) -> Option<String> {
+    fn assigned_identity(
+        &self,
+        configuration: &Configuration,
+        client_id: Option<&str>,
+    ) -> Option<String> {
         let tenant = self.directory.tenant(&configuration.tenant)?;
         match client_id {
             None => Some(configuration.system_assigned.clone()),
@@ -137,11 +144,18 @@ impl ManagedIdentity {
     }
 
     fn token(&self, call: &Call<'_>, app_service: bool) -> Response {
-        let Some(configuration) = self.configuration.get("host").map(|entry| (*entry.value).clone()) else {
+        let Some(configuration) = self
+            .configuration
+            .get("host")
+            .map(|entry| (*entry.value).clone())
+        else {
             return Self::not_implemented(call);
         };
         let Some(resource) = Self::query(call, "resource") else {
-            return Self::error(StatusCode::BAD_REQUEST, "The resource query parameter is required.");
+            return Self::error(
+                StatusCode::BAD_REQUEST,
+                "The resource query parameter is required.",
+            );
         };
         let Some(identity) =
             self.assigned_identity(&configuration, Self::query(call, "client_id").as_deref())
@@ -152,10 +166,16 @@ impl ManagedIdentity {
             );
         };
         let Some(issuer) = &self.issuer else {
-            return Self::error(StatusCode::INTERNAL_SERVER_ERROR, "The Microsoft Entra authority is not running.");
+            return Self::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The Microsoft Entra authority is not running.",
+            );
         };
         let Some(authority) = call.origins.get(Host::Authority) else {
-            return Self::error(StatusCode::INTERNAL_SERVER_ERROR, "The Microsoft Entra authority has no local origin.");
+            return Self::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The Microsoft Entra authority has no local origin.",
+            );
         };
         let token = issuer.issue_app_token(&AppTokenRequest {
             authority,
@@ -171,28 +191,52 @@ impl ManagedIdentity {
         };
         let mut fields = Map::new();
         fields.insert("access_token".to_owned(), Value::String(token.access_token));
-        fields.insert("token_type".to_owned(), Value::String(token.token_type.to_owned()));
+        fields.insert(
+            "token_type".to_owned(),
+            Value::String(token.token_type.to_owned()),
+        );
         fields.insert("resource".to_owned(), Value::String(token.resource));
         fields.insert("client_id".to_owned(), Value::String(token.client_id));
-        fields.insert("expires_on".to_owned(), Value::String(token.expires_on.to_string()));
+        fields.insert(
+            "expires_on".to_owned(),
+            Value::String(token.expires_on.to_string()),
+        );
         if app_service {
-            fields.insert("expires_in".to_owned(), Value::String(token.expires_in.to_string()));
+            fields.insert(
+                "expires_in".to_owned(),
+                Value::String(token.expires_in.to_string()),
+            );
         } else {
-            fields.insert("expires_in".to_owned(), Value::String(token.expires_in.to_string()));
+            fields.insert(
+                "expires_in".to_owned(),
+                Value::String(token.expires_in.to_string()),
+            );
             fields.insert(
                 "ext_expires_in".to_owned(),
                 Value::String(token.ext_expires_in.to_string()),
             );
-            fields.insert("not_before".to_owned(), Value::String(token.not_before.to_string()));
+            fields.insert(
+                "not_before".to_owned(),
+                Value::String(token.not_before.to_string()),
+            );
         }
         Self::response(StatusCode::OK, &Value::Object(fields))
     }
 
-    fn valid_configuration(&self, document: &Map<String, Value>) -> Result<Configuration, &'static str> {
-        if document.keys().any(|key| !matches!(key.as_str(), "tenant" | "systemAssigned" | "userAssigned")) {
+    fn valid_configuration(
+        &self,
+        document: &Map<String, Value>,
+    ) -> Result<Configuration, &'static str> {
+        if document
+            .keys()
+            .any(|key| !matches!(key.as_str(), "tenant" | "systemAssigned" | "userAssigned"))
+        {
             return Err("The managed identity configuration contains an unknown field.");
         }
-        let tenant = document.get("tenant").and_then(Value::as_str).ok_or("The tenant is required.")?;
+        let tenant = document
+            .get("tenant")
+            .and_then(Value::as_str)
+            .ok_or("The tenant is required.")?;
         let system_assigned = document
             .get("systemAssigned")
             .and_then(Value::as_str)
@@ -202,18 +246,36 @@ impl ManagedIdentity {
             .and_then(Value::as_array)
             .ok_or("userAssigned is required and must be an array.")?
             .iter()
-            .map(|value| value.as_str().ok_or("userAssigned must contain object IDs."))
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or("userAssigned must contain object IDs.")
+            })
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let tenant_value = self.directory.tenant(tenant).ok_or("The configured tenant does not exist.")?;
-        for object_id in std::iter::once(system_assigned).chain(user_assigned.iter().map(String::as_str)) {
+        let tenant_value = self
+            .directory
+            .tenant(tenant)
+            .ok_or("The configured tenant does not exist.")?;
+        for object_id in
+            std::iter::once(system_assigned).chain(user_assigned.iter().map(String::as_str))
+        {
             let principal = tenant_value
                 .resource(Collection::ServicePrincipals, object_id)
-                .ok_or("Every assigned identity must be a service principal in the configured tenant.")?;
-            if principal.graph().get("servicePrincipalType").and_then(Value::as_str) != Some("ManagedIdentity") {
-                return Err("Every assigned identity must be a managed identity service principal.");
+                .ok_or(
+                    "Every assigned identity must be a service principal in the configured tenant.",
+                )?;
+            if principal
+                .graph()
+                .get("servicePrincipalType")
+                .and_then(Value::as_str)
+                != Some("ManagedIdentity")
+            {
+                return Err(
+                    "Every assigned identity must be a managed identity service principal.",
+                );
             }
         }
         Ok(Configuration {
@@ -275,20 +337,24 @@ impl Provider for ManagedIdentity {
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         if call.operation == "managed-identity-configure" {
-            let document = call.document("document").expect("checked configuration document");
+            let document = call
+                .document("document")
+                .expect("checked configuration document");
             let configuration = self
                 .valid_configuration(document)
                 .map_err(ManagementError::invalid_input)?;
             let precondition = call.if_match.map_or(Precondition::Absent, |version| {
                 Precondition::Matches(azure_double_state::Version::new(version))
             });
-            self.configuration.put("host", configuration, precondition).map_err(|failed| {
-                ManagementError::stale(
-                    "managed identity configuration",
-                    call.if_match,
-                    failed.current.map(azure_double_state::Version::get),
-                )
-            })?;
+            self.configuration
+                .put("host", configuration, precondition)
+                .map_err(|failed| {
+                    ManagementError::stale(
+                        "managed identity configuration",
+                        call.if_match,
+                        failed.current.map(azure_double_state::Version::get),
+                    )
+                })?;
         }
         let entry = self.configuration.get("host").ok_or_else(|| {
             ManagementError::not_found(
