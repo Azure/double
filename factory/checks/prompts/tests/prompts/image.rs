@@ -377,6 +377,62 @@ pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
     assert_eq!(lint_containers(&tree).len(), 3);
 }
 
+/// With `--draft` the docs check reports the defects a full run reports, except the ones that need
+/// the build image: it lists the content lint as skipped and runs no container and no host cargo.
+pub(crate) fn draft_check_skips_what_needs_the_build_image() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let tree = Tree::new("image-draft");
+    tree.install_engine();
+    tree.edit(
+        "docs/services.md",
+        "- [Resource groups](services/resource-groups/README.md)\n",
+        "",
+    );
+    fs::write(
+        tree.work().join("lint-findings"),
+        "docs/services/graph/README.md:3: a broken link\n",
+    )
+    .unwrap();
+    tree.commit_all();
+
+    let full = tree.check_env(Some("20"), step, &docs, &[], &[]);
+    full.names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
+    full.names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    let image_backed = tree.engine_commands().len();
+    assert!(image_backed > 0);
+
+    let draft = tree.check_draft("20", step, &docs, &[]);
+    draft.names("write-service-docs: services-unlinked: docs/services/resource-groups/README.md");
+    let defects = |checked: &Checked| -> Vec<String> {
+        checked
+            .stderr
+            .lines()
+            .filter(|line| {
+                line.starts_with("write-service-docs: ") && !line.contains(": content-lint: ")
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(defects(&draft), defects(&full));
+    assert!(!draft.stderr.contains("content-lint"), "{}", draft.stderr);
+    assert!(
+        !draft.stderr.contains("Provisioning the build image"),
+        "{}",
+        draft.stderr
+    );
+    assert!(
+        draft
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("write-service-docs: skipped: content-lint:")),
+        "{}",
+        draft.stdout
+    );
+    assert_eq!(tree.engine_commands().len(), image_backed);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
 /// Setting both `DOUBLE_PROMPTS_HOST_CARGO=1` and `DOUBLE_PROMPTS_BUILD_IMAGE=1` is an error that
 /// names both, for the step check under an earlier and the current contract and for
 /// `prompts --xtask-coverage`, and nothing runs cargo.

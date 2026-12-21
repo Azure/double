@@ -1,5 +1,5 @@
 //! Agent and child-workflow work: its work order and prompt, and how the dispatched work ends.
-use super::{Recovered, Run};
+use super::{Recovered, Run, process::locate};
 use crate::{
     run::{
         record::{Change, Pending},
@@ -107,19 +107,39 @@ impl Run {
             .map(|source| source.id.as_str())
             .chain([id])
             .collect();
-        let contract = self.step(id)?.contract();
+        let step = self.step(id)?;
+        let contract = step.contract();
+        let draft = self.draft(id);
+        let kept = |line: &str| {
+            cited(line).all(|name| inputs.contains_key(name) || routed.contains(&name))
+                && conditions(line).all(|(_, condition)| condition.admits(contract))
+        };
+        let cites_check = |line: &str| line.contains("{check}") || line.contains("{draft}");
+        let check = match &step.validation {
+            Some(argv)
+                if text
+                    .split_inclusive('\n')
+                    .any(|line| kept(line) && cites_check(line)) =>
+            {
+                Some(self.draft_check(argv, inputs, &draft)?)
+            }
+            _ => None,
+        };
         let text: String = text
             .split_inclusive('\n')
-            .filter(|line| {
-                cited(line).all(|name| inputs.contains_key(name) || routed.contains(&name))
-                    && conditions(line).all(|(_, condition)| condition.admits(contract))
-            })
+            .filter(|line| kept(line) && (check.is_some() || !cites_check(line)))
             .map(|line| {
                 let line = conditions(line)
                     .filter(|(_, condition)| !matches!(condition, Condition::Named))
                     .fold(line.to_owned(), |line, (tag, _)| line.replacen(tag, "", 1));
-                match contract {
+                let line = match contract {
                     Some(number) => line.replace("{contract}", &number.to_string()),
+                    None => line,
+                };
+                match &check {
+                    Some(check) => line
+                        .replace("{check}", check)
+                        .replace("{draft}", &draft.display().to_string()),
                     None => line,
                 }
             })
@@ -134,6 +154,63 @@ impl Run {
         expanded.push_str(&self.repair_section(id, inputs));
         let relative = format!("{}/prompt.md", self.dispatch(id));
         self.store.retain(&relative, expanded.as_bytes()).map(Some)
+    }
+
+    /// Where step `id`'s agent writes a draft of its output to run `{check}` on: a file in the
+    /// worktree's ignored `target` folder, so the draft is never committed.
+    fn draft(&self, id: &str) -> PathBuf {
+        self.record
+            .workdir
+            .join("target")
+            .join("factory-draft")
+            .join(format!("{id}.json"))
+    }
+
+    /// The step's validation command as an agent runs it on its draft: the same arguments with
+    /// the program at the file the runner starts for the real check, `{output}` at the draft's
+    /// path and every input at its retained file, followed by `--draft`, so the check leaves out
+    /// what builds crates or needs the build image. The check after the agent replies stays
+    /// the only verdict.
+    fn draft_check(
+        &self,
+        argv: &[String],
+        inputs: &BTreeMap<String, String>,
+        draft: &Path,
+    ) -> Result<String, String> {
+        if let Some(folder) = draft.parent() {
+            fs::create_dir_all(folder).map_err(|error| {
+                format!(
+                    "cannot create the draft folder `{}`: {error}",
+                    folder.display()
+                )
+            })?;
+        }
+        let draft = draft.display().to_string();
+        let mut words = self.expand(argv, inputs, None);
+        if let Some(program) = words.first_mut()
+            && let Some(file) = locate(program, &self.record.workdir)
+        {
+            *program = file.display().to_string();
+        }
+        let line = words
+            .into_iter()
+            .map(|arg| {
+                if arg == "{output}" {
+                    draft.clone()
+                } else {
+                    arg
+                }
+            })
+            .chain(["--draft".to_owned()])
+            .map(|arg| shell_word(&arg))
+            .collect::<Vec<_>>()
+            .join(" ");
+        // PowerShell runs a quoted program only after `&`.
+        Ok(if cfg!(windows) && line.starts_with('\'') {
+            format!("& {line}")
+        } else {
+            line
+        })
     }
 
     /// The dispatched work awaiting a result for step `id`.
@@ -234,6 +311,22 @@ impl Run {
         let file = reported(&folder.join("stdout.log")).prompt?;
         Some(self.store.citation(Path::new(&file)).unwrap_or(file))
     }
+}
+
+/// `arg` as one word of a command line for the agent's shell: single quotes, which neither sh
+/// nor PowerShell expands inside, around anything but plain path characters.
+fn shell_word(arg: &str) -> String {
+    let plain =
+        |c: char| c.is_alphanumeric() || "_-./:@%+=,".contains(c) || (cfg!(windows) && c == '\\');
+    if !arg.is_empty() && arg.chars().all(plain) {
+        return arg.to_owned();
+    }
+    let escaped = if cfg!(windows) {
+        arg.replace('\'', "''")
+    } else {
+        arg.replace('\'', r"'\''")
+    };
+    format!("'{escaped}'")
 }
 
 /// The input names that `line` cites as `{input:NAME}`.

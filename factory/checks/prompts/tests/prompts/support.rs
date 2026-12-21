@@ -36,7 +36,7 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "19";
+pub(crate) const CONTRACT: &str = "20";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
@@ -464,6 +464,35 @@ impl Tree {
         lacking: &[&str],
         vars: &[(&str, &str)],
     ) -> Checked {
+        let args = self.step_args(contract, step, output, inputs, lacking);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.prompts_env(&args, vars)
+    }
+
+    /// Checks `output` as a draft: the check's command line under `contract` with `--draft`.
+    pub(crate) fn check_draft(
+        &self,
+        contract: &str,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+    ) -> Checked {
+        let mut args = self.step_args(Some(contract), step, output, inputs, &[]);
+        args.push("--draft".to_owned());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.prompts_env(&args, &[])
+    }
+
+    /// The command line that checks `output` as `step`'s output, without the inputs named in
+    /// `lacking`.
+    fn step_args(
+        &self,
+        contract: Option<&str>,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+        lacking: &[&str],
+    ) -> Vec<String> {
         let output = self.write(step, output);
         let mut paths = Vec::new();
         for name in inputs_of(step)
@@ -507,7 +536,7 @@ impl Tree {
         for (name, path) in &paths {
             args.extend(["--input", name, path.to_str().unwrap()]);
         }
-        self.prompts_env(&args, vars)
+        args.into_iter().map(str::to_owned).collect()
     }
 
     /// Checks `output` as `step`'s output with the step's fixture inputs.

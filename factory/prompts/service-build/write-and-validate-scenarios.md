@@ -92,6 +92,21 @@ A run is unattended, so no one answers a question your reply asks. When a case n
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
+{contract:20}## Check your draft before you reply
+{contract:20}The check that decides this step's result is a deterministic program, and every input it reads is a file you can read. Run it yourself before you reply:
+{contract:20}
+{contract:20}1. Write your draft of the output to `{draft}`.
+{contract:20}2. Run this from the repository root:
+{contract:20}
+{contract:20}   ```
+{contract:20}   {check}
+{contract:20}   ```
+{contract:20}
+{contract:20}3. Fix every defect it prints in your draft, and run it again. Repeat until it prints no defect. A `requirement-narrowed` defect means a scenario paraphrases a requirement of the use case: quote the requirement as the use case words it.
+{contract:20}4. Reply only when the check is clean, or when a defect that remains needs an input you can't change. In that case, name each remaining defect and the input that blocks it.
+{contract:20}
+{contract:20}The draft check leaves out any check that builds crates or needs the build image, and lists what it left out. Don't run cargo or start the image to cover them. The check the runner runs on your reply is the only verdict. Don't commit the draft.
+{contract:20}
 ## Output
 
 Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, `dropped` on a rerun that drops coverage, `needs_evidence` when a question goes back to scope or discovery, and `scenarios` with each one's `covers` and, where it covers an operation that receives a credential form, its `credential_form`.

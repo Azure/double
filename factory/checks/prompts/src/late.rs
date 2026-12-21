@@ -675,7 +675,7 @@ pub(crate) fn owned(
     registry: &Registry,
     root: &Path,
     shared: &[String],
-    place: Place,
+    place: Option<Place>,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -727,7 +727,9 @@ pub(crate) fn owned(
             })
             .map(|file| defect("path-not-owned", file)),
     );
-    defects.extend(operations(root, commit, short, place));
+    if let Some(place) = place {
+        defects.extend(operations(root, commit, short, place));
+    }
     defects
 }
 
