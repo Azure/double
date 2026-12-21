@@ -1002,6 +1002,91 @@ fn a_delete_case_without_evidence_is_not_emulated() {
     assert_not_emulated(&unknown, "for an operation this subscription didn't start");
 }
 
+/// Moving service time back doesn't undo a finished delete, as the clock contract in
+/// `docs/design/ambient-conditions.md` keeps completed effects. The clock passes the delete's end
+/// and comes back before it with no request in between: the group still reads and checks `404`,
+/// the poll is still `200`, and a `PUT` creates the group again.
+#[test]
+fn a_finished_delete_stays_finished_when_the_clock_moves_back() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "doomed");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+    let deleted = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    let origin = server.instance.endpoint("resourceManager");
+    let poll = deleted
+        .header("location")
+        .and_then(|link| link.strip_prefix(origin.trim_end_matches('/')))
+        .expect("a link on this server")
+        .to_owned();
+
+    server.set_time(&instant(ISSUED_SECONDS + 10));
+    server.set_time(ISSUED);
+
+    let done = server.send("GET", &poll, &Value::Null, Some(&token));
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(done.header("location"), None);
+    assert_eq!(server.read(FIRST, "doomed", &token), 404);
+    let checked = server.send("HEAD", &path, &Value::Null, Some(&token));
+    assert_eq!(checked.status, 404);
+    let again = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(again.status, 201, "{}", again.body);
+}
+
+/// The vault `name` in the group `group` of the first subscription.
+fn vault(group: &str, name: &str) -> String {
+    format!(
+        "/subscriptions/{FIRST}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}?api-version=2026-05-15"
+    )
+}
+
+/// The specification's delete removes the group's resources, which Resource Manager here can't
+/// yet ask Key Vault to do. So deleting a group that holds a vault is Azure Double's `501` before
+/// anything changes: the group still reads `Succeeded` and the vault still reads. Once the vault
+/// is deleted, the group deletes.
+#[test]
+fn a_group_that_holds_a_vault_is_not_deleted() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "holder");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+    let vault = vault("holder", "held-vault");
+    let made = server.send(
+        "PUT",
+        &vault,
+        &json!({"location": "westus", "properties": {
+            "tenantId": TENANT,
+            "sku": {"family": "A", "name": "standard"},
+            "enableRbacAuthorization": false,
+            "accessPolicies": [{"tenantId": TENANT, "objectId": CLIENT,
+                "permissions": {"secrets": ["all"]}}]}}),
+        Some(&token),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+
+    let refused = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_not_emulated(
+        &refused,
+        "for a group that holds resources; Azure Double doesn't yet delete a group's resources, \
+         so delete them first",
+    );
+    let kept = server.send("GET", &path, &Value::Null, Some(&token));
+    assert_eq!(kept.status, 200, "{}", kept.body);
+    assert_eq!(kept.json()["properties"]["provisioningState"], "Succeeded");
+    let still = server.send("GET", &vault, &Value::Null, Some(&token));
+    assert_eq!(still.status, 200, "{}", still.body);
+
+    let removed = server.send("DELETE", &vault, &Value::Null, Some(&token));
+    assert_eq!(removed.status, 200, "{}", removed.body);
+    let deleted = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    server.set_time(&instant(ISSUED_SECONDS + 10));
+    assert_eq!(server.read(FIRST, "holder", &token), 404);
+}
+
 /// The days since 1970-01-01 as a proleptic Gregorian (year, month, day).
 fn civil(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;

@@ -9,6 +9,7 @@ use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle, Handles, Registry};
+use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{Provider, Standard};
 
 use crate::flags::FeatureFlags;
@@ -67,7 +68,8 @@ impl Assembly {
         let flags = Flags::new();
         let platform = Handles::new()
             .with(&CAPTURE, capture)
-            .with(&FEATURE_FLAGS, flags.clone());
+            .with(&FEATURE_FLAGS, flags.clone())
+            .with(&RESOURCES, Resources::default());
         let platform = if listening {
             platform.with(&LISTENING, ())
         } else {

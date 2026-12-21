@@ -73,6 +73,7 @@ graph LR
     cli -- "manages the installation root with" --> tls
     server -- "serves HTTPS with certificates from" --> tls
     contract -- "carries the cloud profile from" --> cloud
+    contract -- "keeps the resource index in" --> state
     tls -- "names the installation leaf from" --> cloud
     server --> embedded
     portal -- "build output embedded in" --> embedded
@@ -184,6 +185,8 @@ A row that names an issue has a second way to do its job in the code, and the is
 ## Service clock
 
 Each executable passes its [service declarations](registry.md) to [`azure_double::run`](../crates/azure-double/src/lib.rs). The [assembly](../crates/azure-double/src/assembly.rs) starts one `ServiceClock` and offers it as the `CLOCK` dependency. A service that uses time declares that dependency and reads the clock from its build handles. The fault rules, DevOps, and the example provider use the same clock as the built-in `time` operations. The clock keeps its mode and instant as one entry in an `azure-double-state` store, so a change with a stale `If-Match` fails without a lock. [Manage Azure Double](management.md#service-time) describes the commands.
+
+The clock also keeps, beside its mode and instant, the latest instant it showed before each change, so `ServiceClock::progress` can say whether a deadline was reached since some version: work timed on the clock stays finished when the clock moves back. The assembly also supplies one `Resources` index through the `RESOURCES` platform handle, defined in [azure-double-provider/src/resources.rs](../crates/azure-double-provider/src/resources.rs) and kept in an `azure-double-state` store. Key Vault registers its vaults there, and the Resource Manager asks it whether a group still holds a resource before it deletes the group.
 
 The assembly also supplies one `Flags` store through the `FEATURE_FLAGS` platform handle. The built-in `flag` operations and providers that need the handle share the same store. [Feature flags](design/feature-flags.md) describes the design and [Manage Azure Double](management.md#feature-flags) the commands.
 

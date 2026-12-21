@@ -171,7 +171,7 @@ The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start
 
 ## Differences from Azure
 
-- Azure Double doesn't model resource groups for vaults. A vault can name any resource group.
+- Azure Double doesn't model resource groups for vaults. A vault can name any resource group. A vault does keep its group from being deleted: deleting a [resource group](../arm/README.md#delete-resource-groups) that holds a vault gets Azure Double's `501` until the vault is deleted, because Azure Double doesn't delete a group's resources with it.
 - Resource Manager role assignments aren't checked. Any valid Resource Manager token from the subscription's tenant can create, read and delete vaults.
 - Deleting a vault removes it at once. Azure keeps a deleted vault for its retention period so you can recover or purge it; Azure Double serves no deleted-vault operations.
 - Listing vaults, updating access policies and the other vault operations still answer `501`.

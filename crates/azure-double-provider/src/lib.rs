@@ -26,6 +26,7 @@ mod authorization;
 mod fetch;
 mod management;
 pub mod registry;
+pub mod resources;
 pub mod response;
 mod trust;
 

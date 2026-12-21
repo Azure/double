@@ -150,6 +150,12 @@ A provider that issues or checks anything with a lifetime, such as a token, an a
 
 The platform offers the clock as `CLOCK`. A provider's declaration calls `.needs(&CLOCK)` and passes the handle from `handles.require(&CLOCK)?` to its provider, as [`Example::declaration`](../crates/azure-double-provider-example/src/lib.rs) does. The fault rules, Activity Log, and `azure-double time` commands share that clock. The example's [managed identity tokens](../crates/azure-double-provider-example/src/token.rs) carry `iat`, `nbf`, and `exp` in service time. The example refuses a token outside its lifetime, or with an absent or unrepresentable `nbf` or `exp`, with `401` and an `invalid_token` challenge.
 
+### Report resources under resource groups
+
+A provider that keeps Resource Manager resources under resource groups tells the Resource Manager provider about them, so it doesn't delete a group that still holds one. Declare `.needs(&RESOURCES)` using `azure_double_provider::resources::RESOURCES`, which the platform supplies. In the declaration's builder, register an implementation of `Holdings` with `handles.require(&RESOURCES)?.register(name, holdings)`. Its `any_under(scope)` answers whether any resource the provider holds has a resource ID under `scope`; `resources::is_under` compares IDs without regard to case. [Key Vault's declaration](../crates/azure-double-keyvault/src/declaration.rs) registers its vaults this way.
+
+Work that finishes on the service clock, such as a long-running operation, stays finished when the clock moves back. Record `clock.progress()` when the work starts, and ask a later `progress()` whether it `reached` the work's end since the recorded `version()`, as the [resource-group delete](../crates/azure-double-arm/src/resource_groups.rs) does.
+
 ### Read feature flags
 
 Add `azure-double-flags` as a dependency and declare `.needs(&FEATURE_FLAGS)` using `azure_double_flags::FEATURE_FLAGS`. In the declaration's builder, pass `handles.require(&FEATURE_FLAGS)?` to the provider. This handle shares the instance's store with the [management API and commands](management.md#feature-flags). Each instance starts with its own store.

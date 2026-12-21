@@ -11,11 +11,15 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{Call, Host, Origins, Provider, Response, Route};
 use serde_json::{Map, Value, json};
 
-/// Declares the Resource Manager provider. It needs the tenant store, where it reads tenants and
-/// subscriptions, and the service clock, which checks token lifetimes.
+/// Declares the Resource Manager provider.
+///
+/// It needs the tenant store, where it reads tenants and subscriptions, the service clock, which
+/// checks token lifetimes and times deletes, and the platform's resource index, which says
+/// whether a group still holds a resource.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new(
@@ -24,11 +28,15 @@ pub fn declaration() -> Declaration {
         |handles| {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
-            Ok(Built::new().provider(Box::new(ResourceManager::new(directory, clock))))
+            let resources = handles.require(&RESOURCES)?;
+            Ok(Built::new().provider(Box::new(
+                ResourceManager::new(directory, clock).with_resources(resources),
+            )))
         },
     )
     .needs(&DIRECTORY)
     .needs(&CLOCK)
+    .needs(&RESOURCES)
     .hosts(&[Host::ResourceManager])
 }
 
@@ -42,6 +50,7 @@ pub struct ResourceManager {
     directory: Arc<Directory>,
     clock: ServiceClock,
     groups: resource_groups::Groups,
+    resources: Resources,
 }
 
 impl ResourceManager {
@@ -52,7 +61,15 @@ impl ResourceManager {
             directory,
             clock,
             groups: resource_groups::Groups::default(),
+            resources: Resources::default(),
         }
+    }
+
+    /// Reads which resources each provider holds from `resources`, so a group that still holds
+    /// one isn't deleted. Without it, no provider's resources are known.
+    #[must_use]
+    pub fn with_resources(self, resources: Resources) -> Self {
+        Self { resources, ..self }
     }
 }
 
@@ -71,7 +88,9 @@ impl Provider for ResourceManager {
             _ => {}
         }
         if call.route != "metadata" {
-            return self.groups.handle(call, &self.directory, &self.clock);
+            return self
+                .groups
+                .handle(call, &self.directory, &self.clock, &self.resources);
         }
         let query = call.request.uri().query().unwrap_or_default();
         let versions = query

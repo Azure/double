@@ -18,6 +18,7 @@ use std::sync::{Arc, Weak};
 use azure_double_ambient::Randomness;
 use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
+use azure_double_provider::resources::{self, Holdings};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict,
@@ -80,6 +81,32 @@ impl Home {
         let registry = self.registry.upgrade()?;
         let entry = registry.get(&self.key)?;
         std::ptr::eq(Arc::as_ptr(&entry.value.child), vault).then(|| entry.value.settings.clone())
+    }
+}
+
+/// The vaults one provider holds, as the Resource Manager's resource index reads them.
+#[derive(Debug)]
+struct Held(Weak<Store<Vault>>);
+
+impl Holdings for Held {
+    fn any_under(&self, scope: &str) -> bool {
+        self.0.upgrade().is_some_and(|registry| {
+            registry.snapshot().iter().any(|(_, entry)| {
+                entry.value.resource["id"]
+                    .as_str()
+                    .is_some_and(|id| resources::is_under(id, scope))
+            })
+        })
+    }
+}
+
+impl KeyVault {
+    /// The vaults this provider holds, for the instance's
+    /// [`Resources`](azure_double_provider::resources::Resources) index, so the Resource Manager
+    /// sees a vault in a group it's asked to delete.
+    #[must_use]
+    pub fn holdings(&self) -> Arc<dyn Holdings> {
+        Arc::new(Held(Arc::downgrade(&self.vaults)))
     }
 }
 

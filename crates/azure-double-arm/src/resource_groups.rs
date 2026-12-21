@@ -18,7 +18,11 @@
 //! A delete is `202` with a `Location` to poll, which answers `202` until the delete finishes and
 //! then `200`, all without a body, as in the
 //! [Azure CLI recording of `az group delete`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L1-L143).
-//! The service clock alone decides when a delete finishes, [`DELETE_DELAY`] after it starts. Until
+//! The service clock alone decides when a delete finishes, [`DELETE_DELAY`] after it starts, and
+//! once service time has reached that instant the delete stays finished, even if the clock is
+//! later moved back before it, as
+//! [ambient conditions](https://github.com/Azure/double/blob/main/docs/design/ambient-conditions.md#scheduled-evaluations)
+//! requires. Until
 //! then a read shows the group with `provisioningState` `Deleting`, as in the
 //! [`az group delete --no-wait` recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L1-L99),
 //! and a write to the group is `409 ResourceGroupBeingDeleted`, as in an
@@ -27,10 +31,11 @@
 //! A request that no published Azure response covers gets Azure Double's own `501
 //! NotImplemented`, naming the operation and the case, instead of an imitation of an Azure error.
 
-use azure_double_ambient::{Randomness, ServiceClock};
+use azure_double_ambient::{Progress, Randomness, ServiceClock};
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, Directory};
 use azure_double_provider::http::{self, Method, StatusCode};
+use azure_double_provider::resources::Resources;
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
 };
@@ -130,30 +135,55 @@ impl Default for Groups {
     }
 }
 
-/// A stored group, and the instant its delete finishes on the service clock, if one has started.
+/// A stored group, and when its delete finishes on the service clock, if one has started.
 #[derive(Clone, Debug)]
 struct Group {
     group: Map<String, Value>,
-    deleting: Option<SystemTime>,
+    deleting: Option<Due>,
+}
+
+/// When a delete finishes: the instant on the service clock, and the clock's version when the
+/// delete started. The delete has finished once service time has reached the instant at any point
+/// since that version, so moving the clock back afterwards doesn't undo it.
+#[derive(Clone, Copy, Debug)]
+struct Due {
+    instant: SystemTime,
+    since: u64,
+}
+
+impl Due {
+    /// The instant [`DELETE_DELAY`] after `at`, counted from `at`'s version.
+    fn after_delay(at: &Progress) -> Self {
+        Self {
+            instant: at.now() + DELETE_DELAY,
+            since: at.version(),
+        }
+    }
+
+    /// Whether service time has reached the instant since the delete started, as `at` reads it.
+    fn reached(self, at: &Progress) -> bool {
+        at.reached(self.instant, self.since)
+    }
 }
 
 impl Group {
-    /// Whether the group's delete has finished at `now`, so that the group is gone.
-    fn gone(&self, now: SystemTime) -> bool {
-        self.deleting.is_some_and(|due| due <= now)
+    /// Whether the group's delete has finished, as `at` reads the clock, so that the group is
+    /// gone.
+    fn gone(&self, at: &Progress) -> bool {
+        self.deleting.is_some_and(|due| due.reached(at))
     }
 
-    /// Whether the group's delete has started and not finished at `now`.
-    fn being_deleted(&self, now: SystemTime) -> bool {
-        self.deleting.is_some_and(|due| due > now)
+    /// Whether the group's delete has started and not finished, as `at` reads the clock.
+    fn being_deleted(&self, at: &Progress) -> bool {
+        self.deleting.is_some_and(|due| !due.reached(at))
     }
 }
 
-/// The `Location` link of one delete operation and the instant the delete finishes.
+/// The `Location` link of one delete operation and when the delete finishes.
 #[derive(Clone, Debug)]
 struct Operation {
     location: http::HeaderValue,
-    due: SystemTime,
+    due: Due,
 }
 
 impl Groups {
@@ -182,6 +212,7 @@ impl Groups {
         call: &Call<'_>,
         directory: &Directory,
         clock: &ServiceClock,
+        resources: &Resources,
     ) -> Response {
         let subscription = call.param("subscriptionId").unwrap_or_default();
         if matches!(call.route, "group-list" | "group-operation") {
@@ -189,8 +220,10 @@ impl Groups {
             // the subscription's scope.
             let scope = format!("/subscriptions/{subscription}");
             return match admit(call, directory, clock, &scope) {
-                Ok(()) if call.route == "group-list" => self.list(call, subscription, clock.now()),
-                Ok(()) => self.poll(call, subscription, clock.now()),
+                Ok(()) if call.route == "group-list" => {
+                    self.list(call, subscription, &clock.progress())
+                }
+                Ok(()) => self.poll(call, subscription, &clock.progress()),
                 Err(refused) => refused,
             };
         }
@@ -203,12 +236,12 @@ impl Groups {
                 refused
             };
         }
-        let now = clock.now();
+        let at = clock.progress();
         match call.route {
-            "group-create" => self.create(call, subscription, &name, now),
-            "group-check" => bodiless(self.check(call, subscription, &name, now)),
-            "group-delete" => self.delete(call, subscription, &name, now),
-            _ => self.get(subscription, &name, now),
+            "group-create" => self.create(call, subscription, &name, &at),
+            "group-check" => bodiless(self.check(call, subscription, &name, &at)),
+            "group-delete" => self.delete(call, subscription, &name, &at, resources),
+            _ => self.get(subscription, &name, &at),
         }
     }
 
@@ -225,7 +258,7 @@ impl Groups {
     /// A write to a group whose delete has started is `409 ResourceGroupBeingDeleted`, with the
     /// status, code and message of the Azure PowerShell recording the module cites, which is at
     /// api-version 2016-09-01. A group whose delete has finished is created again: `201`.
-    fn create(&self, call: &Call<'_>, subscription: &str, name: &str, now: SystemTime) -> Response {
+    fn create(&self, call: &Call<'_>, subscription: &str, name: &str, at: &Progress) -> Response {
         if !valid_name(name) {
             return not_emulated(
                 call,
@@ -258,8 +291,8 @@ impl Groups {
             let current = self.store.get(&key);
             // The write below names the version it read, so a delete that marks the group after
             // this read makes it fail, and the next pass refuses.
-            let existing = current.as_ref().filter(|stored| !stored.value.gone(now));
-            if existing.is_some_and(|stored| stored.value.being_deleted(now)) {
+            let existing = current.as_ref().filter(|stored| !stored.value.gone(at));
+            if existing.is_some_and(|stored| stored.value.being_deleted(at)) {
                 return being_deleted(name);
             }
             let (mut group, status) = match existing {
@@ -326,12 +359,12 @@ impl Groups {
     /// missing, as in the Azure CLI recording of `az group delete` the module cites. No published
     /// response shows the check of a group whose delete has started, so that gets Azure Double's
     /// `501`, without its body.
-    fn check(&self, call: &Call<'_>, subscription: &str, name: &str, now: SystemTime) -> Response {
+    fn check(&self, call: &Call<'_>, subscription: &str, name: &str, at: &Progress) -> Response {
         let status = match self.store.get(&key(subscription, name)) {
-            Some(stored) if stored.value.being_deleted(now) => {
+            Some(stored) if stored.value.being_deleted(at) => {
                 return not_emulated(call, "for a group whose delete has started");
             }
-            Some(stored) if !stored.value.gone(now) => StatusCode::NO_CONTENT,
+            Some(stored) if !stored.value.gone(at) => StatusCode::NO_CONTENT,
             _ => StatusCode::NOT_FOUND,
         };
         let mut response = empty(status);
@@ -368,7 +401,7 @@ impl Groups {
     /// another or repeated `continuation`, so those get Azure Double's `501`. No published response
     /// shows a list while a group in the subscription has a delete in progress, so that gets it
     /// too.
-    fn list(&self, call: &Call<'_>, subscription: &str, now: SystemTime) -> Response {
+    fn list(&self, call: &Call<'_>, subscription: &str, at: &Progress) -> Response {
         let query = call.request.uri().query().unwrap_or_default();
         let known = ["$filter", "$top", "$skiptoken", CURSOR];
         if query
@@ -430,7 +463,7 @@ impl Groups {
         let snapshot = self.store.snapshot();
         if snapshot
             .iter()
-            .any(|(key, stored)| key.starts_with(&prefix) && stored.value.being_deleted(now))
+            .any(|(key, stored)| key.starts_with(&prefix) && stored.value.being_deleted(at))
         {
             return not_emulated(
                 call,
@@ -439,7 +472,7 @@ impl Groups {
         }
         let mut groups = snapshot
             .iter()
-            .filter(|(key, stored)| key.starts_with(&prefix) && !stored.value.gone(now))
+            .filter(|(key, stored)| key.starts_with(&prefix) && !stored.value.gone(at))
             .filter(|(key, _)| after.as_deref().is_none_or(|after| *key > after))
             .filter(|(_, stored)| {
                 tag.as_ref()
@@ -464,11 +497,11 @@ impl Groups {
 
     /// `ResourceGroups_Get`: `200` with the group, or `404 ResourceGroupNotFound`. While a
     /// delete is in progress, the group shows `provisioningState` `Deleting`.
-    fn get(&self, subscription: &str, name: &str, now: SystemTime) -> Response {
+    fn get(&self, subscription: &str, name: &str, at: &Progress) -> Response {
         match self.store.get(&key(subscription, name)) {
-            Some(stored) if !stored.value.gone(now) => {
+            Some(stored) if !stored.value.gone(at) => {
                 let mut group = Map::clone(&stored.value.group);
-                if stored.value.being_deleted(now) {
+                if stored.value.being_deleted(at) {
                     group.insert(
                         "properties".to_owned(),
                         json!({"provisioningState": "Deleting"}),
@@ -486,11 +519,23 @@ impl Groups {
     /// the same link. The operation ID is the next one in the sequence of [`Randomness`].
     ///
     /// No published response shows Azure's answer to a delete of a missing group or of a group
-    /// whose delete has started, so those get Azure Double's `501`. The specification's optional
+    /// whose delete has started, so those get Azure Double's `501`.
+    ///
+    /// The pinned contract deletes the group's resources with it, and Resource Manager here can't
+    /// yet ask another provider to delete one. So a group that holds a resource of any provider,
+    /// as the instance's [`Resources`] index reports, gets Azure Double's `501` before the group
+    /// changes, and stays as it was with its resources; a group with none deletes as above. The specification's optional
     /// `forceDeletionTypes` parameter asks for a forced delete of the group's resources, which no
     /// recording here shows, so a delete that sends it, in any letter case or encoding, gets
     /// Azure Double's `501` before it uses an operation ID.
-    fn delete(&self, call: &Call<'_>, subscription: &str, name: &str, now: SystemTime) -> Response {
+    fn delete(
+        &self,
+        call: &Call<'_>,
+        subscription: &str,
+        name: &str,
+        at: &Progress,
+        resources: &Resources,
+    ) -> Response {
         if call
             .request
             .uri()
@@ -500,6 +545,17 @@ impl Groups {
             .any(|field| decode(field_name(field)).eq_ignore_ascii_case("forceDeletionTypes"))
         {
             return not_emulated(call, "with forceDeletionTypes");
+        }
+        // A resource of any provider under the group, in any letter case, blocks the delete
+        // before it uses an operation ID or marks the group.
+        if resources.any_under(&format!(
+            "/subscriptions/{subscription}/resourceGroups/{name}"
+        )) {
+            return not_emulated(
+                call,
+                "for a group that holds resources; Azure Double doesn't yet delete a group's \
+                 resources, so delete them first",
+            );
         }
         let group = key(subscription, name);
         let position = self.started.fetch_add(1, Ordering::Relaxed);
@@ -512,16 +568,16 @@ impl Groups {
         let Ok(location) = http::HeaderValue::from_str(&link) else {
             return not_emulated(call, "with an address that can't be a Location header");
         };
-        let due = now + DELETE_DELAY;
+        let due = Due::after_delay(at);
         loop {
             let Some(current) = self
                 .store
                 .get(&group)
-                .filter(|stored| !stored.value.gone(now))
+                .filter(|stored| !stored.value.gone(at))
             else {
                 return not_emulated(call, "for a group that doesn't exist");
             };
-            if current.value.being_deleted(now) {
+            if current.value.being_deleted(at) {
                 return not_emulated(call, "for a group whose delete has started");
             }
             let marked = Group {
@@ -562,12 +618,12 @@ impl Groups {
     ///
     /// No published response shows Azure's answer to a poll of an operation the subscription
     /// didn't start, so that gets Azure Double's `501`.
-    fn poll(&self, call: &Call<'_>, subscription: &str, now: SystemTime) -> Response {
+    fn poll(&self, call: &Call<'_>, subscription: &str, at: &Progress) -> Response {
         let operation = call.param("operationId").unwrap_or_default();
         let Some(stored) = self.operations.get(&key(subscription, operation)) else {
             return not_emulated(call, "for an operation this subscription didn't start");
         };
-        if stored.value.due <= now {
+        if stored.value.due.reached(at) {
             return empty(StatusCode::OK);
         }
         let mut response = empty(StatusCode::ACCEPTED);
@@ -1039,6 +1095,7 @@ mod tests {
     use azure_double_directory::Directory;
     use azure_double_provider::http::header::LOCATION;
     use azure_double_provider::http::{Method, StatusCode};
+    use azure_double_provider::resources::{self, Holdings, Resources};
     use azure_double_provider::{
         Ask, Authorizer, Call, Decision, Gate, Host, Origins, Reason, Refusal, Request, Response,
         Standard, Verdict,
@@ -1106,7 +1163,12 @@ mod tests {
             .expect("a valid request");
         let origins = origins();
         let call = Call::new(route, &params, &request, &origins, gate);
-        groups.handle(&call, &directory(state), &ServiceClock::new())
+        groups.handle(
+            &call,
+            &directory(state),
+            &ServiceClock::new(),
+            &Resources::default(),
+        )
     }
 
     fn send(groups: &Groups, gate: &Gate, method: &Method, name: &str, body: &Value) -> Response {
@@ -1339,7 +1401,12 @@ mod tests {
             .expect("a valid request");
         let origins = origins();
         let call = Call::new("group-list", &params, &request, &origins, gate);
-        groups.handle(&call, &directory("Enabled"), &ServiceClock::new())
+        groups.handle(
+            &call,
+            &directory("Enabled"),
+            &ServiceClock::new(),
+            &Resources::default(),
+        )
     }
 
     /// A list asks to read groups at the subscription's scope, not at a group's, and a refusing
@@ -1404,7 +1471,7 @@ mod tests {
     }
 
     /// Sends `method` on `route` to `path` with `params` and `body`, through a gate that lets
-    /// refusals through, at the instant `clock` reads.
+    /// refusals through, at the instant `clock` reads, with no provider holding a resource.
     fn at(
         groups: &Groups,
         clock: &ServiceClock,
@@ -1412,6 +1479,19 @@ mod tests {
         method: Method,
         path: &str,
         params: &[(&'static str, String)],
+        body: &Value,
+    ) -> Response {
+        let none = Resources::default();
+        at_holding(groups, clock, &none, (route, method, path, params), body)
+    }
+
+    /// Sends the request `(route, method, path, params)` with `body`, as [`at`] does, with the
+    /// providers' resources that `resources` reports.
+    fn at_holding(
+        groups: &Groups,
+        clock: &ServiceClock,
+        resources: &Resources,
+        (route, method, path, params): (&'static str, Method, &str, &[(&'static str, String)]),
         body: &Value,
     ) -> Response {
         let body = if body.is_null() {
@@ -1427,7 +1507,7 @@ mod tests {
         let origins = origins();
         let gate = Gate::new(Arc::new(LetsRefusalsThrough));
         let call = Call::new(route, params, &request, &origins, &gate);
-        groups.handle(&call, &directory("Enabled"), clock)
+        groups.handle(&call, &directory("Enabled"), clock, resources)
     }
 
     /// Sends `method` for the group `g` at the instant `clock` reads.
@@ -1559,6 +1639,107 @@ mod tests {
         );
     }
 
+    /// A delete that service time has finished stays finished when the clock moves back before
+    /// its end, as the clock contract keeps completed effects, even when no request read the
+    /// group while the clock was past the end: the group stays gone, its poll stays `200`, and a
+    /// create makes the group again. A delete started after the move back waits for its own end.
+    #[test]
+    fn a_finished_delete_stays_finished_when_the_clock_moves_back() {
+        let groups = Groups::with_seed(7);
+        let (clock, start) = stopped();
+        assert_eq!(
+            group_at(&groups, &clock, Method::PUT, &westus()).status(),
+            StatusCode::CREATED
+        );
+        let link = location(&group_at(&groups, &clock, Method::DELETE, &Value::Null));
+        clock
+            .set(start + super::DELETE_DELAY, None)
+            .expect("the clock is set");
+        clock.set(start, None).expect("the clock is set back");
+
+        assert_eq!(poll_at(&groups, &clock, &link).status(), StatusCode::OK);
+        assert_eq!(
+            group_at(&groups, &clock, Method::GET, &Value::Null).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            group_at(&groups, &clock, Method::HEAD, &Value::Null).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            group_at(&groups, &clock, Method::PUT, &westus()).status(),
+            StatusCode::CREATED
+        );
+
+        let again = location(&group_at(&groups, &clock, Method::DELETE, &Value::Null));
+        assert_eq!(
+            poll_at(&groups, &clock, &again).status(),
+            StatusCode::ACCEPTED
+        );
+        let read = group_at(&groups, &clock, Method::GET, &Value::Null);
+        assert_eq!(body(&read)["properties"]["provisioningState"], "Deleting");
+        clock
+            .set(start + super::DELETE_DELAY, None)
+            .expect("the clock is set");
+        assert_eq!(poll_at(&groups, &clock, &again).status(), StatusCode::OK);
+    }
+
+    /// One resource ID a test provider holds.
+    struct Holding(&'static str);
+
+    impl Holdings for Holding {
+        fn any_under(&self, scope: &str) -> bool {
+            resources::is_under(self.0, scope)
+        }
+    }
+
+    /// A group that holds a resource of any provider, named in any letter case, isn't deleted:
+    /// the delete is Azure Double's `501`, which says why, before it marks the group or uses an
+    /// operation ID. Once the resource is gone the group deletes, with the first operation ID.
+    #[test]
+    fn a_group_that_holds_a_resource_is_not_deleted() {
+        let groups = Groups::with_seed(7);
+        let (clock, _) = stopped();
+        let resources = Resources::default();
+        resources.register(
+            "test",
+            Arc::new(Holding(
+                "/SUBSCRIPTIONS/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/G/providers/Test.Provider/things/t",
+            )),
+        );
+        assert_eq!(
+            group_at(&groups, &clock, Method::PUT, &westus()).status(),
+            StatusCode::CREATED
+        );
+        let params = [
+            ("subscriptionId", SUB.to_owned()),
+            ("resourceGroupName", "g".to_owned()),
+        ];
+        let path = format!("/subscriptions/{SUB}/resourcegroups/g");
+        let request = ("group-delete", Method::DELETE, path.as_str(), &params[..]);
+        let refused = at_holding(&groups, &clock, &resources, request.clone(), &Value::Null);
+        assert_eq!(refused.status(), StatusCode::NOT_IMPLEMENTED);
+        let message = body(&refused)["error"]["message"]
+            .as_str()
+            .expect("a message")
+            .to_owned();
+        assert!(
+            message.contains("doesn't yet delete a group's resources, so delete them first"),
+            "{message}"
+        );
+        let read = group_at(&groups, &clock, Method::GET, &Value::Null);
+        assert_eq!(read.status(), StatusCode::OK);
+        assert_eq!(body(&read)["properties"]["provisioningState"], "Succeeded");
+
+        resources.register("test", Arc::new(Holding("/subscriptions/other")));
+        let deleted = at_holding(&groups, &clock, &resources, request, &Value::Null);
+        assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+        assert!(
+            location(&deleted).contains(&Randomness::guid_at(7, 0).to_string()),
+            "the refused delete used no operation ID"
+        );
+    }
+
     /// A delete asks for the delete action on the group's scope, and a poll for the operation
     /// read action on the subscription's scope. A poll of an operation the subscription didn't
     /// start is `501`.
@@ -1597,7 +1778,7 @@ mod tests {
             .expect("a valid request");
         let origins = origins();
         let call = Call::new("group-operation", &params, &request, &origins, &gate);
-        let _ = groups.handle(&call, &directory("Enabled"), &clock);
+        let _ = groups.handle(&call, &directory("Enabled"), &clock, &Resources::default());
         assert_eq!(
             asked.try_iter().collect::<Vec<_>>(),
             [(
