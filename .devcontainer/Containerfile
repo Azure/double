@@ -13,8 +13,8 @@ FROM ${AZURE_LINUX_IMAGE}
 
 ARG AZURE_LINUX_IMAGE
 ARG RUST_TOOLCHAIN
-# The acceptance check's --build-image mode starts from this image, and checks that these labels
-# name the pins of the commit it provisions.
+# These labels name the pins for people and tools that read them. The acceptance check's
+# --build-image mode starts from this image, and checks the pins from its layers and rustc instead.
 LABEL org.azure.double.base="${AZURE_LINUX_IMAGE}" org.azure.double.toolchain="${RUST_TOOLCHAIN}"
 # cargo xtask dev-container-pins checks that these pins match xtask/ci/prepare.sh.
 ARG RUSTUP_VERSION=1.29.3

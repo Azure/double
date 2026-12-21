@@ -12,8 +12,10 @@
 //! record the source they would reach. It keeps the label of each container, image, and volume
 //! the check creates in the folder `BUILD_IMAGE_TEST_STATE` names, and answers `exists`,
 //! `inspect`, and `rm` from it, with the owner `BUILD_IMAGE_TEST_OWNER` names in place of each
-//! label when that is set. Its `image inspect` fails for [`ABSENT`] and reports the pins
-//! `BUILD_IMAGE_TEST_PINS` names in the labels of any other toolchain image. Copied as `cargo`
+//! label when that is set. Its `image inspect` fails for [`ABSENT`], reports the layers
+//! `BUILD_IMAGE_TEST_LAYERS` names, and the labels `BUILD_IMAGE_TEST_LABELS` names, for any other
+//! local toolchain image, and knows only the base image `BUILD_IMAGE_TEST_PINS` names, and the
+//! toolchain image's `rustc` reports the version it names. Copied as `cargo`
 //! ahead of every other directory on `PATH`, it records that the host's cargo ran and fails.
 #![expect(
     clippy::unwrap_used,
@@ -68,8 +70,16 @@ const OS_REPOSITORY: &str = "the image's package repository";
 const STATE: &str = "BUILD_IMAGE_TEST_STATE";
 /// The run ID the stand-in engine reports in every resource's label in place of its own.
 const OWNER: &str = "BUILD_IMAGE_TEST_OWNER";
-/// The base image and toolchain, tab-separated, that the toolchain image's labels name.
+/// The base image the stand-in engine has and the version the toolchain image's `rustc` reports,
+/// tab-separated.
 const PINS: &str = "BUILD_IMAGE_TEST_PINS";
+/// The toolchain image's layers, comma-separated, in place of [`BASE_LAYERS`] and one more.
+const LAYERS: &str = "BUILD_IMAGE_TEST_LAYERS";
+/// The base image and toolchain, tab-separated, that the toolchain image's labels claim; unset,
+/// it has no labels.
+const LABELS: &str = "BUILD_IMAGE_TEST_LABELS";
+/// The layers of the base image the stand-in engine has.
+const BASE_LAYERS: [&str; 2] = ["sha256:base-1", "sha256:base-2"];
 /// The label that marks each engine resource with the check's run ID.
 const LABEL: &str = "org.azure.double.acceptance";
 
@@ -134,6 +144,22 @@ fn main() -> ExitCode {
             "the_image_tag_follows_the_provisioning_inputs",
             the_image_tag_follows_the_provisioning_inputs,
         ),
+        (
+            "an_unlabelled_image_with_the_pinned_facts_is_accepted",
+            an_unlabelled_image_with_the_pinned_facts_is_accepted,
+        ),
+        (
+            "a_labelled_image_on_another_base_is_rejected",
+            a_labelled_image_on_another_base_is_rejected,
+        ),
+        (
+            "a_labelled_image_with_another_rustc_is_rejected",
+            a_labelled_image_with_another_rustc_is_rejected,
+        ),
+        (
+            "a_missing_base_image_fails_with_its_name",
+            a_missing_base_image_fails_with_its_name,
+        ),
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -194,6 +220,14 @@ fn podman(args: &[String]) -> ExitCode {
         }
         ["exec", .., "id", "-u" | "-g", "dev"] => {
             println!("1000");
+            ExitCode::SUCCESS
+        }
+        ["run", "--pull=never", "--rm", .., "rustc", "--version"] => {
+            let pins = env::var(PINS).unwrap();
+            println!(
+                "rustc {} (stand-in 2026-01-01)",
+                pins.split_once('\t').unwrap().1
+            );
             ExitCode::SUCCESS
         }
         ["run", "--rm", ..] => {
@@ -301,27 +335,43 @@ fn inspect(kind: &str, name: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Prints the toolchain `image` as `image inspect` does, with the labels that name the pins it
-/// was built with, or fails for [`ABSENT`].
+/// Prints the local `image` as `image inspect` does: the base image [`PINS`] names with
+/// [`BASE_LAYERS`], or a toolchain image with the layers of [`LAYERS`] and the labels of
+/// [`LABELS`]. It fails for [`ABSENT`] and any other image.
 #[expect(
     clippy::disallowed_methods,
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn toolchain(image: &str) -> ExitCode {
-    if image == ABSENT {
+    let pins = env::var(PINS).unwrap();
+    let data = if image == pins.split_once('\t').unwrap().0 {
+        serde_json::json!([{ "Id": "sha256:base", "RootFS": { "Layers": BASE_LAYERS } }])
+    } else if image != ABSENT && image.starts_with("localhost/") {
+        let layers: Vec<String> = match env::var(LAYERS) {
+            Ok(layers) => layers.split(',').map(str::to_owned).collect(),
+            Err(_) => [&BASE_LAYERS[..], &["sha256:toolchain"]]
+                .concat()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        };
+        let labels = env::var(LABELS).ok().map(|labels| {
+            let (base, channel) = labels.split_once('\t').unwrap().to_owned();
+            serde_json::json!({
+                "org.azure.double.base": base,
+                "org.azure.double.toolchain": channel,
+            })
+        });
+        serde_json::json!([{
+            "Id": "sha256:stand-in",
+            "RootFS": { "Layers": layers },
+            "Config": { "Labels": labels },
+        }])
+    } else {
         eprintln!("Error: {image}: image not known");
         return ExitCode::from(125);
-    }
-    let pins = env::var(PINS).unwrap();
-    let (base, channel) = pins.split_once('\t').unwrap();
-    let labels = serde_json::json!({
-        "org.azure.double.base": base,
-        "org.azure.double.toolchain": channel,
-    });
-    println!(
-        "{}",
-        serde_json::json!([{ "Id": "sha256:stand-in", "Config": { "Labels": labels } }])
-    );
+    };
+    println!("{data}");
     ExitCode::SUCCESS
 }
 
@@ -476,7 +526,8 @@ struct StandIns {
     path: Vec<PathBuf>,
     root: PathBuf,
     suite: PathBuf,
-    /// The pins of the worktree's `HEAD`, as [`PINS`] gives them.
+    /// The base image and toolchain the worktree's `HEAD` pins, tab-separated, which is what
+    /// [`PINS`] and [`LABELS`] give.
     pins: String,
 }
 
@@ -594,6 +645,8 @@ impl StandIns {
             .env(STATE, &state)
             .env(PINS, &self.pins)
             .env_remove(OWNER)
+            .env_remove(LAYERS)
+            .env_remove(LABELS)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove(TOOLCHAIN)
@@ -671,7 +724,7 @@ fn options(args: &[String], option: &str) -> Vec<String> {
         .collect()
 }
 
-/// The base image and toolchain, as [`PINS`] gives them, that the worktree at `root` commits.
+/// The base image and toolchain, tab-separated, that the worktree at `root` commits.
 fn committed_pins(root: &Path) -> String {
     let show = |file: &str| {
         let out = Command::new("git")
@@ -1275,7 +1328,7 @@ fn redirected_run_storage_is_rejected(stand_ins: &StandIns) {
 /// and an uncommitted pin reaches no engine command.
 fn the_committed_pins_are_checked_not_the_worktree(stand_ins: &StandIns) {
     let repo = scratch_repo(stand_ins, "dirty");
-    let dirty = "localhost/dirty-pin:1";
+    let dirty = "example.test/dirty-pin:1";
     fs::write(
         repo.join("xtask/ci/azure-linux-image"),
         format!("{dirty}\n"),
@@ -1294,15 +1347,103 @@ fn the_committed_pins_are_checked_not_the_worktree(stand_ins: &StandIns) {
     let built = format!("{dirty}\t{channel}");
     let checked = stand_ins.check_in(&repo, &[(PINS, OsStr::new(&built))]);
     assert_eq!(checked.code, Some(2), "{}", checked.stderr);
-    assert!(
-        checked.stderr.contains(base) && checked.stderr.contains(dirty),
-        "{}",
-        checked.stderr
-    );
+    assert!(checked.stderr.contains(base), "{}", checked.stderr);
     assert!(
         checked.starting(&["run"]).is_empty(),
         "{:?}",
         checked.commands
+    );
+}
+
+/// Runs the check with the stand-in toolchain image and `vars`, and returns what it printed and
+/// ran, after asserting it failed before provisioning and ran nothing but the `rustc` check.
+fn rejected(stand_ins: &StandIns, vars: &[(&str, &OsStr)]) -> Checked {
+    let checked = stand_ins.check_in(&stand_ins.root, vars);
+    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert!(
+        checked.stderr.contains(STAND_IN_IMAGE) || checked.stderr.contains("base image"),
+        "{}",
+        checked.stderr
+    );
+    let ran: Vec<_> = checked
+        .commands
+        .iter()
+        .filter(|args| args[0] == "run" || args[0] == "pull" || args[0] == "commit")
+        .filter(|args| !args.ends_with(&["rustc".to_owned(), "--version".to_owned()]))
+        .collect();
+    assert!(ran.is_empty(), "{ran:?}");
+    checked
+}
+
+/// An image with no labels is accepted when its layers begin with the pinned base image's and
+/// its `rustc`, run with no network and no pull, reports the pinned toolchain.
+fn an_unlabelled_image_with_the_pinned_facts_is_accepted(stand_ins: &StandIns) {
+    let checked = stand_ins.check("remote", "");
+    checked.reached_the_harness();
+    let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
+    assert_eq!(checked.starting(&["image", "inspect", base]).len(), 1);
+    let rustc = checked.starting(&["run", "--pull=never", "--rm", "--network=none"]);
+    assert_eq!(rustc.len(), 1, "{:?}", checked.commands);
+    assert!(
+        rustc[0].ends_with(&["sha256:stand-in", "rustc", "--version"].map(str::to_owned)),
+        "{:?}",
+        rustc[0]
+    );
+    assert!(
+        options(rustc[0], "--env").contains(&format!("RUSTUP_TOOLCHAIN={channel}")),
+        "{:?}",
+        rustc[0]
+    );
+    labelled(&checked);
+}
+
+/// Labels that claim the pins don't make an image whose layers don't begin with the pinned
+/// base image's acceptable.
+fn a_labelled_image_on_another_base_is_rejected(stand_ins: &StandIns) {
+    let checked = rejected(
+        stand_ins,
+        &[
+            (LABELS, OsStr::new(&stand_ins.pins)),
+            (LAYERS, OsStr::new("sha256:other-base,sha256:toolchain")),
+        ],
+    );
+    assert!(checked.stderr.contains("layers"), "{}", checked.stderr);
+}
+
+/// Labels that claim the pins don't make an image whose `rustc` reports another version
+/// acceptable.
+fn a_labelled_image_with_another_rustc_is_rejected(stand_ins: &StandIns) {
+    let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
+    let other = format!("{base}\t1.0.0");
+    let checked = rejected(
+        stand_ins,
+        &[
+            (LABELS, OsStr::new(&stand_ins.pins)),
+            (PINS, OsStr::new(&other)),
+        ],
+    );
+    assert!(
+        checked.stderr.contains("rustc 1.0.0") && checked.stderr.contains(channel),
+        "{}",
+        checked.stderr
+    );
+}
+
+/// When the pinned base image isn't on the machine, the check pulls nothing and names it.
+fn a_missing_base_image_fails_with_its_name(stand_ins: &StandIns) {
+    let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
+    let other = format!("example.test/other-base:1\t{channel}");
+    let checked = rejected(
+        stand_ins,
+        &[
+            (LABELS, OsStr::new(&stand_ins.pins)),
+            (PINS, OsStr::new(&other)),
+        ],
+    );
+    assert!(
+        checked.stderr.contains(base) && checked.stderr.contains("isn't on this machine"),
+        "{}",
+        checked.stderr
     );
 }
 

@@ -5,8 +5,8 @@
 //! container does. The check provisions the image for this run with `xtask/ci/provision.sh`, the
 //! script the isolated run uses, from a clone of the worktree's committed `HEAD`. It starts from
 //! the local image [`TOOLCHAIN_IMAGE`] names, which already has the pinned toolchain, such as
-//! the dev container image, after checking that the image's labels name the base image and
-//! toolchain the commit pins. It never pulls an image or downloads a tool: it installs the
+//! the dev container image, after checking that the image starts from the layers of the base
+//! image the commit pins and that its `rustc` reports the toolchain the commit pins. It never pulls an image or downloads a tool: it installs the
 //! system packages and the remote engine client from the image's own package repository, or
 //! from the input cache, and fetches the locked crates from the configured source only. Each
 //! cargo command then runs in a container of that image as `dev`, mapped to the engine's user,
@@ -53,9 +53,6 @@ const ENV: [&str; 6] = [
 pub const TOOLCHAIN_IMAGE: &str = "DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE";
 /// The label on every engine resource the check creates for its build image, set to the run ID.
 pub const LABEL: &str = "org.azure.double.acceptance";
-/// The labels of an image built from `.devcontainer/Containerfile` that name its base image and
-/// its Rust toolchain.
-const PINS: [&str; 2] = ["org.azure.double.base", "org.azure.double.toolchain"];
 
 /// Where the check's cargo commands run.
 #[derive(Clone, Debug)]
@@ -406,43 +403,99 @@ fn checkout(root: &Path, scratch: &Path) -> Result<(PathBuf, String, String), St
     Ok((checkout, commit, tree))
 }
 
-/// The ID of the local `toolchain` image, after checking that its labels name the base image
-/// and Rust toolchain that the clone at `checkout`, of `commit`, pins.
-fn toolchain_image(toolchain: &str, checkout: &Path, commit: &str) -> Result<String, String> {
-    let Ok(text) = podman(&["image", "inspect", toolchain]) else {
-        return Err(format!(
+/// The engine's description of the local image `image`, which the check never pulls.
+fn inspect(image: &str) -> Option<Value> {
+    let text = podman(&["image", "inspect", image]).ok()?;
+    serde_json::from_str::<Value>(&text).ok()?.get(0).cloned()
+}
+
+/// The IDs of the layers of the image `data` describes, from its base up.
+fn layers(data: &Value) -> Vec<String> {
+    data["RootFS"]["Layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|layer| layer.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The ID of the local `toolchain` image, after checking from facts the engine reports that it
+/// has the base image and Rust toolchain that the clone at `checkout`, of `commit`, pins: the
+/// pinned base image's layers begin its layers, and its `rustc`, run without a network as `dev`
+/// with the pinned channel, reports the pinned version. The check reads no label to decide,
+/// because any image can carry one. The `rustc` container carries the run `id`'s label.
+fn toolchain_image(
+    toolchain: &str,
+    checkout: &Path,
+    commit: &str,
+    id: &str,
+) -> Result<String, String> {
+    let rebuild = "build it from .devcontainer/Containerfile with the arguments \
+                   xtask/ci/build-args.sh prints";
+    let data = inspect(toolchain).ok_or_else(|| {
+        format!(
             "the image {toolchain} that {TOOLCHAIN_IMAGE} names isn't on this machine, and the \
-             check pulls none: build it from .devcontainer/Containerfile with the arguments \
-             xtask/ci/build-args.sh prints"
-        ));
-    };
-    let data: Value = serde_json::from_str(&text).map_err(|e| format!("{toolchain}: {e}"))?;
+             check pulls none: {rebuild}"
+        )
+    })?;
     let read = |file: &str| {
         fs::read_to_string(checkout.join(file)).map_err(|e| format!("{commit}:{file}: {e}"))
     };
     let pinned: toml::Table = toml::from_str(&read("rust-toolchain.toml")?)
         .map_err(|e| format!("{commit}:rust-toolchain.toml: {e}"))?;
-    let pins = [
-        read("xtask/ci/azure-linux-image")?.trim().to_owned(),
-        pinned["toolchain"]["channel"]
-            .as_str()
-            .ok_or_else(|| format!("{commit}:rust-toolchain.toml names no channel"))?
-            .to_owned(),
-    ];
-    let labels = &data[0]["Config"]["Labels"];
-    let built = PINS.map(|label| labels[label].as_str().unwrap_or("none").to_owned());
-    if built != pins {
+    let channel = pinned["toolchain"]["channel"]
+        .as_str()
+        .ok_or_else(|| format!("{commit}:rust-toolchain.toml names no channel"))?
+        .to_owned();
+    let base = read("xtask/ci/azure-linux-image")?.trim().to_owned();
+    let base_layers = inspect(&base).map(|data| layers(&data)).ok_or_else(|| {
+        format!(
+            "the base image {base} that commit {commit} pins isn't on this machine, and the \
+             check pulls none: pull it, then {rebuild}"
+        )
+    })?;
+    if base_layers.is_empty() || !layers(&data).starts_with(&base_layers) {
         return Err(format!(
-            "the image {toolchain} has the base image {} and Rust toolchain {}, and commit \
-             {commit} pins {} and {}: build it again from .devcontainer/Containerfile with the \
-             arguments xtask/ci/build-args.sh prints",
-            built[0], built[1], pins[0], pins[1]
+            "the image {toolchain} isn't built on the base image {base} that commit {commit} \
+             pins, because its layers don't begin with that image's: {rebuild}"
         ));
     }
-    data[0]["Id"]
+    let image = data["Id"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| format!("the engine reports no ID for {toolchain}"))
+        .ok_or_else(|| format!("the engine reports no ID for {toolchain}"))?;
+    let name = ownership::resource_name(id, "container", "acceptance-rustc")?;
+    let label = format!("{LABEL}={id}");
+    let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
+    let mut run = vec![
+        "run",
+        "--pull=never",
+        "--rm",
+        "--network=none",
+        "--name",
+        &name,
+        "--label",
+        &label,
+        "--user",
+        "dev",
+    ];
+    for var in [ENV[0], ENV[1], &rustup, "RUSTUP_AUTO_INSTALL=0"] {
+        run.extend(["--env", var]);
+    }
+    run.extend([image.as_str(), "rustc", "--version"]);
+    let version = podman(&run).map_err(|e| {
+        format!(
+            "the image {toolchain} can't run the Rust toolchain {channel} that commit {commit} \
+             pins: {e}"
+        )
+    })?;
+    if version.split_whitespace().nth(1) != Some(channel.as_str()) {
+        return Err(format!(
+            "the image {toolchain} runs {version}, and commit {commit} pins Rust {channel}: \
+             {rebuild}"
+        ));
+    }
+    Ok(image)
 }
 
 /// Provisions the build image in a networked container of the local `toolchain` image with
@@ -460,7 +513,7 @@ fn provision(
 ) -> Result<(String, (String, String)), String> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
     let inputs = [
-        toolchain_image(toolchain, &checkout, &commit)?.into_bytes(),
+        toolchain_image(toolchain, &checkout, &commit, &build.id)?.into_bytes(),
         tree.clone().into_bytes(),
         sources.key()?,
     ];
