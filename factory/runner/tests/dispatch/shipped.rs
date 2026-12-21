@@ -40,6 +40,25 @@ const CHANGED: &[&str] = &[
 /// A location discovery read, cited by each scenario the recorded build left unimplemented.
 const READ: &str = "https://learn.microsoft.com/en-us/graph/api/overview?view=graph-rest-1.0";
 
+/// A package at the root of the working tree that builds and passes its tests, with a lockfile
+/// so that `--locked` passes, and a `.gitignore` that keeps its build output out of Git. From
+/// contract 27 the shipped check builds the package at the build's commit.
+const PACKAGE: &[(&str, &str)] = &[
+    (".gitignore", "target/\n"),
+    (
+        "Cargo.toml",
+        "[package]\nname = \"graph\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    ),
+    (
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"graph\"\nversion = \"0.1.0\"\n",
+    ),
+    (
+        "src/lib.rs",
+        "//! The package the stand-in build commits.\n",
+    ),
+];
+
 /// Builds the shipped `prompts` check in the directory that holds this test's own build, where
 /// the workspace build has usually left it, and returns the executable.
 #[expect(
@@ -180,7 +199,9 @@ fn scenarios_for(build: &Value) -> Value {
 /// A build that committed its Graph files and returned an empty scenario list fails the shipped
 /// check with exit status 3, so the runner asks the step once for the list instead of using its
 /// only attempt. The production prompt the second dispatch reads names the commit and asks for its
-/// result without new work, and the answer that lists the same commit passes the same check.
+/// result without new work, and the answer that lists the same commit passes the same check. The
+/// tree holds a package that builds, which the check builds with the host's cargo, since the test
+/// has no build image.
 pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let scratch = Scratch::new("shipped-unlisted");
     let work = scratch.work.clone();
@@ -191,6 +212,11 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
         let file = work.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "before\n").unwrap();
+    }
+    for (path, text) in PACKAGE {
+        let file = work.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
     }
     let base = commit_all(&work, "Base");
     let build = recorded(&base);
@@ -203,6 +229,7 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
 
     let prompts = prompts_binary();
     scratch.use_checks(prompts.parent().unwrap());
+    scratch.var("DOUBLE_PROMPTS_HOST_CARGO", "1");
     let dir = work.to_str().unwrap();
     scratch.answers(&json!({
         "build": [

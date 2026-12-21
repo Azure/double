@@ -4,7 +4,7 @@
 //! protocol crates' commit. The build that starts there passes the ownership check with no hand
 //! commit, and its check still refuses a shared file the build doesn't own.
 use crate::{
-    owned::{Based, check_based, check_under, commit, git},
+    owned::{Based, UNBUILT, check_based, check_under, commit, git},
     support::{Checked, Tree, WORKFLOW, repo},
 };
 use serde_json::{Value, json};
@@ -225,13 +225,12 @@ pub(crate) fn new_service_build_passes_ownership_after_registration() {
         write(&tree, path, contents);
     }
     let build = commit(&tree.work(), "Build the Container Registry fake");
-    let current = contract(&tree);
-    check_under(&tree, &registration, &build, SERVICE, &current, &[]).passes("build-the-fake");
+    check_under(&tree, &registration, &build, SERVICE, UNBUILT, &[]).passes("build-the-fake");
 
     let unrelated = "crates/azure-double/src/cli/start.rs";
     write(&tree, unrelated, "// A listener.\n");
     let mixed = commit(&tree.work(), "Also change the shared start command");
-    let checked = check_under(&tree, &registration, &mixed, SERVICE, &current, &[]);
+    let checked = check_under(&tree, &registration, &mixed, SERVICE, UNBUILT, &[]);
     assert_eq!(checked.code, Some(1), "{}", checked.stderr);
     assert_eq!(
         checked.stderr.trim(),
@@ -299,8 +298,7 @@ pub(crate) fn registration_gives_a_served_service_its_acceptance_folder() {
 
     write(&tree, "tests/acceptance/key-vault/suite.toml", "# suite\n");
     let build = commit(&tree.work(), "Add the acceptance suite");
-    let current = contract(&tree);
-    check_under(&tree, &registration, &build, service, &current, &[]).passes("build-the-fake");
+    check_under(&tree, &registration, &build, service, UNBUILT, &[]).passes("build-the-fake");
 
     git(
         &tree.work(),
@@ -413,9 +411,10 @@ fn refuses(tree: &Tree, service: &str, base: &str, code: &str, (at, status): (&s
     assert_eq!(git(&tree.work(), &["status", "--porcelain"]), status);
 }
 
-/// From contract 21 the build starts from the registration's commit, not the protocol crates':
-/// a build from the protocol crates' commit fails `base-mismatch`, and a build with no
-/// registration fails `input-missing`.
+/// From contract 21, so under the workflow's contract too, the build starts from the
+/// registration's commit, not the protocol crates': a build from the protocol crates' commit
+/// fails `base-mismatch`, and a build with no registration fails `input-missing`. The tree holds
+/// no package that builds, so the build is checked under [`UNBUILT`].
 pub(crate) fn contract_21_build_starts_from_the_registration() {
     let (tree, base) = workspace("register-based");
     let output = registered(&register(&tree, SERVICE, &base));
@@ -427,8 +426,9 @@ pub(crate) fn contract_21_build_starts_from_the_registration() {
         "# ACR\n",
     );
     let build = commit(&tree.work(), "Build");
-    let current = contract(&tree);
-    assert!(current.parse::<u8>().unwrap() >= 21, "{current}");
+    let workflow: u8 = contract(&tree).parse().unwrap();
+    assert!(workflow >= 21, "the workflow passes contract {workflow}");
+    let under = UNBUILT;
     let from = |registration| Based {
         crates: &base,
         registration,
@@ -438,29 +438,16 @@ pub(crate) fn contract_21_build_starts_from_the_registration() {
         &tree,
         (&registration, &build),
         SERVICE,
-        &current,
+        under,
         &from(Some(&output)),
     )
     .passes("build-the-fake");
-    check_based(
-        &tree,
-        (&base, &build),
-        SERVICE,
-        &current,
-        &from(Some(&output)),
-    )
-    .names(&format!(
+    check_based(&tree, (&base, &build), SERVICE, under, &from(Some(&output))).names(&format!(
         "build-the-fake: base-mismatch: the build starts from {base}, not the registration's \
          commit {registration}"
     ));
-    check_based(
-        &tree,
-        (&registration, &build),
-        SERVICE,
-        &current,
-        &from(None),
-    )
-    .names("build-the-fake: input-missing: register-service");
+    check_based(&tree, (&registration, &build), SERVICE, under, &from(None))
+        .names("build-the-fake: input-missing: register-service");
 }
 
 /// The command refuses a working tree that moved from the protocol crates' commit or holds

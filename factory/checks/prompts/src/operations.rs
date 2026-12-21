@@ -3,9 +3,11 @@
 //! the specification snapshot.
 //!
 //! From the same contract the docs check also runs `cargo xtask lint-content`, the repository's
-//! content rules, on the committed tree.
+//! content rules, on the committed tree. From contract [`PACKAGE_BUILD`] the build-the-fake
+//! check builds the package and runs its tests on the committed tree with [`PACKAGE`], rather
+//! than trusting the build's record of whether they passed.
 //!
-//! Both tasks build product crates, so from contract [`BUILD_IMAGE`] the check runs them in the
+//! These tasks build product crates, so from contract [`BUILD_IMAGE`] the check runs them in the
 //! pinned build image rather than with the host's cargo, as the acceptance check runs its own
 //! cargo commands, unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out and keeps the host's cargo.
 //! `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts a run on an earlier contract in, so a run whose workflow
@@ -27,6 +29,13 @@ const START: &str = "<!-- operations:start -->";
 
 /// The contract from which the check runs `cargo xtask coverage` in the pinned build image.
 pub(crate) const BUILD_IMAGE: u8 = 14;
+
+/// The contract from which the build-the-fake check builds the package and runs its tests.
+pub(crate) const PACKAGE_BUILD: u8 = 27;
+
+/// The command, after `cargo`, that builds the package and runs its tests: the repository's
+/// CI test step, which compiles every crate in the workspace.
+pub(crate) const PACKAGE: [&str; 4] = ["--quiet", "test", "--workspace", "--locked"];
 
 /// The variable that, set to `1`, keeps `cargo xtask coverage` on the host's cargo.
 const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";
@@ -70,23 +79,40 @@ fn opted(variable: &str) -> bool {
     std::env::var_os(variable).is_some_and(|value| value == "1")
 }
 
-/// A defect for each finding of the check when the build-the-fake step builds a service with a
-/// `spec` pin: a route whose method or path differs from its operation, an operation without a
-/// covering test, a stale table, and the rest. The build fixes them before the docs step runs. In
-/// the build image, the check carries out a finding's remedy that the task names, refreshing the
-/// snapshot or writing the tables, so the build's agent never starts the image itself.
-pub(crate) fn build(root: &Path, place: Place) -> Vec<Defect> {
+/// The build-the-fake check's defects from the tasks it runs at the build commit, with one
+/// build image. With `coverage`, a defect for each finding of the coverage task when the step
+/// builds a service with a `spec` pin: a route whose method or path differs from its operation,
+/// an operation without a covering test, a stale table, and the rest. The build fixes them before
+/// the docs step runs. In the build image, the check carries out a finding's remedy that the task
+/// names, refreshing the snapshot or writing the tables, so the build's agent never starts the
+/// image itself. With `package`, a `package-failed` defect when [`PACKAGE`] fails on the
+/// committed tree.
+pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) -> Vec<Defect> {
     let task = match Task::new(root, place) {
         Ok(task) => task,
-        Err(error) => return vec![defect("operations-check", error)],
+        Err(error) => {
+            return [("operations-check", coverage), ("package-failed", package)]
+                .into_iter()
+                .filter(|(_, runs)| *runs)
+                .map(|(code, _)| defect(code, error.clone()))
+                .collect();
+        }
     };
-    match task.findings().and_then(|found| task.carry_out(found)) {
-        Ok(found) => found
-            .into_iter()
-            .map(|line| defect("operations-check", line))
-            .collect(),
-        Err(error) => vec![defect("operations-check", error)],
+    let mut defects = Vec::new();
+    if coverage {
+        match task.findings().and_then(|found| task.carry_out(found)) {
+            Ok(found) => defects.extend(
+                found
+                    .into_iter()
+                    .map(|line| defect("operations-check", line)),
+            ),
+            Err(error) => defects.push(defect("operations-check", error)),
+        }
     }
+    if package {
+        defects.extend(task.package());
+    }
+    defects
 }
 
 /// The docs check's defects from the repository's own tasks, run with one build image: with
@@ -276,6 +302,48 @@ impl<'a> Task<'a> {
                 )
             } else {
                 text
+            },
+        ))
+    }
+
+    /// A `package-failed` defect with what [`PACKAGE`] printed when it fails. In the build image
+    /// it runs in the image's clone of the committed `HEAD`, with no part of the worktree mounted
+    /// and no network, so it builds and tests what the build committed; with the host's cargo it
+    /// runs in the worktree.
+    fn package(&self) -> Option<Defect> {
+        let mut command = self.cargo(&Access {
+            committed: true,
+            ..Access::default()
+        });
+        command.args(PACKAGE);
+        self.show("The package build", &command);
+        let shown = "`cargo test --workspace --locked`";
+        let output = match command.stdin(Stdio::null()).output() {
+            Ok(output) => output,
+            Err(error) => {
+                return Some(defect(
+                    "package-failed",
+                    format!("cannot run {shown}: {error}"),
+                ));
+            }
+        };
+        if output.status.success() {
+            return None;
+        }
+        // A test's failure goes to standard output and a compiler error to standard error, so
+        // the defect keeps both.
+        let text = [&output.stdout, &output.stderr]
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(defect(
+            "package-failed",
+            if text.is_empty() {
+                format!("{shown} failed with {} and printed nothing", output.status)
+            } else {
+                format!("{shown} failed with {}:\n{text}", output.status)
             },
         ))
     }

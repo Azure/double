@@ -2,7 +2,7 @@
 //! them, and the shared files the registry's `shared` list gives from contract 25. The
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
-use crate::support::{Checked, Tree, WORKFLOW, repo};
+use crate::support::{CONTRACT, Checked, Tree, WORKFLOW, repo};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -150,6 +150,12 @@ fn current(tree: &Tree) -> String {
     args[at + 1].clone()
 }
 
+/// The last contract before the check builds the package. These trees hold placeholder files
+/// that no package builds, and the ownership, list, and trailer rules they test are the same
+/// from this contract on, so they're checked under it. The package build's own tests check the
+/// workflow's contract on a tree that builds.
+pub(crate) const UNBUILT: &str = "26";
+
 /// A location discovery read, cited by each scenario the recorded build left unimplemented.
 const READ: &str = "https://learn.microsoft.com/en-us/graph/api/overview?view=graph-rest-1.0";
 
@@ -234,6 +240,25 @@ fn validate_based(
     passed: &Passed<'_>,
     based: &Based<'_>,
 ) -> Checked {
+    let mut args = arguments(tree, build, listed, contract, service, based);
+    for path in passed.shared {
+        args.extend(["--shared".to_owned(), (*path).to_owned()]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    tree.prompts_env(&args, passed.vars)
+}
+
+/// The arguments of the workflow's build-the-fake validation command on `build`, after the
+/// program, with scenarios that lock each scenario `listed` implemented, `contract` in place of
+/// the contract the workflow passes, and the start commits `based` gives.
+fn arguments(
+    tree: &Tree,
+    build: &Value,
+    listed: &Value,
+    contract: &str,
+    service: &str,
+    based: &Based<'_>,
+) -> Vec<String> {
     let mut build = build.clone();
     for entry in build["scenarios"].as_array_mut().unwrap() {
         if entry["status"] == "not-implemented" {
@@ -272,11 +297,7 @@ fn validate_based(
         .collect();
     let at = args.iter().position(|arg| arg == "--contract").unwrap();
     contract.clone_into(&mut args[at + 1]);
-    for path in passed.shared {
-        args.extend(["--shared".to_owned(), (*path).to_owned()]);
-    }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, passed.vars)
+    args
 }
 
 /// The recorded Graph build changed platform files beside its own: each one outside Graph's
@@ -287,7 +308,7 @@ pub(crate) fn build_changes_only_its_service_files() {
     let mut build = recorded();
     build["commit"] = json!(head);
     build["base"] = json!(base);
-    let checked = validate(&tree, &build, &current(&tree), "graph");
+    let checked = validate(&tree, &build, UNBUILT, "graph");
     assert_eq!(checked.code, Some(1), "{}", checked.stderr);
     let found: BTreeSet<&str> = checked.stderr.lines().collect();
     let wanted: BTreeSet<String> = NOT_OWNED
@@ -405,8 +426,8 @@ fn unlisted_after(
     let mut unlisted = build.clone();
     unlisted["scenarios"] = json!([]);
     change(&tree, &mut unlisted);
-    let contract = contract.map_or_else(|| current(&tree), str::to_owned);
-    validate_against(&tree, &unlisted, &build, &contract, "graph", &[])
+    let contract = contract.unwrap_or(UNBUILT);
+    validate_against(&tree, &unlisted, &build, contract, "graph", &[])
 }
 
 /// Asserts that `checked` failed as an ordinary failure: exit status 1, scenarios missing, and
@@ -452,24 +473,30 @@ pub(crate) fn unlisted_build_fails_as_before_under_earlier_contract() {
 
 /// An empty list from a build whose package failed is an ordinary failure: the work doesn't
 /// stand, so the build isn't asked only for its list. The build holds for scenario review,
-/// where a failed package is no defect of its own.
+/// where a failed package is no defect of its own, so under the workflow's contract the check
+/// doesn't build the package and the build's record says it failed.
 pub(crate) fn unlisted_build_with_failed_package_fails() {
-    let checked = unlisted_after("owned-unlisted-failed", &within(), None, |_, build| {
-        let locked = recorded()["scenarios"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["status"] == "implemented")
-            .unwrap()["id"]
-            .clone();
-        build["package"]["result"] = json!("failed");
-        build["scenario_review"] = json!(true);
-        build["review"] = json!({
-            "scenarios": [locked],
-            "reason": "The locked expectation contradicts the service's documented response.",
-            "sources": [READ]
-        });
-    });
+    let checked = unlisted_after(
+        "owned-unlisted-failed",
+        &within(),
+        Some(CONTRACT),
+        |_, build| {
+            let locked = recorded()["scenarios"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["status"] == "implemented")
+                .unwrap()["id"]
+                .clone();
+            build["package"]["result"] = json!("failed");
+            build["scenario_review"] = json!(true);
+            build["review"] = json!({
+                "scenarios": [locked],
+                "reason": "The locked expectation contradicts the service's documented response.",
+                "sources": [READ]
+            });
+        },
+    );
     fails_listed(&checked);
 }
 
@@ -526,7 +553,7 @@ pub(crate) fn contiguous_trailers_pass() {
     let tree = Tree::new("owned-trailers-block");
     let (build, parsed) = trailer_build(&tree, &format!("Build\n\nBody\n\n{COPILOT}\n{SECOND}\n"));
     assert_eq!(parsed.lines().collect::<Vec<_>>(), [COPILOT, SECOND]);
-    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+    validate(&tree, &build, UNBUILT, "graph").passes("build-the-fake");
 }
 
 /// A blank line between two `Co-authored-by` lines leaves Git only the last one, and the check
@@ -536,7 +563,7 @@ pub(crate) fn split_trailers_fail() {
     let (build, parsed) = trailer_build(&tree, &format!("Build\n\n{COPILOT}\n\n{SECOND}\n"));
     assert_eq!(parsed.lines().collect::<Vec<_>>(), [SECOND]);
     let id = build["commit"].as_str().unwrap()[..12].to_owned();
-    let checked = validate(&tree, &build, &current(&tree), "graph");
+    let checked = validate(&tree, &build, UNBUILT, "graph");
     assert_eq!(checked.code, Some(1), "{}", checked.stderr);
     assert!(
         checked
@@ -570,7 +597,7 @@ pub(crate) fn repeated_trailers_pass() {
     );
     let (build, parsed) = trailer_build(&tree, &message);
     assert_eq!(parsed.lines().collect::<Vec<_>>(), [COPILOT, SECOND]);
-    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+    validate(&tree, &build, UNBUILT, "graph").passes("build-the-fake");
 }
 
 /// A build whose commit changes only Graph's own files and the shared files passes.
@@ -581,7 +608,7 @@ pub(crate) fn build_within_its_service_files_passes() {
     let mut build = recorded();
     build["commit"] = json!(head);
     build["base"] = json!(base);
-    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+    validate(&tree, &build, UNBUILT, "graph").passes("build-the-fake");
 }
 
 /// A provider that declares a management operation changes the routes `azure-double management`
@@ -600,7 +627,7 @@ pub(crate) fn build_may_change_the_management_reference() {
     let mut build = recorded();
     build["commit"] = json!(head);
     build["base"] = json!(base);
-    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+    validate(&tree, &build, UNBUILT, "graph").passes("build-the-fake");
 }
 
 /// A build may change its own service's `spec` pin and snapshot entry, and no other service's,
@@ -736,8 +763,10 @@ fn write(tree: &Tree, path: &str, contents: &str) {
     fs::write(file, contents).unwrap();
 }
 
+/// Runs the workflow's build-the-fake validation on the recorded build at `head` from `base`,
+/// under [`UNBUILT`].
 fn check(tree: &Tree, base: &str, head: &str, service: &str) -> Checked {
-    check_under(tree, base, head, service, &current(tree), &[])
+    check_under(tree, base, head, service, UNBUILT, &[])
 }
 
 /// Runs the workflow's build-the-fake validation on the recorded build at `head` from `base`,
@@ -754,6 +783,45 @@ pub(crate) fn check_under(
     build["base"] = json!(base);
     build["commit"] = json!(head);
     validate_against(tree, &build, &build, contract, service, vars)
+}
+
+/// Runs the workflow's build-the-fake validation, under the contract the workflow passes and
+/// with `flags` after its arguments, on the recorded build at `head` from `base`, registered at
+/// `base`, with `claim` as the package result the build records.
+pub(crate) fn check_claim(
+    tree: &Tree,
+    base: &str,
+    head: &str,
+    claim: &str,
+    flags: &[&str],
+) -> Checked {
+    check_claim_with(tree, (base, head), claim, flags, |_| {})
+}
+
+/// Runs the check as [`check_claim`] does, after `change` edits the build's output. The
+/// scenarios still lock each scenario the recorded build implemented.
+pub(crate) fn check_claim_with(
+    tree: &Tree,
+    (base, head): (&str, &str),
+    claim: &str,
+    flags: &[&str],
+    change: impl Fn(&mut Value),
+) -> Checked {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    build["package"]["result"] = json!(claim);
+    let mut output = build.clone();
+    change(&mut output);
+    let registration = json!({ "service": "graph", "base": base, "commit": base });
+    let based = Based {
+        crates: base,
+        registration: Some(&registration),
+    };
+    let mut args = arguments(tree, &output, &build, &current(tree), "graph", &based);
+    args.extend(flags.iter().map(|flag| (*flag).to_owned()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    tree.prompts_env(&args, &[])
 }
 
 fn refuses(result: &Checked, path: &str) {

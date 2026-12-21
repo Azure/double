@@ -1,7 +1,8 @@
 //! Where a factory check's own cargo commands run: the acceptance check's run harness,
 //! `cargo xtask run`, and pack validator, `cargo run -p factory-schemas`, and the `prompts`
-//! check's `cargo xtask coverage` and `cargo xtask lint-content`. Every one of them builds product
-//! crates, so a check runs them here in the pinned build image rather than with the host's cargo.
+//! check's `cargo xtask coverage`, `cargo xtask lint-content`, and the build-the-fake package
+//! build, `cargo test --workspace --locked`. Every one of them builds product crates, so a check
+//! runs them here in the pinned build image rather than with the host's cargo.
 //!
 //! They run in a build image, as the CI job that drives the engine from a container does. The
 //! check provisions the image for this run with `xtask/ci/provision.sh`, the script the isolated
