@@ -811,6 +811,26 @@ const TESTS: &[harness::Test] = &[
         register::pinned_build_needs_no_registration,
     ),
     (
+        "contract_21_build_starts_from_the_registration",
+        register::contract_21_build_starts_from_the_registration,
+    ),
+    (
+        "registration_refuses_each_unready_tree",
+        register::registration_refuses_each_unready_tree,
+    ),
+    (
+        "registration_refuses_a_short_name_that_isnt_a_module",
+        register::registration_refuses_a_short_name_that_isnt_a_module,
+    ),
+    (
+        "failed_registration_commit_leaves_the_tree_clean",
+        register::failed_registration_commit_leaves_the_tree_clean,
+    ),
+    (
+        "registration_check_refuses_each_hand_made_registration",
+        register::registration_check_refuses_each_hand_made_registration,
+    ),
+    (
         "build_changes_only_its_service_files",
         owned::build_changes_only_its_service_files,
     ),

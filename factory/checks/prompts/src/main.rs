@@ -192,8 +192,10 @@
 //!   that serves no route, adds the empty executable test module, commits those files, and
 //!   prints the step output with the new commit. A service the registry already serves gets no
 //!   commit; one an earlier run registered gets that run's commit. Exit status 1 prints one
-//!   `register-service: CODE: DETAIL` line per reason it refuses, such as `name-taken`, and
-//!   writes nothing. Exit status 2 is a usage, file, or Git error.
+//!   `register-service: CODE: DETAIL` line per reason it refuses, such as `name-taken`, or
+//!   `short-invalid` for a short name whose test module would start with a digit or be a Rust
+//!   keyword, and writes nothing. Exit status 2 is a usage, file, or Git error; a commit that
+//!   fails leaves the working tree as it was.
 //! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage`, for a
 //!   maintainer rather than an agent's step, in the repository that holds the working directory, inside the pinned build image unless
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.

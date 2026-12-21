@@ -99,7 +99,8 @@ steps:
   # its provider crate linked from the executable, and its empty executable test module, in one
   # commit on the protocol crates' commit; a registered service needs nothing and returns that
   # commit. The command refuses a name, crate, or test module another service already has. The
-  # check accepts only the registration files and one appended entry with the standard paths.
+  # check accepts only the registration files and one appended entry with the standard paths,
+  # each file exactly as the command generates it from the protocol crates' commit.
   - id: register-service
     kind: command
     command: [prompts, --register-service, --input, select-scope, "{input:select-scope}", --input, build-protocol-crates, "{input:build-protocol-crates}", --contract, "21"]

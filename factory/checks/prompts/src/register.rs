@@ -7,7 +7,8 @@
 //! service an earlier run registered writes nothing.
 //!
 //! The step's check holds the commit to the registration files of exactly one new, well-formed
-//! entry, so registration can't widen what a build may change.
+//! entry, and generates those files again from the protocol crates' commit and compares them
+//! byte for byte, so registration can't widen what a build may change.
 use crate::{
     Defect, defect, late,
     registry::{self, Registry},
@@ -30,6 +31,15 @@ const STARTED_TEST: &str = "fn with_no_selection_every_service_starts_and_each_i
 const MODULES: &str = "crates/azure-double/tests/main.rs";
 /// The crate every provider crate depends on.
 const PROVIDER: &str = "azure-double-provider";
+
+/// The Rust keywords, strict and reserved, in every edition: none can name a module.
+const KEYWORDS: &[&str] = &[
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof",
+    "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
 
 /// The names a new service is registered under, all derived from the scope's `service`.
 struct Names {
@@ -67,6 +77,20 @@ impl Names {
             name,
             short,
         }
+    }
+
+    /// Why the test module's name isn't a Rust identifier that `mod` can declare: it starts with
+    /// a digit, or it is a keyword.
+    fn invalid(&self) -> Option<String> {
+        if self.module.starts_with(|c: char| c.is_ascii_digit()) {
+            return Some(format!(
+                "the test module `{}` starts with a digit",
+                self.module
+            ));
+        }
+        KEYWORDS
+            .contains(&self.module.as_str())
+            .then(|| format!("the test module `{}` is a Rust keyword", self.module))
     }
 
     /// The files registration writes, relative to the repository.
@@ -146,6 +170,13 @@ pub(crate) fn run(
     if let Some(short) = before.serving(service) {
         return Ok(Ok(output(service, short, &before, base, base)));
     }
+    // A failed earlier run leaves nothing behind, so changes here aren't registration's own.
+    if dirty(root)? {
+        return Ok(Err(vec![defect(
+            "worktree-dirty",
+            "the working tree has uncommitted changes; registration commits only its own files",
+        )]));
+    }
     let current = Registry::read(&root.join(registry::PATH))?;
     if let Some(short) = current.serving(service) {
         // An earlier run registered it; the step's check holds that commit to the rules.
@@ -156,6 +187,60 @@ pub(crate) fn run(
     if !refused.is_empty() {
         return Ok(Err(refused));
     }
+    let read = |file: &str| {
+        fs::read_to_string(root.join(file)).map_err(|error| format!("cannot read {file}: {error}"))
+    };
+    let written = generated(&names, &read)?;
+    let registered = Registry::parse(&written[0].1, registry::PATH)?;
+    if registered.serving(service) != Some(names.short.as_str()) {
+        return Err(format!("the new entry doesn't serve `{service}`"));
+    }
+    if let Err(error) = commit(root, &names, &written) {
+        // Put the clean tree back, so a rerun registers again rather than reading a partial
+        // registration as an earlier run's.
+        let restored = late::git(root, &["reset", "--quiet", "--hard", "HEAD"])
+            .and_then(|_| {
+                fs::remove_dir_all(root.join("crates").join(&names.directory))
+                    .or_else(|error| match error.kind() {
+                        std::io::ErrorKind::NotFound => Ok(()),
+                        _ => Err(error),
+                    })
+                    .map_err(|error| error.to_string())
+            })
+            .and_then(|()| {
+                let test = root.join(format!("crates/azure-double/tests/{}.rs", names.module));
+                match fs::remove_file(test) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        Err(error.to_string())
+                    }
+                    _ => Ok(()),
+                }
+            });
+        return Err(match restored {
+            Ok(()) => error,
+            Err(cleanup) => format!("{error}; restoring the working tree also failed: {cleanup}"),
+        });
+    }
+    Ok(Ok(output(
+        service,
+        &names.short,
+        &registered,
+        base,
+        &head(root)?,
+    )))
+}
+
+/// Whether the working tree has uncommitted changes to tracked files.
+fn dirty(root: &Path) -> Result<bool, String> {
+    late::git(root, &["status", "--porcelain", "--untracked-files=no"]).map(|out| !out.is_empty())
+}
+
+/// The eight registration files for `names`, each with its contents: the five shared files
+/// edited from the contents `read` gives, then the three new files.
+fn generated(
+    names: &Names,
+    read: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Vec<(String, String)>, String> {
     let mut written = Vec::new();
     for (file, edit) in [
         (
@@ -167,30 +252,29 @@ pub(crate) fn run(
         (STARTED, started),
         (MODULES, declared),
     ] {
-        let before = fs::read_to_string(root.join(file))
-            .map_err(|error| format!("cannot read {file}: {error}"))?;
-        let after = edit(&before, &names).map_err(|error| format!("{file}: {error}"))?;
+        let after = edit(&read(file)?, names).map_err(|error| format!("{file}: {error}"))?;
         written.push((file.to_owned(), after));
-    }
-    let registered = Registry::parse(&written[0].1, registry::PATH)?;
-    if registered.serving(service) != Some(names.short.as_str()) {
-        return Err(format!("the new entry doesn't serve `{service}`"));
     }
     written.extend([
         (
             format!("crates/{}/Cargo.toml", names.directory),
-            manifest(&names),
+            manifest(names),
         ),
         (
             format!("crates/{}/src/lib.rs", names.directory),
-            library(&names),
+            library(names),
         ),
         (
             format!("crates/azure-double/tests/{}.rs", names.module),
-            module(&names),
+            module(names),
         ),
     ]);
-    for (file, content) in &written {
+    Ok(written)
+}
+
+/// Writes `written` in the repository at `root` and commits those files.
+fn commit(root: &Path, names: &Names, written: &[(String, String)]) -> Result<(), String> {
+    for (file, content) in written {
         let path = root.join(file);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("cannot create {file}: {error}"))?;
@@ -207,18 +291,12 @@ pub(crate) fn run(
          test module, so the service build can change them.\n",
         names.name, names.short, names.directory
     );
-    late::git(root, &["commit", "--quiet", "--message", &message])?;
-    Ok(Ok(output(
-        service,
-        &names.short,
-        &registered,
-        base,
-        &head(root)?,
-    )))
+    late::git(root, &["commit", "--quiet", "--message", &message]).map(|_| ())
 }
 
 /// Why `names` can't be registered in the repository at `root`, at `base`: the working tree
-/// moved or holds changes, or a name, the crate, or the test module is already taken.
+/// moved, the short name is empty or can't name a test module, or a name, the crate, or the test
+/// module is already taken.
 fn refusals(
     root: &Path,
     base: &str,
@@ -233,18 +311,15 @@ fn refusals(
             format!("the working tree is at {at}, not the protocol crates' commit {base}"),
         ));
     }
-    let status = late::git(root, &["status", "--porcelain", "--untracked-files=no"])?;
-    if !status.is_empty() {
-        refused.push(defect(
-            "worktree-dirty",
-            "the working tree has uncommitted changes; registration commits only its own files",
-        ));
-    }
     if names.short.is_empty() {
         refused.push(defect(
             "short-empty",
             format!("`{}` leaves no short name", names.name),
         ));
+        return Ok(refused);
+    }
+    if let Some(reason) = names.invalid() {
+        refused.push(defect("short-invalid", reason));
         return Ok(refused);
     }
     for form in [&names.short, &names.name] {
@@ -581,7 +656,8 @@ fn module(names: &Names) -> String {
 
 /// The `register-service` step's defects: the output starts from the protocol crates' commit
 /// and resolves the scope's service, and its commit changes only the registration files of one
-/// new, well-formed entry for that service, whose provider crate the executable links.
+/// new, well-formed entry for that service, whose provider crate the executable links, each
+/// exactly as registration generates it from the protocol crates' commit.
 pub(crate) fn check<'v>(
     output: &Value,
     root: &Path,
@@ -699,7 +775,11 @@ fn changes(
             .filter(|file| !allowed.contains(file))
             .map(|file| defect("path-not-owned", file)),
     );
+    if let Some(reason) = names.invalid() {
+        defects.push(defect("short-invalid", reason));
+    }
     defects.extend(entry_defects(root, base, commit, &names, short));
+    defects.extend(regenerated(root, (base, commit), &names));
     defects.extend(after.duplicates());
     match late::declared_crate(root, commit, &names.directory) {
         Ok(true) => {}
@@ -711,6 +791,30 @@ fn changes(
             ),
         )),
         Err(error) => defects.push(defect("provider-manifest", error)),
+    }
+    defects
+}
+
+/// The defects of the registration files at `commit` that differ from the files registration
+/// generates for `names` from `base`, byte for byte.
+fn regenerated(root: &Path, (base, commit): (&str, &str), names: &Names) -> Vec<Defect> {
+    let read = |file: &str| {
+        late::text_at(root, base, file)?.ok_or(format!("{file} at {base}: no such file"))
+    };
+    let expected = match generated(names, &read) {
+        Ok(files) => files,
+        Err(error) => return vec![defect("registration-ungenerated", error)],
+    };
+    let mut defects = Vec::new();
+    for (file, contents) in expected {
+        match late::text_at(root, commit, &file) {
+            Ok(Some(found)) if found == contents => {}
+            Ok(_) => defects.push(defect(
+                "registration-differs",
+                format!("{file} at {commit} isn't the file registration writes"),
+            )),
+            Err(error) => defects.push(defect("registration-differs", error)),
+        }
     }
     defects
 }
