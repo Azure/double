@@ -204,9 +204,12 @@ fn verify(vault: &KeyVault, call: &Call<'_>, expected: &Expected<'_>, now: i64) 
         return None;
     }
     let fetch = |url: &str| authority::fetch(&vault.authority_cache, call.origins, url, now);
-    // Each token version is checked against its own metadata document, as
-    // Microsoft.IdentityModel's AadIssuerValidator does. The v1.0 document names the cloud's
-    // security token service, which the authority's cloud decides, and the same signing keys.
+    // The token's `ver` claim picks one discovery document, and both its issuer and its signing
+    // keys come from that document, so a token reads one document and one key set. That is Azure
+    // Double's choice: Microsoft.IdentityModel's AadIssuerValidator also picks the v1.0 or v2.0
+    // document by version, but reads the version from `iss` and takes only the issuer from it.
+    // The v1.0 document names the cloud's security token service, which the authority's cloud
+    // decides.
     let version = match claims["ver"].as_str()? {
         "2.0" => "v2.0/",
         "1.0" => "",
