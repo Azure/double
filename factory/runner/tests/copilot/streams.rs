@@ -95,13 +95,45 @@ pub(crate) fn recorded_session_keeps_the_reply() {
     assert_eq!(kept, PLAN);
 }
 
-/// A printed reply that stops short of the session's last assistant message lost its end,
-/// although what it holds ends in an object that parses, so the step keeps no output.
-pub(crate) fn reply_short_of_its_record_keeps_no_output() {
-    let longer = format!("{RESULT}\n\nThe plan covers every widget.");
-    let record = events(&[NOTES, &longer], true);
-    let (_scratch, order, out) = recorded("short", DROPPED, Some(&record));
-    incomplete(&order, &out, "doesn't end with the last assistant message");
+/// The reply Copilot prints after it dropped the middle of the result from the stream: its start
+/// and end, which still parse, without the fields between them.
+const GAPPED: &str = "A result looks like {\"example\": {}}.\n\n```json\n{}\n```\n";
+
+/// A printed reply that lost events from the middle of the result still ends in an object that
+/// parses, but Copilot's record of the session shut down and holds the last assistant message
+/// whole, so the step keeps the result from the record, and `reply.md` holds that message.
+pub(crate) fn reply_that_lost_events_keeps_its_record() {
+    let scratch = Scratch::new("gapped");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let record = events(&[NOTES, RESULT], true);
+    scratch.answer(&json!({
+        "reply": GAPPED,
+        "nano": 1_000_000_000_u64,
+        "log": DROPPED,
+        "session": { "id": SESSION, "events": record },
+    }));
+    let order = scratch.order(Some(&prompt));
+    let out = scratch.dispatch(&order, &options());
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(text(&out.stdout), started_then_spent(1));
+    let kept = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    assert_eq!(kept, PLAN);
+    assert_eq!(scratch.reply(), format!("{RESULT}\n"));
+    assert!(stderr.contains("8192 events"), "{stderr}");
+    assert!(stderr.contains("events.jsonl"), "{stderr}");
+}
+
+/// A recorded reply that doesn't end in a result fails as the printed reply would, so the record
+/// can't turn a reply without a result into one.
+pub(crate) fn recorded_reply_without_a_result_keeps_no_output() {
+    let record = events(&[NOTES, "The plan covers every widget."], true);
+    let (_scratch, order, out) = recorded("prose", DROPPED, Some(&record));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+    assert!(stderr.contains("reply-not-json"), "{stderr}");
 }
 
 /// A record without the session's shutdown, or with a line that isn't JSON, can't show the
@@ -251,4 +283,28 @@ pub(crate) fn dropped_events_fail_the_attempt() {
     assert!(actual.contains("reply-incomplete"), "{status}");
     let budget = json!({ "authorized": 20, "spent": 3, "reserved": 0 });
     assert_eq!(status["budget"], budget);
+}
+
+/// Through the runner, a reply that lost events from Copilot's stream passes its step on its
+/// first attempt when Copilot's record of the session holds the result whole.
+pub(crate) fn recorded_reply_passes_the_attempt() {
+    let scratch = Scratch::new("gapped-run");
+    scratch.prompt("Plan the work for `{input:scope}`.\n");
+    let record = events(&[NOTES, RESULT], true);
+    scratch.answer(&json!({
+        "reply": GAPPED,
+        "nano": 30_000_000_000_u64,
+        "log": DROPPED,
+        "session": { "id": SESSION, "events": record },
+    }));
+    let out = scratch.run("gapped", &["--credits-per-unit", "10"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("gapped");
+    assert_eq!(status["status"], "complete", "{status}");
+    assert_eq!(status["results"][0]["passed"], true, "{status}");
+    assert_eq!(
+        status["results"].as_array().map(Vec::len),
+        Some(1),
+        "{status}"
+    );
 }

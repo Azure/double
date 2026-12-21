@@ -5,17 +5,19 @@
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
 //! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
-//! can spend, and then the AI credits the call used as the step's spending. A reply
-//! Copilot printed after its logs say it dropped events from the reply's stream gives no
-//! output, and the call fails as `reply-incomplete`, unless Copilot's own record of the session
-//! shows the reply whole. A run is unattended, so no one answers a reply that ends with a question,
-//! with or without a result before it. When the order lists route backs in `route_back`, the
-//! question routes back: the output is a question result that asks the step owning the answer,
-//! and the step runs again once that step answers. Otherwise the reply gives no output, and the
-//! call fails as `reply-asks-question` with the question. A prompt too long for a command line goes
-//! to `prompt/prompt.md` beside the order, which the agent may read, and Copilot gets a short
-//! prompt that points to it; the report then names the file as `prompt`. An order it refuses
-//! before Copilot starts reports
+//! can spend, and then the AI credits the call used as the step's spending. When Copilot's logs
+//! say it dropped events from the stream it prints the reply from, the printed reply can be
+//! missing parts, so Copilot's own record of the session decides: a record that shows the
+//! printed reply whole leaves it, a record that holds the session's last assistant message
+//! whole gives that message as the reply in its place, and otherwise the call gives no output
+//! and fails as `reply-incomplete`. A run is unattended, so no one answers a reply that ends
+//! with a question, with or without a result before it. When the order lists route backs in
+//! `route_back`, the question routes back: the output is a question result that asks the step
+//! owning the answer, and the step runs again once that step answers. Otherwise the reply gives
+//! no output, and the call fails as `reply-asks-question` with the question. A prompt too long
+//! for a command line goes to `prompt/prompt.md` beside the order, which the agent may read, and
+//! Copilot gets a short prompt that points to it; the report then names the file as `prompt`.
+//! An order it refuses before Copilot starts reports
 //! `{"started": false, "reason": ...}` instead, so the runner counts no attempt. Every option
 //! it doesn't know goes to Copilot unchanged. `--model-for <agent>=<model>` gives one agent its
 //! own model in place of any `--model` among those arguments, and `--repair-model <model>`
@@ -143,7 +145,26 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let reply = String::from_utf8_lossy(&called.stdout);
+    let mut reply = String::from_utf8_lossy(&called.stdout).into_owned();
+    // A reply printed after Copilot dropped events from its stream can parse without being
+    // whole, so it gives the step nothing unless Copilot's record of the session, kept under
+    // the `COPILOT_HOME` Copilot inherits or `.copilot` in the user's home, shows it whole or
+    // holds the whole reply in its place.
+    let home = env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| {
+        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(|home| PathBuf::from(home).join(".copilot"))
+    });
+    let mut failure = None;
+    if called.status.success() {
+        match logs.reply(&reply, home.as_deref()) {
+            Ok(None) => {}
+            Ok(Some(recorded)) => {
+                warn(&recorded.note);
+                reply = recorded.reply;
+            }
+            Err(incomplete) => failure = Some(incomplete),
+        }
+    }
     // Standard output carries only the report the runner trusts, so the reply goes to a file.
     if let Err(error) = fs::write(&call.reply, reply.as_bytes()) {
         warn(&format!(
@@ -151,19 +172,9 @@ fn main() -> ExitCode {
             call.reply.display()
         ));
     }
-    // A reply printed after Copilot dropped events from its stream can parse without being
-    // whole, so it gives the step nothing unless Copilot's record of the session, kept under
-    // the `COPILOT_HOME` Copilot inherits or `.copilot` in the user's home, shows it whole.
-    let home = env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| {
-        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(|home| PathBuf::from(home).join(".copilot"))
-    });
-    let failure = if called.status.success() {
-        logs.incomplete(&reply, home.as_deref())
-            .or_else(|| keep(&reply, &call.output, &call.routes).err())
-    } else {
-        None
-    };
+    if called.status.success() && failure.is_none() {
+        failure = keep(&reply, &call.output, &call.routes).err();
+    }
     let spent = spent(&call.usage, options.per_unit).unwrap_or_else(|| {
         warn(&format!(
             "Copilot reported no AI credits in `{}`, so the call reports the step's whole \
