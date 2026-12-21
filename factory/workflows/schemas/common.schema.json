@@ -19,7 +19,7 @@
       }
     },
     "evidence_answers": {
-      "description": "One entry for each question the build routed back to this step, with the question as the build wrote it: the `answer` and the locations that settle it, or a `gap` that says no source settles it, with the locations read. Each location is an `https://` URL or the path of a file in this repository.",
+      "description": "One entry for each question the build routed back to this step, with the question as the build wrote it: the `answer` and the locations that settle it, or a `gap` that says no source settles it, with the locations read. From contract 7, each location is an `https://` URL or the path of a file in this repository.",
       "type": "array",
       "items": {
         "type": "object",

@@ -288,6 +288,26 @@ pub(crate) fn scenario_sender_was_selected() {
         .passes(step);
 }
 
+/// The selected-sender rule starts at contract 7. A run pinned to contract 6 revalidates the
+/// scenarios it already accepted, so a raw HTTP case whose sender the scope didn't select still
+/// passes there.
+pub(crate) fn scenario_sender_rule_starts_at_contract_7() {
+    let tree = Tree::new("selected-contract");
+    let step = "write-and-validate-scenarios";
+    let mut curl = fixture(step);
+    let mut raw = scenario(&mut curl, "rg-delete").clone();
+    raw["case"]["id"] = json!("rg-delete-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    curl["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check_under(Some("6"), step, &curl, &[]).passes(step);
+    tree.check_under(Some("7"), step, &curl, &[])
+        .names("write-and-validate-scenarios: client-unselected: rg-delete-raw");
+}
+
 /// A locked or required scenario names the client release that sends its request, under any
 /// contract. Only a case that is neither locked nor required can leave the client out.
 pub(crate) fn locked_scenario_names_its_client() {
@@ -559,6 +579,30 @@ pub(crate) fn routed_back_answer_cites_a_url_or_repository_file() {
             tree.check_with(step, &reply, &routed)
                 .names(&format!("{step}: answer-unsourced: {question}"));
         }
+    }
+}
+
+/// The answer-source rule starts at contract 7. A run pinned to contract 6 revalidates replies
+/// the earlier check accepted, so a source that isn't a location still passes there.
+pub(crate) fn routed_back_answer_source_rule_starts_at_contract_7() {
+    let tree = Tree::new("answer-located-contract");
+    let question = "How does the pinned credential get a token from a local authority offline?";
+    for step in ["select-scope", "discover-behavior"] {
+        let mut build = fixture("build-the-fake");
+        let mut needs = json!({});
+        needs[step] = json!([{ "question": question }]);
+        build["needs_evidence"] = needs;
+        let routed = [("build-the-fake", &build)];
+        let mut reply = fixture(step);
+        reply["evidence_answers"] = json!([{
+            "question": question,
+            "answer": "The suite's verified recipe passes the issuer's root as the transport's trust.",
+            "sources": ["the Key Vault acceptance suite"]
+        }]);
+        tree.check_under(Some("6"), step, &reply, &routed)
+            .passes(step);
+        tree.check_under(Some("7"), step, &reply, &routed)
+            .names(&format!("{step}: answer-unsourced: {question}"));
     }
 }
 

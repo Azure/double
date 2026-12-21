@@ -70,7 +70,8 @@ fn selected(scope: &Value, client: &Value) -> bool {
 
 /// The scenarios follow the references input, every case cites a location discovery read, and
 /// every locked or required case names the client release that sends its request, one the scope
-/// selected.
+/// selected. The check passes `scope` from contract 7, so a run pinned to an earlier contract
+/// keeps the senders it accepted.
 pub(crate) fn check(
     scenarios: &Value,
     references: Option<&Value>,

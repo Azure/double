@@ -16,10 +16,16 @@ pub(crate) fn text<'v>(value: &'v Value, key: &str) -> &'v str {
 
 /// Each question the build routed back to `step` has an entry in `evidence_answers` with the
 /// question as the build wrote it: an answer, or a gap that says no source settles it, with the
-/// sources read. The schema requires the answer or gap and the sources, and each source is an
-/// `https://` URL or a file in this repository, such as an acceptance suite's verified recipe for
-/// running a released client offline.
-pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec<Defect> {
+/// sources read. The schema requires the answer or gap and the sources. When `located_sources`
+/// holds, as it does from contract 7, each source is an `https://` URL or a file in this
+/// repository, such as an acceptance suite's verified recipe for running a released client
+/// offline.
+pub(crate) fn answered(
+    output: &Value,
+    build: Option<&Value>,
+    step: &str,
+    located_sources: bool,
+) -> Vec<Defect> {
     let Some(build) = build else {
         return Vec::new();
     };
@@ -35,7 +41,7 @@ pub(crate) fn answered(output: &Value, build: Option<&Value>, step: &str) -> Vec
         .map(|question| defect("question-unanswered", question));
     let unsourced = answers
         .iter()
-        .filter(|answer| !items(answer, "sources").iter().all(located))
+        .filter(|answer| located_sources && !items(answer, "sources").iter().all(located))
         .map(|answer| {
             defect(
                 "answer-unsourced",

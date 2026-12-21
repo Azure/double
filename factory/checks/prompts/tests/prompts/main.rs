@@ -100,6 +100,10 @@ const TESTS: &[harness::Test] = &[
         early::scenario_sender_was_selected,
     ),
     (
+        "scenario_sender_rule_starts_at_contract_7",
+        early::scenario_sender_rule_starts_at_contract_7,
+    ),
+    (
         "locked_scenario_names_its_client",
         early::locked_scenario_names_its_client,
     ),
@@ -134,6 +138,10 @@ const TESTS: &[harness::Test] = &[
     (
         "routed_back_answer_cites_a_url_or_repository_file",
         early::routed_back_answer_cites_a_url_or_repository_file,
+    ),
+    (
+        "routed_back_answer_source_rule_starts_at_contract_7",
+        early::routed_back_answer_source_rule_starts_at_contract_7,
     ),
     (
         "routed_back_reply_keeps_the_earlier_result",
