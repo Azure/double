@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build and version-update workflows pass `--contract 13` to every step. A
+//!   The service-build and version-update workflows pass `--contract 14` to every step. A
 //!   validation that passes none is checked under contract 1, which holds a step to the base
 //!   fields and rules and not to the fields and rules a later contract adds.
 //!
@@ -99,7 +99,7 @@
 //!   unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in, which changes only where cargo runs.
 //!   Setting both variables exits 2.
 //!
-//!   From contract 13, `cargo xtask coverage --check`, which the build-the-fake check runs for a
+//!   From contract 14, `cargo xtask coverage --check`, which the build-the-fake check runs for a
 //!   service with a `spec` pin and the write-service-docs check runs for a page with an operations
 //!   table, runs inside the same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. When a
 //!   finding's remedy refreshes the snapshot or writes the operations table, the check carries it
@@ -212,7 +212,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 13;
+const CURRENT: u8 = 14;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];

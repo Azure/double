@@ -111,7 +111,7 @@ fn step_command(file: &str, step: &str, inputs: &[(&str, PathBuf)]) -> Vec<Strin
         .collect::<Vec<_>>()
 }
 
-/// Every workflow command that runs acceptance passes contract 13, so the acceptance check runs
+/// Every workflow command that runs acceptance passes a contract from 13, so the acceptance check runs
 /// its cargo commands in the pinned build image: the service build's acceptance and replay, the
 /// docs workflow's replay, and the version update's acceptance command, which the evaluation
 /// fixture stands in for. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a run on an earlier

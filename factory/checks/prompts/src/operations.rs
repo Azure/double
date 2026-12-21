@@ -23,7 +23,7 @@ use std::{
 const START: &str = "<!-- operations:start -->";
 
 /// The contract from which the check runs `cargo xtask coverage` in the pinned build image.
-pub(crate) const BUILD_IMAGE: u8 = 13;
+pub(crate) const BUILD_IMAGE: u8 = 14;
 
 /// The variable that, set to `1`, keeps `cargo xtask coverage` on the host's cargo.
 const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";

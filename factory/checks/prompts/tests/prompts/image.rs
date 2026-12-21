@@ -1,4 +1,4 @@
-//! From contract 13 the check runs `cargo xtask coverage` in the pinned build image, never with
+//! From contract 14 the check runs `cargo xtask coverage` in the pinned build image, never with
 //! the host's cargo, carries out a finding's remedy there, and `prompts --xtask-coverage` runs
 //! the task's modes there too. This
 //! test binary, linked onto `PATH` as `podman`, is the stand-in engine, and linked as `cargo`, it
@@ -132,7 +132,7 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     let tree = Tree::new("image-build");
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
-    check_under(&tree, &base, &own, "graph", "13", &[]).passes("build-the-fake");
+    check_under(&tree, &base, &own, "graph", "14", &[]).passes("build-the-fake");
     let runs = containers(&tree);
     assert_eq!(runs.len(), 1, "{runs:?}");
     in_image(&tree, &runs[0], &CHECK, false, false);
@@ -142,7 +142,7 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
         "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n",
     )
     .unwrap();
-    let result = check_under(&tree, &base, &own, "graph", "13", &[]);
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert!(
         result.stderr.lines().any(|line| line
@@ -173,7 +173,7 @@ pub(crate) fn host_coverage_names_the_remedy() {
         "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n",
     )
     .unwrap();
-    let result = check_under(&tree, &base, &own, "graph", "13", &[]);
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
     assert!(
         result.stderr.lines().any(|line| line
             == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`."),
@@ -201,19 +201,19 @@ fn on_the_host(tree: &Tree, result: &Checked, runs: usize) {
     assert_eq!(containers(tree), Vec::<Vec<String>>::new());
 }
 
-/// A run on contract 12, and one that sets `DOUBLE_PROMPTS_HOST_CARGO=1`, keep the host's cargo.
+/// A run on contract 13, and one that sets `DOUBLE_PROMPTS_HOST_CARGO=1`, keep the host's cargo.
 pub(crate) fn earlier_contract_and_opt_out_keep_host_coverage() {
     let tree = Tree::new("image-earlier");
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
-    let earlier = check_under(&tree, &base, &own, "graph", "12", &[]);
+    let earlier = check_under(&tree, &base, &own, "graph", "13", &[]);
     on_the_host(&tree, &earlier, 1);
     let opted = check_under(
         &tree,
         &base,
         &own,
         "graph",
-        "13",
+        "14",
         &[("DOUBLE_PROMPTS_HOST_CARGO", "1")],
     );
     on_the_host(&tree, &opted, 2);
@@ -287,7 +287,7 @@ pub(crate) fn opt_in_and_opt_out_together_fail() {
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
     let both = [("DOUBLE_PROMPTS_HOST_CARGO", "1"), OPT_IN];
-    let mut results: Vec<Checked> = ["10", "13"]
+    let mut results: Vec<Checked> = ["10", "14"]
         .into_iter()
         .map(|contract| check_under(&tree, &base, &own, "graph", contract, &both))
         .collect();
@@ -377,7 +377,7 @@ pub(crate) fn coverage_uses_the_committed_rust_channel() {
         "[toolchain]\nchannel = \"1.0.0\"\n",
     )
     .unwrap();
-    check_under(&tree, &base, &own, "graph", "13", &[]).passes("build-the-fake");
+    check_under(&tree, &base, &own, "graph", "14", &[]).passes("build-the-fake");
     let runs = containers(&tree);
     assert_eq!(runs.len(), 1, "{runs:?}");
     in_image(&tree, &runs[0], &CHECK, false, false);
@@ -391,7 +391,7 @@ pub(crate) fn coverage_provisions_from_the_checked_image() {
     let tree = Tree::new("image-moved");
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
-    check_under(&tree, &base, &own, "graph", "13", &[(MOVE, "1")]).passes("build-the-fake");
+    check_under(&tree, &base, &own, "graph", "14", &[(MOVE, "1")]).passes("build-the-fake");
     let record = tree.root.join("engine-state").join("record");
     assert_eq!(
         fs::read_to_string(record.join("provisioned_from")).unwrap(),
@@ -421,7 +421,7 @@ pub(crate) fn every_coverage_container_meets_the_capability_rule() {
     let tree = Tree::new("image-capabilities");
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
-    check_under(&tree, &base, &own, "graph", "13", &[]).passes("build-the-fake");
+    check_under(&tree, &base, &own, "graph", "14", &[]).passes("build-the-fake");
     let started: Vec<Vec<String>> = tree
         .engine_commands()
         .into_iter()
@@ -450,12 +450,12 @@ pub(crate) fn each_coverage_run_keeps_its_own_log() {
     let tree = Tree::new("image-logs");
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
-    let first = check_under(&tree, &base, &own, "graph", "13", &[]);
+    let first = check_under(&tree, &base, &own, "graph", "14", &[]);
     first.passes("build-the-fake");
     let first_log = run_log(&tree, &first);
     let before = fs::read_to_string(&first_log).unwrap();
     assert!(before.contains("\n$ "), "{before}");
-    let second = check_under(&tree, &base, &own, "graph", "13", &[]);
+    let second = check_under(&tree, &base, &own, "graph", "14", &[]);
     second.passes("build-the-fake");
     let second_log = run_log(&tree, &second);
     assert_ne!(first_log, second_log);
@@ -494,7 +494,7 @@ pub(crate) fn the_coverage_log_shows_the_mounts_socket_and_command() {
     let tree = Tree::new("image-evidence");
     tree.install_engine();
     let (base, own, _) = pin_graph(&tree);
-    let result = check_under(&tree, &base, &own, "graph", "13", &[]);
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
     result.passes("build-the-fake");
     let text = fs::read_to_string(run_log(&tree, &result)).unwrap();
     let root = root(&tree).display().to_string();
@@ -534,7 +534,7 @@ pub(crate) fn a_coverage_log_failure_still_removes_what_was_created() {
         let logs = tree.work().join("target").join("acceptance");
         fs::create_dir_all(&logs).unwrap();
         let target = format!("{at}\t{}", logs.display());
-        let result = check_under(&tree, &base, &own, "graph", "13", &[(BREAK, &target)]);
+        let result = check_under(&tree, &base, &own, "graph", "14", &[(BREAK, &target)]);
         assert_eq!(result.code, Some(1), "{}", result.stderr);
         assert!(
             result.stderr.contains("the provisioning log"),

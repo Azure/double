@@ -7,7 +7,7 @@
 # production one, so the page passes the same check either way. The page's demonstrations are
 # then replayed on the image the finished run accepted, as in the production workflow, so
 # check-and-repair is an input too: it names the suite that starts the product. The docs check
-# and the replay pass `--contract 13`, so `cargo xtask coverage` and the acceptance check's cargo
+# and the replay pass `--contract 14`, so `cargo xtask coverage` and the acceptance check's cargo
 # commands run in the pinned build image, never with the host's cargo.
 name: service-build
 inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, check-and-repair, run-acceptance]
@@ -19,7 +19,7 @@ steps:
     agent: Iris
     inputs: [select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, run-acceptance]
     output_schema: schemas/docs.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "13", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, write-service-docs, --output, "{output}", --contract, "14", --input, select-scope, "{input:select-scope}", --input, discover-behavior, "{input:discover-behavior}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, run-acceptance, "{input:run-acceptance}"]
     checks: [docs]
     transitions: { success: replay-demonstrations, failure: write-service-docs }
     limits: { attempts: 3, minutes: 90, spending: 15 }
@@ -27,7 +27,7 @@ steps:
 
   - id: replay-demonstrations
     kind: command
-    command: [prompts, --replay-demonstrations, --docs, "{input:write-service-docs}", --evaluation, "{input:check-and-repair}", --acceptance, "{input:run-acceptance}", --contract, "13"]
+    command: [prompts, --replay-demonstrations, --docs, "{input:write-service-docs}", --evaluation, "{input:check-and-repair}", --acceptance, "{input:run-acceptance}", --contract, "14"]
     inputs: [write-service-docs, check-and-repair, run-acceptance]
     output_schema: schemas/demonstrations.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, replay-demonstrations, --output, "{output}", --contract, "6", --input, write-service-docs, "{input:write-service-docs}", --input, run-acceptance, "{input:run-acceptance}"]

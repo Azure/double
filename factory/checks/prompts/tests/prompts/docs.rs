@@ -1421,7 +1421,7 @@ pub(crate) fn operations_table_must_be_current() {
     tree.install_engine();
     with_operations_table(&tree);
     let work = tree.work();
-    tree.check_under(Some("13"), STEP, &fixture(STEP), &[])
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[])
         .passes(STEP);
 
     fs::write(
@@ -1429,7 +1429,7 @@ pub(crate) fn operations_table_must_be_current() {
         "crates/azure-double-arm/src/lib.rs:3 names the operation Tenants_List, but no test has a `// covers: arm Tenants_List` marker.\n",
     )
     .unwrap();
-    tree.check_under(Some("13"), STEP, &fixture(STEP), &[])
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[])
         .passes(STEP);
 
     fs::write(
@@ -1437,7 +1437,7 @@ pub(crate) fn operations_table_must_be_current() {
         "docs/services/resource-groups/README.md has a stale operations table. Run `cargo xtask coverage`.\n",
     )
     .unwrap();
-    tree.check_under(Some("13"), STEP, &fixture(STEP), &[]).names(
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
         "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` in the worktree; commit them.",
     );
     assert_eq!(
@@ -1451,7 +1451,7 @@ pub(crate) fn operations_table_must_be_current() {
         "docs/services/resource-groups/README.md doesn't exist.\n",
     )
     .unwrap();
-    tree.check_under(Some("13"), STEP, &fixture(STEP), &[]).names(
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
         "write-service-docs: operations-check: docs/services/resource-groups/README.md doesn't exist.",
     );
 
@@ -1461,7 +1461,7 @@ pub(crate) fn operations_table_must_be_current() {
         "The service registry holds more than one YAML document.\n",
     )
     .unwrap();
-    tree.check_under(Some("13"), STEP, &fixture(STEP), &[]).names(
+    tree.check_under(Some("14"), STEP, &fixture(STEP), &[]).names(
         "write-service-docs: operations-check: The service registry holds more than one YAML document.",
     );
     crate::image::ran_in_image(&tree, 6, &[3]);
