@@ -1490,6 +1490,7 @@ fn status_lists_the_example_provider_from_its_own_crate() {
     assert_eq!(answer.status, 200, "{}", answer.text());
 }
 
+// Not `Instance`: these tests read the process ID and send their own `Host` header.
 /// An instance started by a test, with the JSON object from its first line. Dropping it kills
 /// and reaps the process.
 struct Server {

@@ -725,6 +725,7 @@ fn stdout(output: &Output) -> String {
     output.stdout.clone()
 }
 
+// Not `Instance`: these tests pass the exact `start` arguments, with no free port added.
 /// A server started by a test with `--output json`, with the JSON object from its first line.
 /// Dropping it kills and reaps the process, which frees its ports.
 struct Server {

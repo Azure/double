@@ -15,16 +15,20 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
+mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 
 use serde_json::{Value, json};
 
 use child::{Child, HANG_LIMIT};
+use instance::{run_start, start_command};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// An IMDS token request's path and query.
@@ -437,7 +441,7 @@ fn an_origin_that_isnt_http_on_a_listening_address_is_refused() {
         "http://0.0.0.0:8443",
         "http://169.254.169.253",
     ] {
-        let (status, stdout, stderr) = run_start(&["--managed-identity-origin", origin]);
+        let (status, stdout, stderr) = run_start(BIN, &["--managed-identity-origin", origin]);
         assert_eq!(status.code(), Some(2), "{origin}: {stderr}");
         assert_eq!(stdout, "", "{origin}");
         assert_eq!(
@@ -454,8 +458,10 @@ fn an_origin_that_isnt_http_on_a_listening_address_is_refused() {
 /// interfaces, `start` says so and stops before anything is reported ready.
 #[test]
 fn the_imds_address_is_refused_clearly_when_this_machine_lacks_it() {
-    let (status, stdout, stderr) =
-        run_start(&["--managed-identity-origin", "http://169.254.169.254:0"]);
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &["--managed-identity-origin", "http://169.254.169.254:0"],
+    );
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
     assert_eq!(
@@ -469,12 +475,15 @@ fn the_imds_address_is_refused_clearly_when_this_machine_lacks_it() {
 #[test]
 fn a_bad_identity_header_is_refused() {
     for value in ["", "two words", "tab\tbetween", "caf\u{e9}"] {
-        let (status, stdout, stderr) = run_start(&[
-            "--managed-identity-origin",
-            "http://127.0.0.1:0",
-            "--managed-identity-header",
-            value,
-        ]);
+        let (status, stdout, stderr) = run_start(
+            BIN,
+            &[
+                "--managed-identity-origin",
+                "http://127.0.0.1:0",
+                "--managed-identity-header",
+                value,
+            ],
+        );
         assert_eq!(status.code(), Some(2), "{value:?}: {stderr}");
         assert_eq!(stdout, "", "{value:?}");
         assert_eq!(
@@ -487,7 +496,8 @@ fn a_bad_identity_header_is_refused() {
         );
     }
 
-    let (status, stdout, stderr) = run_start(&["--managed-identity-header", "synthetic-secret"]);
+    let (status, stdout, stderr) =
+        run_start(BIN, &["--managed-identity-header", "synthetic-secret"]);
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -502,7 +512,7 @@ fn a_port_in_use_is_explained_with_the_origin_option() {
     let taken = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
     let port = taken.local_addr().expect("a bound address").port();
     let origin = format!("http://127.0.0.1:{port}");
-    let (status, stdout, stderr) = run_start(&["--managed-identity-origin", &origin]);
+    let (status, stdout, stderr) = run_start(BIN, &["--managed-identity-origin", &origin]);
 
     assert_eq!(status.code(), Some(1), "{stderr}");
     assert_eq!(stdout, "", "nothing is reported ready");
@@ -517,12 +527,15 @@ fn a_port_in_use_is_explained_with_the_origin_option() {
 
 #[test]
 fn the_origin_port_clashes_with_another_listener_port() {
-    let (status, stdout, stderr) = run_start(&[
-        "--graph-port",
-        "7411",
-        "--managed-identity-origin",
-        "http://127.0.0.1:7411",
-    ]);
+    let (status, stdout, stderr) = run_start(
+        BIN,
+        &[
+            "--graph-port",
+            "7411",
+            "--managed-identity-origin",
+            "http://127.0.0.1:7411",
+        ],
+    );
     assert_eq!(status.code(), Some(2), "{stderr}");
     assert_eq!(stdout, "");
     assert_eq!(
@@ -554,30 +567,6 @@ fn start_help_describes_the_managed_identity_options() {
     assert!(!help.contains("--managed-identity-port"), "{help}");
 }
 
-/// Runs `start` with every other listener's port set to 0 and `args`, for a command that's
-/// expected to stop before it's ready.
-fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    Child::spawn(&mut start_command(args)).exit_within(HANG_LIMIT)
-}
-
-fn start_command(args: &[&str]) -> Command {
-    let mut command = unseeded::command(BIN);
-    command.arg("start");
-    for option in [
-        "--portal-port",
-        "--resource-manager-port",
-        "--authority-port",
-        "--graph-port",
-        "--key-vault-port",
-    ] {
-        if !args.contains(&option) {
-            command.args([option, "0"]);
-        }
-    }
-    command.args(args);
-    command
-}
-
 /// Starts a server with `args` and `--output json`.
 fn start_server(args: &[&str]) -> Child {
     let mut all = args.to_vec();
@@ -587,7 +576,7 @@ fn start_server(args: &[&str]) -> Child {
 
 /// Starts a server with `args`, which prints the banner unless they ask for JSON.
 fn start_banner(args: &[&str]) -> Child {
-    Child::spawn(&mut start_command(args))
+    Child::spawn(&mut start_command(BIN, args))
 }
 
 /// The managed identity listener's endpoint in readiness.

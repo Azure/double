@@ -8,21 +8,16 @@
 #[path = "support/child.rs"]
 mod child;
 #[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
 mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
-use std::process::Output;
-
 use azure_double_flags::{FLAGS, TEST};
-use instance::Instance;
+use instance::{Instance, stderr};
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
 
 /// The flag `name` as `GET /api/management/flags/{name}` returns it.
 fn read(server: &Instance, name: &str) -> Value {

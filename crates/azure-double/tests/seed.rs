@@ -6,6 +6,7 @@
 #[path = "support/child.rs"]
 mod child;
 #[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
 mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
@@ -21,7 +22,7 @@ use std::thread;
 use std::time::Duration;
 
 use child::{Child, HANG_LIMIT};
-use instance::{Instance, send, send_on};
+use instance::{Instance, send, send_on, start_command, stderr};
 use serde_json::{Value, json};
 use socket2::{Domain, Socket, Type};
 
@@ -186,24 +187,6 @@ fn assert_serves(server: &Instance, tenant: &str) {
     assert_eq!(page.status, 200, "{}", page.text());
 }
 
-/// The `start` command with every listener on a free port, then `extra`, with the environment
-/// variables `variables` set in place of any `AZURE_DOUBLE_SEED` the test run has.
-fn command(extra: &[&str], variables: &[(&str, &OsStr)]) -> Command {
-    let mut command = unseeded::command(BIN);
-    command.arg("start");
-    for option in [
-        "--portal-port",
-        "--resource-manager-port",
-        "--authority-port",
-        "--graph-port",
-        "--key-vault-port",
-    ] {
-        command.args([option, "0"]);
-    }
-    command.args(extra).envs(variables.iter().copied());
-    command
-}
-
 /// Runs `start` with every listener on a free port, then `extra`, until it exits, which it must do
 /// within the hang limit.
 fn run_start(extra: &[&str]) -> Output {
@@ -213,7 +196,8 @@ fn run_start(extra: &[&str]) -> Output {
 /// Runs `start` as [`run_start`] does, with the environment variables `variables` set.
 fn run_start_with(extra: &[&str], variables: &[(&str, &OsStr)]) -> Output {
     let (status, stdout, stderr) =
-        Child::spawn(&mut command(extra, variables)).exit_within(HANG_LIMIT);
+        Child::spawn(start_command(BIN, extra).envs(variables.iter().copied()))
+            .exit_within(HANG_LIMIT);
     Output {
         status,
         stdout: stdout.into_bytes(),
@@ -221,14 +205,10 @@ fn run_start_with(extra: &[&str], variables: &[(&str, &OsStr)]) -> Output {
     }
 }
 
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 /// Runs `start` with every listener on a free port, then `extra`, without `--output json`, and
 /// returns its banner up to "Press Ctrl+C to stop.", which it must print within the hang limit.
 fn start_banner(extra: &[&str]) -> String {
-    let mut child = Child::spawn(&mut command(extra, &[]));
+    let mut child = Child::spawn(&mut start_command(BIN, extra));
     let mut banner = String::new();
     loop {
         let line = child.line();

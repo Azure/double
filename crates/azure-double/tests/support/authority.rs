@@ -22,6 +22,7 @@ use super::unseeded;
 /// How long the tests wait for the host to start or answer.
 pub const LIMIT: Duration = Duration::from_secs(60);
 
+// Not `Instance`: the authority tests wait up to `LIMIT`, longer than `Instance` does, for the host.
 /// A running `azure-double start` with every listener on a free port, stopped when dropped.
 pub struct Host {
     _child: Child,

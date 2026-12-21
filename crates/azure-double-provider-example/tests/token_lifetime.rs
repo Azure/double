@@ -13,6 +13,10 @@
 #[path = "../../azure-double/tests/support/child.rs"]
 mod child;
 #[path = "../../azure-double/tests/support/instance.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests use only part of the shared instance helper"
+)]
 mod instance;
 #[path = "../../azure-double/tests/support/unseeded.rs"]
 mod unseeded;

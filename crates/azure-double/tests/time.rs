@@ -11,6 +11,7 @@
 #[path = "support/child.rs"]
 mod child;
 #[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
 mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;

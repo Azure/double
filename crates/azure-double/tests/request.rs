@@ -6,16 +6,17 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
+mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::UNIX_EPOCH;
 
@@ -23,7 +24,7 @@ use azure_double_ambient::SystemClock;
 
 use serde_json::{Value, json};
 
-use child::{Child, HANG_LIMIT};
+use instance::{Instance, send, stderr};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// The number of entries the log keeps, as `docs/management.md` documents it.
@@ -44,18 +45,20 @@ const FIELDS: [&str; 8] = [
 
 #[test]
 fn host_help_and_management_choices_match_the_listeners_and_optional_filters_work() {
-    let server = Server::start(&[
-        "--devops-port",
-        "0",
-        "--blob-port",
-        "0",
-        "--app-configuration-port",
-        "0",
-        "--managed-identity-origin",
-        "http://127.0.0.1:0",
-    ]);
-    let names: BTreeSet<_> = server
-        .endpoints
+    let server = Instance::start(
+        BIN,
+        &[
+            "--devops-port",
+            "0",
+            "--blob-port",
+            "0",
+            "--app-configuration-port",
+            "0",
+            "--managed-identity-origin",
+            "http://127.0.0.1:0",
+        ],
+    );
+    let names: BTreeSet<_> = server.ready["endpoints"]
         .as_object()
         .expect("endpoints")
         .keys()
@@ -116,7 +119,7 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
 
 #[test]
 fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     let path = "/metadata/endpoints?api-version=2022-09-01";
     let answer = server.send("resourceManager", "GET", path, &[]);
     assert_eq!(answer.status, 200, "{}", answer.text());
@@ -137,7 +140,7 @@ fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
     );
     // The default Key Vault origin is an address, not a wildcard that serves vaults by name.
     assert_eq!(cloud["suffixes"], json!({}));
-    let entries = server.list("?host=resourceManager");
+    let entries = list(&server, "?host=resourceManager");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["answeredBy"], "route:metadata");
     assert_eq!(entries[0]["query"], "api-version=2022-09-01");
@@ -150,7 +153,7 @@ fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
 
 #[test]
 fn cloud_discovery_requires_a_supported_api_version() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     for path in [
         "/metadata/endpoints",
         "/metadata/endpoints?api-version=",
@@ -176,12 +179,12 @@ fn cloud_discovery_requires_a_supported_api_version() {
 /// with the listener's name as `start --output json` reports it.
 #[test]
 fn a_501_for_an_unserved_route_is_recorded_as_unrouted() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     let before = now();
     let answer = server.send("graph", "GET", "/nonesuch/path", &[]);
     assert_eq!(answer.status, 501, "{}", answer.text());
 
-    let entries = server.list("?host=graph");
+    let entries = list(&server, "?host=graph");
     assert_eq!(entries.len(), 1, "{entries:?}");
     let entry = &entries[0];
     let keys: BTreeSet<&str> = entry
@@ -209,7 +212,7 @@ fn a_501_for_an_unserved_route_is_recorded_as_unrouted() {
 /// it and the listener gives its unrouted `501`.
 #[test]
 fn a_fault_rule_answer_is_recorded_with_the_rule_name() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "fault", "set", "--name", "slow", "--path", UNROUTED, "--count", "1",
     ]);
@@ -228,14 +231,14 @@ fn a_fault_rule_answer_is_recorded_with_the_rule_name() {
         }})
     );
 
-    let entries = server.list("?host=graph");
+    let entries = list(&server, "?host=graph");
     assert_eq!(entries.len(), 2, "{entries:?}");
     assert_eq!(entries[0]["status"], 429);
     assert_eq!(entries[0]["answeredBy"], "fault:slow");
     assert_eq!(entries[1]["status"], 501);
     assert_eq!(entries[1]["answeredBy"], "unrouted");
 
-    let management = server.list("?host=portal");
+    let management = list(&server, "?host=portal");
     assert!(
         management
             .iter()
@@ -249,7 +252,7 @@ fn a_fault_rule_answer_is_recorded_with_the_rule_name() {
 /// Only `api-version` keeps its value. Every other value, and every header, never reaches the log.
 #[test]
 fn query_redaction_keeps_only_api_version() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     let secret = "s3cr3t-client-secret";
     let token = "eyJ0b2tlbiI6InNlY3JldCJ9";
     let path = format!(
@@ -263,7 +266,7 @@ fn query_redaction_keeps_only_api_version() {
     );
     assert_eq!(answer.status, 501, "{}", answer.text());
 
-    let entries = server.list("?host=authority");
+    let entries = list(&server, "?host=authority");
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(
         entries[0]["query"],
@@ -280,27 +283,27 @@ fn query_redaction_keeps_only_api_version() {
 /// The log keeps the newest entries up to its documented size and drops the oldest.
 #[test]
 fn the_ring_keeps_only_the_newest_entries() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     let extra = 5;
     for index in 0..RING_SIZE + extra {
         let answer = server.send("keyVault", "GET", &format!("/bound/{index}"), &[]);
         assert_eq!(answer.status, 501, "{}", answer.text());
     }
-    let entries = server.list("?host=keyVault");
+    let entries = list(&server, "?host=keyVault");
     assert_eq!(entries.len(), RING_SIZE);
     assert_eq!(entries[0]["path"], format!("/bound/{extra}"));
     assert_eq!(
         entries[RING_SIZE - 1]["path"],
         format!("/bound/{}", RING_SIZE + extra - 1)
     );
-    let all = server.list("");
+    let all = list(&server, "");
     assert_eq!(all.len(), RING_SIZE, "older entries leave the whole log");
 }
 
 /// Each filter narrows the entries, and the filters combine.
 #[test]
 fn each_filter_narrows_the_entries() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     for path in ["/one", "/two", "/three"] {
         assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
     }
@@ -326,28 +329,28 @@ fn each_filter_narrows_the_entries() {
         503
     );
 
-    let graph = server.list("?host=graph");
+    let graph = list(&server, "?host=graph");
     assert_eq!(paths(&graph), ["/one", "/two", "/three"]);
     assert_eq!(
-        paths(&server.list("?host=GRAPH")),
+        paths(&list(&server, "?host=GRAPH")),
         ["/one", "/two", "/three"]
     );
 
-    let unavailable = server.list("?status=503");
+    let unavailable = list(&server, "?status=503");
     assert_eq!(paths(&unavailable), ["/four"]);
     assert_eq!(unavailable[0]["host"], "resourceManager");
 
     assert_eq!(
-        paths(&server.list("?host=graph&limit=2")),
+        paths(&list(&server, "?host=graph&limit=2")),
         ["/two", "/three"]
     );
     assert_eq!(
-        paths(&server.list("?host=graph&status=503")),
+        paths(&list(&server, "?host=graph&status=503")),
         Vec::<&str>::new()
     );
 
     let second = graph[1]["time"].as_str().expect("a time");
-    let since = server.list(&format!("?host=graph&since={second}"));
+    let since = list(&server, &format!("?host=graph&since={second}"));
     let expected: Vec<&str> = graph
         .iter()
         .filter(|entry| entry["time"].as_str().expect("a time") >= second)
@@ -356,11 +359,11 @@ fn each_filter_narrows_the_entries() {
     assert_eq!(paths(&since), expected);
     assert!(expected.contains(&"/two") && expected.contains(&"/three"));
     assert_eq!(
-        paths(&server.list("?host=graph&since=2999-01-01T00:00:00Z")),
+        paths(&list(&server, "?host=graph&since=2999-01-01T00:00:00Z")),
         Vec::<&str>::new()
     );
     assert_eq!(
-        server.list("?host=graph&since=2000-01-01T00:00:00Z").len(),
+        list(&server, "?host=graph&since=2000-01-01T00:00:00Z").len(),
         3
     );
 
@@ -394,7 +397,7 @@ fn each_filter_narrows_the_entries() {
 /// `--output json` it prints the same table `fault list` does.
 #[test]
 fn the_command_and_the_api_give_the_same_entries() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     for path in ["/a", "/b", "/c"] {
         assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
     }
@@ -468,7 +471,7 @@ fn the_command_and_the_api_give_the_same_entries() {
 /// Requests that race lose no entry while the log holds fewer than its size.
 #[test]
 fn concurrent_requests_below_the_bound_lose_no_entries() {
-    let server = Server::start(&[]);
+    let server = Instance::start(BIN, &[]);
     let port = server.port("graph");
     let threads = 8;
     let each = 50;
@@ -485,7 +488,7 @@ fn concurrent_requests_below_the_bound_lose_no_entries() {
     for worker in workers {
         worker.join().expect("a worker finishes");
     }
-    let entries = server.list("?host=graph");
+    let entries = list(&server, "?host=graph");
     assert_eq!(entries.len(), threads * each);
     let seen: BTreeSet<String> = entries
         .iter()
@@ -503,7 +506,7 @@ fn concurrent_requests_below_the_bound_lose_no_entries() {
 fn the_json_lines_file_matches_the_ring() {
     let path = scratch("matches");
     fs::write(&path, "{\"earlier\":true}\n").expect("the file is written");
-    let server = Server::start(&["--request-log", path.to_str().expect("UTF-8 path")]);
+    let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     assert_eq!(
         server
             .send("graph", "GET", "/x?api-version=1&key=v", &[])
@@ -517,7 +520,7 @@ fn the_json_lines_file_matches_the_ring() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(server.send("graph", "GET", "/z", &[]).status, 429);
 
-    let ring = server.list("");
+    let ring = list(&server, "");
     let text = fs::read_to_string(&path).expect("the log is readable");
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("{\"earlier\":true}"));
@@ -541,7 +544,7 @@ fn the_json_lines_file_matches_the_ring() {
         use std::os::unix::fs::PermissionsExt;
         let fresh = scratch("fresh");
         let _ = fs::remove_file(&fresh);
-        let second = Server::start(&["--request-log", fresh.to_str().expect("UTF-8 path")]);
+        let second = Instance::start(BIN, &["--request-log", fresh.to_str().expect("UTF-8 path")]);
         assert_eq!(second.send("graph", "GET", "/p", &[]).status, 501);
         let mode = fs::metadata(&fresh)
             .expect("the log exists")
@@ -560,7 +563,7 @@ fn the_json_lines_file_matches_the_ring() {
 fn concurrent_requests_reach_the_file_in_the_listed_order() {
     let path = scratch("order");
     let _ = fs::remove_file(&path);
-    let server = Server::start(&["--request-log", path.to_str().expect("UTF-8 path")]);
+    let server = Instance::start(BIN, &["--request-log", path.to_str().expect("UTF-8 path")]);
     let port = server.port("graph");
     let threads = 32;
     let each = 25;
@@ -578,7 +581,7 @@ fn concurrent_requests_reach_the_file_in_the_listed_order() {
         worker.join().expect("a worker finishes");
     }
 
-    let ring = server.list("?host=graph");
+    let ring = list(&server, "?host=graph");
     let text = fs::read_to_string(&path).expect("the log is readable");
     let file: Vec<Value> = text
         .lines()
@@ -715,157 +718,14 @@ fn scratch(name: &str) -> PathBuf {
     ))
 }
 
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// An instance started by a test, with the endpoints from its first line. Dropping it kills and
-/// reaps the process.
-struct Server {
-    _child: Child,
-    endpoints: Value,
-}
-
-impl Server {
-    fn start(extra: &[&str]) -> Self {
-        let mut args = vec!["start"];
-        for option in [
-            "--portal-port",
-            "--resource-manager-port",
-            "--authority-port",
-            "--graph-port",
-            "--key-vault-port",
-        ] {
-            args.extend([option, "0"]);
-        }
-        args.extend(["--output", "json"]);
-        args.extend(extra);
-        let mut child = Child::spawn(unseeded::command(BIN).args(&args));
-        let ready = child.ready();
-        Self {
-            _child: child,
-            endpoints: ready["endpoints"].clone(),
-        }
-    }
-
-    fn endpoint(&self, host: &str) -> &str {
-        self.endpoints[host]
-            .as_str()
-            .unwrap_or_else(|| panic!("an endpoint for {host}: {}", self.endpoints))
-    }
-
-    fn port(&self, host: &str) -> u16 {
-        let endpoint = self.endpoint(host);
-        endpoint
-            .strip_prefix("http://127.0.0.1:")
-            .or_else(|| endpoint.strip_prefix("http://localhost:"))
-            .and_then(|rest| rest.strip_suffix('/'))
-            .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{endpoint} is a loopback HTTP endpoint with a port"))
-    }
-
-    /// Sends a request with no body to the listener of `host`.
-    fn send(&self, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
-        send(self.port(host), method, path, headers, b"")
-    }
-
-    /// Calls the management API the way a script does.
-    fn call(&self, method: &str, path: &str, if_match: Option<&str>, body: Option<&str>) -> Answer {
-        let mut headers = vec![("Accept", "application/json")];
-        if body.is_some() {
-            headers.push(("Content-Type", "application/json"));
-        }
-        if let Some(version) = if_match {
-            headers.push(("If-Match", version));
-        }
-        send(
-            self.port("portal"),
-            method,
-            path,
-            &headers,
-            body.unwrap_or_default().as_bytes(),
-        )
-    }
-
-    /// The entries `GET /api/management/requests` lists with this query.
-    fn list(&self, query: &str) -> Vec<Value> {
-        let answer = self.call(
-            "GET",
-            &format!("/api/management/requests{query}"),
-            None,
-            None,
-        );
-        assert_eq!(answer.status, 200, "{query}: {}", answer.text());
-        answer.json().as_array().cloned().expect("an array")
-    }
-
-    /// Runs a generated command against this instance.
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(BIN)
-            .args(args)
-            .args(["--portal", self.endpoint("portal")])
-            .stdin(Stdio::null())
-            .output()
-            .expect("azure-double runs")
-    }
-}
-
-/// A response: the status code, the header block, and the body.
-struct Answer {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
-}
-
-impl Answer {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body)
-            .unwrap_or_else(|error| panic!("{error}: {}", self.text()))
-    }
-
-    fn text(&self) -> String {
-        format!("{}\n\n{}", self.head, String::from_utf8_lossy(&self.body))
-    }
-}
-
-/// Sends one HTTP/1.1 request with these headers and a `Host` header.
-fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
-    stream
-        .set_read_timeout(Some(HANG_LIMIT))
-        .expect("the timeout is valid");
-    let mut lines = vec![
-        format!("{method} {path} HTTP/1.1"),
-        format!("Host: 127.0.0.1:{port}"),
-    ];
-    lines.extend(
-        headers
-            .iter()
-            .map(|(name, value)| format!("{name}: {value}")),
+/// The entries `GET /api/management/requests` lists with this query.
+fn list(server: &Instance, query: &str) -> Vec<Value> {
+    let answer = server.call(
+        "GET",
+        &format!("/api/management/requests{query}"),
+        None,
+        None,
     );
-    lines.push(format!("Content-Length: {}", body.len()));
-    lines.push("Connection: close\r\n\r\n".to_owned());
-    stream
-        .write_all(lines.join("\r\n").as_bytes())
-        .expect("the head is sent");
-    stream.write_all(body).expect("the body is sent");
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .expect("the listener answers");
-    let end = response
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .expect("a header block");
-    let head = String::from_utf8(response[..end].to_vec()).expect("text");
-    let status = head
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .expect("a status code");
-    Answer {
-        status,
-        head,
-        body: response[end + 4..].to_vec(),
-    }
+    assert_eq!(answer.status, 200, "{query}: {}", answer.text());
+    answer.json().as_array().cloned().expect("an array")
 }

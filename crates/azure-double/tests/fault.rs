@@ -8,21 +8,21 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(dead_code, reason = "these tests use only part of the instance helper")]
+mod instance;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use child::{Child, HANG_LIMIT};
+use instance::{Answer, Instance, send, stderr};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// Riley Reader's object ID in the harness seed.
@@ -108,7 +108,7 @@ const MAX_RETRY: u32 = 3;
 /// - returns the first response it doesn't retry (lines 146 to 149), and after the last retry
 ///   throws an `AggregateException` whose last inner exception holds the last response (lines 152
 ///   to 154).
-fn send_like_the_graph_retry_handler(server: &Server, path: &str) -> Vec<Answer> {
+fn send_like_the_graph_retry_handler(server: &Instance, path: &str) -> Vec<Answer> {
     let mut answers = vec![server.graph("GET", path, None)];
     for attempt in 1..=MAX_RETRY {
         let last = answers.last().expect("an answer");
@@ -132,7 +132,7 @@ fn send_like_the_graph_retry_handler(server: &Server, path: &str) -> Vec<Answer>
 /// seconds, which the raw HTTP client waits before sending another request.
 #[test]
 fn the_graph_retry_handler_absorbs_a_count_of_3_and_not_a_count_of_4() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     for (name, path, count) in [("three", "/v1.0/users", 3), ("four", "/v1.0/groups", 4)] {
         let body = json!({ "path": path, "method": "GET", "count": count, "retryAfter": 1 });
         let set = server.call(
@@ -172,7 +172,7 @@ fn without_etag(mut rule: Value) -> Value {
 /// see the rule.
 #[test]
 fn graph_requests_get_the_throttling_error_until_the_count_runs_out() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "fault",
         "set",
@@ -231,7 +231,7 @@ fn graph_requests_get_the_throttling_error_until_the_count_runs_out() {
 /// method, and `*` stands for exactly one path segment.
 #[test]
 fn a_rule_can_be_scoped_to_a_method_and_a_principal() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let body = json!({
         "path": "/v1.0/users/*/memberOf",
         "method": "post",
@@ -278,7 +278,7 @@ fn a_rule_can_be_scoped_to_a_method_and_a_principal() {
 /// version to send.
 #[test]
 fn rules_change_only_at_the_version_you_read() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let body = r#"{"path":"/v1.0/me","count":1,"retryAfter":1}"#;
     let created = server.call("PUT", "/api/management/faults/me", None, Some(body));
     assert_eq!(created.status, 200, "{}", created.text());
@@ -339,7 +339,7 @@ fn rules_change_only_at_the_version_you_read() {
 /// nothing is stored.
 #[test]
 fn bad_rules_are_refused_with_what_to_do() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     for (name, body, expected) in [
         (
             "storage",
@@ -476,7 +476,7 @@ fn bad_rules_are_refused_with_what_to_do() {
 /// it has no `Retry-After` header, which Microsoft Graph's guidance allows for.
 #[test]
 fn a_graph_429_without_a_body_is_the_documented_throttling_error() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "fault", "set", "--name", "me", "--path", "/v1.0/me", "--status", "429", "--count", "1",
         "--output", "json",
@@ -517,7 +517,7 @@ const RESOURCE_GROUPS: &str =
 /// <https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling#remaining-requests>.
 #[test]
 fn a_resource_manager_path_gets_the_status_body_and_headers_the_rule_names() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "fault",
         "set",
@@ -591,7 +591,7 @@ fn a_resource_manager_path_gets_the_status_body_and_headers_the_rule_names() {
 /// pass, and its count stays where it was until a request reaches its own listener.
 #[test]
 fn a_rule_for_one_listener_never_answers_another() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let body = r#"{"path":"/secrets/*","host":"keyVault","status":500,"body":{"error":{"code":"x"}},"count":1}"#;
     let set = server.call("PUT", "/api/management/faults/vault", None, Some(body));
     assert_eq!(set.status, 200, "{}", set.text());
@@ -618,7 +618,7 @@ fn a_rule_for_one_listener_never_answers_another() {
 /// <https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference>.
 #[test]
 fn a_rule_can_answer_the_managed_identity_listener() {
-    let server = Server::start_with(&["--managed-identity-origin", "http://127.0.0.1:0"]);
+    let server = Instance::start(BIN, &["--managed-identity-origin", "http://127.0.0.1:0"]);
     let output = server.run(&[
         "fault",
         "set",
@@ -672,7 +672,7 @@ fn a_rule_can_answer_the_managed_identity_listener() {
 /// `application/json`. The problem-details type and body are the test's own.
 #[test]
 fn a_rule_header_replaces_the_content_type() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let body = r#"{"path":"/v1.0/me","status":400,"body":{"title":"Bad"},"header":{"Content-Type":"application/problem+json"},"count":1}"#;
     let set = server.call("PUT", "/api/management/faults/problem", None, Some(body));
     assert_eq!(set.status, 200, "{}", set.text());
@@ -693,7 +693,7 @@ fn a_rule_header_replaces_the_content_type() {
 /// and the rest reach the listener's routes.
 #[test]
 fn a_rule_answers_exactly_its_count_when_requests_race() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let output = server.run(&[
         "fault",
         "set",
@@ -741,15 +741,14 @@ fn a_rule_answers_exactly_its_count_when_requests_race() {
 /// Every listener that `start` reports takes rules, by the name it reports.
 #[test]
 fn every_listener_start_reports_takes_rules() {
-    let server = Server::start();
-    let hosts: Vec<String> = server
-        .endpoints
+    let server = Instance::start(BIN, &[]);
+    let hosts: Vec<String> = server.ready["endpoints"]
         .as_object()
         .expect("the endpoints are an object")
         .keys()
         .cloned()
         .collect();
-    assert_eq!(hosts.len(), 5, "{}", server.endpoints);
+    assert_eq!(hosts.len(), 5, "{}", server.ready["endpoints"]);
     for host in &hosts {
         let output = server.run(&[
             "fault",
@@ -785,7 +784,7 @@ fn every_listener_start_reports_takes_rules() {
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn the_command_and_the_api_set_the_same_rule() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let file = env::temp_dir().join(format!("fault-body-{}.json", std::process::id()));
     fs::write(&file, format!("\u{feff}{ARM_UNAVAILABLE}")).expect("the body file is written");
     let file_text = file.to_str().expect("a UTF-8 path").to_owned();
@@ -890,7 +889,7 @@ fn the_command_and_the_api_set_the_same_rule() {
 /// call with the same two headers, set the same rule, which answers with both headers.
 #[test]
 fn two_headers_from_the_listing_set_the_same_rule_both_ways() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     let listing = server.call("GET", "/api/management", None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
     let listing = listing.json();
@@ -978,7 +977,7 @@ fn two_headers_from_the_listing_set_the_same_rule_both_ways() {
 /// error that sends nothing.
 #[test]
 fn headers_are_name_value_pairs_on_the_command_line() {
-    let server = Server::start();
+    let server = Instance::start(BIN, &[]);
     for (args, problem) in [
         (
             &["--header", "x-ms-a"][..],
@@ -1008,175 +1007,4 @@ fn headers_are_name_value_pairs_on_the_command_line() {
     }
     let listed = server.call("GET", "/api/management/faults", None, None);
     assert_eq!(listed.json(), json!([]), "{}", listed.text());
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// An instance started by a test, with the endpoints from its first line. Dropping it kills and
-/// reaps the process.
-struct Server {
-    _child: Child,
-    endpoints: Value,
-}
-
-impl Server {
-    fn start() -> Self {
-        Self::start_with(&[])
-    }
-
-    /// Starts with `extra` after the port options, such as an origin for an optional listener.
-    fn start_with(extra: &[&str]) -> Self {
-        let mut args = vec!["start"];
-        for option in [
-            "--portal-port",
-            "--resource-manager-port",
-            "--authority-port",
-            "--graph-port",
-            "--key-vault-port",
-        ] {
-            args.extend([option, "0"]);
-        }
-        args.extend(extra);
-        args.extend(["--output", "json"]);
-        let mut child = Child::spawn(unseeded::command(BIN).args(&args));
-        let ready = child.ready();
-        Self {
-            _child: child,
-            endpoints: ready["endpoints"].clone(),
-        }
-    }
-
-    fn endpoint(&self, host: &str) -> &str {
-        self.endpoints[host]
-            .as_str()
-            .unwrap_or_else(|| panic!("an endpoint for {host}: {}", self.endpoints))
-    }
-
-    /// Reads the advertised HTTP port; the raw client still connects to IPv4 loopback.
-    fn port(&self, host: &str) -> u16 {
-        let endpoint = self.endpoint(host);
-        let prefix = if matches!(host, "portal" | "managedIdentity") {
-            "http://127.0.0.1:"
-        } else {
-            "http://localhost:"
-        };
-        endpoint
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.strip_suffix('/'))
-            .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{host} advertised {endpoint}; expected {prefix}<port>/"))
-    }
-
-    /// Sends a request to the listener of `host`.
-    fn send(&self, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
-        send(self.port(host), method, path, headers, b"")
-    }
-
-    /// Calls Microsoft Graph the way a client does, with an `Authorization` header when it has a
-    /// token.
-    fn graph(&self, method: &str, path: &str, authorization: Option<&str>) -> Answer {
-        let mut headers = vec![("Accept", "application/json")];
-        if let Some(authorization) = authorization {
-            headers.push(("Authorization", authorization));
-        }
-        self.send("graph", method, path, &headers)
-    }
-
-    /// Calls the management API the way a script does.
-    fn call(&self, method: &str, path: &str, if_match: Option<&str>, body: Option<&str>) -> Answer {
-        let mut headers = vec![("Accept", "application/json")];
-        if body.is_some() {
-            headers.push(("Content-Type", "application/json"));
-        }
-        if let Some(version) = if_match {
-            headers.push(("If-Match", version));
-        }
-        send(
-            self.port("portal"),
-            method,
-            path,
-            &headers,
-            body.unwrap_or_default().as_bytes(),
-        )
-    }
-
-    /// Runs a generated command against this instance.
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(BIN)
-            .args(args)
-            .args(["--portal", self.endpoint("portal")])
-            .stdin(Stdio::null())
-            .output()
-            .expect("azure-double runs")
-    }
-}
-
-/// A response: the status code, the header block, and the body.
-struct Answer {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
-}
-
-impl Answer {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body)
-            .unwrap_or_else(|error| panic!("{error}: {}", self.text()))
-    }
-
-    fn text(&self) -> String {
-        format!("{}\n\n{}", self.head, String::from_utf8_lossy(&self.body))
-    }
-
-    /// The value of the header `name`, which is lowercase.
-    fn header(&self, name: &str) -> Option<&str> {
-        self.head.lines().find_map(|line| {
-            let (field, value) = line.split_once(':')?;
-            field.eq_ignore_ascii_case(name).then_some(value.trim())
-        })
-    }
-}
-
-/// Sends one HTTP/1.1 request with these headers and a `Host` header.
-fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
-    stream
-        .set_read_timeout(Some(HANG_LIMIT))
-        .expect("the timeout is valid");
-    let mut lines = vec![
-        format!("{method} {path} HTTP/1.1"),
-        format!("Host: 127.0.0.1:{port}"),
-    ];
-    lines.extend(
-        headers
-            .iter()
-            .map(|(name, value)| format!("{name}: {value}")),
-    );
-    lines.push(format!("Content-Length: {}", body.len()));
-    lines.push("Connection: close\r\n\r\n".to_owned());
-    stream
-        .write_all(lines.join("\r\n").as_bytes())
-        .expect("the head is sent");
-    stream.write_all(body).expect("the body is sent");
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .expect("the listener answers");
-    let end = response
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .expect("a header block");
-    let head = String::from_utf8(response[..end].to_vec()).expect("text");
-    let status = head
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .expect("a status code");
-    Answer {
-        status,
-        head,
-        body: response[end + 4..].to_vec(),
-    }
 }

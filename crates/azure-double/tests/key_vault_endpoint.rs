@@ -9,16 +9,25 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "support/instance.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests need only the process and its endpoints"
+)]
+mod instance;
+#[path = "support/unseeded.rs"]
+mod unseeded;
 
+use std::ffi::OsStr;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use child::Child;
+use instance::Instance;
 
+const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 const TENANT: &str = "11111111-1111-4111-8111-11111111111a";
 const OTHER_TENANT: &str = "99999999-9999-4999-8999-999999999999";
 const SUBSCRIPTION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -30,7 +39,7 @@ const API_VERSION: &str = "2026-05-15";
 const SECRET: &str = "synthetic-client-secret";
 
 struct Server {
-    _child: Child,
+    _instance: Instance,
     /// The Key Vault listener's `host:port`.
     vaults: String,
     /// The Key Vault listener's port.
@@ -49,33 +58,17 @@ impl Server {
     /// Starts the Key Vault listener at the HTTPS origin `origin`, with an empty state directory
     /// named for `test` whose installation root issues the listener's certificate.
     fn start_at(origin: &str, test: &str) -> Self {
-        Self::launch(&["--key-vault-origin", origin], Some(state_home(test)))
+        Self::launch(&["--key-vault-origin", origin], Some(&state_home(test)))
     }
 
-    fn launch(key_vault: &[&str], state: Option<PathBuf>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azure-double"));
-        command
-            .args([
-                "start",
-                "--portal-port",
-                "0",
-                "--resource-manager-port",
-                "0",
-                "--authority-port",
-                "0",
-                "--graph-port",
-                "0",
-                "--devops-port",
-                "0",
-                "--output",
-                "json",
-            ])
-            .args(key_vault);
-        if let Some(state) = state {
-            command.env("XDG_STATE_HOME", state);
-        }
-        let mut child = Child::spawn(&mut command);
-        let ready = child.ready();
+    fn launch(key_vault: &[&str], state: Option<&Path>) -> Self {
+        let extra = [&["--devops-port", "0"], key_vault].concat();
+        let variables: Vec<(&str, &OsStr)> = state
+            .iter()
+            .map(|state| ("XDG_STATE_HOME", state.as_os_str()))
+            .collect();
+        let instance = Instance::start_with(BIN, &extra, &variables);
+        let ready = instance.ready.clone();
         let address = |name: &str| {
             ready["endpoints"][name]
                 .as_str()
@@ -97,7 +90,7 @@ impl Server {
             .expect("numeric port");
         import(&portal);
         Self {
-            _child: child,
+            _instance: instance,
             port,
             resource_manager: address("resourceManager"),
             arm_token: token(&authority, RESOURCE_MANAGER_APPLICATION),

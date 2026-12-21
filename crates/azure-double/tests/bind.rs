@@ -19,7 +19,7 @@ use std::net::{Ipv6Addr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 #[cfg(target_os = "linux")]
 use std::{collections::HashSet, io, io::ErrorKind, net::IpAddr, path::Path};
 
@@ -29,13 +29,20 @@ use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use socket2::{Domain, Protocol, Socket, Type};
 
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "only the Linux tests stop a server")
+)]
 #[path = "support/child.rs"]
 mod child;
 #[path = "support/instance.rs"]
 #[expect(dead_code, reason = "these tests need only send_to, and only on Linux")]
 mod instance;
 
-use child::{Child, HANG_LIMIT};
+use child::Child;
+#[cfg(target_os = "linux")]
+use child::HANG_LIMIT;
+use instance::{run_start, start_command};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 /// The services `start` reports, in order.
@@ -64,13 +71,13 @@ struct Server {
 
 impl Server {
     fn start(args: &[&str]) -> Self {
-        Self::spawn(start_command(args))
+        Self::spawn(start_command(BIN, args))
     }
 
     /// [`Server::start`], with an empty state directory named for `test`, for HTTPS listeners
     /// whose certificate comes from the installation root.
     fn start_https(test: &str, args: &[&str]) -> Self {
-        let mut command = start_command(args);
+        let mut command = start_command(BIN, args);
         command.env("XDG_STATE_HOME", state_home(test));
         Self::spawn(command)
     }
@@ -120,31 +127,6 @@ fn assert_child_running(child: &mut Child, address: &str, port: u16) {
         Ok(Some(status)) => panic!("child {pid} exited ({status}) while probing {address}:{port}"),
         Err(error) => panic!("cannot check child {pid} while probing {address}:{port}: {error}"),
     }
-}
-
-/// Let the child bind ephemeral ports directly, without a gap between allocation and bind.
-fn start_command(args: &[&str]) -> Command {
-    let mut command = unseeded::command(BIN);
-    command.arg("start");
-    for (port, origin) in [
-        ("--portal-port", None),
-        ("--resource-manager-port", Some("--resource-manager-origin")),
-        ("--authority-port", Some("--authority-origin")),
-        ("--graph-port", Some("--graph-origin")),
-        ("--key-vault-port", Some("--key-vault-origin")),
-    ] {
-        if !args.contains(&port) && origin.is_none_or(|origin| !args.contains(&origin)) {
-            command.args([port, "0"]);
-        }
-    }
-    command.args(args);
-    command
-}
-
-/// Runs `start` with `args` for a command that's expected to stop before it's ready, and returns
-/// its status, standard output, and standard error.
-fn run_start(args: &[&str]) -> (ExitStatus, String, String) {
-    Child::spawn(&mut start_command(args)).exit_within(HANG_LIMIT)
 }
 
 /// An empty state home for one test, openable only by its owner.
@@ -555,7 +537,7 @@ fn binding_ipv6_loopback_needs_it() {
         }
         assert_eq!(server.stop(), "", "a loopback address needs no warning");
     } else {
-        let (status, stdout, stderr) = run_start(&["--bind", "::1"]);
+        let (status, stdout, stderr) = run_start(BIN, &["--bind", "::1"]);
         assert_eq!(status.code(), Some(1), "{stderr}");
         assert_eq!(stdout, "");
         assert!(
@@ -569,7 +551,7 @@ fn binding_ipv6_loopback_needs_it() {
 #[test]
 fn a_bind_address_is_an_ip_address() {
     for address in ["localhost", "[::1]", "127.0.0.1:7401", "256.0.0.1", ""] {
-        let (status, stdout, stderr) = run_start(&["--bind", address]);
+        let (status, stdout, stderr) = run_start(BIN, &["--bind", address]);
         assert_eq!(status.code(), Some(2), "{address}: {stderr}");
         assert_eq!(stdout, "", "{address}");
         assert_eq!(
@@ -703,7 +685,7 @@ fn a_portal_bind_address_is_one_address_the_management_api_answers() {
             "Give --portal-bind once. It is given again with \"127.0.0.1\".",
         ),
     ] {
-        let (status, stdout, stderr) = run_start(&args);
+        let (status, stdout, stderr) = run_start(BIN, &args);
         assert_eq!(status.code(), Some(2), "{args:?}: {stderr}");
         assert_eq!(stdout, "", "{args:?}");
         assert_eq!(
@@ -718,7 +700,7 @@ fn a_portal_bind_address_is_one_address_the_management_api_answers() {
 #[test]
 fn a_bind_address_isnt_ipv4_mapped() {
     for address in ["::ffff:127.0.0.1", "::ffff:0.0.0.0"] {
-        let (status, stdout, stderr) = run_start(&["--bind", address]);
+        let (status, stdout, stderr) = run_start(BIN, &["--bind", address]);
         assert_eq!(status.code(), Some(2), "{address}: {stderr}");
         assert_eq!(stdout, "", "{address}");
         assert_eq!(
@@ -751,7 +733,7 @@ fn bind_addresses_must_not_overlap() {
              only one of them.",
         ),
     ] {
-        let (status, stdout, stderr) = run_start(&args);
+        let (status, stdout, stderr) = run_start(BIN, &args);
         assert_eq!(status.code(), Some(2), "{args:?}: {stderr}");
         assert_eq!(stdout, "", "{args:?}");
         assert_eq!(
