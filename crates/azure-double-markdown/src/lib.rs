@@ -26,12 +26,17 @@
 //!   is no heading. A fence in a list item or a block quote, nested or not, ends with its
 //!   container, an unclosed fence runs to the end of its container, and a fence line inside an
 //!   indented code block opens no fence.
-//! - The `id` of an HTML element and the `name` of an `<a>` element are anchors, unless they are
-//!   in an HTML comment. Attributes are read whole: names in any case, spaces around `=`, and
-//!   values in double quotes, single quotes, or none, so text inside another attribute's value
-//!   is no anchor.
+//! - The `id` of an HTML element and the `name` of an `<a>` element are anchors. HTML is read
+//!   the way an HTML tokenizer reads tags and comments, across the lines of an HTML block: a tag
+//!   can span lines; attributes are read whole, with names in any case, spaces around `=`, and
+//!   values in double quotes, single quotes, or none, and the first of a repeated attribute
+//!   counts; text inside an attribute's value is no tag, attribute, or comment. A comment runs
+//!   from `<!--` outside a tag to the next `-->` (or `--!>`), wherever that is, and `<!-->` and
+//!   `<!--->` are whole comments. Other text after `<!` or `<?`, and after `</` and a non-letter,
+//!   runs to the next `>`. An `id` inside any of these, or on an end tag, is no anchor.
 //!
-//! It doesn't handle an `id` in a tag that spans lines, an `id` on an element that GitHub's
+//! It doesn't handle a tag or comment that runs from one HTML block or paragraph into the next,
+//! character references in an `id` (GitHub decodes them), an `id` on an element that GitHub's
 //! renderer removes, such as `<abbr>`, or a footnote reference in a heading.
 //!
 //! ```

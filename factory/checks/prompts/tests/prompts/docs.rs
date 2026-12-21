@@ -728,7 +728,10 @@ pub(crate) fn service_links_resolve() {
 /// in a list item ends with the item, a line of `-` after a block quote is no underline for the
 /// text above the quote, an `id` in an HTML comment names nothing while one after the comment in
 /// the same HTML block does, an `id` with spaces around its `=` counts while `id=` inside another
-/// attribute's value doesn't, and a fragment that names no anchor still fails.
+/// attribute's value doesn't. HTML is read as tags and comments together, so `<!--` inside a
+/// quoted attribute value opens no comment and hides neither its element's `id` nor the next
+/// line's, while `-->` inside a quoted value in a comment ends the comment. A fragment that names
+/// no anchor still fails.
 pub(crate) fn service_links_follow_github_anchors() {
     let tree = Tree::new("docs-service-anchors");
     let dir = tree.root.join("files").join("services");
@@ -741,7 +744,7 @@ pub(crate) fn service_links_follow_github_anchors() {
     .unwrap();
     fs::write(
         dir.join("graph").join("README.md"),
-        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n- Item\n\n  ~~~\n  code\n# After a list fence\n\nIntro\n> ~~~\n> code\n> ~~~\n---\n\n<div>\n<!-- <a id=\"noted\"></a> -->\n<span id=\"after-a-comment\"></span>\n</div>\n\n<a id = \"release\"></a>\n<span title=\" id=phantom \"></span>\n\n[entra]: ../entra/README.md\n",
+        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n- Item\n\n  ~~~\n  code\n# After a list fence\n\nIntro\n> ~~~\n> code\n> ~~~\n---\n\n<div>\n<!-- <a id=\"noted\"></a> -->\n<span id=\"after-a-comment\"></span>\n</div>\n\n<a id = \"release\"></a>\n<span title=\" id=phantom \"></span>\n\n<div>\n<span title=\"<!--\" id=\"released\"></span>\n<span id=\"next\"></span>\n<!-- <span title=\"-->\" id=\"cut\"></span> -->\n</div>\n\n[entra]: ../entra/README.md\n",
     )
     .unwrap();
     let graph = "../graph/README.md";
@@ -761,6 +764,9 @@ pub(crate) fn service_links_follow_github_anchors() {
         "noted",
         "release",
         "phantom",
+        "released",
+        "next",
+        "cut",
         "gone",
     ];
     let links: Vec<String> = fragments
@@ -787,9 +793,12 @@ pub(crate) fn service_links_follow_github_anchors() {
         "service-links: heading-missing: entra/README.md: {graph}#phantom"
     ));
     checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#cut"
+    ));
+    checked.names(&format!(
         "service-links: heading-missing: entra/README.md: {graph}#gone"
     ));
-    assert_eq!(checked.stderr.lines().count(), 5, "{}", checked.stderr);
+    assert_eq!(checked.stderr.lines().count(), 6, "{}", checked.stderr);
 }
 /// `prompts --service-links DIR` reads a link's path as written: a `%` escape in it names those
 /// characters in a file name beside the page, so a path whose escapes spell an absolute path, or
