@@ -729,6 +729,14 @@ const TESTS: &[harness::Test] = &[
         docs::provided_rows_use_the_registry,
     ),
     ("service_links_resolve", docs::service_links_resolve),
+    (
+        "service_links_follow_github_anchors",
+        docs::service_links_follow_github_anchors,
+    ),
+    (
+        "service_links_keep_escaped_paths_relative",
+        docs::service_links_keep_escaped_paths_relative,
+    ),
     ("page_covers_scope", docs::page_covers_scope),
     (
         "coverage_matrix_needs_its_inputs",

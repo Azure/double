@@ -9,7 +9,9 @@
 
 use std::path::Path;
 
-use super::{Finding, markdown};
+use azure_double_markdown as markdown;
+
+use super::Finding;
 
 /// Words that tie a statement to the time it was written. The documentation
 /// describes the product as it is, in present tense, and leaves out temporary
@@ -220,8 +222,13 @@ mod tests {
 
         assert_eq!(lines(text), [5]);
         assert_eq!(
-            lines("1. Run it:\n   2) ~~~\n      There is code.\n      ~~~\n   There is a task.\n"),
+            lines("1. Run it:\n   1) ~~~\n      There is code.\n      ~~~\n   There is a task.\n"),
             [5]
+        );
+        // A list that doesn't start at 1 can't interrupt a paragraph, so `2) ~~~` continues it.
+        assert_eq!(
+            lines("1. Run it:\n   2) ~~~\n      There is code.\n      ~~~\n   There is a task.\n"),
+            [3]
         );
     }
 

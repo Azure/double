@@ -3,6 +3,7 @@ use crate::digest::sha256;
 use crate::support::{Checked, Tree, WORKFLOW, checked, fixture, repo};
 use serde_json::{Value, json};
 use std::{
+    fmt::Write as _,
     fs,
     process::{Command, Stdio},
 };
@@ -717,6 +718,165 @@ pub(crate) fn service_links_resolve() {
         repository.stdout,
         repository.stderr
     );
+}
+/// `prompts --service-links DIR` finds a heading by its anchor, as the link rule
+/// of `cargo xtask lint-content` does: from the text a reader sees, so emphasis marks, a
+/// character reference's letters, and a reference link's label aren't part of it, while
+/// underscores that mark no emphasis stay. A heading above a line of `-`, an element's `id`, and
+/// a heading in a block quote are anchors too, and a fragment's `%` escapes are decoded before
+/// it is compared. A `#` line inside a fence in a block quote is code, not a heading, a fence
+/// in a list item ends with the item, a line of `-` after a block quote is no underline for the
+/// text above the quote, an `id` in an HTML comment names nothing while one after the comment in
+/// the same HTML block does, an `id` with spaces around its `=` counts while `id=` inside another
+/// attribute's value doesn't. HTML is read as tags and comments together, so `<!--` inside a
+/// quoted attribute value opens no comment and hides neither its element's `id` nor the next
+/// line's, while `-->` inside a quoted value in a comment ends the comment. An `id` matches in
+/// lowercase, as GitHub writes it, a fragment's `%+A` is no escape, and HTML in an image's
+/// description names nothing while an element beside the image does. A repeated heading takes the
+/// next suffix that no heading took, as `setup-2` after `Setup` and `Setup-1`, and a slug keeps
+/// only Unicode word characters, so `½` is no part of it. A footnote reference in a heading reads
+/// as the footnote's number, and its label matches the definition in any case, so `Case[^NOTE]`
+/// with a `[^note]` definition is `case1`. A fragment that names no anchor still fails, and so
+/// does a suffix that no heading took.
+pub(crate) fn service_links_follow_github_anchors() {
+    let tree = Tree::new("docs-service-anchors");
+    let dir = tree.root.join("files").join("services");
+    fs::create_dir_all(dir.join("entra")).unwrap();
+    fs::create_dir_all(dir.join("graph")).unwrap();
+    fs::write(
+        dir.join("services.yaml"),
+        "services:\n  - short: entra\n    name: Microsoft Entra ID\n    aliases: []\n  - short: graph\n    name: Microsoft Graph\n    aliases: []\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("graph").join("README.md"),
+        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n- Item\n\n  ~~~\n  code\n# After a list fence\n\nIntro\n> ~~~\n> code\n> ~~~\n---\n\n<div>\n<!-- <a id=\"noted\"></a> -->\n<span id=\"after-a-comment\"></span>\n</div>\n\n<a id = \"release\"></a>\n<span title=\" id=phantom \"></span>\n\n<div>\n<span title=\"<!--\" id=\"released\"></span>\n<span id=\"next\"></span>\n<!-- <span title=\"-->\" id=\"cut\"></span> -->\n<span id=\"literal%+A\"></span><span id=\"Mixed\"></span>\n</div>\n\nAn ![<span id=\"ghost-icon\">icon</span>](icon.png) and <span id=\"beside-icon\"></span>\n\n## Setup\n\n## Setup-1\n\nSetup\n-----\n\n## \u{bd} off\n\n## Case[^NOTE]\n\n[entra]: ../entra/README.md\n\n[^note]: Body.\n",
+    )
+    .unwrap();
+    fs::write(dir.join("graph").join("icon.png"), b"").unwrap();
+    let graph = "../graph/README.md";
+    let fragments = [
+        "the-emphasized-users",
+        "users--groups",
+        "a-reference-link-heading",
+        "applications",
+        "pinned",
+        "foo__bar",
+        "caf%C3%A9",
+        "quoted-heading",
+        "ghost",
+        "after-a-list-fence",
+        "intro",
+        "after-a-comment",
+        "noted",
+        "release",
+        "phantom",
+        "released",
+        "next",
+        "cut",
+        "literal%+A",
+        "mixed",
+        "ghost-icon",
+        "beside-icon",
+        "setup-2",
+        "setup-3",
+        "-off",
+        "case1",
+        "casenote",
+        "gone",
+    ];
+    let links: Vec<String> = fragments
+        .iter()
+        .map(|fragment| format!("[{fragment}]({graph}#{fragment})"))
+        .collect();
+    fs::write(
+        dir.join("entra").join("README.md"),
+        format!("# Microsoft Entra ID\n\n{}\n", links.join(" ")),
+    )
+    .unwrap();
+
+    let checked = tree.prompts(&["--service-links", &dir.display().to_string()]);
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#ghost"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#intro"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#noted"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#phantom"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#cut"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#ghost-icon"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#setup-3"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#casenote"
+    ));
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#gone"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 9, "{}", checked.stderr);
+}
+/// `prompts --service-links DIR` reads a link's path as written: a `%` escape in it names those
+/// characters in a file name beside the page, so a path whose escapes spell an absolute path, or
+/// a path that starts with two separators as a network path does, is a missing file next to the
+/// page and nothing outside the folder is read. A fragment's escapes are still decoded.
+pub(crate) fn service_links_keep_escaped_paths_relative() {
+    let tree = Tree::new("docs-service-escaped-paths");
+    let dir = tree.root.join("files").join("services");
+    fs::create_dir_all(dir.join("entra")).unwrap();
+    fs::create_dir_all(dir.join("graph")).unwrap();
+    fs::write(
+        dir.join("services.yaml"),
+        "services:\n  - short: entra\n    name: Microsoft Entra ID\n    aliases: []\n  - short: graph\n    name: Microsoft Graph\n    aliases: []\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("graph").join("README.md"),
+        "# Microsoft Graph\n\n## Caf\u{e9}\n",
+    )
+    .unwrap();
+    let outside = tree.root.join("outside.md");
+    fs::write(&outside, "# Secret\n").unwrap();
+    let outside = fs::canonicalize(&outside).unwrap().display().to_string();
+    // On Windows the canonical path is already `\\?\C:\...`.
+    let network = if outside.starts_with(r"\\") {
+        outside.clone()
+    } else {
+        format!("/{outside}")
+    };
+    let escaped = |path: &str| {
+        path.bytes().fold(String::new(), |mut escaped, byte| {
+            write!(escaped, "%{byte:02X}").unwrap();
+            escaped
+        })
+    };
+    let absolute = escaped(&outside);
+    let network = format!("{}#secret", escaped(&network));
+    fs::write(
+        dir.join("entra").join("README.md"),
+        format!(
+            "# Microsoft Entra ID\n\n[a]({absolute}) [b]({network}) [c](../graph/README.md#caf%C3%A9)\n"
+        ),
+    )
+    .unwrap();
+
+    let checked = tree.prompts(&["--service-links", &dir.display().to_string()]);
+    checked.names(&format!(
+        "service-links: link-broken: entra/README.md: {absolute}"
+    ));
+    checked.names(&format!(
+        "service-links: link-broken: entra/README.md: {network}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 2, "{}", checked.stderr);
 }
 /// Every implemented scenario has a Supported row, and every unimplemented one shows the
 /// build's reason.

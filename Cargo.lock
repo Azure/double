@@ -272,6 +272,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "azure-double-markdown"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "pulldown-cmark",
+ "regex-syntax",
+ "unicase",
+]
+
+[[package]]
 name = "azure-double-monitor"
 version = "0.1.0"
 dependencies = [
@@ -746,6 +756,7 @@ dependencies = [
 name = "factory-prompts-check"
 version = "0.1.0"
 dependencies = [
+ "azure-double-markdown",
  "azure-double-service-registry",
  "boon",
  "factory-schemas",
@@ -2373,6 +2384,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "azure-double-flags",
+ "azure-double-markdown",
  "azure-double-service-registry",
  "flate2",
  "proc-macro2",

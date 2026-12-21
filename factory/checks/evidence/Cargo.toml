@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 factory-runner = { path = "../../runner" }
-pulldown-cmark = { version = "0.13.6", default-features = false }
+pulldown-cmark = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]
