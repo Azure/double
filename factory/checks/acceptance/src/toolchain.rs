@@ -18,8 +18,11 @@
 //! host's cargo.
 //!
 //! Each run writes a new provisioning log named after its run ID, with every provisioning
-//! command and its output, the engine socket, the worktree mounts, both resolved cargo
-//! commands, and what cleanup removed. The check records each resource for cleanup before the
+//! command and its output, the `rustc` probe and the target volume's creation included, the
+//! toolchain image facts the check accepted, the engine socket, the worktree mounts, both
+//! resolved cargo commands, and what cleanup removed. Read-only engine queries, the image
+//! inspections, `podman info`, and the ownership checks, go to the log only as the facts they
+//! establish, and each cleanup removal as one line. The check records each resource for cleanup before the
 //! engine command that creates it runs, so a failure after the engine created it, writing the
 //! log included, still removes it. That holds for the `rustc` probe and every cargo container
 //! too: each gets a name of the run's, which the check reserves before it starts the container,
@@ -463,7 +466,7 @@ fn image(
     let label = format!("{LABEL}={}", build.id);
     let volume = ownership::resource_name(&build.id, "volume", "acceptance-target")?;
     build.track("volume", &volume);
-    podman(&["volume", "create", "--label", &label, &volume])?;
+    build.step(&["volume", "create", "--label", &label, &volume])?;
     build.created("volume", &volume)?;
     for line in [
         format!(
@@ -713,7 +716,8 @@ fn layers(data: &Value) -> Vec<String> {
 /// pinned base image's layers begin its layers, and its `rustc`, run without a network as `dev`
 /// with the pinned channel, reports the pinned version. The check reads no label to decide,
 /// because any image can carry one. The `rustc` container carries the run's label, and `build`
-/// records it for cleanup before it starts.
+/// records it for cleanup before it starts. The provisioning log records the probe's command,
+/// output, and exit status, and a line for each fact the check read.
 fn toolchain_image(
     toolchain: &str,
     checkout: &Path,
@@ -775,8 +779,13 @@ fn toolchain_image(
         run.extend(["--env", var]);
     }
     run.extend([image.as_str(), "rustc", "--version"]);
+    build.note(&format!(
+        "Toolchain image: {toolchain} is {image}, whose layers begin with the {} layers of the \
+         base image {base} that commit {commit} pins",
+        base_layers.len()
+    ));
     build.track("container", &name);
-    let version = podman(&run).map_err(|e| {
+    let version = build.step(&run).map_err(|e| {
         format!(
             "the image {toolchain} can't run the Rust toolchain {channel} that commit {commit} \
              pins: {e}"
@@ -788,6 +797,9 @@ fn toolchain_image(
              {rebuild}"
         ));
     }
+    build.note(&format!(
+        "Toolchain: {version}, the Rust {channel} that commit {commit} pins"
+    ));
     Ok((image, channel))
 }
 

@@ -23,11 +23,17 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
-/// The names of the engine's `kind` resources that carry the check's cleanup label.
-fn labelled(kind: &[&str], format: &str) -> Vec<String> {
+/// The names of the engine's `kind` resources that carry the cleanup label of the run `id`, so a
+/// concurrent run on the same engine doesn't count.
+fn labelled(kind: &[&str], id: &str, format: &str) -> Vec<String> {
     let output = Command::new("podman")
         .args(kind)
-        .args(["--filter", &format!("label={LABEL}"), "--format", format])
+        .args([
+            "--filter",
+            &format!("label={LABEL}={id}"),
+            "--format",
+            format,
+        ])
         .output()
         .expect("podman runs");
     assert!(output.status.success(), "{kind:?}: {output:?}");
@@ -35,6 +41,40 @@ fn labelled(kind: &[&str], format: &str) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+/// A volume that carries the cleanup label of another run, as a concurrent run's would, removed
+/// when dropped.
+struct Decoy {
+    id: String,
+    name: String,
+}
+
+impl Decoy {
+    fn new() -> Self {
+        let id = format!("decoy-{}", std::process::id());
+        let name = format!("double-{id}-acceptance-target");
+        let output = Command::new("podman")
+            .args([
+                "volume",
+                "create",
+                "--label",
+                &format!("{LABEL}={id}"),
+                &name,
+            ])
+            .output()
+            .expect("podman runs");
+        assert!(output.status.success(), "{output:?}");
+        Self { id, name }
+    }
+}
+
+impl Drop for Decoy {
+    fn drop(&mut self) {
+        let _ = Command::new("podman")
+            .args(["volume", "rm", "--force", &self.name])
+            .output();
+    }
 }
 
 #[test]
@@ -50,6 +90,9 @@ fn both_cargo_commands_run_in_the_build_image() {
         )
     });
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    // Another run's resource stays on the engine throughout, so the leftover check must count
+    // only this run's.
+    let decoy = Decoy::new();
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .current_dir(root())
         .env(TOOLCHAIN_IMAGE, &toolchain)
@@ -71,12 +114,22 @@ fn both_cargo_commands_run_in_the_build_image() {
             .is_some_and(|s| !s.is_empty()),
         "{report}"
     );
-    assert!(stderr.contains("Build image run ID: "), "{stderr}");
+    let id = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Build image run ID: "))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| panic!("the check printed no run ID: {stderr}"));
     let left = [
-        labelled(&["ps", "--all"], "{{.Names}}"),
-        labelled(&["images"], "{{.Repository}}:{{.Tag}}"),
-        labelled(&["volume", "ls"], "{{.Name}}"),
+        labelled(&["ps", "--all"], id, "{{.Names}}"),
+        labelled(&["images"], id, "{{.Repository}}:{{.Tag}}"),
+        labelled(&["volume", "ls"], id, "{{.Name}}"),
     ]
     .concat();
     assert!(left.is_empty(), "the run left {left:?}");
+    assert_eq!(
+        labelled(&["volume", "ls"], &decoy.id, "{{.Name}}"),
+        std::slice::from_ref(&decoy.name),
+        "the other run's volume"
+    );
 }

@@ -154,6 +154,7 @@ fn main() -> ExitCode {
         both_settings_checks_agree,
         the_crates_step_takes_the_channel_the_check_read,
         the_log_shows_the_mounts_socket_and_cleanup,
+        the_log_records_the_toolchain_probe,
         settings_edited_during_provisioning_dont_reach_the_image,
         a_log_write_failure_still_removes_what_was_created,
         a_failed_removal_is_tried_again_before_the_image,
@@ -1909,6 +1910,49 @@ fn the_log_shows_the_mounts_socket_and_cleanup(stand_ins: &StandIns) {
     ] {
         assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
     }
+}
+
+/// The provisioning log records the `rustc` probe's command, the version it reported, and its
+/// exit status, the facts the check accepted the toolchain image on, and the target volume's
+/// creation, as it records every other provisioning command.
+fn the_log_records_the_toolchain_probe(stand_ins: &StandIns) {
+    let kept = fresh(stand_ins, "probe");
+    let report = kept.join("report.json");
+    let checked = reported(stand_ins, &report);
+    let text = fs::read_to_string(kept_log(&report, &kept)).unwrap();
+    let (base, channel) = stand_ins.pins.split_once('\t').unwrap();
+    let version = format!("rustc {channel} (stand-in 2026-01-01)");
+    let lines: Vec<&str> = text.lines().collect();
+    for (kind, command) in [
+        ("rustc", r#""rustc" "--version""#),
+        ("volume", r#""volume" "create""#),
+    ] {
+        let at = lines
+            .iter()
+            .position(|line| line.starts_with("$ ") && line.contains(command))
+            .unwrap_or_else(|| panic!("the log lacks the {kind} command:\n{text}"));
+        let status = lines[at + 1..]
+            .iter()
+            .find(|line| line.starts_with('['))
+            .unwrap_or_else(|| panic!("the log lacks the {kind} status:\n{text}"));
+        assert!(status.ends_with(": 0]"), "{kind}: {status}\n{text}");
+        if kind == "rustc" {
+            assert!(lines[at].contains("acceptance-rustc"), "{}", lines[at]);
+            assert_eq!(lines[at + 1], version, "{text}");
+        }
+    }
+    for line in [
+        format!("Toolchain image: {STAND_IN_IMAGE} is {CHECKED}, whose layers begin with "),
+        format!("layers of the base image {base} that commit "),
+        format!("Toolchain: {version}, the Rust {channel} that commit "),
+    ] {
+        assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
+    }
+    assert!(
+        checked.stderr.contains("Provisioning log: "),
+        "{}",
+        checked.stderr
+    );
 }
 
 /// The Cargo settings copied into the provisioning container are the settings the check read
