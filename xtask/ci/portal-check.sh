@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# Runs the checks of the portal check image as three groups side by side.
+# Runs the checks of the portal check image as four groups side by side.
 #
 #   bash xtask/ci/portal-check.sh <image> <log folder>
 #
 # The image's own command runs the same npm commands one after another. Each group here runs in a
-# container of its own with no network. Every line a group prints appears at once, with the group's
-# name in front, so a group that hangs still shows how far it and the others came. The script
-# prints the whole log of each failed group again at the end, and fails when any group failed.
+# container of its own with no network. The management suite is two groups, because its
+# accessibility file takes as long as all its other files together: one group runs that file, and
+# the other lists every management test file and leaves that one out, so no file can go missing.
+# Every line a group prints appears at once, with the group's name in front, so a group that hangs
+# still shows how far it and the others came. The script prints the whole log of each failed group
+# again at the end, and fails when any group failed.
 set -euo pipefail
 
 image=$1
 logs=$2
 
-names=(pages management extensions)
+names=(pages management accessibility extensions)
+# shellcheck disable=SC2016 # The container's shell lists the files, not this one.
 commands=(
   "npm run check:extensions-dist && npm run build && npm test"
-  "npm run build && npm run test:management"
+  'npm run build && node --test --test-concurrency=1 $(ls tests/management/*.test.mjs | grep -v /accessibility.test.mjs)'
+  "npm run build && node --test --test-concurrency=1 tests/management/accessibility.test.mjs"
   "npm run build && npm run test:extensions"
 )
 

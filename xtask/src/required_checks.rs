@@ -216,7 +216,7 @@ jobs:
         assert!(error.contains("github.ref"), "{error}");
     }
 
-    /// The portal job runs the image's checks as three groups side by side. Together the groups
+    /// The portal job runs the image's checks as four groups side by side. Together the groups
     /// run every command that the image runs by default, so a check added to the image can't go
     /// missing from the pull request checks. `xtask/tests/portal_check_script.rs` runs the script.
     #[test]
@@ -241,10 +241,42 @@ jobs:
             .and_then(|(_, rest)| rest.split_once("\n)\n"))
             .map(|(list, _)| list)
             .expect("the script lists its groups in `commands`");
+        // The management suite runs as two groups: one file, and every file but that one. The
+        // two together are the package's `test:management` script, with its options.
+        let package = read("portal/package.json");
+        let management = "node --test --test-concurrency=1 tests/management/*.test.mjs";
+        assert!(
+            package.contains(&format!("\"test:management\": \"{management}\"")),
+            "the script splits the `test:management` command, so the two have to change together"
+        );
+        let slow = "tests/management/accessibility.test.mjs";
+        assert!(root.join("portal").join(slow).is_file(), "{slow}");
+        let (start, files) = management.rsplit_once(' ').expect("the files come last");
+        let one = format!("{start} {slow}");
+        let others = format!("{start} $(ls {files} | grep -v /accessibility.test.mjs)");
+        let mut split = std::collections::BTreeSet::new();
         let listed: Vec<Vec<&str>> = list
             .lines()
-            .map(|line| line.trim().trim_matches('"').split(" && ").collect())
+            .map(|line| {
+                let group = line.trim().trim_matches(['"', '\'']);
+                group
+                    .split(" && ")
+                    .map(|run| {
+                        if run == one || run == others {
+                            split.insert(run);
+                            "npm run test:management"
+                        } else {
+                            run
+                        }
+                    })
+                    .collect()
+            })
             .collect();
+        assert_eq!(
+            split.len(),
+            2,
+            "both halves of the management suite run: {list}"
+        );
         // The build rewrites the generated extension files, so the check of the checked-in ones
         // has to come first in its group.
         for group in &listed {
