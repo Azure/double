@@ -8,7 +8,9 @@
 //!   ``step `ID` output passed its checks``. Exit status 1 prints one `ID: CODE: DETAIL` line per
 //!   defect on standard error. Exit status 3 prints the same lines when a build's only defects
 //!   come from an empty scenario list for committed work, as described under contract 10. Exit
-//!   status 2 is a usage or file error.
+//!   status 4 prints the same lines when a defect is one only a new version of a run input fixes,
+//!   such as `target-base-unresolved`, and prints each such input's name, such as `target-base`,
+//!   on its own line of standard output. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 19` to every step, and the version-update
@@ -254,6 +256,11 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// The newest step contract this check knows. Contract 19 adds the list of provided operations
 /// to discovery's prompt.
 const CURRENT: u8 = 19;
+
+/// Each defect code that only a new version of a run input fixes, with that input's name. The
+/// step's agent can't change an input, so the check exits 4 and names the input, and the runner
+/// stops the step instead of dispatching another attempt.
+const INPUT_ONLY: [(&str, &str); 1] = [("target-base-unresolved", "target-base")];
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -836,13 +843,23 @@ fn provided_operations(scope: &Path) -> Result<ExitCode, String> {
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
-/// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
-/// missing, otherwise 1.
+/// 4 when a defect is one only a new version of a run input fixes, with each such input's name
+/// on its own line of standard output, 3 when a `scenarios-unlisted` defect says that only the
+/// list describing committed work is missing, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
         return ExitCode::SUCCESS;
     }
+    let inputs: BTreeSet<&str> = defects
+        .iter()
+        .filter_map(|found| {
+            INPUT_ONLY
+                .iter()
+                .find(|(code, _)| *code == found.code)
+                .map(|(_, input)| *input)
+        })
+        .collect();
     let unlisted = defects
         .iter()
         .any(|found| found.code == "scenarios-unlisted");
@@ -850,7 +867,13 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     for found in defects.into_iter().collect::<BTreeSet<_>>() {
         let _ = writeln!(stderr, "{step}: {}: {}", found.code, found.detail);
     }
-    if unlisted {
+    if !inputs.is_empty() {
+        let mut stdout = io::stdout().lock();
+        for input in inputs {
+            let _ = writeln!(stdout, "{input}");
+        }
+        ExitCode::from(4)
+    } else if unlisted {
         ExitCode::from(3)
     } else {
         ExitCode::FAILURE

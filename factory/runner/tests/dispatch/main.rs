@@ -5,6 +5,7 @@
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
+//! `<this binary> needs <expected> <actual>` is a check program that exits 4 naming a run input.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -15,6 +16,7 @@
 mod check_fixture;
 mod evidence;
 mod folder;
+mod halt;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod harness_options;
@@ -321,6 +323,22 @@ const TESTS: &[harness::Test] = &[
         pins::check_found_after_start_is_pinned_when_needed,
     ),
     (
+        "input_only_finding_blocks_on_the_input",
+        halt::input_only_finding_blocks_on_the_input,
+    ),
+    (
+        "repeated_output_and_findings_stop_retrying",
+        halt::repeated_output_and_findings_stop_retrying,
+    ),
+    (
+        "fixable_finding_still_retries",
+        halt::fixable_finding_still_retries,
+    ),
+    (
+        "blocked_reply_naming_an_input_blocks_on_it",
+        halt::blocked_reply_naming_an_input_blocks_on_it,
+    ),
+    (
         "worker_count_forms_select_the_same_tests",
         harness_options::worker_count_forms_select_the_same_tests,
     ),
@@ -366,6 +384,11 @@ fn main() -> ExitCode {
         && mode == "listed"
     {
         return stand_in::listed(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "needs"
+    {
+        return stand_in::needs(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

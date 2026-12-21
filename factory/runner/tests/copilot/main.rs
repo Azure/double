@@ -84,6 +84,10 @@ const TESTS: &[harness::Test] = &[
         replies::question_reply_fails_the_attempt,
     ),
     (
+        "blocked_reply_reports_the_block",
+        replies::blocked_reply_reports_the_block,
+    ),
+    (
         "agent_reply_stays_out_of_the_report",
         dispatch::agent_reply_stays_out_of_the_report,
     ),

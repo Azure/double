@@ -215,6 +215,27 @@ pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// A check program, run as `needs needs <expected> <actual>`: exits 0 when the file `expected`,
+/// read from the working directory, has the same bytes as `actual`. When `actual` holds a
+/// `needs` string, it exits 4 and prints that string, as a check that finds what only that run
+/// input fixes; otherwise it exits 1.
+pub(crate) fn needs(expected: &str, actual: &str) -> ExitCode {
+    let output = fs::read(actual).unwrap();
+    if fs::read(expected).unwrap() == output {
+        return ExitCode::SUCCESS;
+    }
+    let value: Value = serde_json::from_slice(&output).unwrap_or_default();
+    if let Some(input) = value["needs"].as_str() {
+        println!("{input}");
+        std::io::stderr()
+            .write_all(format!("`{input}` names nothing this step can build\n").as_bytes())
+            .unwrap();
+        return ExitCode::from(4);
+    }
+    println!("`{actual}` differs from `{expected}`");
+    ExitCode::FAILURE
+}
+
 /// The grandchild: appends a byte to `file` about ten times a second for about three minutes.
 /// It stops early once the test removed its folder, so a failing test leaves nothing running.
 #[expect(

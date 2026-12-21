@@ -1093,14 +1093,15 @@ pub(crate) fn missing_protocol_crate_is_built() {
     let tree = Tree::new("protocols-crate");
     let base = workspace(&tree, &[("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0")]);
     let work = tree.work();
+    let target = json!(base);
     for operation in &OPERATIONS {
         let (_, discovery) = adding(operation);
         let declined = json!({ "base": base, "commit": base, "crates": [] });
-        tree.check_with(step, &declined, &[("discover-behavior", &discovery)])
-            .names(&format!(
-                "{step}: protocol-crate-missing: {}",
-                operation.protocol
-            ));
+        let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+        tree.check_with(step, &declined, &inputs).names(&format!(
+            "{step}: protocol-crate-missing: {}",
+            operation.protocol
+        ));
     }
 
     amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
@@ -1113,7 +1114,6 @@ pub(crate) fn missing_protocol_crate_is_built() {
         "commit": built,
         "crates": [amqp_entry("new", &reported)]
     });
-    let target = json!(base);
     let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
     tree.check_with(step, &crates, &inputs).passes(step);
     for (contract, valid) in [
