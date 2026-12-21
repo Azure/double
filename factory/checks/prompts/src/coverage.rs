@@ -52,7 +52,7 @@ fn provided<'v>(
 
 /// Every name the scope gives an operation or experience, whatever its choice, and the ID of
 /// every use-case requirement it quotes.
-fn named(scope: &Value) -> BTreeSet<&str> {
+pub(crate) fn named(scope: &Value) -> BTreeSet<&str> {
     let operations = items(scope, "operations")
         .iter()
         .map(|operation| text(operation, "name"));
