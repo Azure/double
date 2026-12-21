@@ -232,7 +232,7 @@ fn unpinned(discovery: &Value) -> Vec<Defect> {
 /// URL of a file there, spelled as the schemas' `https_url` asks,
 /// whose fragment is one line anchor, `#L<line>` or `#L<first>-L<last>`, with lines counted from 1
 /// and a range in order.
-fn pinned(source: &str, repo: &str, commit: &str) -> bool {
+pub(crate) fn pinned(source: &str, repo: &str, commit: &str) -> bool {
     let Some((file, line)) = source.split_once('#') else {
         return false;
     };

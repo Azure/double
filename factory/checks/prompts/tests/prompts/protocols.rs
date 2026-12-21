@@ -21,6 +21,11 @@ struct Operation {
     commit: &'static str,
     call: &'static str,
     sends: &'static str,
+    speaks: &'static str,
+    credential: &'static str,
+    sign_in: &'static str,
+    port: u16,
+    tls: &'static str,
 }
 
 /// An AMQP send, a TDS batch, and an SMB create, each from a released client at its tag.
@@ -40,6 +45,12 @@ const OPERATIONS: [Operation; 3] = [
         commit: "5382c10aee2eafb717518b10f85d0cd6ba33247f",
         call: "sdk/servicebus/azure-servicebus/azure/servicebus/_servicebus_sender.py#L410",
         sends: "A transfer frame per message, or one batch message, on the sender link.",
+        speaks: "1.0",
+        credential: "amqp-cbs",
+        sign_in: "AMQP claims-based authorization: a token put to the $cbs node before the link \
+                  attaches.",
+        port: 5671,
+        tls: "required",
     },
     Operation {
         protocol: "tds",
@@ -55,6 +66,12 @@ const OPERATIONS: [Operation; 3] = [
         commit: "a98592718693168af42ec4af3eb974d58497373e",
         call: "src/Microsoft.Data.SqlClient/netcore/src/Microsoft/Data/SqlClient/TdsParser.cs#L9006",
         sends: "A SQLBatch packet with the transaction descriptor header and the command text.",
+        speaks: "7.4",
+        credential: "tds-fedauth",
+        sign_in: "A Microsoft Entra access token in the FEDAUTH feature extension of the LOGIN7 \
+                  packet.",
+        port: 1433,
+        tls: "required",
     },
     Operation {
         protocol: "smb",
@@ -70,8 +87,37 @@ const OPERATIONS: [Operation; 3] = [
         commit: "a951779575efe20b5f5c0385729a3e7d249d52d5",
         call: "src/smbprotocol/open.py#L1072",
         sends: "An SMB2 CREATE request on the tree connected to the share.",
+        speaks: "3.1.1",
+        credential: "ntlm",
+        sign_in: "NTLM or Kerberos in the SMB2 SESSION_SETUP exchange, carrying the storage \
+                  account name and key as the user name and password.",
+        port: 445,
+        tls: "none",
     },
 ];
+
+/// A local command the client runs, which has no network port: the Azure CLI command that
+/// prints an access token.
+const COMMAND: Operation = Operation {
+    protocol: "command",
+    name: "az account get-access-token",
+    interaction: "request-response",
+    message: "The az command line with `--output json` and the resource; the command prints a \
+              JSON object with the access token and its expiry.",
+    contract: "https://learn.microsoft.com/cli/azure/account#az-account-get-access-token",
+    language: "Python",
+    package: "azure-identity",
+    version: "1.19.0",
+    repository: "https://github.com/Azure/azure-sdk-for-python",
+    commit: "19bac3b570fbd55754b3c8e6f873663f1b5cf6e0",
+    call: "sdk/identity/azure-identity/azure/identity/_credentials/azure_cli.py#L103",
+    sends: "`az account get-access-token --output json --resource <resource>` in a subprocess.",
+    speaks: "2",
+    credential: "cli-account",
+    sign_in: "The account signed in to the Azure CLI; the caller passes no credential.",
+    port: 0,
+    tls: "none",
+};
 
 /// The scope and discovery fixtures with `operation` added to each: in scope, with its client,
 /// and discovered in the contract, with a call shape from that client.
@@ -115,6 +161,20 @@ fn adding(operation: &Operation) -> (Value, Value) {
         "protocol": operation.protocol,
         "message": operation.sends,
         "source": operation.call
+    }]);
+    analyzed["transports"] = json!([{
+        "plane": "data",
+        "protocol": operation.protocol,
+        "version": operation.speaks,
+        "interaction": operation.interaction,
+        "credential": operation.credential,
+        "sign_in": operation.sign_in,
+        "ports": [operation.port],
+        "tls": operation.tls,
+        "sni": operation.tls != "none",
+        "default": true,
+        "contract": operation.contract,
+        "sources": [operation.call, operation.contract]
     }]);
     discovery["clients"].as_array_mut().unwrap().push(analyzed);
     (scope, discovery)
@@ -591,4 +651,191 @@ pub(crate) fn same_name_in_another_protocol_keeps_its_scenario() {
         &[("select-scope", &scope), ("discover-behavior", &discovery)],
     )
     .passes("write-and-validate-scenarios");
+}
+
+/// Discovery lists the transports of every client it analyzed; a client without them fails,
+/// except in a run that started before the contract asked for them.
+pub(crate) fn client_without_transports_fails() {
+    let tree = Tree::new("protocols-inventory");
+    let mut discovery = fixture("discover-behavior");
+    discovery["clients"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("transports");
+    missing(
+        &tree.check("discover-behavior", &discovery),
+        "discover-behavior",
+        "/clients/0",
+    );
+    tree.check_under(Some("5"), "discover-behavior", &discovery, &[])
+        .passes("discover-behavior");
+
+    for operation in &OPERATIONS {
+        let (scope, mut discovery) = adding(operation);
+        discovery["clients"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("transports");
+        let checked = tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)]);
+        checked.names("discover-behavior: evidence-missing: /clients/1");
+    }
+}
+
+/// A call over a protocol its client's inventory leaves out, or a scope operation over a
+/// protocol and plane no analyzed client lists, fails from contract 11, and the same discovery
+/// passes in a run that started under contract 10.
+pub(crate) fn uninventoried_transport_fails() {
+    let tree = Tree::new("protocols-uninventoried");
+    for operation in &OPERATIONS {
+        let (scope, mut discovery) = adding(operation);
+        discovery["clients"][1]["transports"][0]["protocol"] = json!("http");
+        let checked = tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)]);
+        checked.names(&format!(
+            "discover-behavior: transport-uninventoried: {} {}: `{}` is sent over {}",
+            operation.package, operation.version, operation.name, operation.protocol
+        ));
+        checked.names(&format!(
+            "discover-behavior: transport-uninventoried: {}: no analyzed client lists {} on the \
+             data plane",
+            operation.name, operation.protocol
+        ));
+
+        let (scope, mut discovery) = adding(operation);
+        discovery["clients"][1]["transports"][0]["plane"] = json!("control");
+        let inputs = [("select-scope", &scope)];
+        let checked = tree.check_under(Some("11"), "discover-behavior", &discovery, &inputs);
+        checked.names(&format!(
+            "discover-behavior: transport-uninventoried: {}: no analyzed client lists {} on the \
+             data plane",
+            operation.name, operation.protocol
+        ));
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+        // A run that started before the contract asked for transports skips the matching too.
+        tree.check_under(Some("10"), "discover-behavior", &discovery, &inputs)
+            .passes("discover-behavior");
+
+        let (scope, mut discovery) = adding(operation);
+        let mut listed = discovery["clients"][1]["transports"][0].clone();
+        listed["default"] = json!(false);
+        listed["switch"] = json!("An option that selects it");
+        discovery["clients"][0]["transports"]
+            .as_array_mut()
+            .unwrap()
+            .push(listed);
+        discovery["clients"][1]["transports"][0]["protocol"] = json!("http");
+        let checked = tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)]);
+        checked.names(&format!(
+            "discover-behavior: transport-uninventoried: {} {}: `{}` is sent over {}",
+            operation.package, operation.version, operation.name, operation.protocol
+        ));
+        assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+    }
+}
+
+/// A transport with no default network port, such as a local command, lists no ports.
+pub(crate) fn local_command_lists_no_ports() {
+    let tree = Tree::new("protocols-portless");
+    let (scope, mut discovery) = adding(&COMMAND);
+    discovery["clients"][1]["transports"][0]["ports"] = json!([]);
+    tree.check("select-scope", &scope).passes("select-scope");
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+}
+
+/// A transport's public contract is an https:// URL with a host, or `unknown`.
+pub(crate) fn transport_contract_names_a_host() {
+    let tree = Tree::new("protocols-transport-contract");
+    let (scope, discovery) = adding(&OPERATIONS[0]);
+    let inputs = [("select-scope", &scope)];
+    for (contract, valid) in [
+        ("unknown", true),
+        ("https://", false),
+        ("https://?q=placeholder", false),
+    ] {
+        let mut listed = discovery.clone();
+        listed["clients"][1]["transports"][0]["contract"] = json!(contract);
+        let checked = tree.check_with("discover-behavior", &listed, &inputs);
+        if valid {
+            checked.passes("discover-behavior");
+        } else {
+            checked.names("discover-behavior: schema-invalid: /clients/1/transports/0/contract");
+        }
+    }
+}
+
+/// Each source a transport cites is an https:// URL with a host, by the same syntax the schema
+/// asks of a contract URL, or a file and line in the client's repository; a placeholder or a
+/// malformed URL fails even though the schema accepts any text.
+pub(crate) fn transport_sources_are_citations() {
+    let tree = Tree::new("protocols-transport-sources");
+    for operation in &OPERATIONS {
+        let (scope, discovery) = adding(operation);
+        let inputs = [("select-scope", &scope)];
+        let (file, line) = operation.call.rsplit_once("#L").unwrap();
+        let shouted = format!(
+            "HTTPS://{}/blob/{}/{file}#L{line}",
+            operation.repository.trim_start_matches("https://"),
+            operation.commit
+        );
+        let drive = format!("C:/{file}#L{line}");
+        for (sources, cited) in [
+            (json!([operation.call, operation.contract]), true),
+            (json!([shouted]), false),
+            (json!([drive]), false),
+            (json!(["TODO"]), false),
+            (json!([operation.contract, "TODO"]), false),
+            (json!(["https://localhost/guide"]), false),
+            (json!(["https://not a.host/guide"]), false),
+            (json!(["https://example..com/guide"]), false),
+            (json!(["https://exa_mple.com/guide"]), false),
+            (json!(["https://example.com/a guide"]), false),
+            (json!(["https://example.com:8443/guide"]), true),
+            (json!(["src/transport.py"]), false),
+        ] {
+            let mut listed = discovery.clone();
+            listed["clients"][1]["transports"][0]["sources"] = sources.clone();
+            let checked = tree.check_with("discover-behavior", &listed, &inputs);
+            if cited {
+                checked.passes("discover-behavior");
+            } else {
+                checked.names(&format!(
+                    "discover-behavior: transport-unsourced: {} {}: {} on the data plane cites",
+                    operation.package, operation.version, operation.protocol
+                ));
+                assert_eq!(
+                    checked.stderr.lines().count(),
+                    1,
+                    "{sources}: {}",
+                    checked.stderr
+                );
+            }
+        }
+    }
+}
+
+/// A transport that isn't the client's default names the switch that selects it.
+pub(crate) fn non_default_transport_needs_switch() {
+    let tree = Tree::new("protocols-switch");
+    for operation in &OPERATIONS {
+        let (scope, mut discovery) = adding(operation);
+        let transports = discovery["clients"][1]["transports"]
+            .as_array_mut()
+            .unwrap();
+        let mut other = transports[0].clone();
+        other["default"] = json!(false);
+        other["switch"] = json!("An option that selects this transport");
+        transports.push(other);
+        tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+            .passes("discover-behavior");
+
+        discovery["clients"][1]["transports"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("switch");
+        missing(
+            &tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)]),
+            "discover-behavior",
+            "/clients/1/transports/1",
+        );
+    }
 }

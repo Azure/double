@@ -403,6 +403,30 @@ const TESTS: &[harness::Test] = &[
         protocols::same_name_in_another_protocol_keeps_its_scenario,
     ),
     (
+        "client_without_transports_fails",
+        protocols::client_without_transports_fails,
+    ),
+    (
+        "uninventoried_transport_fails",
+        protocols::uninventoried_transport_fails,
+    ),
+    (
+        "local_command_lists_no_ports",
+        protocols::local_command_lists_no_ports,
+    ),
+    (
+        "transport_contract_names_a_host",
+        protocols::transport_contract_names_a_host,
+    ),
+    (
+        "transport_sources_are_citations",
+        protocols::transport_sources_are_citations,
+    ),
+    (
+        "non_default_transport_needs_switch",
+        protocols::non_default_transport_needs_switch,
+    ),
+    (
         "route_in_the_name_joins_a_pinned_scope",
         coverage::route_in_the_name_joins_a_pinned_scope,
     ),
