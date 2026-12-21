@@ -1,5 +1,6 @@
 //! Every operation and experience the scope puts in scope has a scenario, or an `unsupported`
-//! entry that says why with sources discovery read.
+//! entry that says why with sources discovery read, and each scenario sends an operation at an
+//! API version the scope declares for it.
 use crate::{
     Defect, defect, external, forms,
     registry::Registry,
@@ -7,7 +8,24 @@ use crate::{
     sources::{self, normalize},
 };
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The API versions a scope operation declares: its one `api_version`, or each in its list.
+fn declared(operation: &Value) -> Vec<&str> {
+    match &operation["api_version"] {
+        Value::Array(versions) => versions.iter().filter_map(Value::as_str).collect(),
+        version => version.as_str().into_iter().collect(),
+    }
+}
+
+/// The API versions a scenario's case sends: one, or a comma-separated list. A case that sends
+/// none says `omitted`, which no operation declares and the check doesn't compare.
+fn sent(case: &Value) -> impl Iterator<Item = &str> {
+    text(case, "api_version")
+        .split(',')
+        .map(str::trim)
+        .filter(|version| !version.is_empty() && *version != "omitted")
+}
 
 /// The scope items a build must cover: every operation this service provides, and every
 /// experience whose choice needs the service's own behavior.
@@ -75,9 +93,10 @@ pub(crate) fn named(scope: &Value) -> BTreeSet<&str> {
 }
 
 /// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`
-/// entry, each `covers` entry refers to something the scope or discovery has, and no scenario tests
-/// only operations another service provides. An `unsupported` entry may also name a credential
-/// form discovery records, with the same sources.
+/// entry, each `covers` entry refers to something the scope or discovery has, each operation
+/// this service answers is covered only at an API version the scope declares for it, and no
+/// scenario tests only operations another service provides. An `unsupported` entry may also
+/// name a credential form discovery records, with the same sources.
 pub(crate) fn check(
     scenarios: &Value,
     scope: &Value,
@@ -91,6 +110,11 @@ pub(crate) fn check(
     let mut covered = BTreeSet::new();
     let mut declarable = known.clone();
     declarable.extend(forms::ids(discovery));
+    let versions: BTreeMap<&str, Vec<&str>> = items(scope, "operations")
+        .iter()
+        .filter(|operation| external::provider(operation, discovery, registry).is_none())
+        .map(|operation| (text(operation, "name"), declared(operation)))
+        .collect();
     for entry in items(scenarios, "scenarios") {
         let id = text(&entry["case"], "id");
         let covers: Vec<&str> = items(entry, "covers")
@@ -102,6 +126,18 @@ pub(crate) fn check(
                 covered.insert(item);
             } else {
                 defects.push(defect("unknown-scope-item", format!("{id}: {item}")));
+            }
+            let Some(declared) = versions.get(item) else {
+                continue;
+            };
+            for version in sent(&entry["case"]).filter(|v| !declared.contains(v)) {
+                defects.push(defect(
+                    "api-version-undeclared",
+                    format!(
+                        "{id}: {item} at {version}; the scope declares it at {}",
+                        declared.join(", ")
+                    ),
+                ));
             }
         }
         if !covers.is_empty() && covers.iter().all(|item| others.contains(item)) {

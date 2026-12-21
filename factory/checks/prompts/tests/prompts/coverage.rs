@@ -196,6 +196,68 @@ pub(crate) fn every_scope_item_has_a_scenario() {
     );
 }
 
+/// Released clients send one operation at different API versions, so a scope operation declares
+/// each of them, and a scenario covers it at any one it declares and at no other. A single
+/// version stays a string, as scopes written before the list were.
+pub(crate) fn operations_declare_each_api_version() {
+    let tree = Tree::new("api-versions");
+    let mut scope = fixture("select-scope");
+    assert_eq!(scope["operations"][3]["name"], "ResourceGroups_Delete");
+    let mut stray = fixture("write-and-validate-scenarios");
+    scenario(&mut stray, "rg-delete")["case"]["api_version"] = json!("2021-04-01");
+    tree.check("select-scope", &scope).passes("select-scope");
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &stray,
+        &[("select-scope", &scope)],
+    )
+    .names(
+        "write-and-validate-scenarios: api-version-undeclared: rg-delete: ResourceGroups_Delete \
+         at 2021-04-01; the scope declares it at 2022-09-01",
+    );
+
+    scope["operations"][3]["api_version"] = json!(["2022-09-01", "2021-04-01"]);
+    tree.check("select-scope", &scope).passes("select-scope");
+    for version in [
+        "2022-09-01",
+        "2021-04-01",
+        "2021-04-01, 2022-09-01",
+        "omitted",
+    ] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("select-scope", &scope)],
+        )
+        .passes("write-and-validate-scenarios");
+    }
+    for version in ["2020-06-01", "2021-04-01, 2020-06-01"] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("select-scope", &scope)],
+        )
+        .names(
+            "write-and-validate-scenarios: api-version-undeclared: rg-delete: \
+             ResourceGroups_Delete at 2020-06-01; the scope declares it at 2022-09-01, 2021-04-01",
+        );
+    }
+
+    for versions in [
+        json!([]),
+        json!(["2022-09-01", "2022-09-01"]),
+        json!(["latest"]),
+    ] {
+        scope["operations"][3]["api_version"] = versions;
+        tree.check("select-scope", &scope)
+            .names("select-scope: schema-invalid: /operations/3/api_version");
+    }
+}
+
 /// A run whose workflow passes no `--contract` runs under contract 1, so the fields contract 2
 /// adds don't fail its steps; contract 2 requires them.
 pub(crate) fn pinned_runs_keep_their_contract() {

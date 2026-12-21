@@ -443,6 +443,10 @@ const TESTS: &[harness::Test] = &[
         coverage::every_scope_item_has_a_scenario,
     ),
     (
+        "operations_declare_each_api_version",
+        coverage::operations_declare_each_api_version,
+    ),
+    (
         "pinned_runs_keep_their_contract",
         coverage::pinned_runs_keep_their_contract,
     ),
