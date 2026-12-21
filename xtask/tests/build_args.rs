@@ -327,14 +327,10 @@ fn the_release_job_reads_the_pins_of_a_build_commit_that_has_no_script() {
         })
         .collect();
     let mut needs = HashMap::new();
-    for (name, value) in release_files["outputs"]
-        .as_hash()
-        .expect("the release-files job has outputs")
-    {
-        let name = name.as_str().expect("an output name");
+    for name in ["container", "toolchain"] {
         needs.insert(
             format!("needs.release-files.outputs.{name}"),
-            resolve(value, &steps),
+            resolve(&release_files["outputs"][name], &steps),
         );
     }
     let release = job(workflow, "release");

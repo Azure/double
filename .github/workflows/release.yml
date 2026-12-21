@@ -274,10 +274,12 @@ jobs:
     needs: [source, linux-arm64-files, linux-x86-64-files]
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
     outputs:
       container: ${{ steps.build-args.outputs.AZURE_LINUX_IMAGE }}
       toolchain: ${{ steps.build-args.outputs.RUST_TOOLCHAIN }}
+      validation: ${{ steps.validation.outputs.command }}
     env:
       COMMIT: ${{ needs.source.outputs.commit }}
     steps:
@@ -356,6 +358,42 @@ jobs:
           overwrite: true
           compression-level: 0
 
+      # Look after the builds so CI has time to finish while they run.
+      - name: Select release validation
+        id: validation
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TESTED: ${{ needs.source.outputs.tested }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          ci_passed=false
+          if [[ $EVENT_NAME == workflow_run ]]; then
+            ci_passed=true
+          elif response=$(curl --fail --silent --show-error --get --connect-timeout 10 --max-time 30 \
+            --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" \
+            --data-urlencode "head_sha=$TESTED" --data-urlencode "branch=$DEFAULT_BRANCH" \
+            --data-urlencode "event=push" --data-urlencode "status=success" --data-urlencode "per_page=1" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs") \
+            && run=$(jq --exit-status --raw-output --arg sha "$TESTED" --arg branch "$DEFAULT_BRANCH" \
+              --arg repository "$GITHUB_REPOSITORY" '
+                first(.workflow_runs[] | select(
+                  .head_sha == $sha and .head_branch == $branch
+                  and .head_repository.full_name == $repository
+                  and .event == "push" and .path == ".github/workflows/ci.yml"
+                  and .status == "completed" and .conclusion == "success"
+                )) | .id // empty' <<< "$response"); then
+            echo "Reusing successful CI run $run for $TESTED."
+            ci_passed=true
+          fi
+          if [[ $ci_passed == true ]]; then
+            echo 'command=["cargo", "metadata", "--locked", "--format-version", "1"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified successful CI run for $TESTED; the release will run cargo xtask ci."
+            echo 'command=' >> "$GITHUB_OUTPUT"
+          fi
+
   release:
     needs: [source, release-files]
     permissions:
@@ -376,15 +414,9 @@ jobs:
       # the rest from xtask/ci/prepare.sh.
       system-setup-command: '["tdnf", "install", "-y", "ca-certificates", "gcc", "git", "glibc-devel", "gzip", "jq", "tar", "unzip"]'
       setup-command: '["bash", "xtask/ci/prepare.sh", "system", "tools"]'
-      # A channel build starts only after CI passed on the tested commit, the build jobs built and
-      # checked the build commit, and the package command checks that the release commit has the
-      # build commit's tree. So in place of rcr.toml's validation command, cargo xtask ci, it runs
-      # an early, cheap check that the manifests and Cargo.lock agree after the version change.
-      # The locked build and the tree check would catch a mismatch too, later. A dispatch, which
-      # no CI run gates, passes an empty value, so the release tool runs the whole suite.
-      validate-command: >-
-        ${{ github.event_name == 'workflow_run'
-        && '["cargo", "metadata", "--locked", "--format-version", "1"]' || '' }}
+      # Reuse CI only for a verified source commit. An empty command keeps rcr.toml's full suite.
+      # The package command also requires the release commit to have the built commit's tree.
+      validate-command: ${{ needs.release-files.outputs.validation }}
       # Empty for a dispatch. For a channel build, the version of the build commit, which the
       # release tool requires to be the channel's next build.
       version: ${{ needs.source.outputs.version }}
