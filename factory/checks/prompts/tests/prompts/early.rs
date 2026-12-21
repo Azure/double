@@ -191,7 +191,8 @@ pub(crate) fn emulator_takes_the_requested_outcome() {
 }
 
 /// A request that names no outcome the service can take holds the run at scope selection with a
-/// block that names the `service` input and the `Outcome:` lines that clear it, and only then:
+/// block that names the `service` input and the `Outcome:` lines that clear it, and no line for
+/// an outcome the service can't take, and only then:
 /// an official emulator without an outcome, a local runtime asked for a double, a service
 /// without an official implementation asked for an integration, or a request whose `Outcome:`
 /// lines name a value that isn't an outcome or two different outcomes.
@@ -245,6 +246,18 @@ pub(crate) fn missing_outcome_holds_the_run() {
     runtime["experiences"][0]["choice"] = json!("official");
     check(&runtime, &plain).names("select-scope: outcome-mismatch: outcome must be `official`");
     check(&runtime, &request("both")).names("select-scope: outcome-unheld: ");
+    runtime["outcome_needed"] = json!(true);
+    runtime["block"] = json!({
+        "cause": "The request names `both` for a local runtime, which the factory integrates.",
+        "input": "service",
+        "clears": "Use `Outcome: official` or `Outcome: both`."
+    });
+    check(&runtime, &request("both")).names(
+        "select-scope: outcome-unusable: block.clears offers `Outcome: both`, which this \
+         service can't take: ",
+    );
+    runtime["block"]["clears"] = json!("Use `Outcome: official`.");
+    check(&runtime, &request("both")).passes("select-scope");
 
     let unofficial = fixture("select-scope");
     check(&unofficial, &request("double")).passes("select-scope");
@@ -690,6 +703,185 @@ pub(crate) fn azure_validation_locks_only_the_answer_the_reference_records() {
     accepts("official question", &asking, &written_with(&answer, &azure));
     let kept = written_with(&question, &open);
     accepts("contradicted official case", &contradicting, &kept);
+}
+
+/// The authorization `id` covering `rg-delete`: its run `run` passed the case and records
+/// `answer` for it, or no answer, or, without a run, it has no result yet.
+fn reference_run(id: &str, run: Option<&str>, answer: Option<&Value>) -> Value {
+    let mut entry = authorized("rg-delete")["authorizations"][0].clone();
+    entry["id"] = json!(id);
+    if let Some(run) = run {
+        entry["result"] = json!({
+            "run_id": run,
+            "executed_on": "2026-12-14",
+            "artifact": format!("runs/{run}/result.json"),
+            "passed": ["rg-delete"]
+        });
+        if let Some(answer) = answer {
+            entry["result"]["answers"] =
+                json!([{ "case": "rg-delete", "expected_result": answer }]);
+        }
+    }
+    entry
+}
+
+/// An `azure` validation citing the run of [`reference_run`] `id` with `run`.
+fn citing(id: &str, run: &str) -> Value {
+    json!({
+        "kind": "azure",
+        "authorization": id,
+        "run_id": run,
+        "executed_on": "2026-12-14",
+        "artifact": format!("runs/{run}/result.json")
+    })
+}
+
+/// A row of [`every_reference_run_counts_in_any_order`]: its name, the two authorizations, and
+/// the scenarios the check accepts and refuses with them.
+type Order<'a> = (&'a str, &'a Value, &'a Value, Vec<Value>, Vec<Value>);
+
+/// The reference run `run` with `answer` recorded once more for `rg-delete`.
+fn answered_again(mut run: Value, answer: &Value) -> Value {
+    run["result"]["answers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "case": "rg-delete", "expected_result": answer }));
+    run
+}
+
+/// Checks each row's scenarios with its two authorizations listed in order and reversed.
+fn check_in_both_orders(tree: &Tree, rows: Vec<Order<'_>>) {
+    let step = "write-and-validate-scenarios";
+    for (row, first, second, accepted, refused) in rows {
+        for (order, listed) in [("in order", [first, second]), ("reversed", [second, first])] {
+            let mut references = authorized("rg-delete");
+            references["authorizations"] = json!(listed);
+            let inputs = [("references", &references)];
+            for mut scenarios in accepted.clone() {
+                if scenarios["scenarios"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["validation"]["kind"] == "awaiting-reference")
+                {
+                    scenarios["awaiting_reference"] = json!(true);
+                }
+                let checked = tree.check_with(step, &scenarios, &inputs);
+                assert_eq!(checked.code, Some(0), "{row}, {order}: {}", checked.stderr);
+            }
+            for scenarios in &refused {
+                tree.check_with(step, scenarios, &inputs)
+                    .names(&format!("{step}: validation-mismatch: rg-delete: "));
+            }
+        }
+    }
+}
+
+/// Every authorized reference run counts, whatever order the references list them in. A
+/// passing run that records no answer doesn't hide one that does: the recorded answer locks the
+/// case `azure`, citing the run that records it. Every answer counts, also each of two that one
+/// run records for the case: answers that differ, in one run or across runs, settle nothing, so
+/// the case stays `open`, and the same answer twice is one answer. While no run settles the
+/// case, an authorized run without a result holds it `awaiting-reference`, and the case may cite
+/// any such run.
+pub(crate) fn every_reference_run_counts_in_any_order() {
+    let tree = Tree::new("reference-order");
+    let answer = fixture("integrate-before-double")["cases"][0]["expected_result"].clone();
+    let other = json!("Status 204 once the deletion completes.");
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "No reference run settles the case."
+    });
+    let awaiting = |id: &str| json!({ "kind": "awaiting-reference", "authorization": id });
+    let silent = reference_run("rg-reference-1", Some("run-1"), None);
+    let answered = reference_run("rg-reference-2", Some("run-2"), Some(&answer));
+    let differing = reference_run("rg-reference-1", Some("run-1"), Some(&other));
+    let pending = reference_run("rg-reference-1", None, None);
+    let later = reference_run("rg-reference-2", None, None);
+    let torn = answered_again(
+        reference_run("rg-reference-1", Some("run-1"), Some(&answer)),
+        &other,
+    );
+    let repeated = answered_again(
+        reference_run("rg-reference-1", Some("run-1"), Some(&answer)),
+        &answer,
+    );
+    let rows: Vec<Order<'_>> = vec![
+        (
+            "pass-only and answered",
+            &silent,
+            &answered,
+            vec![written_with(&answer, &citing("rg-reference-2", "run-2"))],
+            vec![
+                written_with(&question, &open),
+                written_with(&answer, &citing("rg-reference-1", "run-1")),
+            ],
+        ),
+        (
+            "differing answers",
+            &differing,
+            &answered,
+            vec![written_with(&question, &open)],
+            vec![
+                written_with(&answer, &citing("rg-reference-2", "run-2")),
+                written_with(&other, &citing("rg-reference-1", "run-1")),
+            ],
+        ),
+        (
+            "pending and answered",
+            &pending,
+            &answered,
+            vec![written_with(&answer, &citing("rg-reference-2", "run-2"))],
+            vec![written_with(&answer, &awaiting("rg-reference-1"))],
+        ),
+        (
+            "pass-only and pending",
+            &silent,
+            &later,
+            vec![written_with(&answer, &awaiting("rg-reference-2"))],
+            vec![written_with(&question, &open)],
+        ),
+        (
+            "two pending",
+            &pending,
+            &later,
+            vec![
+                written_with(&answer, &awaiting("rg-reference-1")),
+                written_with(&answer, &awaiting("rg-reference-2")),
+            ],
+            vec![written_with(&question, &open)],
+        ),
+        (
+            "one run with two answers, and answered",
+            &torn,
+            &answered,
+            vec![written_with(&question, &open)],
+            vec![
+                written_with(&answer, &citing("rg-reference-2", "run-2")),
+                written_with(&answer, &citing("rg-reference-1", "run-1")),
+            ],
+        ),
+        (
+            "one run with two answers, and pending",
+            &torn,
+            &later,
+            vec![written_with(&question, &open)],
+            vec![written_with(&answer, &awaiting("rg-reference-2"))],
+        ),
+        (
+            "one run with the same answer twice, and pending",
+            &repeated,
+            &later,
+            vec![written_with(&answer, &citing("rg-reference-1", "run-1"))],
+            vec![
+                written_with(&answer, &awaiting("rg-reference-2")),
+                written_with(&question, &open),
+            ],
+        ),
+    ];
+    check_in_both_orders(&tree, rows);
 }
 
 /// Under the `both` outcome a case copied from the official result keeps the source that result

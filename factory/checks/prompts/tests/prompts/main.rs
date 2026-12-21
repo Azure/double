@@ -179,6 +179,10 @@ const TESTS: &[harness::Test] = &[
         early::azure_validation_locks_only_the_answer_the_reference_records,
     ),
     (
+        "every_reference_run_counts_in_any_order",
+        early::every_reference_run_counts_in_any_order,
+    ),
+    (
         "both_outcome_keeps_the_official_source_of_a_copied_case",
         early::both_outcome_keeps_the_official_source_of_a_copied_case,
     ),
