@@ -1888,6 +1888,278 @@ fn validate_compares_listed_numbers_by_value() {
     }
 }
 
+/// Every keyword that JSON Schema 2020-12, or a draft before it, uses to constrain a value or to
+/// decide where a reference leads.
+const KEYWORDS: &[&str] = &[
+    "$id",
+    "$ref",
+    "$dynamicRef",
+    "$recursiveRef",
+    "type",
+    "const",
+    "enum",
+    "properties",
+    "required",
+    "additionalProperties",
+    "patternProperties",
+    "propertyNames",
+    "unevaluatedProperties",
+    "dependentSchemas",
+    "dependentRequired",
+    "dependencies",
+    "maxProperties",
+    "minProperties",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "prefixItems",
+    "items",
+    "additionalItems",
+    "contains",
+    "unevaluatedItems",
+    "maxItems",
+    "minItems",
+    "uniqueItems",
+    "maxContains",
+    "minContains",
+    "multipleOf",
+    "maximum",
+    "exclusiveMaximum",
+    "minimum",
+    "exclusiveMinimum",
+    "maxLength",
+    "minLength",
+    "pattern",
+    "format",
+];
+
+/// Where a hold meets a keyword: on the way to the block, in the block, in its `cause`, or in its
+/// `input`, each with the keywords `runner validate` decides there. It refuses every other one
+/// by name, and `additionalProperties` that is a schema rather than a boolean.
+const PLACES: [(&str, &[&str]); 4] = [
+    (
+        "on the way",
+        &[
+            "type",
+            "properties",
+            "required",
+            "additionalProperties",
+            "allOf",
+            "anyOf",
+            "oneOf",
+            "not",
+            "if",
+            "then",
+            "else",
+        ],
+    ),
+    (
+        "in the block",
+        &[
+            "type",
+            "properties",
+            "required",
+            "additionalProperties",
+            "const",
+            "enum",
+            "$ref",
+        ],
+    ),
+    (
+        "in `cause`",
+        &[
+            "type",
+            "const",
+            "enum",
+            "$ref",
+            "pattern",
+            "minLength",
+            "maxLength",
+            "format",
+        ],
+    ),
+    ("in `input`", &["type", "const", "enum", "$ref"]),
+];
+
+/// A value of `keyword` at place `place` of `PLACES` that leaves the block `{"cause": "c",
+/// "clears": "k"}` valid there, or `None` for `$ref`, which replaces the node.
+fn keyword_sample(keyword: &str, place: usize) -> Option<Value> {
+    let block = json!({ "cause": "c", "clears": "k" });
+    Some(match keyword {
+        "$ref" => return None,
+        "$id" => json!("https://example.com/held"),
+        "$dynamicRef" | "$recursiveRef" => json!("#"),
+        "type" => [
+            json!("object"),
+            json!("object"),
+            json!("string"),
+            json!(["string", "null"]),
+        ][place]
+            .clone(),
+        "const" => [json!({ "block": block }), block, json!("c"), Value::Null][place].clone(),
+        "enum" => json!([keyword_sample("const", place)]),
+        "properties" => [
+            json!({ "block": held_block() }),
+            held_block()["properties"].clone(),
+        ]
+        .get(place)
+        .cloned()
+        .unwrap_or_else(|| json!({})),
+        "required" => [json!(["block"]), json!(["cause", "clears"])]
+            .get(place)
+            .cloned()
+            .unwrap_or_else(|| json!([])),
+        "additionalProperties" | "not" => json!(false),
+        "patternProperties" | "dependentSchemas" | "dependentRequired" | "dependencies" => {
+            json!({})
+        }
+        "allOf" | "anyOf" | "oneOf" | "prefixItems" => json!([true]),
+        "pattern" => json!("^c$"),
+        "format" => json!("regex"),
+        "minProperties" | "minItems" | "minContains" | "minimum" | "exclusiveMinimum" => json!(0),
+        "maxProperties" | "maxItems" | "maxContains" | "maxLength" | "minLength" | "multipleOf"
+        | "maximum" | "exclusiveMaximum" => json!(1),
+        _ => json!(true),
+    })
+}
+
+/// The block that `keyword_schema` holds the run with, before it adds a keyword.
+fn held_block() -> Value {
+    json!({
+        "type": "object",
+        "required": ["cause", "clears"],
+        "properties": {
+            "cause": { "type": "string" },
+            "clears": { "type": "string" },
+            "input": { "type": ["string", "null"] },
+        },
+    })
+}
+
+/// An output schema whose property `p` holds a block, with `value` given to `keyword` at place
+/// `place` of `PLACES`, or that node replaced by a `$ref` to a copy of it when `value` is `None`;
+/// and where the keyword is.
+fn keyword_schema(place: usize, keyword: &str, value: Option<Value>) -> (Value, String) {
+    let parent = json!({ "type": "object", "properties": { "block": held_block() } });
+    let mut defs = json!({ "parent": parent, "block": held_block() });
+    defs["text"] = held_block()["properties"]["cause"].clone();
+    defs["input"] = held_block()["properties"]["input"].clone();
+    let mut held = if place == 0 { parent } else { held_block() };
+    let (node, name, at) = match place {
+        0 => (&mut held, "parent", "/properties/p".to_owned()),
+        1 => (&mut held, "block", "/properties/p".to_owned()),
+        _ => {
+            let field = if place == 2 { "cause" } else { "input" };
+            let name = if place == 2 { "text" } else { "input" };
+            let at = format!("/properties/p/properties/{field}");
+            (&mut held["properties"][field], name, at)
+        }
+    };
+    match value {
+        Some(value) => node[keyword] = value,
+        None => *node = json!({ "$ref": format!("#/$defs/{name}") }),
+    }
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": { "official_implementation": { "type": "boolean" }, "p": held },
+        "$defs": defs,
+    });
+    (schema, at)
+}
+
+/// Each keyword a hold meets on the way to its block, in the block, in its `cause`, and in its
+/// `input`: `runner validate` either decides it, accepting a hold that boon, a JSON Schema
+/// evaluator, accepts an output for, or refuses it by name and place under Support only proven
+/// behavior; `$id` and a draft other than 2020-12 refuse the whole file.
+#[test]
+fn validate_decides_or_refuses_by_name_each_keyword_a_hold_meets() {
+    let scratch = Scratch::new("keywords");
+    let mut wrong = Vec::new();
+    let mut files = 0;
+    for (place, (named_place, decided)) in PLACES.iter().enumerate() {
+        let samples = KEYWORDS
+            .iter()
+            .map(|keyword| (*keyword, keyword_sample(keyword, place)));
+        let opened = ("additionalProperties", Some(json!({})));
+        for (keyword, value) in samples.chain(std::iter::once(opened)) {
+            let schema_valued = keyword == "additionalProperties" && value != Some(json!(false));
+            let (schema, at) = keyword_schema(place, keyword, value);
+            let file = format!("keyword-{files}.schema.json");
+            files += 1;
+            let path = scratch.0.join("schemas").join(&file);
+            fs::write(&path, schema.to_string()).unwrap();
+            let hold = if place == 0 { "/p/block" } else { "/p" };
+            let mut workflow = service_build();
+            holds(&mut workflow, &file, hold);
+            let output = scratch.validate(&workflow);
+            let error = String::from_utf8_lossy(&output.stderr);
+            let shown = if schema_valued { " as a schema" } else { "" };
+            let label = format!("`{keyword}`{shown} {named_place}");
+            if decided.contains(&keyword) && !schema_valued {
+                let mut schemas = Schemas::new();
+                let compiled = evaluator()
+                    .compile(
+                        &format!("{}#/properties/p", path.to_str().unwrap()),
+                        &mut schemas,
+                    )
+                    .unwrap();
+                let block = json!({ "cause": "c", "clears": "k" });
+                let output_value = if place == 0 {
+                    json!({ "block": block })
+                } else {
+                    block
+                };
+                if !output.status.success() {
+                    wrong.push(format!("{label}: refused: {error}"));
+                } else if schemas.validate(&output_value, compiled).is_err() {
+                    wrong.push(format!(
+                        "{label}: accepted, but boon refuses {output_value}"
+                    ));
+                }
+                continue;
+            }
+            let named = if keyword == "$id" {
+                format!(
+                    "uses a schema file, `schemas/{file}`, that follows a draft other than JSON \
+                     Schema 2020-12 or gives a node an `$id`"
+                )
+            } else {
+                format!("uses `{keyword}` at `schemas/{file}#{at}`")
+            };
+            let expected = format!("step `select-scope`: branch hold `{hold}` {named}");
+            if output.status.success()
+                || !error.contains(&expected)
+                || !error.contains("Support only proven behavior")
+            {
+                wrong.push(format!("{label}: {}: {error}", output.status));
+            }
+        }
+    }
+    let (mut schema, _) = keyword_schema(0, "type", keyword_sample("type", 0));
+    schema["$schema"] = "http://json-schema.org/draft-07/schema#".into();
+    fs::write(
+        scratch.0.join("schemas").join("draft.schema.json"),
+        schema.to_string(),
+    )
+    .unwrap();
+    let mut workflow = service_build();
+    holds(&mut workflow, "draft.schema.json", "/p/block");
+    let output = scratch.validate(&workflow);
+    let error = String::from_utf8_lossy(&output.stderr);
+    let expected = "step `select-scope`: branch hold `/p/block` uses a schema file, \
+                    `schemas/draft.schema.json`, that follows a draft other than JSON Schema \
+                    2020-12";
+    if output.status.success() || !error.contains(expected) {
+        wrong.push(format!("draft-07: {}: {error}", output.status));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Checks each hold in `cases` on the parents of `tests/fixtures/schemas/{name}.schema.json`: a
 /// hold with a finding is rejected with it, and the reason and the principle follow exactly the
 /// findings outside the subset the check reads; a hold without one is accepted.
