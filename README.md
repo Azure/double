@@ -20,17 +20,15 @@ The name comes from *test doubles*: substitutes for a dependency during testing.
 
 ## Installation
 
-Azure Double runs in a container. Install [Podman](https://podman.io/docs/installation) ([or Docker](docs/docker.md)) and the [GitHub CLI](https://cli.github.com/), then sign in with `gh auth login`. On a Mac or Windows, run `podman machine init` once, then `podman machine start`.
+Azure Double runs in a container. Install [Podman](https://podman.io/docs/installation) ([or Docker](docs/docker.md)). On a Mac or Windows, run `podman machine init` once, then `podman machine start`.
 
-Pushes to `main` that pass CI publish builds on the [releases page](https://github.com/Azure/double/releases). To build Azure Double from its source code or run its command-line tool on your machine instead, follow [Build Azure Double from Source](docs/building.md).
+Pushes to `main` that pass CI also publish [next pre-releases](docs/releases.md#next-pre-releases) on the [releases page](https://github.com/Azure/double/releases), which the block below never pulls. To build Azure Double from its source code or run its command-line tool on your machine instead, follow [Build Azure Double from Source](docs/building.md).
 
-To download the latest build and start it, paste this in Bash or PowerShell.
+To pull the latest release and start it, paste this in Bash or PowerShell. Paste it again later to replace it with a newer release. That removes the running Azure Double and everything it holds.
 
 ```shell
 podman rm -f --ignore double
-gh release download $(gh release list --repo Azure/double --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName') --repo Azure/double --pattern "*-linux-$(podman info --format '{{.Host.Arch}}').tar.gz" --output azure-double.tar.gz --clobber
-podman load -i azure-double.tar.gz
-podman run -d --name double --read-only --pull=never -p 127.0.0.1:7400-7404:7400-7404 "localhost/azure-double:$(gh release list --repo Azure/double --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName[1:]')"
+podman run -d --name double --read-only --pull=newer -p 127.0.0.1:7400-7404:7400-7404 ghcr.io/azure/double:latest
 podman logs double
 ```
 
@@ -64,7 +62,7 @@ The pages run from why to reference. Read down the list, or jump to the one you 
 | [Services](docs/services.md) | Each emulated service, its status, and its operations. Each service has a folder that covers what it serves, how to point a released client at it, and its differences from Azure. Azure Double supports only what this page shows |
 | [Samples](docs/samples/contoso-dotnet.md) | Small apps that sign a user in against Azure Double with released Azure clients, each started with one command in its own dev container |
 | [Run Azure Double in a Container](docs/container-image.md) | Pin a version, check a release image against its checksums, build the image locally, and import a tenant |
-| [Run Azure Double with Docker](docs/docker.md) | Download, load, and run a release image with Docker in place of Podman |
+| [Run Azure Double with Docker](docs/docker.md) | Pull and run the release image with Docker in place of Podman |
 | [Build Azure Double from Source](docs/building.md) | Build, install, and start Azure Double on Linux or Windows, and run a first request against it |
 | [Start Azure Double](docs/start-azure-double.md) | The listeners that `azure-double start` runs and the options that change them |
 | [Manage Azure Double](docs/management.md) | Read and change tenants, fault rules, and the service time, and read the request log, from a command, a script, or an agent |
