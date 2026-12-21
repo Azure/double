@@ -130,10 +130,12 @@ pub(crate) fn from_text(text: &str) -> Result<Vec<Spec>, String> {
 }
 
 /// Reads each pin's specification files and stable versions through `fetch`, which returns the
-/// body of a URL. Each file sits in the `stable/<version>/` folder of its own version, which may
-/// differ from the pin's `api_version`, such as a resource-manager file beside a data-plane one.
-/// Only the folders of files at the pin's `api_version` give the newest stable version, since a
-/// newer version of another file is a version of a different surface.
+/// body of a URL. Each file sits in the `stable/<version>/` or `preview/<version>/` folder of its
+/// own version, which may differ from the pin's `api_version`, such as a resource-manager file
+/// beside a data-plane one. Only the files at the pin's `api_version` give the newest stable
+/// version, since a newer version of another file is a version of a different surface. A stable
+/// file's own folder lists the stable versions; a preview file's surface lists them in its
+/// `stable` folder, if it has one. Without any stable version, the newest is the pin's version.
 pub(crate) fn refresh(
     pins: &[Pin],
     fetch: &dyn Fn(&str) -> Result<String, String>,
@@ -141,24 +143,32 @@ pub(crate) fn refresh(
     pins.iter()
         .map(|pin| {
             let mut operations = Vec::new();
-            let mut newest_stable = pin.api_version.clone();
+            let mut stable = Vec::new();
             for file in &pin.files {
                 let text = fetch(&format!("{RAW}/{}/{file}", pin.commit))?;
                 operations.extend(operations_in(file, &text)?);
-                let version = file_version(file).ok_or_else(|| {
-                    format!("The specification file {file} isn't in a `stable/<version>/` folder.")
+                let folder = location(file).ok_or_else(|| {
+                    format!(
+                        "The specification file {file} isn't in a `stable/<version>/` or `preview/<version>/` folder."
+                    )
                 })?;
-                if version != pin.api_version {
+                if folder.version != pin.api_version {
                     continue;
                 }
-                let folder = stable_folder(file, version)?;
-                let listing = fetch(&format!("{CONTENTS}/{folder}?ref={}", pin.commit))?;
-                for version in versions_in(&listing)? {
-                    if newer(&version, &newest_stable) == Ordering::Greater {
-                        newest_stable = version;
+                let contents = |path: &str| fetch(&format!("{CONTENTS}/{path}?ref={}", pin.commit));
+                if folder.preview {
+                    if !folders_in(&contents(folder.surface)?)?.iter().any(|name| name == "stable") {
+                        continue;
                     }
+                } else {
+                    stable.push(pin.api_version.clone());
                 }
+                stable.extend(folders_in(&contents(&format!("{}/stable", folder.surface))?)?);
             }
+            let newest_stable = stable
+                .into_iter()
+                .max_by(|left, right| newer(left, right))
+                .unwrap_or_else(|| pin.api_version.clone());
             Ok(Spec {
                 short: pin.short.clone(),
                 commit: pin.commit.clone(),
@@ -228,26 +238,42 @@ fn line_of(text: &str, id: &str) -> Option<u64> {
     u64::try_from(index + 1).ok()
 }
 
-/// The folder that holds each stable version of `file`, which must sit in `stable/<version>/`.
-fn stable_folder<'f>(file: &'f str, version: &str) -> Result<&'f str, String> {
-    let marker = format!("/stable/{version}/");
-    file.find(&marker)
-        .map(|index| &file[..index + "/stable".len()])
-        .ok_or_else(|| {
-            format!("The specification file {file} isn't in a `stable/{version}/` folder.")
+/// Where a specification file sits: the surface folder that holds its `stable` and `preview`
+/// folders, the kind of folder, and the version folder within it.
+struct Location<'f> {
+    surface: &'f str,
+    preview: bool,
+    version: &'f str,
+}
+
+/// The location of `file`, from the last `stable/<version>/` or `preview/<version>/` folder in its
+/// path, or none when it sits in neither.
+fn location(file: &str) -> Option<Location<'_>> {
+    file.rmatch_indices('/').find_map(|(index, _)| {
+        let rest = &file[index + 1..];
+        let (kind, after) = rest.split_once('/')?;
+        let preview = match kind {
+            "stable" => false,
+            "preview" => true,
+            _ => return None,
+        };
+        let (version, _) = after.split_once('/')?;
+        (!version.is_empty()).then_some(Location {
+            surface: &file[..index],
+            preview,
+            version,
         })
+    })
 }
 
-/// The stable API version of `file`, from the `stable/<version>/` folder that holds it.
+/// The API version of `file`, from the `stable/<version>/` or `preview/<version>/` folder that
+/// holds it.
 pub(crate) fn file_version(file: &str) -> Option<&str> {
-    let (_, rest) = file.split_once("/stable/")?;
-    rest.split_once('/')
-        .map(|(version, _)| version)
-        .filter(|version| !version.is_empty())
+    location(file).map(|location| location.version)
 }
 
-/// The folder names in a contents listing, which are the stable versions.
-fn versions_in(listing: &str) -> Result<Vec<String>, String> {
+/// The folder names in a contents listing.
+fn folders_in(listing: &str) -> Result<Vec<String>, String> {
     let entries: Value = serde_json::from_str(listing)
         .map_err(|error| format!("The folder listing isn't JSON: {error}."))?;
     let entries = entries
@@ -261,19 +287,38 @@ fn versions_in(listing: &str) -> Result<Vec<String>, String> {
 }
 
 /// Orders two API versions. A date version, such as `2026-04-01`, is newer than a numbered one,
-/// such as `7.6`. Dates compare as text and numbers compare part by part.
+/// such as `7.6`. Dates compare as text and numbers compare part by part. A version with a
+/// suffix, such as `2026-05-01-preview` or `7.6-preview.1`, comes just before the same version
+/// without one, and suffixes compare part by part.
 pub(crate) fn newer(left: &str, right: &str) -> Ordering {
-    fn key(version: &str) -> (bool, Vec<u64>) {
-        let date = version.len() == 10
-            && version
+    fn parts(text: &str) -> Vec<u64> {
+        text.split(['-', '.'])
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    fn key(version: &str) -> (bool, Vec<u64>, bool, Vec<u64>) {
+        let (release, suffix) = version
+            .match_indices('-')
+            .find(|(index, _)| {
+                version[index + 1..]
+                    .bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_alphabetic())
+            })
+            .map_or((version, None), |(index, _)| {
+                (&version[..index], Some(&version[index + 1..]))
+            });
+        let date = release.len() == 10
+            && release
                 .bytes()
                 .enumerate()
                 .all(|(index, byte)| matches!(index, 4 | 7) == (byte == b'-'));
-        let parts = version
-            .split(['-', '.'])
-            .map(|part| part.parse().unwrap_or(0))
-            .collect();
-        (date, parts)
+        (
+            date,
+            parts(release),
+            suffix.is_none(),
+            suffix.map(parts).unwrap_or_default(),
+        )
     }
     key(left).cmp(&key(right))
 }
@@ -350,6 +395,16 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_version_comes_between_the_stable_ones_around_it() {
+        assert_eq!(newer("2026-05-01-preview", "2026-05-01"), Ordering::Less);
+        assert_eq!(newer("2026-05-01-preview", "2026-04-01"), Ordering::Greater);
+        assert_eq!(newer("2026-05-01-preview", "7.6"), Ordering::Greater);
+        assert_eq!(newer("7.6-preview.1", "7.5"), Ordering::Greater);
+        assert_eq!(newer("7.6-preview.1", "7.6"), Ordering::Less);
+        assert_eq!(newer("7.6-preview.2", "7.6-preview.1"), Ordering::Greater);
+    }
+
+    #[test]
     fn refresh_reads_each_file_and_the_newest_stable_version() {
         let fetch = |url: &str| -> Result<String, String> {
             match url {
@@ -368,15 +423,73 @@ mod tests {
     }
 
     #[test]
-    fn a_file_outside_a_stable_version_folder_is_refused() {
+    fn a_file_outside_a_stable_or_preview_version_folder_is_refused() {
         let mut pin = pin();
-        pin.files = vec!["specification/vault/preview/7.5/secrets.json".to_owned()];
+        pin.files = vec!["specification/vault/beta/7.5/secrets.json".to_owned()];
         let fetch = |_: &str| Ok(DOCUMENT.to_owned());
 
         assert_eq!(
             refresh(&[pin], &fetch).unwrap_err(),
-            "The specification file specification/vault/preview/7.5/secrets.json isn't in a `stable/<version>/` folder."
+            "The specification file specification/vault/beta/7.5/secrets.json isn't in a `stable/<version>/` or `preview/<version>/` folder."
         );
+    }
+
+    /// A pin of the preview file `specification/config/data-plane/preview/2026-05-01-preview/
+    /// config.json`, and a stub whose surface folder holds `preview` and, with `stable`, a
+    /// `stable` folder of two versions.
+    fn preview(stable: bool) -> (Pin, impl Fn(&str) -> Result<String, String>) {
+        let mut pin = pin();
+        pin.api_version = "2026-05-01-preview".to_owned();
+        pin.files = vec![
+            "specification/config/data-plane/preview/2026-05-01-preview/config.json".to_owned(),
+        ];
+        let fetch = move |url: &str| -> Result<String, String> {
+            match url {
+                "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/0123456789abcdef0123456789abcdef01234567/specification/config/data-plane/preview/2026-05-01-preview/config.json" => {
+                    Ok(DOCUMENT.to_owned())
+                }
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/config/data-plane?ref=0123456789abcdef0123456789abcdef01234567" => {
+                    Ok(if stable {
+                        r#"[{"name":"preview","type":"dir"},{"name":"stable","type":"dir"},{"name":"readme.md","type":"file"}]"#
+                    } else {
+                        r#"[{"name":"preview","type":"dir"},{"name":"readme.md","type":"file"}]"#
+                    }
+                    .to_owned())
+                }
+                "https://api.github.com/repos/Azure/azure-rest-api-specs/contents/specification/config/data-plane/stable?ref=0123456789abcdef0123456789abcdef01234567"
+                    if stable =>
+                {
+                    Ok(r#"[{"name":"2026-04-01","type":"dir"},{"name":"2025-01-01","type":"dir"}]"#.to_owned())
+                }
+                other => Err(format!("unexpected {other}")),
+            }
+        };
+        (pin, fetch)
+    }
+
+    #[test]
+    fn a_preview_file_takes_the_newest_stable_version_of_its_surface() {
+        let (pin, fetch) = preview(true);
+
+        let specs = refresh(std::slice::from_ref(&pin), &fetch).unwrap();
+
+        assert_eq!(specs[0].operations.len(), 3);
+        assert_eq!(
+            file_version(&specs[0].operations[0].file),
+            Some("2026-05-01-preview")
+        );
+        assert_eq!(specs[0].newest_stable, "2026-04-01");
+        assert!(specs[0].matches(&pin));
+    }
+
+    #[test]
+    fn a_preview_file_without_a_stable_folder_keeps_the_pin_version() {
+        let (pin, fetch) = preview(false);
+
+        let specs = refresh(std::slice::from_ref(&pin), &fetch).unwrap();
+
+        assert_eq!(specs[0].operations.len(), 3);
+        assert_eq!(specs[0].newest_stable, "2026-05-01-preview");
     }
 
     #[test]
