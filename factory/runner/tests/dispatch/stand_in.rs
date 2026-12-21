@@ -27,6 +27,10 @@
 //!   times a second until its folder is removed, creates `<script>.started`, then waits about
 //!   three minutes and exits 1. It stands for an agent host that starts its own processes and
 //!   outlives a time limit.
+//! - `"slot": [MS, ...]` waits that many milliseconds for each entry, as work queued for a
+//!   shared slot, and after each wait appends its length in seconds as a line to the file
+//!   `FACTORY_RUNNER_WAITS` names, as the slot's queue reports a wait. `"work": MS` then works
+//!   that many milliseconds before the answer goes on.
 use serde_json::Value;
 use std::{
     env, fs,
@@ -75,6 +79,21 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     }
     if answer["spawn"] == true {
         return spawn(script_path(&log));
+    }
+    for wait in answer["slot"].as_array().into_iter().flatten() {
+        let wait = wait.as_u64().unwrap();
+        thread::sleep(Duration::from_millis(wait));
+        if let Some(waits) = env::var_os("FACTORY_RUNNER_WAITS") {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(waits)
+                .unwrap();
+            writeln!(file, "{}", Duration::from_millis(wait).as_secs_f64()).unwrap();
+        }
+    }
+    if let Some(work) = answer["work"].as_u64() {
+        thread::sleep(Duration::from_millis(work));
     }
     if let Some(dir) = answer["commit"].as_str() {
         let dir = Path::new(dir);

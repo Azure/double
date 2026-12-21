@@ -70,6 +70,14 @@ const TESTS: &[harness::Test] = &[
         timeout::time_limit_stops_the_whole_process_tree,
     ),
     (
+        "slot_waits_do_not_count_toward_the_time_limit",
+        timeout::slot_waits_do_not_count_toward_the_time_limit,
+    ),
+    (
+        "work_past_the_time_limit_is_stopped_despite_slot_waits",
+        timeout::work_past_the_time_limit_is_stopped_despite_slot_waits,
+    ),
+    (
         "invalid_time_limit_leaves_a_new_run_id_free",
         timeout::invalid_time_limit_leaves_a_new_run_id_free,
     ),

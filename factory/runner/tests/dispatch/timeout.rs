@@ -64,6 +64,44 @@ pub(crate) fn time_limit_stops_the_whole_process_tree() {
     );
 }
 
+/// The dispatch program waits six seconds in two turns for a shared slot, past the one-minute
+/// limit that the test shortens to four seconds, then works half a second. The waits it
+/// reported don't count toward the limit, so the runner lets it finish and the step passes.
+pub(crate) fn slot_waits_do_not_count_toward_the_time_limit() {
+    let scratch = Scratch::new("slot-wait");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "slot": [3000, 3000], "work": 500, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("waited", "5");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("waited");
+    assert_eq!(status["status"], "complete", "{status:#}");
+    assert_eq!(status["budget"]["spent"], 1);
+}
+
+/// The dispatch program waits one second for a slot, then works twelve, past the four-second
+/// limit with the wait left out. The runner stops it at the limit and says it didn't count
+/// the wait.
+pub(crate) fn work_past_the_time_limit_is_stopped_despite_slot_waits() {
+    let scratch = Scratch::new("slot-wait-limit");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "slot": [1000], "work": 12000, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("overran", "5");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let status = scratch.status("overran");
+    let actual = status["repairs"][0]["actual"].as_str().unwrap();
+    assert!(actual.contains("1 minute limit"), "{actual}");
+    assert!(
+        actual.contains("not counting 1 second it reported waiting"),
+        "{actual}"
+    );
+}
+
 /// The settings outside the range, each with the run it is tried on.
 const INVALID: [(&str, &str); 2] = [("0", "zero"), ("61", "sixty-one")];
 

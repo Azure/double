@@ -19,6 +19,8 @@
 //! amount, since nothing it started can spend any more. A
 //! program that gave the agent its prompt in a file, because it was too long for a command
 //! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
+//! The time limit leaves out the waits for shared resources that the program and the processes
+//! it starts report in the file `FACTORY_RUNNER_WAITS` names.
 mod tree;
 
 use super::{
@@ -42,6 +44,11 @@ const DETAIL: usize = 4096;
 
 /// How often the runner checks whether the dispatch program has finished.
 const POLL: Duration = Duration::from_millis(200);
+
+/// The environment variable that names the file in which the dispatch program, and every
+/// process it starts, reports each finished wait for a shared resource, such as a slot on a
+/// container engine that several runs take turns on.
+const WAITS: &str = "FACTORY_RUNNER_WAITS";
 
 /// Where `drive` stopped.
 #[derive(Debug)]
@@ -99,13 +106,16 @@ fn dispatch(
         order: dir.join("order.json"),
         stdout: dir.join("stdout.log"),
         stderr: dir.join("stderr.log"),
+        waits: dir.join("waits.log"),
+    };
+    let absent = |path: &Path| match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     };
     let prepared = fs::create_dir_all(dir)
         .and_then(|()| fs::write(&files.order, format!("{order:#}\n")))
-        .and_then(|()| match fs::remove_file(&output) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        });
+        .and_then(|()| absent(&output))
+        .and_then(|()| absent(&files.waits));
     if let Err(error) = prepared {
         run.release(&step)?;
         return Err(format!("cannot prepare the work order: {error}"));
@@ -125,7 +135,7 @@ fn dispatch(
         }
     };
     let limit = order["minutes"].as_u64().map(clock::minutes).transpose()?;
-    let status = wait(&mut child, limit).map_err(|error| error.to_string())?;
+    let status = wait(&mut child, limit, &files.waits).map_err(|error| error.to_string())?;
     let report = reported(&files.stdout);
     if matches!(status, Ended::Exited(_)) && report.unstarted() {
         run.release(&step)?;
@@ -157,13 +167,7 @@ fn dispatch(
         _ => report.spent,
     };
     let failure = match status {
-        Ended::Stopped(tree) => Some(format!(
-            "`{shown}` ran past the step's {} minute limit and was stopped{}",
-            order["minutes"],
-            tree.err().map_or_else(String::new, |reason| format!(
-                ", but the processes it started may still run: {reason}"
-            ))
-        )),
+        Ended::Stopped { tree, waited } => Some(stopped(&shown, &order["minutes"], tree, waited)),
         Ended::Exited(status) if !status.success() => Some(format!(
             "`{shown}` exited with {status}{}",
             tail(&files.stderr)
@@ -193,6 +197,8 @@ struct Files {
     order: PathBuf,
     stdout: PathBuf,
     stderr: PathBuf,
+    /// The file `FACTORY_RUNNER_WAITS` names.
+    waits: PathBuf,
 }
 
 /// Starts the program with the order file as its last argument. Its output streams go to
@@ -211,6 +217,7 @@ fn start(
         .args(args)
         .arg(&files.order)
         .current_dir(workdir)
+        .env(WAITS, &files.waits)
         .stdin(Stdio::null())
         .stdout(File::create(&files.stdout)?)
         .stderr(File::create(&files.stderr)?);
@@ -221,25 +228,80 @@ fn start(
 /// How a dispatch program ended.
 enum Ended {
     Exited(ExitStatus),
-    /// Stopped at the time limit. `Err` says why the processes it started may still run.
-    Stopped(Result<(), String>),
+    /// Stopped at the time limit. `tree`'s `Err` says why the processes it started may still
+    /// run. `waited` is how long it reported waiting for shared resources, which the limit
+    /// didn't count.
+    Stopped {
+        tree: Result<tree::Stopped, String>,
+        waited: Duration,
+    },
 }
 
 /// Waits for the child to exit. Past `limit`, stops it with the processes it started. The
-/// wait is counted in polls, which keeps the clock out of the runner and makes the limit a
-/// lower bound.
-fn wait(child: &mut std::process::Child, limit: Option<Duration>) -> std::io::Result<Ended> {
+/// time is counted in polls, which keeps the clock out of the runner and makes the limit a
+/// lower bound. The waits for shared resources that `waits` reports don't count: when the
+/// polls reach the limit, the runner reads the file and moves the limit on by their total, so
+/// a step queued behind other runs gets its whole limit for its own work. A wait counts until
+/// it ends and is reported.
+fn wait(
+    child: &mut std::process::Child,
+    limit: Option<Duration>,
+    waits: &Path,
+) -> std::io::Result<Ended> {
+    let mut ran = Duration::ZERO;
     let mut waited = Duration::ZERO;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Ended::Exited(status));
         }
-        if limit.is_some_and(|limit| waited >= limit) {
-            return Ok(Ended::Stopped(tree::stop(child)?));
+        if let Some(limit) = limit
+            && ran >= limit.saturating_add(waited)
+        {
+            waited = reported_waits(waits);
+            if ran >= limit.saturating_add(waited) {
+                let tree = tree::stop(child)?;
+                return Ok(Ended::Stopped { tree, waited });
+            }
         }
         thread::sleep(POLL);
-        waited += POLL;
+        ran += POLL;
     }
+}
+
+/// The total of the waits reported in `file`, one a line, each a number of seconds. A line
+/// still being written, without its line break, and a line that isn't a number of seconds
+/// count nothing.
+fn reported_waits(file: &Path) -> Duration {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let complete = text.rfind('\n').map_or("", |end| &text[..end]);
+    complete
+        .lines()
+        .filter_map(|line| Duration::try_from_secs_f64(line.trim().parse().ok()?).ok())
+        .fold(Duration::ZERO, Duration::saturating_add)
+}
+
+/// The repair task's account of a program stopped at the step's time limit of `minutes`.
+fn stopped(
+    shown: &str,
+    minutes: &Value,
+    tree: Result<tree::Stopped, String>,
+    waited: Duration,
+) -> String {
+    let waited = match waited.as_secs() {
+        0 => String::new(),
+        1 => ", not counting 1 second it reported waiting for shared resources".to_owned(),
+        seconds => {
+            format!(", not counting {seconds} seconds it reported waiting for shared resources")
+        }
+    };
+    let rest = match tree {
+        Ok(tree::Stopped::All) => String::new(),
+        Ok(tree::Stopped::Exited) => ", together with the processes it started that still \
+                                      ran; the others had already exited"
+            .to_owned(),
+        Err(reason) => format!(", but the processes it started may still run: {reason}"),
+    };
+    format!("`{shown}` ran past the step's {minutes} minute limit{waited} and was stopped{rest}")
 }
 
 /// What the dispatch program of the pending attempt reported before the runner process that
