@@ -8,6 +8,7 @@ use std::sync::Arc;
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
 use azure_double_provider::authority;
+use azure_double_provider::resources::Resources;
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, Authorizer, Call, Gate, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
@@ -49,6 +50,8 @@ pub(super) struct Served {
     requests: Arc<Requests>,
     /// The one authorization point, which each provider call reaches through its gate.
     authorizer: Arc<dyn Authorizer>,
+    /// The instance's resource index, which each gate asks about Resource Manager writes.
+    resources: Resources,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
     service_clock: ServiceClock,
@@ -72,6 +75,7 @@ impl Served {
             providers,
             requests: services.requests,
             authorizer: services.authorizer,
+            resources: services.resources,
             clock: SystemClock::new(),
             service_clock: services.service_clock,
             identity_header,
@@ -141,6 +145,12 @@ impl Served {
             query: request.uri().query().map(str::to_owned),
             at: self.clock.now(),
         }
+    }
+
+    /// The gate of one provider call: the authorization point, and the resource index it asks
+    /// about Resource Manager writes.
+    fn gate(&self) -> Gate {
+        Gate::new(Arc::clone(&self.authorizer)).with_resources(self.resources.clone())
     }
 
     /// Answers a request that arrived on the listener for `host`, and says what answered it.
@@ -237,11 +247,10 @@ impl Served {
         };
         let request = Request::from_parts(parts, body);
         let origins = Arc::clone(&self.origins);
-        let authorizer = Arc::clone(&self.authorizer);
+        let gate = self.gate();
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
         let handled = tokio::task::spawn_blocking(move || {
-            let gate = Gate::new(authorizer);
             let call = Call::new(id, &params, &request, &origins, &gate);
             provider.handle(&call)
         })

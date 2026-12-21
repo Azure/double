@@ -230,6 +230,7 @@ fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>
                 service_clock: ServiceClock::new(),
                 requests: Arc::new(Requests::default()),
                 authorizer,
+                resources: azure_double_provider::resources::Resources::default(),
             },
             None,
             CloudProfile::public(),

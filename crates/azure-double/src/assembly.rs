@@ -66,10 +66,11 @@ impl Assembly {
         let requests = Arc::new(Requests::default());
         let capture: Arc<dyn Capture> = Arc::clone(&requests) as Arc<dyn Capture>;
         let flags = Flags::new();
+        let resources = Resources::default();
         let platform = Handles::new()
             .with(&CAPTURE, capture)
             .with(&FEATURE_FLAGS, flags.clone())
-            .with(&RESOURCES, Resources::default());
+            .with(&RESOURCES, resources.clone());
         let platform = if listening {
             platform.with(&LISTENING, ())
         } else {
@@ -99,6 +100,7 @@ impl Assembly {
             service_clock: clock,
             requests,
             authorizer: Arc::new(Standard),
+            resources,
         };
         Ok(Self {
             providers,

@@ -15,6 +15,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::http::Method;
+use crate::resources::Resources;
 use crate::{Host, Request, Response};
 
 /// The object ID of [`Principal::accept_all`]. It is fixed and obviously synthetic.
@@ -143,6 +145,9 @@ pub enum Reason {
         /// The stage of the check that refused.
         overridden: Stage,
     },
+    /// The authorizer let the request through, and the scope that holds the resource refuses the
+    /// write, as a resource group whose delete is in progress does. See [`Gate::decide`].
+    Scope,
 }
 
 /// The core's decision. A provider answers as it says.
@@ -209,6 +214,7 @@ impl Authorizer for Standard {
 pub struct Gate {
     authorizer: Arc<dyn Authorizer>,
     overridden: Arc<AtomicBool>,
+    resources: Resources,
 }
 
 impl Gate {
@@ -218,7 +224,16 @@ impl Gate {
         Self {
             authorizer,
             overridden: Arc::new(AtomicBool::new(false)),
+            resources: Resources::default(),
         }
+    }
+
+    /// This gate, asking the [`Scopes`](crate::resources::Scopes) registered with `resources`
+    /// about each Resource Manager `PUT` its authorizer lets through. The server builds each gate
+    /// with the instance's index.
+    #[must_use]
+    pub fn with_resources(self, resources: Resources) -> Self {
+        Self { resources, ..self }
     }
 
     /// A gate over [`Standard`], for a test that builds a [`Call`](crate::Call) without the
@@ -231,8 +246,31 @@ impl Gate {
 
     /// Asks the authorizer, and remembers when its decision is an override of the provider's
     /// verdict.
+    ///
+    /// When the authorizer lets a control-plane `PUT` on Resource Manager through, the gate then
+    /// asks the registered [`Scopes`](crate::resources::Scopes) about the request path, and a
+    /// scope that refuses the write turns the decision into a denial with the scope's answer and
+    /// [`Reason::Scope`]. The question comes after the authorizer's, so a caller the authorizer
+    /// refuses learns nothing about the scope, and before the provider changes anything, so every
+    /// provider that asks its gate gets the same refusal.
     pub fn decide(&self, ask: Ask<'_>) -> Decision {
+        let request = ask.request;
+        let write = ask.plane == Plane::Control
+            && ask.host == Host::ResourceManager
+            && request.method() == Method::PUT;
         let decision = self.authorizer.decide(ask);
+        let decision = match decision {
+            Decision::Allow { .. } if write => {
+                match self.resources.refuse_write(request.uri().path()) {
+                    Some(response) => Decision::Deny {
+                        response,
+                        reason: Reason::Scope,
+                    },
+                    None => decision,
+                }
+            }
+            decision => decision,
+        };
         let (Decision::Allow { reason, .. } | Decision::Deny { reason, .. }) = &decision;
         if matches!(reason, Reason::AcceptAll { .. }) {
             self.overridden.store(true, Ordering::Release);

@@ -1054,17 +1054,7 @@ fn a_group_that_holds_a_vault_is_not_deleted() {
     let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
     assert_eq!(created.status, 201, "{}", created.body);
     let vault = vault("holder", "held-vault");
-    let made = server.send(
-        "PUT",
-        &vault,
-        &json!({"location": "westus", "properties": {
-            "tenantId": TENANT,
-            "sku": {"family": "A", "name": "standard"},
-            "enableRbacAuthorization": false,
-            "accessPolicies": [{"tenantId": TENANT, "objectId": CLIENT,
-                "permissions": {"secrets": ["all"]}}]}}),
-        Some(&token),
-    );
+    let made = server.send("PUT", &vault, &vault_body(), Some(&token));
     assert_eq!(made.status, 201, "{}", made.body);
 
     let refused = server.send("DELETE", &path, &Value::Null, Some(&token));
@@ -1085,6 +1075,60 @@ fn a_group_that_holds_a_vault_is_not_deleted() {
     assert_eq!(deleted.status, 202, "{}", deleted.body);
     server.set_time(&instant(ISSUED_SECONDS + 10));
     assert_eq!(server.read(FIRST, "holder", &token), 404);
+}
+
+/// While a group's delete runs, Resource Manager refuses a vault `PUT` into it, in any letter
+/// case, with the `409 ResourceGroupBeingDeleted` an Azure PowerShell recording shows for a Redis
+/// cache `PUT` into a group being deleted, before Key Vault writes anything. No vault exists, so
+/// the delete finishes: its poll is `200` and the group is gone.
+#[test]
+fn a_vault_put_into_a_group_being_deleted_is_refused() {
+    let server = Server::start();
+    let token = server.token();
+    let path = group(FIRST, "draining");
+    let created = server.send("PUT", &path, &json!({"location": "westus"}), Some(&token));
+    assert_eq!(created.status, 201, "{}", created.body);
+    let deleted = server.send("DELETE", &path, &Value::Null, Some(&token));
+    assert_eq!(deleted.status, 202, "{}", deleted.body);
+    let origin = server.instance.endpoint("resourceManager");
+    let poll = deleted
+        .header("location")
+        .and_then(|link| link.strip_prefix(origin.trim_end_matches('/')))
+        .expect("a link on this server")
+        .to_owned();
+
+    for name in ["draining", "DRAINING"] {
+        let vault = vault(name, "late-vault");
+        let refused = server.send("PUT", &vault, &vault_body(), Some(&token));
+        assert_eq!(refused.status, 409, "{}", refused.body);
+        assert_eq!(refused.header("x-ms-failure-cause"), Some("gateway"));
+        assert_eq!(
+            refused.json(),
+            json!({"error": {"code": "ResourceGroupBeingDeleted", "message": format!(
+                "The resource group '{name}' is in deprovisioning state and cannot perform \
+                 this operation.")}})
+        );
+        let read = server.send("GET", &vault, &Value::Null, Some(&token));
+        assert_eq!(read.status, 404, "{}", read.body);
+    }
+    let running = server.send("GET", &poll, &Value::Null, Some(&token));
+    assert_eq!(running.status, 202, "{}", running.body);
+
+    server.set_time(&instant(ISSUED_SECONDS + 10));
+    let done = server.send("GET", &poll, &Value::Null, Some(&token));
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!(server.read(FIRST, "draining", &token), 404);
+}
+
+/// A vault's body: a standard vault in the first tenant whose access policy lets the client read
+/// and write secrets.
+fn vault_body() -> Value {
+    json!({"location": "westus", "properties": {
+        "tenantId": TENANT,
+        "sku": {"family": "A", "name": "standard"},
+        "enableRbacAuthorization": false,
+        "accessPolicies": [{"tenantId": TENANT, "objectId": CLIENT,
+            "permissions": {"secrets": ["all"]}}]}})
 }
 
 /// The days since 1970-01-01 as a proleptic Gregorian (year, month, day).

@@ -66,9 +66,12 @@ impl ResourceManager {
     }
 
     /// Reads which resources each provider holds from `resources`, so a group that still holds
-    /// one isn't deleted. Without it, no provider's resources are known.
+    /// one isn't deleted, and registers the groups with it as scopes, so the gate of every
+    /// provider refuses a write to a resource in a group whose delete is in progress. Without it,
+    /// no provider's resources are known.
     #[must_use]
     pub fn with_resources(self, resources: Resources) -> Self {
+        resources.govern("resourceGroups", self.groups.scopes(self.clock.clone()));
         Self { resources, ..self }
     }
 }

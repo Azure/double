@@ -2,14 +2,21 @@
 //!
 //! A provider that keeps resources under resource groups registers what it holds with the
 //! instance's one [`Resources`], which the platform supplies as [`RESOURCES`]. The Resource
-//! Manager asks it before it deletes a group, so a group that still holds a resource of any
-//! provider isn't deleted while the resource stays reachable.
+//! Manager asks it before it deletes a group, and again when the delete would finish, so a group
+//! that still holds a resource of any provider isn't deleted while the resource stays reachable.
+//!
+//! A provider that keeps scopes, as Resource Manager keeps resource groups, registers
+//! [`Scopes`] with the same index. The instance's [`Gate`](crate::Gate) asks it about every
+//! Resource Manager `PUT` that its authorizer lets through, before the provider that serves the
+//! resource changes anything, so a scope that refuses writes, such as a group whose delete is in
+//! progress, refuses them for every provider in one place.
 
 use std::fmt;
 use std::sync::Arc;
 
 use azure_double_state::{Precondition, Store};
 
+use crate::Response;
 use crate::registry::Handle;
 
 /// The instance's one index of resource holders, which the platform supplies.
@@ -20,6 +27,14 @@ pub trait Holdings: Send + Sync {
     /// Whether a resource this provider holds has a resource ID that starts with `scope`
     /// followed by `/`, compared without regard to case, as Resource Manager compares IDs.
     fn any_under(&self, scope: &str) -> bool;
+}
+
+/// What one provider that keeps scopes says about a write to a resource in one of them.
+pub trait Scopes: Send + Sync {
+    /// The answer to a request that writes the resource at the request path `path`, when the
+    /// scope that holds it refuses the write now, or `None` when the write may go on. `resources`
+    /// is the instance's index, for a scope whose state depends on what it holds.
+    fn refuse_write(&self, path: &str, resources: &Resources) -> Option<Response>;
 }
 
 /// Every provider's [`Holdings`], by the name each registered under. Every clone reads and
@@ -48,6 +63,7 @@ pub trait Holdings: Send + Sync {
 #[derive(Clone, Default)]
 pub struct Resources {
     holders: Arc<Store<Arc<dyn Holdings>>>,
+    scopes: Arc<Store<Arc<dyn Scopes>>>,
 }
 
 impl fmt::Debug for Resources {
@@ -58,8 +74,15 @@ impl fmt::Debug for Resources {
             .iter()
             .map(|(name, _)| name.to_owned())
             .collect();
+        let scopes: Vec<String> = self
+            .scopes
+            .snapshot()
+            .iter()
+            .map(|(name, _)| name.to_owned())
+            .collect();
         f.debug_struct("Resources")
             .field("holders", &names)
+            .field("scopes", &scopes)
             .finish()
     }
 }
@@ -78,6 +101,22 @@ impl Resources {
             .snapshot()
             .iter()
             .any(|(_, holdings)| holdings.value.any_under(scope))
+    }
+
+    /// Registers `scopes` under `name`, replacing what `name` registered before.
+    pub fn govern(&self, name: &str, scopes: Arc<dyn Scopes>) {
+        // An unconditional write can't fail.
+        let _ = self.scopes.put(name, scopes, Precondition::None);
+    }
+
+    /// The answer of the first registered [`Scopes`] that refuses a write to the resource at
+    /// `path`, or `None` when none does.
+    #[must_use]
+    pub fn refuse_write(&self, path: &str) -> Option<Response> {
+        self.scopes
+            .snapshot()
+            .iter()
+            .find_map(|(_, scopes)| scopes.value.refuse_write(path, self))
     }
 }
 
