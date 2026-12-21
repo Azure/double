@@ -49,7 +49,7 @@
         "agent": { "$ref": "#/$defs/text" },
         "workflow": { "$ref": "#/$defs/identifier" },
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
-        "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself; `{input:STEP}` for it is `none` until then." },
+        "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself, skipping a question result that has `reply_question`; `{input:STEP}` for it is `none` until then." },
         "ask_again_after_commit": { "type": "boolean", "description": "Only for an agent step. When the step's check exits with status 3 after the attempt moved `HEAD`, the step is asked once more for the result that describes that commit, instead of taking the failure transition and counting the attempt. Without it, status 3 is an ordinary failure." },
         "output_schema": { "$ref": "#/$defs/text", "description": "A JSON Schema file, relative to the workflow file." },
         "validation": { "$ref": "#/$defs/argv" },
