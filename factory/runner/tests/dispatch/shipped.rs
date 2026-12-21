@@ -195,7 +195,9 @@ pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
     let discovery = format!("discover-behavior={}", discovery.display());
     let scope = format!("select-scope={}", scope.display());
     let args = ["--workflow", "flow.yaml", "--budget", "20"];
-    let inputs = ["--input", &scenarios, "--input", &discovery, "--input", &scope];
+    let inputs = [
+        "--input", &scenarios, "--input", &discovery, "--input", &scope,
+    ];
     let args = [&args[..], &inputs[..]].concat();
     let out = scratch.launch("shipped-unlisted", &args);
     let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));

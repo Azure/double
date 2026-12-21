@@ -9,7 +9,7 @@ use crate::{
     scope::{items, text},
     workflow,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// The defect code that names a question the run can't answer.
@@ -43,7 +43,7 @@ pub(crate) fn asked<'v>(
     let routes = workflow::route_backs(workflow, step)?;
     let asks_one = routes
         .iter()
-        .any(|(_, when)| !question.is_empty() && expected(question, when) == *output);
+        .any(|(_, when)| !question.is_empty() && asks_at(output, question, when));
     if !asks_one {
         let listed: Vec<String> = routes
             .iter()
@@ -128,12 +128,68 @@ fn repeats<'v>(
     defects
 }
 
-/// The question result that asks `question` at the output pointer `when`.
-fn expected(question: &str, when: &str) -> Value {
-    let mut value = json!([{ "question": question }]);
-    for key in when.trim_start_matches('/').rsplit('/') {
-        value = Value::Object(Map::from_iter([(key.to_owned(), value)]));
+/// Whether `output` is the question result that asks `question` at the output pointer `when`:
+/// besides `reply_question`, it holds one key at each level down to `[{"question": question}]`,
+/// and `when` reads that value as the runner reads a branch's pointer, with `~1` and `~0` decoded.
+fn asks_at(output: &Value, question: &str, when: &str) -> bool {
+    let mut rest = output.clone();
+    let Some(fields) = rest.as_object_mut() else {
+        return false;
+    };
+    fields.remove("reply_question");
+    let mut node = &rest;
+    while let Some(fields) = node.as_object() {
+        let mut values = fields.values();
+        match (values.next(), values.next()) {
+            (Some(value), None) => node = value,
+            _ => return false,
+        }
     }
-    value["reply_question"] = json!(question);
-    value
+    let asked = json!([{ "question": question }]);
+    *node == asked && output.pointer(when) == Some(&asked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_at;
+    use serde_json::json;
+
+    const QUESTION: &str = "Does List page?";
+
+    #[test]
+    fn escaped_pointer_names_the_decoded_key() {
+        let decoded = json!({
+            "reply_question": QUESTION,
+            "questions": { "service/behavior": [{ "question": QUESTION }] }
+        });
+        assert!(asks_at(&decoded, QUESTION, "/questions/service~1behavior"));
+        let literal = json!({
+            "reply_question": QUESTION,
+            "questions": { "service~1behavior": [{ "question": QUESTION }] }
+        });
+        assert!(!asks_at(&literal, QUESTION, "/questions/service~1behavior"));
+        let tilde = json!({
+            "reply_question": QUESTION,
+            "questions": { "a~1b": [{ "question": QUESTION }] }
+        });
+        assert!(asks_at(&tilde, QUESTION, "/questions/a~01b"));
+        assert!(!asks_at(&tilde, QUESTION, "/questions/a~1b"));
+    }
+
+    #[test]
+    fn question_result_holds_only_the_question() {
+        let when = "/needs_evidence/select-scope";
+        let asked = json!({
+            "reply_question": QUESTION,
+            "needs_evidence": { "select-scope": [{ "question": QUESTION }] }
+        });
+        assert!(asks_at(&asked, QUESTION, when));
+        assert!(!asks_at(&asked, "Another?", when));
+        let mut extra = asked.clone();
+        extra["scenarios"] = json!([]);
+        assert!(!asks_at(&extra, QUESTION, when));
+        let mut sibling = asked.clone();
+        sibling["needs_evidence"]["discover-behavior"] = json!([]);
+        assert!(!asks_at(&sibling, QUESTION, when));
+    }
 }

@@ -943,3 +943,78 @@ pub(crate) fn only_steps_that_route_back_are_told_questions_route_back() {
         }
     }
 }
+
+/// A route back whose pointer escapes `/` as `~1` and `~` as `~0` reaches its owner. The workflow
+/// asks scope at `/questions/scope~1use~0case`, the key `scope/use~case`, as the runner reads the
+/// pointer. The real dispatcher writes the recorded decline's question at that key, the build's
+/// check accepts it, the runner routes back to scope, and the build resumes and the run completes.
+pub(crate) fn escaped_route_back_pointer_reaches_its_owner() {
+    let question = declined_question();
+    let scope = scope_answering(
+        question,
+        &json!({
+            "answer": "Build every locked scenario; an unsupported stated requirement stays \
+                       unresolved with its scenario open.",
+            "sources": ["factory/prompts/service-build/open-choices.md"]
+        }),
+    );
+    let answers = [
+        ("select-scope", vec![fixture("select-scope"), scope]),
+        (
+            "build-the-fake",
+            vec![json!(DECLINED), fixture("build-the-fake")],
+        ),
+    ];
+    let walk = Walk::new("walk-escaped-pointer", &fixture("references"), &answers);
+    walk.tree.edit(
+        "factory/workflows/service-build.yaml",
+        "        - when: /scenario_review
+          to: blocked
+        - when: /needs_evidence/select-scope
+          to: select-scope
+          route_back: 3
+        - when: /needs_evidence/discover-behavior
+          to: discover-behavior
+",
+        "        - when: /scenario_review
+          to: blocked
+        - when: /questions/scope~1use~0case
+          to: select-scope
+          route_back: 3
+        - when: /questions/service~1behavior
+          to: discover-behavior
+",
+    );
+    walk.tree.edit(
+        "factory/workflows/schemas/build.schema.json",
+        "    \"needs_evidence\": {",
+        "    \"questions\": {
+      \"type\": \"object\",
+      \"properties\": {
+        \"scope/use~case\": { \"type\": \"array\", \"items\": { \"type\": \"object\" } },
+        \"service/behavior\": { \"type\": \"array\", \"items\": { \"type\": \"object\" } }
+      }
+    },
+    \"needs_evidence\": {",
+    );
+    let out = checked(&walk.run_copilot("rg-escaped"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+        "select-scope",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+    let orders = walk.orders();
+    let asked =
+        fs::read_to_string(orders[4]["inputs"]["build-the-fake"].as_str().unwrap()).unwrap();
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    assert_eq!(
+        asked["questions"]["scope/use~case"][0]["question"], question,
+        "{asked}"
+    );
+}

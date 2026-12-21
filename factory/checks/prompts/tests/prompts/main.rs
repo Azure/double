@@ -158,6 +158,10 @@ const TESTS: &[harness::Test] = &[
         walk::repeated_structured_question_stops_the_run,
     ),
     (
+        "escaped_route_back_pointer_reaches_its_owner",
+        walk::escaped_route_back_pointer_reaches_its_owner,
+    ),
+    (
         "only_steps_that_route_back_are_told_questions_route_back",
         walk::only_steps_that_route_back_are_told_questions_route_back,
     ),

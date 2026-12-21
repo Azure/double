@@ -82,8 +82,8 @@ fn owner<'r>(question: &str, routes: &'r [RouteBack]) -> Option<&'r RouteBack> {
 /// The question result: the question in `reply_question`, and asked of `route`'s step at its
 /// pointer, such as `{"needs_evidence": {"select-scope": [{"question": ...}]}}`.
 fn routed(question: &str, route: &RouteBack) -> Result<Value, String> {
-    let keys: Vec<&str> = route.when.split('/').skip(1).collect();
-    let Some((last, parents)) = keys.split_last().filter(|_| route.when.starts_with('/')) else {
+    let keys = factory_runner::pointer::tokens(&route.when).unwrap_or_default();
+    let Some((last, parents)) = keys.split_last() else {
         return Err(format!(
             "{QUESTION}: the reply ends with a question, `{question}`, and the route back to \
              `{}` asks at `{}`, which isn't a JSON pointer",
@@ -91,9 +91,9 @@ fn routed(question: &str, route: &RouteBack) -> Result<Value, String> {
         ));
     };
     let mut value = json!([{ "question": question }]);
-    value = Value::Object(Map::from_iter([((*last).to_owned(), value)]));
+    value = Value::Object(Map::from_iter([(last.clone(), value)]));
     for key in parents.iter().rev() {
-        value = Value::Object(Map::from_iter([((*key).to_owned(), value)]));
+        value = Value::Object(Map::from_iter([(key.clone(), value)]));
     }
     value["reply_question"] = json!(question);
     Ok(value)
@@ -224,4 +224,28 @@ fn place(text: &str, at: usize) -> (usize, usize) {
     let before = &text[..at];
     let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
     (before.matches('\n').count() + 1, at - line_start + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RouteBack, routed};
+    use serde_json::json;
+
+    #[test]
+    fn routed_question_sits_at_the_decoded_pointer() {
+        let route = RouteBack {
+            to: "discover-behavior".into(),
+            when: "/questions/service~1behavior~01".into(),
+        };
+        let result = routed("Does List page?", &route).unwrap();
+        assert_eq!(
+            result["questions"]["service/behavior~1"],
+            json!([{"question": "Does List page?"}]),
+            "{result}"
+        );
+        assert_eq!(
+            result.pointer(&route.when),
+            Some(&json!([{"question": "Does List page?"}]))
+        );
+    }
 }
