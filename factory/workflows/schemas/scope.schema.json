@@ -19,7 +19,7 @@
           "name": { "$ref": "common.schema.json#/$defs/text" },
           "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
           "method": {
-            "description": "The HTTP method the operation sends. Discovery joins this operation by its name, or by method and path when the contract publishes no operation ID. An operation in another protocol has no method.",
+            "description": "The HTTP method the operation sends. Discovery matches operations in the same protocol by name. For HTTP, matching the method and path also works. An operation in another protocol has no method.",
             "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"]
           },
           "path": {
