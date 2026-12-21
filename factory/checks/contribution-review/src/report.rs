@@ -85,7 +85,7 @@ impl Review {
                         docs: Vec::new(),
                     }),
                 },
-                Kind::Test | Kind::Docs if change.status != "deleted" => {
+                Kind::Test | Kind::Docs if !matches!(change.status, "deleted" | "conflicted") => {
                     support.push((change, class.kind, package));
                 }
                 Kind::Test | Kind::Docs | Kind::Other => {}
@@ -182,7 +182,7 @@ impl Review {
                 format!(
                     "Re-review since `{}` ({}). The code, test, and documentation sections list only \
                      the files the fix changed since that head, without changes that came from \
-                     base. Rule files list every one the branch changes.",
+                     base. Maintainer review required lists every rule file the branch changes.",
                     since.name,
                     short(&since.commit)
                 ),

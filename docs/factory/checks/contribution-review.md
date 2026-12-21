@@ -38,7 +38,7 @@ The report names the earlier head in a line after the revision line. The rule ha
 - Code, test, and documentation completeness is judged on those files alone, so a fix that changes code needs its own test update and documentation update.
 - Maintainer review required still lists every rule file the branch changes from its merge base with base, whether or not the fix touched it, because a maintainer approves the whole pull request in every round.
 
-An unknown `--since` revision fails like an unknown `--base`. A fix with no changes reports `The fix changed no files.`
+An unknown `--since` revision fails like an unknown `--base`. The `--since` option needs Git 2.40 or later, which added `merge-tree --write-tree --merge-base=`. A path where applying the earlier change conflicts is shown as `conflicted` under other changes, even when the fix also changed it, and never counts as a test or documentation update. A fix with no changes reports `The fix changed no files.`
 
 ## Read the report
 

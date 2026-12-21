@@ -97,7 +97,9 @@ pub fn changes(from: &str, to: &str) -> Result<Vec<Change>, String> {
 /// would be if the fix had changed nothing. A path is in the fix when the later head differs from
 /// that result at the path, or when applying the change conflicts there. Changes that came from
 /// the target through a rebase or a merge are in `new_from`, so they match on both sides, and
-/// the position of every changed line counts.
+/// the position of every changed line counts. A path where the apply conflicts has the status
+/// `conflicted`, even when the later head also changed it, and never counts as a test or
+/// documentation update.
 pub fn fix_changes(
     old_from: &str,
     old_head: &str,
@@ -127,11 +129,12 @@ pub fn fix_changes(
     };
     let mut fixed = changes(&tree, new_head)?;
     for path in conflicted {
-        if !fixed.iter().any(|change| change.path == path) {
-            fixed.push(Change {
+        match fixed.iter_mut().find(|change| change.path == path) {
+            Some(change) => change.status = "conflicted",
+            None => fixed.push(Change {
                 path,
-                status: "changed",
-            });
+                status: "conflicted",
+            }),
         }
     }
     fixed.sort_by(|a, b| a.path.cmp(&b.path));

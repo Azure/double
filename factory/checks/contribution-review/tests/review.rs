@@ -569,6 +569,45 @@ fn re_review_reports_a_fix_that_changes_code_without_a_test() {
 
 const EXTRA: &str = "crates/widget/src/extra.rs";
 
+/// A rebase that resolves an overlapping change by hand leaves a conflicted path. The check
+/// lists it as conflicted, but it doesn't count as the fix's test.
+#[test]
+fn re_review_lists_a_conflicted_path_without_counting_it_as_a_test() {
+    let repo = project("since-conflict");
+    repo.git(&["switch", "--quiet", "--create", "feature", "base"]);
+    repo.commit(&[CODE, TEST, DOCS]);
+    let reviewed = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.commit(&[(
+        TEST.0,
+        "#[test]\nfn counts() {\n    assert_eq!(widget::count(), 7);\n}\n",
+    )]);
+    repo.git(&["switch", "--quiet", "feature"]);
+    let rebase = repo
+        .command(Path::new("git"))
+        .args(["rebase", "--quiet", "main"])
+        .output()
+        .unwrap();
+    assert!(!rebase.status.success(), "the rebase should stop");
+    repo.write(
+        TEST.0,
+        "#[test]\nfn counts() {\n    assert_eq!(widget::count(), 7 - 5);\n}\n",
+    );
+    repo.git(&["add", TEST.0]);
+    repo.git(&["-c", "core.editor=true", "rebase", "--continue"]);
+    repo.commit(&[(CODE.0, "pub fn count() -> u32 {\n    3\n}\n")]);
+    let (out, report) = repo.review_since("main", "feature", &reviewed);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}\n{report}");
+    assert_eq!(
+        items(&report, "Other changes"),
+        ["- `crates/widget/tests/count.rs` (conflicted)"],
+        "{report}"
+    );
+    let code = section(&report, "Code changes");
+    assert!(code.contains(&"- Tests: none"), "{report}");
+}
+
 /// A project whose base also holds `extra.rs`, a file that rounds of review change.
 fn project_with_extra(name: &str, text: &str) -> Repo {
     let repo = project(name);

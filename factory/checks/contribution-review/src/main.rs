@@ -6,7 +6,8 @@
 //! With `--since <previously reviewed head>`, it reports a re-review. The earlier branch change,
 //! from its merge base with base to the earlier head, is applied to head's merge base with base.
 //! A file is in the fix when head differs from that result at the path, or applying the change
-//! conflicts there. Changes that came from base through a rebase or a merge are in head's merge
+//! conflicts there, and a conflicted path doesn't count as a test or
+//! documentation update. Changes that came from base through a rebase or a merge are in head's merge
 //! base, so they never count, and the position of each changed line does. Test and documentation
 //! completeness is judged on the fix's files alone. Rule files are the exception: they list
 //! every rule file the branch changes from its merge base, because a maintainer approves the whole
