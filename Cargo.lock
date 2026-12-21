@@ -277,7 +277,13 @@ dependencies = [
 name = "azure-double-managed-identity"
 version = "0.1.0"
 dependencies = [
+ "azure-double-ambient",
+ "azure-double-directory",
+ "azure-double-entra",
  "azure-double-provider",
+ "azure-double-state",
+ "percent-encoding",
+ "serde_json",
 ]
 
 [[package]]
