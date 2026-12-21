@@ -455,24 +455,34 @@ The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A 
 
 ### Follow the log
 
-A reader that follows the log, such as a view that draws each request as it's answered, reads it forward by sequence. Each request has a sequence: its number in the log, counting from 1, the same number an Activity Log event's `properties.requestSequence` gives. With `--after <sequence>`, the list holds the requests after that one, oldest first, and each entry adds its `sequence` and, when the answer carried a GUID in `x-ms-correlation-request-id`, its `correlationId`. Start with `--after 0`, then pass the sequence of the last entry you read. An empty page means the log holds no later request, so send the same `--after` again to poll.
+A reader that follows the log, such as a view that draws each request as it's answered, reads it forward by sequence. Each request has a sequence: its number in the log, counting from 1, the same number an Activity Log event's `properties.requestSequence` gives. With `--after <sequence>`, the list holds the requests after that one, oldest first, and each entry adds its `sequence` and, when the answer carried a GUID in `x-ms-correlation-request-id`, its `correlationId`. Start with `--after 0`, then pass the sequence of the last entry you read. If a page is empty, poll again with the same cursor.
 
-In this run, a client reads `/v1.0/me` from Microsoft Graph without a token, `azure-double fault set` adds a rule named `arm-busy` that answers with an `x-ms-correlation-request-id` header, and a client's `PUT` of a resource group meets that rule. The second page ends with the first `request list` call:
+A request takes its sequence when its answer is ready and enters the log a moment later. A page stops before an earlier request that can still enter the log. Filters can omit entries, and polling can't recover entries the ring has overwritten: once a request leaves the log, the next page starts at the oldest one the log still holds.
 
-```console
-$ azure-double request list --after 0 --limit 2 --output json
-[{"answeredBy":"route:me","durationMs":1,"host":"graph","method":"GET","path":"/v1.0/me","query":"$select=REDACTED","sequence":1,"status":401,"time":"2026-12-21T13:27:02.070Z"},{"answeredBy":"management","durationMs":0,"host":"portal","method":"PUT","path":"/api/management/faults/arm-busy","query":"","sequence":2,"status":200,"time":"2026-12-21T13:27:02.088Z"}]
-$ azure-double request list --after 2 --limit 2 --output json
-[{"answeredBy":"fault:arm-busy","correlationId":"3f2c8a5e-0000-4000-8000-000000000001","durationMs":0,"host":"resourceManager","method":"PUT","path":"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1","query":"api-version=2021-04-01","sequence":3,"status":409,"time":"2026-12-21T13:27:02.111Z"},{"answeredBy":"management","durationMs":0,"host":"portal","method":"GET","path":"/api/management/requests","query":"limit=REDACTED&after=REDACTED","sequence":4,"status":200,"time":"2026-12-21T13:27:02.126Z"}]
+To read two pages, start Azure Double with a port option for each listener. A port option serves its listener over plain HTTP, so `curl` needs no certificate:
+
+```shell
+azure-double start --portal-port 7400 --resource-manager-port 7401 --authority-port 7402 --graph-port 7403 --key-vault-port 7404
 ```
 
-The same page over HTTP is `GET /api/management/requests?after=2&limit=2`. A request takes its sequence when its answer is ready and appears in the log a moment later, so a page with `--after` ends before a request that has its sequence but isn't in the log, and the next page starts with it. The filters apply after that, so a filter never skips past such a request. Once a request leaves the log, the next page starts at the oldest one the log still holds.
+From another terminal, read `/v1.0/me` from Microsoft Graph without a token, add a fault rule named `arm-busy` that answers a resource group `PUT` with `409` and an `x-ms-correlation-request-id` header, send that `PUT`, and read the log forward two requests at a time:
+
+```shell
+curl -s -o /dev/null -w '%{http_code}\n' 'http://localhost:7403/v1.0/me?$select=displayName'
+azure-double fault set --name arm-busy --host resourceManager --method PUT --path '/subscriptions/*/resourceGroups/*' --status 409 --body '{"error":{"code":"Conflict","message":"The resource group is busy."}}' --header x-ms-correlation-request-id=3f2c8a5e-0000-4000-8000-000000000001 --count 1
+curl -s -o /dev/null -w '%{http_code}\n' -X PUT 'http://localhost:7401/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1?api-version=2021-04-01'
+azure-double request list --after 0 --limit 2 --output json
+azure-double request list --after 2 --limit 2 --output json
+curl -s 'http://127.0.0.1:7400/api/management/requests?after=2&limit=2'
+```
+
+The first page holds requests 1 and 2: the Graph read, which `route:me` answered with `401`, and the `fault set` call, a `PUT` on the `portal` host that `management` answered with `200`. The second page holds request 3 and request 4. Request 3 is the resource group `PUT`, with `status` `409`, `answeredBy` `fault:arm-busy`, and the rule's header value as its `correlationId`. Request 4 is the first `request list` call. The last `curl` reads the same second page over HTTP. Each entry also has the fields that every list shows, such as `time` and `durationMs`.
 
 ### How much it keeps
 
 Azure Double keeps the newest 1,000 entries in memory. When a 1,001st request is answered, the oldest entry goes. Nothing is written to disk unless you ask, and the log empties when Azure Double stops.
 
-To keep every entry, start Azure Double with `--request-log <path>`. It appends each entry to that file as one line of JSON, in the same form and order as the API, and creates the file if it's missing. On Linux and macOS it creates the file readable and writable only by its owner; on Windows the new file takes the permissions of its folder. An existing file keeps its permissions and its earlier lines. If the file can't be opened, `azure-double start` stops before it binds any listener. If a later write fails, Azure Double warns once on standard error, stops writing the file, and keeps the in-memory log.
+To keep every entry, start Azure Double with `--request-log <path>`. It appends each entry to that file as one line of JSON, with the fields that a list without `--after` returns and in the same order as the API, and creates the file if it's missing. On Linux and macOS it creates the file readable and writable only by its owner; on Windows the new file takes the permissions of its folder. An existing file keeps its permissions and its earlier lines. If the file can't be opened, `azure-double start` stops before it binds any listener. If a later write fails, Azure Double warns once on standard error, stops writing the file, and keeps the in-memory log.
 
 ```shell
 azure-double start --request-log requests.jsonl

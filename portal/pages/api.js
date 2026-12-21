@@ -230,13 +230,23 @@ export function table(name, headings, rows, { hiddenCaption = false } = {}) {
         cell instanceof HTMLTableCellElement ? cell : h("td", {}, typeof cell === "object" && !(cell instanceof Node) && !Array.isArray(cell) ? text(cell) : cell)))))));
 }
 
+// A table cell's text, which wraps only at a space or after `&`, `=`, or `/`, so a query or a path
+// breaks between its parts and never inside one, such as at the hyphen in api-version.
+function words(value) {
+  return value.split(/(\s+)/).map((part, index) => (index % 2 === 1 ? part
+    : part.split(/(?<=[&=/])/).filter(Boolean).map((word, at) => [at > 0 && h("wbr"), h("span", { className: "word" }, word)])));
+}
+
 // What an operation answered, as its output kind declares: a list as a table, an item as a
-// description list, and nothing as a sentence.
+// description list, and nothing as a sentence. A table's columns follow the operation's declared
+// fields, as the command's table does, then any field it doesn't declare, such as etag.
 export function shown(operation, value) {
   if (operation.output.kind === "list") {
     if (!value?.length) return h("p", {}, "No items.");
-    const names = [...new Set(value.flatMap((item) => Object.keys(item)))];
-    return table("Result", names, value.map((item) => names.map((name) => text(item[name]))));
+    const present = new Set(value.flatMap((item) => Object.keys(item)));
+    const declared = operation.output.fields.map((field) => field.name).filter((name) => present.has(name));
+    const names = [...new Set([...declared, ...present])];
+    return table("Result", names, value.map((item) => names.map((name) => words(text(item[name])))));
   }
   if (operation.output.kind === "item") {
     return h("dl", {}, Object.entries(value ?? {}).flatMap(([name, item]) => [h("dt", {}, name),

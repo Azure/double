@@ -776,7 +776,7 @@ List the requests the listeners answered, oldest first, with what answered each.
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
 | `--limit <integer>` | `limit` | query | integer | no | At most this many entries: the newest that match, or with after, the oldest that match. |
-| `--after <integer>` | `after` | query | integer | no | Only requests after the one with this sequence, each with its sequence and correlation ID. Send 0 to start, then the sequence of the last request you read. |
+| `--after <integer>` | `after` | query | integer | no | Only requests after the one with this sequence. Each entry includes its sequence and, if available, its correlation ID. Send 0 to start, then the sequence of the last request you read. |
 
 Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 

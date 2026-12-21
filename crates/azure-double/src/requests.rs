@@ -11,8 +11,10 @@
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
 //! management listing declares the operation for any generated page. With `after`, the list reads
-//! forward from a sequence, so a reader that follows the log, such as a view that draws each
-//! request as it's answered, sees every request once and in order. `azure-double start
+//! forward from a sequence for a reader that follows the log, such as a view that draws each
+//! request as it's answered. A reader that gets an empty page polls again with the same cursor. A
+//! page stops before an earlier request that can still enter the log. Filters can omit entries,
+//! and polling can't recover entries the ring has overwritten. `azure-double start
 //! --request-log <path>` also appends each entry to a file as one line of JSON.
 
 use std::fmt;
@@ -79,7 +81,7 @@ const AFTER: Field = Field {
     name: "after",
     kind: Kind::Integer,
     required: false,
-    summary: "Only requests after the one with this sequence, each with its sequence and correlation ID. Send 0 to start, then the sequence of the last request you read.",
+    summary: "Only requests after the one with this sequence. Each entry includes its sequence and, if available, its correlation ID. Send 0 to start, then the sequence of the last request you read.",
 };
 
 const ENTRY: &[Field] = &[
@@ -593,14 +595,14 @@ impl Capture for Requests {
         NonZeroUsize::new(self.slots.len()).expect("a recorder has at least one slot")
     }
 
-    /// The answered requests as the monitor reads them, oldest first. The monitor numbers
-    /// requests from 1, so each sequence is the log's plus one.
+    /// The answered requests as the monitor reads them, oldest first, each with the number that
+    /// the request list shows.
     fn entries(&self) -> Vec<monitor::Entry> {
         self.entries()
             .into_iter()
             .map(|entry| {
                 let seen = monitor::Entry::new(
-                    entry.sequence + 1,
+                    entry.number(),
                     entry.service_time,
                     entry.host,
                     entry.method.as_str(),
@@ -885,6 +887,36 @@ mod tests {
         assert!(
             filtered.is_empty(),
             "a filter must not hide the request that holds 3 back: {filtered:?}"
+        );
+    }
+
+    #[test]
+    fn after_reads_past_a_published_request_the_filters_leave_out() {
+        let requests = Requests::new(10);
+        requests.record(
+            arrival("/a", 0),
+            ending(at(0)),
+            StatusCode::NOT_FOUND,
+            &Answerer::Unrouted,
+        );
+        record_paths(&requests, &["/b"]);
+
+        let filtered = list(
+            &requests,
+            &Map::from_iter([
+                ("after".to_owned(), json!(0)),
+                ("status".to_owned(), json!(200)),
+            ]),
+        );
+
+        let shown: Vec<(&Value, &Value)> = filtered
+            .iter()
+            .map(|entry| (&entry["sequence"], &entry["path"]))
+            .collect();
+        assert_eq!(
+            shown,
+            [(&json!(2), &json!("/b"))],
+            "1 is in the log, so leaving it out mustn't end the page before 2"
         );
     }
 

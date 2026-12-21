@@ -154,6 +154,8 @@ button.primary:hover { background: var(--colorBrandBackgroundHover); border-colo
    it scrolls sideways, and its size containment keeps the table's width from widening the page. */
 .scroll { margin-block: .75rem; overflow-x: auto; contain: inline-size; }
 table { inline-size: 100%; max-inline-size: 72rem; border-collapse: collapse; }
+/* A word in a cell never breaks, even at a hyphen; the cell wraps only where it puts a break. */
+.word { white-space: nowrap; }
 caption { padding-block-end: .5rem; text-align: start; font-weight: var(--fontWeightSemibold); }
 th, td {
   padding: .5rem .75rem;
