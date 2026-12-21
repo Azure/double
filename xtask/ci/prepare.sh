@@ -56,9 +56,11 @@ system() {
 
 # Each attempt allows 20 seconds to open the connection, and stops if the transfer stays below
 # 1 byte per second for 60 seconds. curl can retry up to 5 times.
+# DOWNLOAD_RETRIES and DOWNLOAD_CONNECT_TIMEOUT let a caller that has a fallback give up sooner.
 download() {
   curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-    --connect-timeout 20 --speed-limit 1 --speed-time 60 --retry 5 --retry-all-errors \
+    --connect-timeout "${DOWNLOAD_CONNECT_TIMEOUT:-20}" --speed-limit 1 --speed-time 60 \
+    --retry "${DOWNLOAD_RETRIES:-5}" --retry-all-errors \
     --output "$2" "$1" || return
   echo "$3  $2" | sha256sum --check --strict
 }
@@ -141,7 +143,13 @@ musl() {
   local arch build
   arch=$(machine)
   build=$(mktemp -d)
-  download "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" "$build/musl.tar.gz" "$MUSL_SHA256" ||
+  # musl.libc.org is often unreachable from the runners, and the default retries would wait about
+  # two minutes before the fallback, so this download makes one short attempt.
+  (
+    DOWNLOAD_RETRIES=0
+    DOWNLOAD_CONNECT_TIMEOUT=10
+    download "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" "$build/musl.tar.gz" "$MUSL_SHA256"
+  ) ||
     download "https://deb.debian.org/debian/pool/main/m/musl/musl_$MUSL_VERSION.orig.tar.gz" \
       "$build/musl.tar.gz" "$MUSL_SHA256"
   tar xzf "$build/musl.tar.gz" -C "$build"

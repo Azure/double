@@ -654,24 +654,24 @@ impl Run {
         let removals = self
             .containers
             .iter()
-            .map(|name| ("container", ["rm", "--force", name.as_str()]))
+            // The check reads nothing from a container after its checks end. Most of them run
+            // `sleep infinity` or `tail -f /dev/null`, which ignore SIGTERM as process 1, so the
+            // default stop would wait ten seconds for each one before it killed it.
+            .map(|name| ("container", name, vec!["rm", "--force", "--time", "0"]))
             .chain(
                 self.images
                     .iter()
-                    .map(|name| ("image", ["rmi", "--no-prune", name.as_str()])),
+                    .map(|name| ("image", name, vec!["rmi", "--no-prune"])),
             );
-        for (kind, args) in removals {
+        for (kind, name, mut args) in removals {
+            args.push(name.as_str());
             let remove = self.engine(&args)?;
             let stderr = String::from_utf8_lossy(&remove.stderr);
             let gone = ["no such", "image not known"]
                 .iter()
                 .any(|missing| stderr.to_lowercase().contains(missing));
             if !remove.status.success() && !gone {
-                errors.push(format!(
-                    "could not remove {kind} {}: {}",
-                    args[2],
-                    stderr.trim()
-                ));
+                errors.push(format!("could not remove {kind} {name}: {}", stderr.trim()));
             }
         }
         if errors.is_empty() {
