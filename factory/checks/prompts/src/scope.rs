@@ -1,5 +1,9 @@
 //! Rules for the scope and discovery outputs that compare them with each other and the design.
-use crate::{Defect, defect, external, registry::Registry};
+use crate::{
+    Defect, defect, external,
+    registry::Registry,
+    sources::{at_commit, relative_file, web},
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -88,6 +92,14 @@ pub(crate) const DISCOVERED: [&str; 3] = ["emulate", "local-runtime", "review-su
 /// HTTP methods an operation can send.
 const METHODS: [&str; 6] = ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"];
 
+/// The protocol an operation or call names, or `http` when it names none.
+pub(crate) fn protocol(value: &Value) -> &str {
+    match text(value, "protocol").trim() {
+        "" => "http",
+        given => given,
+    }
+}
+
 /// A request path reduced to what the join compares: lower case, without the scheme, host,
 /// query, or a trailing slash, and with every `{parameter}` written `{}`.
 fn route(path: &str) -> String {
@@ -121,9 +133,13 @@ fn route(path: &str) -> String {
     }
 }
 
-/// The method and route an operation names: its own `method` and `path`, or, for a scope
+/// The method and route an HTTP operation names: its own `method` and `path`, or, for a scope
 /// written before operations had them, the first method word in its name and the path after it.
+/// An operation in another protocol names none.
 fn request(operation: &Value) -> Option<(String, String)> {
+    if protocol(operation) != "http" {
+        return None;
+    }
     let method = text(operation, "method");
     let path = text(operation, "path");
     if !method.is_empty() && !path.is_empty() {
@@ -141,22 +157,131 @@ fn request(operation: &Value) -> Option<(String, String)> {
     Some((words[at].trim_end_matches(':').to_owned(), route(path)))
 }
 
-/// The entry in `found` that a scope operation refers to: one whose `key` field equals the
-/// operation's name, or that sends the same method to the same route.
+/// The entry in `found` that a scope operation refers to: one in the same protocol whose `key`
+/// field equals the operation's name, or, for HTTP, that sends the same method to the same route.
 pub(crate) fn matching<'v>(operation: &Value, found: &'v [Value], key: &str) -> Option<&'v Value> {
     let name = text(operation, "name");
+    let spoken = protocol(operation);
     let wanted = request(operation);
     found.iter().find(|entry| {
-        text(entry, key) == name
-            || wanted.as_ref().is_some_and(|(method, path)| {
-                text(entry, "method").eq_ignore_ascii_case(method)
-                    && route(text(entry, "path")) == *path
-            })
+        protocol(entry) == spoken
+            && (text(entry, key) == name
+                || wanted.as_ref().is_some_and(|(method, path)| {
+                    text(entry, "method").eq_ignore_ascii_case(method)
+                        && route(text(entry, "path")) == *path
+                }))
     })
 }
 
-/// The scope's official route agrees with the experiences it records, and each operation another
-/// service provides gives a registered service as its provider.
+/// Whether a released client discovery analyzed at a pinned commit records the call it sends
+/// for a scope operation, in the operation's protocol, citing the file and line that builds it at
+/// that commit.
+fn called(operation: &Value, discovery: &Value) -> bool {
+    let name = text(operation, "name");
+    let spoken = protocol(operation);
+    items(discovery, "clients")
+        .iter()
+        .filter(|client| {
+            !text(client, "repository").trim().is_empty()
+                && !text(client, "commit").trim().is_empty()
+        })
+        .any(|client| {
+            items(client, "call_shapes").iter().any(|call| {
+                text(call, "operation") == name
+                    && protocol(call) == spoken
+                    && pinned(
+                        text(call, "source"),
+                        text(client, "repository"),
+                        text(client, "commit"),
+                    )
+            })
+        })
+}
+
+/// `call-unpinned` for each recorded call shape in a protocol other than HTTP whose source isn't
+/// a file and line in its client's repository at the client's commit. Every such call shape is
+/// checked, not only the one that answers a selected operation. A call shape without a source is
+/// left to the schema.
+fn unpinned(discovery: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for (at, client) in items(discovery, "clients").iter().enumerate() {
+        let repository = text(client, "repository");
+        let commit = text(client, "commit");
+        for (index, call) in items(client, "call_shapes").iter().enumerate() {
+            let source = text(call, "source");
+            if protocol(call) == "http" || source.trim().is_empty() {
+                continue;
+            }
+            let recorded = !repository.trim().is_empty() && !commit.trim().is_empty();
+            if !recorded || !pinned(source, repository, commit) {
+                defects.push(defect(
+                    "call-unpinned",
+                    format!(
+                        "/clients/{at}/call_shapes/{index}: cite the file and line that builds \
+                         it in the client's repository at its recorded commit"
+                    ),
+                ));
+            }
+        }
+    }
+    defects
+}
+
+/// Whether `source` cites a file and line in the client's repository `repo` at `commit`: a path
+/// relative to the repository, with no scheme or drive, or the `<repository>/blob/<commit>/<path>`
+/// URL of a file there, spelled as the schemas' `https_url` asks,
+/// whose fragment is one line anchor, `#L<line>` or `#L<first>-L<last>`, with lines counted from 1
+/// and a range in order.
+fn pinned(source: &str, repo: &str, commit: &str) -> bool {
+    let Some((file, line)) = source.split_once('#') else {
+        return false;
+    };
+    let number = |part: &str| {
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse::<u64>().ok())
+            .flatten()
+            .filter(|line| *line > 0)
+    };
+    let lines = line
+        .strip_prefix('L')
+        .is_some_and(|line| match line.split_once("-L") {
+            Some((first, last)) => number(first).zip(number(last)).is_some_and(|(a, b)| a <= b),
+            None => number(line).is_some(),
+        });
+    let located = if file.contains("://") {
+        web(file) && at_commit(file, repo, commit)
+    } else {
+        relative_file(file)
+    };
+    lines && located && !file.chars().any(char::is_whitespace)
+}
+
+/// `specification-unpinned` when the contract cites only published protocol documentation and
+/// an operation in it is HTTP, which the REST specification at a commit describes.
+fn specification(discovery: &Value) -> Option<Defect> {
+    let contract = &discovery["contract"];
+    contract["specification"].get("published")?;
+    let http: Vec<&str> = items(contract, "operations")
+        .iter()
+        .filter(|operation| protocol(operation) == "http")
+        .map(|operation| text(operation, "operation_id"))
+        .collect();
+    (!http.is_empty()).then(|| {
+        defect(
+            "specification-unpinned",
+            format!(
+                "{}: an HTTP operation needs the REST specification's repository, commit, tag, \
+                 and files",
+                http.join(", ")
+            ),
+        )
+    })
+}
+
+/// The scope's official route agrees with the experiences it records, each operation another
+/// service provides gives a registered service as its provider, and no two operations this
+/// service answers share a name, because scenarios name what they cover by name alone.
 pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
     let official = scope["official_implementation"].as_bool().unwrap_or(false);
     let chosen: Vec<&str> = items(scope, "experiences")
@@ -184,9 +309,23 @@ pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
             "official_implementation is true but no experience records the choice `official`",
         ));
     }
+    let mut answered = BTreeSet::new();
+    let mut repeated = BTreeSet::new();
     for operation in items(scope, "operations") {
         let provider = text(operation, "provided_by").trim();
-        if !provider.is_empty() {
+        if provider.is_empty() {
+            let name = text(operation, "name").trim();
+            if !answered.insert(name) && repeated.insert(name) {
+                defects.push(defect(
+                    "operation-name-duplicate",
+                    format!(
+                        "{name}: more than one operation this service answers has this name, and \
+                         a scenario names what it covers by name alone; write each operation's \
+                         protocol before the name of each one outside HTTP, such as `smb {name}`"
+                    ),
+                ));
+            }
+        } else {
             defects.extend(external::unregistered(
                 text(operation, "name"),
                 provider,
@@ -263,6 +402,8 @@ pub(crate) fn discover(
         experience_sourced(experience, items(experience, "findings"), &mut defects);
     }
     defects.extend(external::check(discovery, registry));
+    defects.extend(specification(discovery));
+    defects.extend(unpinned(discovery));
     let Some(scope) = scope else {
         return defects;
     };
@@ -301,6 +442,15 @@ pub(crate) fn discover(
             ));
         } else if matching(operation, operations, "operation_id").is_none() {
             defects.push(defect("operation-undiscovered", name));
+        } else if protocol(operation) != "http" && !called(operation, discovery) {
+            defects.push(defect(
+                "call-undiscovered",
+                format!(
+                    "{name}: record the {} call a pinned released client sends, with the file \
+                     and line that builds it",
+                    protocol(operation)
+                ),
+            ));
         }
     }
     for experience in items(scope, "experiences") {

@@ -13,16 +13,34 @@
       "required": ["specification", "documentation", "operations"],
       "properties": {
         "specification": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["repository", "commit", "tag", "files", "license"],
-          "properties": {
-            "repository": { "$ref": "common.schema.json#/$defs/text" },
-            "commit": { "$ref": "common.schema.json#/$defs/sha" },
-            "tag": { "$ref": "common.schema.json#/$defs/text" },
-            "files": { "$ref": "common.schema.json#/$defs/cited" },
-            "license": { "$ref": "common.schema.json#/$defs/text" }
-          }
+          "description": "The REST specification at a commit, or, when every operation is in a protocol other than HTTP and no REST specification describes the service, the protocols' published specifications.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "commit", "tag", "files", "license"],
+              "properties": {
+                "repository": { "$ref": "common.schema.json#/$defs/text" },
+                "commit": { "$ref": "common.schema.json#/$defs/sha" },
+                "tag": { "$ref": "common.schema.json#/$defs/text" },
+                "files": { "$ref": "common.schema.json#/$defs/cited" },
+                "license": { "$ref": "common.schema.json#/$defs/text" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["published"],
+              "properties": {
+                "published": {
+                  "description": "Each published protocol specification the operations cite, as an https:// URL.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "common.schema.json#/$defs/https_url" }
+                }
+              }
+            }
+          ]
         },
         "documentation": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/source" } },
         "operations": {
@@ -31,12 +49,14 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["operation_id", "method", "path", "api_version", "long_running", "pageable", "examples"],
+            "required": ["operation_id", "api_version"],
             "properties": {
               "operation_id": {
-                "description": "The operationId the OpenAPI description gives, or `none: <why>` when the protocol publishes none. A scope operation is discovered when its name equals this ID, or when its method and path equal this entry's.",
+                "description": "The operation's name exactly as select-scope records it, including any protocol prefix scope adds to tell it from an operation of the same name in another protocol, such as `smb CREATE`; scope takes it from the operationId an OpenAPI description gives or the name the protocol's published contract gives it. For an HTTP operation whose protocol publishes no name, `none: <why>`. A scope operation in the same protocol is discovered when its name equals this one, or, for HTTP, when its method and path equal this entry's.",
                 "$ref": "common.schema.json#/$defs/text"
               },
+              "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
+              "interaction": { "$ref": "common.schema.json#/$defs/interaction" },
               "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
               "path": {
                 "description": "The request path as the contract writes it, with parameters in braces. The join ignores case, parameter names, the host, the query, and a trailing slash.",
@@ -45,8 +65,21 @@
               "api_version": { "$ref": "common.schema.json#/$defs/api_version" },
               "long_running": { "type": "boolean" },
               "pageable": { "type": "boolean" },
-              "examples": { "$ref": "common.schema.json#/$defs/texts" }
-            }
+              "examples": { "$ref": "common.schema.json#/$defs/texts" },
+              "message": {
+                "description": "What the operation carries on the wire in the protocol's own terms, such as the frame, packet, command, or arguments the client sends and what comes back.",
+                "$ref": "common.schema.json#/$defs/text"
+              },
+              "sources": {
+                "description": "The protocol's published contract for the operation, such as the section of its specification, each as an https:// URL.",
+                "type": "array",
+                "minItems": 1,
+                "items": { "$ref": "common.schema.json#/$defs/https_url" }
+              }
+            },
+            "if": { "properties": { "protocol": { "const": "http" } } },
+            "then": { "required": ["method", "path", "long_running", "pageable", "examples"] },
+            "else": { "required": ["interaction", "message", "sources"] }
           }
         }
       }
@@ -106,16 +139,27 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["operation", "method", "path", "query", "headers", "source"],
+              "required": ["operation", "source"],
               "properties": {
                 "operation": { "$ref": "common.schema.json#/$defs/text" },
+                "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
                 "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
                 "path": { "$ref": "common.schema.json#/$defs/text" },
                 "query": { "$ref": "common.schema.json#/$defs/texts" },
                 "headers": { "$ref": "common.schema.json#/$defs/texts" },
                 "body": { "$ref": "common.schema.json#/$defs/text" },
-                "source": { "$ref": "common.schema.json#/$defs/text" }
-              }
+                "message": {
+                  "description": "What the client sends for a call in another protocol: the frame, packet, command, or arguments, and the fields it sets.",
+                  "$ref": "common.schema.json#/$defs/text"
+                },
+                "source": {
+                  "description": "The client file and line that builds the call.",
+                  "$ref": "common.schema.json#/$defs/text"
+                }
+              },
+              "if": { "properties": { "protocol": { "const": "http" } } },
+              "then": { "required": ["method", "path", "query", "headers"] },
+              "else": { "required": ["message"] }
             }
           },
           "unresolved": { "$ref": "common.schema.json#/$defs/texts" }
@@ -219,14 +263,15 @@
       }
     },
     "external_operations": {
-      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation in the same protocol is discovered here when its name equals this entry's, or, for HTTP, its method and path do.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "method", "path", "provided_by", "sources"],
+        "required": ["name", "provided_by", "sources"],
         "properties": {
           "name": { "$ref": "common.schema.json#/$defs/text" },
+          "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
           "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
           "path": {
             "description": "The request path the client sends, with parameters in braces and without the host or query.",
@@ -240,18 +285,21 @@
             "description": "The released client files that send the request, each as <repository>/blob/<commit>/<path> for a client this discovery analyzed at its pinned commit.",
             "$ref": "common.schema.json#/$defs/cited"
           }
-        }
+        },
+        "if": { "properties": { "protocol": { "const": "http" } } },
+        "then": { "required": ["method", "path"] }
       }
     },
     "dependencies": {
-      "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation is discovered here when its name equals this entry's, or its method and path do.",
+      "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation in the same protocol is discovered here when its name equals this entry's, or, for HTTP, its method and path do.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "method", "path", "provided_by", "purpose", "sources"],
+        "required": ["name", "provided_by", "purpose", "sources"],
         "properties": {
           "name": { "$ref": "common.schema.json#/$defs/text" },
+          "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
           "method": { "enum": ["GET", "PUT", "PATCH", "POST", "DELETE", "HEAD"] },
           "path": {
             "description": "The request path the service sends, with parameters in braces and without the host or query.",
@@ -269,7 +317,9 @@
             "description": "The Microsoft Learn pages, or REST specification files at a 40-digit commit, that say this service sends the request.",
             "$ref": "common.schema.json#/$defs/cited"
           }
-        }
+        },
+        "if": { "properties": { "protocol": { "const": "http" } } },
+        "then": { "required": ["method", "path"] }
       }
     }
   }

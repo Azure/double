@@ -33,6 +33,7 @@ mod official;
 mod owned;
 mod pack;
 mod proof;
+mod protocols;
 mod providers;
 mod questions;
 mod replay;
@@ -92,6 +93,18 @@ const TESTS: &[harness::Test] = &[
     (
         "scenario_source_traces_to_discovery",
         early::scenario_source_traces_to_discovery,
+    ),
+    (
+        "client_file_query_traces_to_discovery",
+        early::client_file_query_traces_to_discovery,
+    ),
+    (
+        "root_level_client_file_traces_to_discovery",
+        early::root_level_client_file_traces_to_discovery,
+    ),
+    (
+        "documentation_queries_stay_distinct",
+        early::documentation_queries_stay_distinct,
     ),
     (
         "scenario_client_was_analyzed",
@@ -344,6 +357,50 @@ const TESTS: &[harness::Test] = &[
     (
         "operations_join_on_method_and_path",
         coverage::operations_join_on_method_and_path,
+    ),
+    (
+        "amqp_tds_and_smb_operations_pass",
+        protocols::amqp_tds_and_smb_operations_pass,
+    ),
+    (
+        "unsourced_protocol_call_fails",
+        protocols::unsourced_protocol_call_fails,
+    ),
+    (
+        "every_protocol_call_cites_its_source",
+        protocols::every_protocol_call_cites_its_source,
+    ),
+    (
+        "protocol_operation_cites_urls",
+        protocols::protocol_operation_cites_urls,
+    ),
+    (
+        "http_operation_needs_method_and_path",
+        protocols::http_operation_needs_method_and_path,
+    ),
+    (
+        "same_name_in_another_protocol_is_undiscovered",
+        protocols::same_name_in_another_protocol_is_undiscovered,
+    ),
+    (
+        "same_name_in_two_answered_protocols_is_rejected",
+        protocols::same_name_in_two_answered_protocols_is_rejected,
+    ),
+    (
+        "selected_protocol_call_is_required",
+        protocols::selected_protocol_call_is_required,
+    ),
+    (
+        "protocol_only_discovery_cites_published_specifications",
+        protocols::protocol_only_discovery_cites_published_specifications,
+    ),
+    (
+        "protocol_operation_of_another_service",
+        protocols::protocol_operation_of_another_service,
+    ),
+    (
+        "same_name_in_another_protocol_keeps_its_scenario",
+        protocols::same_name_in_another_protocol_keeps_its_scenario,
     ),
     (
         "route_in_the_name_joins_a_pinned_scope",

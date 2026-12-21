@@ -29,13 +29,19 @@ fn in_scope<'v>(
 
 /// The operations, by name, that another service provides: scope operations both steps give
 /// the same provider, and operations discovery records as another service's that the scope
-/// doesn't list.
+/// doesn't list. A scenario names operations without their protocol, so a name this service
+/// answers in any protocol stays this service's.
 fn provided<'v>(
     scope: &'v Value,
     discovery: Option<&'v Value>,
     registry: &Registry,
 ) -> BTreeSet<&'v str> {
     let operations = items(scope, "operations");
+    let own: BTreeSet<&str> = operations
+        .iter()
+        .filter(|operation| external::provider(operation, discovery, registry).is_none())
+        .map(|operation| text(operation, "name"))
+        .collect();
     let agreed = operations
         .iter()
         .filter(|operation| external::provider(operation, discovery, registry).is_some())
@@ -47,7 +53,10 @@ fn provided<'v>(
             })
         })
         .map(|entry| text(entry, "name"));
-    agreed.chain(unscoped).collect()
+    agreed
+        .chain(unscoped)
+        .filter(|name| !own.contains(name))
+        .collect()
 }
 
 /// Every name the scope gives an operation or experience, whatever its choice, and the ID of
