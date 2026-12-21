@@ -261,7 +261,7 @@ Copyright (c) The example-crate authors
 
 ## Update dependencies
 
-Dependabot proposes new versions of the crates the workspace depends on in pull requests. CI runs `cargo xtask ci`, which includes `cargo xtask deny`, on each proposal. When a Dependabot pull request fails `cargo xtask deny`, fix it as the [failing check table](#fix-a-failing-check) describes, or close it and say why in a comment. [Continuous integration](continuous-integration.md) describes its schedule.
+Dependabot proposes new versions of the crates the workspace depends on in pull requests. CI runs `cargo xtask deny` in its `cargo xtask lint` job on each proposal. When a Dependabot pull request fails `cargo xtask deny`, fix it as the [failing check table](#fix-a-failing-check) describes, or close it and say why in a comment. [Continuous integration](continuous-integration.md) describes its schedule.
 
 ## Change the policy
 
