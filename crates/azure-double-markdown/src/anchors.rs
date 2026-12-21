@@ -24,6 +24,7 @@ pub fn anchors(text: &str) -> HashSet<String> {
         match event {
             Event::Start(Tag::Heading { .. }) => heading = Some(String::new()),
             Event::End(TagEnd::Heading(_)) => {
+                comment = false;
                 let Some(title) = heading.take() else {
                     continue;
                 };
@@ -44,16 +45,14 @@ pub fn anchors(text: &str) -> HashSet<String> {
                     title.push_str(&text);
                 }
             }
-            // An HTML comment shows nothing, so an `id` in it names nothing. A comment
-            // that opens an HTML block runs to the end of the block.
-            Event::Html(html) => {
-                comment = comment || html.trim_start().starts_with("<!--");
-                if !comment {
-                    found.extend(explicit(&html));
-                }
+            // An HTML comment shows nothing, so an `id` in it names nothing. A comment runs
+            // from `<!--` to `-->`, across the lines of an HTML block if it must.
+            Event::Html(html) | Event::InlineHtml(html) => {
+                found.extend(explicit(&uncommented(&html, &mut comment)));
             }
-            Event::End(TagEnd::HtmlBlock) => comment = false,
-            Event::InlineHtml(html) if !html.starts_with("<!--") => found.extend(explicit(&html)),
+            Event::End(TagEnd::HtmlBlock | TagEnd::Paragraph) => {
+                comment = false;
+            }
             _ => {}
         }
     }
@@ -110,6 +109,35 @@ fn slug(title: &str) -> String {
     }
     slug
 }
+/// Returns `html` without its HTML comments. `comment` says whether a comment
+/// is open where `html` starts, and is left saying whether one is open where
+/// it ends.
+fn uncommented(html: &str, comment: &mut bool) -> String {
+    let mut shown = String::new();
+    let mut rest = html;
+    loop {
+        if *comment {
+            let Some(end) = rest.find("-->") else {
+                return shown;
+            };
+            rest = &rest[end + 3..];
+            *comment = false;
+        } else if let Some(start) = rest.find("<!--") {
+            shown.push_str(&rest[..start]);
+            rest = &rest[start + 4..];
+            // `<!-->` and `<!--->` are whole comments.
+            if let Some(after) = rest.strip_prefix('>').or_else(|| rest.strip_prefix("->")) {
+                rest = after;
+            } else {
+                *comment = true;
+            }
+        } else {
+            shown.push_str(rest);
+            return shown;
+        }
+    }
+}
+
 /// Returns the `id` of each HTML element on the line, and the `name` of each
 /// `<a>` element, with or without quotes.
 fn explicit(line: &str) -> Vec<String> {
@@ -275,6 +303,45 @@ mod tests {
         check("<!--\n<a id=\"hidden\"></a>\n-->\n", &[], &["hidden"]);
         check("# Same\n## Same\n", &["same", "same-1"], &[]);
         check("<div id=\"box\">\n</div>\n", &["box"], &[]);
+    }
+
+    #[test]
+    fn an_html_comment_hides_only_the_ids_inside_it() {
+        check(
+            "<div>\n<!-- note -->\n<span id=\"after\"></span>\n</div>\n",
+            &["after"],
+            &[],
+        );
+        check(
+            "<div>\n<!-- <a id=\"inside\"></a> --><span id=\"same-line\"></span>\n</div>\n",
+            &["same-line"],
+            &["inside"],
+        );
+        check(
+            "<div>\n<!--\n<span id=\"multi\"></span>\n-->\n<span id=\"later\"></span>\n</div>\n",
+            &["later"],
+            &["multi"],
+        );
+        check(
+            "<!-- one --> <span id=\"after-block\"></span>\n<span id=\"next\"></span>\n",
+            &["after-block", "next"],
+            &[],
+        );
+        check(
+            "Text <!-- <a id=\"quiet\"></a> --> and <a id=\"loud\"></a>.\n",
+            &["loud"],
+            &["quiet"],
+        );
+        check(
+            "Text <!--\n<a id=\"wrapped\"></a> --> and <a id=\"shown\"></a>.\n",
+            &["shown"],
+            &["wrapped"],
+        );
+        check(
+            "<div>\n<!--> <span id=\"empty\"></span>\n</div>\n",
+            &["empty"],
+            &[],
+        );
     }
 
     #[test]
