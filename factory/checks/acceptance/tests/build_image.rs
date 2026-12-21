@@ -110,6 +110,7 @@ const PROVISIONED: &str = "sha256:provisioned";
 const BREAK: &str = "BUILD_IMAGE_TEST_BREAK";
 /// When set, the stand-in engine fails the first `container rm`.
 const FAIL_RM: &str = "BUILD_IMAGE_TEST_FAIL_RM";
+const FAIL_CREATED: &str = "BUILD_IMAGE_TEST_FAIL_CREATED";
 
 #[expect(
     clippy::disallowed_methods,
@@ -156,6 +157,7 @@ fn main() -> ExitCode {
         settings_edited_during_provisioning_dont_reach_the_image,
         a_log_write_failure_still_removes_what_was_created,
         a_failed_removal_is_tried_again_before_the_image,
+        a_probe_or_cargo_container_left_by_an_engine_error_is_removed,
         settings_that_keep_crates_io_are_refused,
         the_crates_step_refuses_settings_that_keep_crates_io,
     ];
@@ -220,6 +222,7 @@ fn podman(args: &[String]) -> ExitCode {
             println!("1000");
             ExitCode::SUCCESS
         }
+        ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => {
             if env::var_os(MOVE).is_some() {
                 fs::write(state("record", "moved"), MOVED).unwrap();
@@ -293,6 +296,29 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+/// Whether the run that `args`, `words` as text, describes fails after the engine created its
+/// container, which `--rm` then doesn't remove: when [`FAIL_CREATED`] names it, `rustc` for the
+/// probe or `cargo` for a cargo container.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn fails_created(args: &[String], words: &[&str]) -> bool {
+    let container = match words {
+        [.., "rustc", "--version"] => "rustc",
+        ["run", "--rm", ..] => "cargo",
+        _ => return false,
+    };
+    if env::var(FAIL_CREATED).as_deref() != Ok(container) {
+        return false;
+    }
+    let name = &options(args, "--name")[0];
+    created("container", name, &options(args, "--label")[0]);
+    fs::write(state("record", "left"), name).unwrap();
+    eprintln!("the stand-in engine created {name} and then failed");
+    true
 }
 
 /// Whether removing the container `name` fails: only the first removal, when [`FAIL_RM`] is set.
@@ -738,6 +764,7 @@ impl StandIns {
             .env_remove(EDIT)
             .env_remove(BREAK)
             .env_remove(FAIL_RM)
+            .env_remove(FAIL_CREATED)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove(TOOLCHAIN)
@@ -1993,6 +2020,56 @@ fn a_failed_removal_is_tried_again_before_the_image(stand_ins: &StandIns) {
             "the {kind}s {left:?} are left: {}",
             checked.stderr
         );
+    }
+}
+
+/// When the engine creates the `rustc` probe or a cargo container and then fails, before `--rm`
+/// removes it, cleanup still removes the container, before the image and the volume.
+fn a_probe_or_cargo_container_left_by_an_engine_error_is_removed(stand_ins: &StandIns) {
+    for container in ["rustc", "cargo"] {
+        let checked = stand_ins.check_in(&stand_ins.root, &[(FAIL_CREATED, OsStr::new(container))]);
+        assert_ne!(checked.code, Some(0), "{container}: {}", checked.stderr);
+        let left = fs::read_to_string(stand_ins.dir.join("engine/record/left")).unwrap();
+        let removals: Vec<_> = checked
+            .commands
+            .iter()
+            .filter(|args| args.get(1).is_some_and(|word| word == "rm"))
+            .map(|args| (args[0].clone(), args.last().unwrap().clone()))
+            .collect();
+        let removed = removals
+            .iter()
+            .position(|(kind, name)| kind == "container" && *name == left);
+        assert!(
+            removed.is_some(),
+            "{container}: {left} wasn't removed: {removals:?}"
+        );
+        for kind in ["image", "volume"] {
+            assert!(
+                removals
+                    .iter()
+                    .position(|(k, _)| k == kind)
+                    .is_none_or(|at| removed < Some(at)),
+                "{container}: the {kind} was removed before {left}: {removals:?}"
+            );
+        }
+        if container == "cargo" {
+            assert!(
+                removals.iter().any(|(kind, _)| kind == "image")
+                    && removals.iter().any(|(kind, _)| kind == "volume"),
+                "{container}: {removals:?}"
+            );
+        }
+        let engine = stand_ins.dir.join("engine");
+        for kind in ["container", "image", "volume"] {
+            let rest: Vec<_> = fs::read_dir(engine.join(kind))
+                .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+                .unwrap_or_default();
+            assert!(
+                rest.is_empty(),
+                "{container}: the {kind}s {rest:?} are left"
+            );
+        }
+        let _ = fs::remove_file(engine.join("record/left"));
     }
 }
 

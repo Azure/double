@@ -21,14 +21,17 @@
 //! command and its output, the engine socket, the worktree mounts, both resolved cargo
 //! commands, and what cleanup removed. The check records each resource for cleanup before the
 //! engine command that creates it runs, so a failure after the engine created it, writing the
-//! log included, still removes it.
+//! log included, still removes it. That holds for the `rustc` probe and every cargo container
+//! too: each gets a name of the run's, which the check reserves before it starts the container,
+//! so one that the engine created but `--rm` didn't remove can't keep the image or the volume in
+//! use.
 //!
 //! The check names its engine resources and checks their ownership as the run harness does,
 //! with a run ID that no other client of the engine shares. Every resource, the cargo
 //! containers too, carries the label [`LABEL`] with the run ID, so an operator can remove what
 //! a killed check left behind, and the check removes only resources that carry it. It removes
-//! the image, the volume, the provisioning container, and the engine service it started when
-//! it returns.
+//! the cargo containers, the `rustc` probe, the provisioning container, the image, the volume,
+//! and the engine service it started when it returns, containers first.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -36,6 +39,8 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -84,6 +89,11 @@ pub struct Image {
     workdir: String,
     volumes: Vec<String>,
     socket: String,
+    /// The run ID, which names each cargo container.
+    run: String,
+    /// How many cargo container names the run has reserved, shared with [`Build`], which
+    /// removes every one of them.
+    issued: Arc<AtomicUsize>,
 }
 
 /// The engine resources, engine service, and scratch directory the check created for its build
@@ -96,6 +106,14 @@ pub struct Build {
     resources: Vec<(&'static str, String)>,
     service: Option<Child>,
     scratch: Option<PathBuf>,
+    /// How many cargo container names [`Image`] has reserved.
+    cargo: Arc<AtomicUsize>,
+}
+
+/// The name of the run `id`'s cargo container `n`.
+fn cargo_container(id: &str, n: impl std::fmt::Display) -> String {
+    ownership::resource_name(id, "container", &format!("acceptance-cargo-{n}"))
+        .unwrap_or_else(|_| format!("double-{id}-acceptance-cargo-{n}"))
 }
 
 impl Build {
@@ -183,8 +201,12 @@ impl Drop for Build {
             ));
         }
         // Newest first, containers before the rest, since an engine keeps an image or a volume
-        // that a container still uses. Each resource is tried once.
-        let mut pending: Vec<_> = self.resources.iter().rev().cloned().collect();
+        // that a container still uses. Each resource is tried once. Every cargo container name
+        // the run reserved is tried, since one the engine created may outlive its `--rm`.
+        let cargo = (0..self.cargo.load(Ordering::SeqCst))
+            .rev()
+            .map(|n| ("container", cargo_container(&self.id, n)));
+        let mut pending: Vec<_> = cargo.chain(self.resources.iter().rev().cloned()).collect();
         pending.sort_by_key(|(kind, _)| *kind != "container");
         for (kind, name) in pending {
             let line = match self.remove(kind, &name) {
@@ -249,27 +271,46 @@ impl Cargo {
         let Self::Image(image) = self else {
             return Command::new("cargo");
         };
+        // The name is reserved before the container exists, so cleanup removes it whatever
+        // happens once the engine creates it.
+        let n = image.issued.fetch_add(1, Ordering::SeqCst);
+        image.command(engine, &cargo_container(&image.run, n))
+    }
+
+    /// The cargo command with `engine` as [`Self::harness`] or [`Self::command`] gives it, with
+    /// the container name a placeholder, for the log; it reserves no name.
+    fn shown(&self, engine: bool) -> Command {
+        match self {
+            Self::Host => Command::new("cargo"),
+            Self::Image(image) => image.command(engine, &cargo_container(&image.run, "<n>")),
+        }
+    }
+}
+
+impl Image {
+    /// A `cargo` command in a container `name` of the image.
+    fn command(&self, engine: bool, name: &str) -> Command {
         let mut command = Command::new("podman");
         command
             .args(["run", "--rm", "--interactive", "--pull=never"])
-            .args(["--label", &image.label])
+            .args(["--name", name, "--label", &self.label])
             .args([
                 "--network",
                 "none",
                 "--user",
                 "dev",
                 "--userns",
-                &image.userns,
+                &self.userns,
             ])
-            .args(["--workdir", &image.workdir])
+            .args(["--workdir", &self.workdir])
             .args(dropped());
-        for volume in &image.volumes {
+        for volume in &self.volumes {
             command.args(["--volume", volume]);
         }
         if engine {
             command
                 .arg("--volume")
-                .arg(format!("{}:{SOCKET}", image.socket))
+                .arg(format!("{}:{SOCKET}", self.socket))
                 .arg("--env")
                 .arg(format!("CONTAINER_HOST=unix://{SOCKET}"));
         }
@@ -280,9 +321,9 @@ impl Cargo {
         // decides, and rustup installs nothing.
         command
             .arg("--env")
-            .arg(format!("RUSTUP_TOOLCHAIN={}", image.channel))
+            .arg(format!("RUSTUP_TOOLCHAIN={}", self.channel))
             .args(["--env", "RUSTUP_AUTO_INSTALL=0"]);
-        command.args([&image.id, "cargo"]);
+        command.args([&self.id, "cargo"]);
         command
     }
 }
@@ -362,8 +403,8 @@ pub fn build_image(kept: Option<&Path>) -> Result<(Cargo, Build), String> {
     build.log = Some(host(&log));
     let cargo = image(&worktree, &scratch, &toolchain, &sources, &mut build)?;
     for (role, command) in [
-        ("pack validator", cargo.command()),
-        ("run harness", cargo.harness()),
+        ("pack validator", cargo.shown(false)),
+        ("run harness", cargo.shown(true)),
     ] {
         let line = format!("The {role} runs: {command:?}");
         let _ = writeln!(io::stderr(), "{line}");
@@ -449,6 +490,8 @@ fn image(
             format!("{volume}:{TARGET}"),
         ],
         socket,
+        run: build.id.clone(),
+        issued: Arc::clone(&build.cargo),
     }))
 }
 
@@ -669,13 +712,15 @@ fn layers(data: &Value) -> Vec<String> {
 /// has the base image and Rust toolchain that the clone at `checkout`, of `commit`, pins: the
 /// pinned base image's layers begin its layers, and its `rustc`, run without a network as `dev`
 /// with the pinned channel, reports the pinned version. The check reads no label to decide,
-/// because any image can carry one. The `rustc` container carries the run `id`'s label.
+/// because any image can carry one. The `rustc` container carries the run's label, and `build`
+/// records it for cleanup before it starts.
 fn toolchain_image(
     toolchain: &str,
     checkout: &Path,
     commit: &str,
-    id: &str,
+    build: &mut Build,
 ) -> Result<(String, String), String> {
+    let id = build.id.clone();
     let rebuild = "build it from .devcontainer/Containerfile with the arguments \
                    xtask/ci/build-args.sh prints";
     let data = inspect(toolchain).ok_or_else(|| {
@@ -710,7 +755,7 @@ fn toolchain_image(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| format!("the engine reports no ID for {toolchain}"))?;
-    let name = ownership::resource_name(id, "container", "acceptance-rustc")?;
+    let name = ownership::resource_name(&id, "container", "acceptance-rustc")?;
     let label = format!("{LABEL}={id}");
     let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
     let mut run = vec![
@@ -730,6 +775,7 @@ fn toolchain_image(
         run.extend(["--env", var]);
     }
     run.extend([image.as_str(), "rustc", "--version"]);
+    build.track("container", &name);
     let version = podman(&run).map_err(|e| {
         format!(
             "the image {toolchain} can't run the Rust toolchain {channel} that commit {commit} \
@@ -765,7 +811,7 @@ fn provision(
     build: &mut Build,
 ) -> Result<(String, String, (String, String)), String> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
-    let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, &build.id)?;
+    let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, build)?;
     let inputs = [
         verified.clone().into_bytes(),
         tree.clone().into_bytes(),

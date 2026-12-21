@@ -1,11 +1,13 @@
 //! `prompts --run-acceptance` runs the acceptance check on the package the evaluation built.
 use crate::{
     stand_in,
-    support::{Tree, WORKFLOW, fixture},
+    support::{Tree, WORKFLOW, fixture, repo},
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 use yaml_rust2::YamlLoader;
+
+const VERSION_UPDATE: &str = "factory/workflows/version-update.yaml";
 
 /// The suite the evaluation fixture names, relative to the service worktree.
 pub(crate) const SUITE: &str = "tests/acceptance/resource-groups/suite.toml";
@@ -84,7 +86,8 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     assert!(usage.stderr.contains("suite"), "{}", usage.stderr);
 }
 
-/// The workflow's acceptance and replay commands pass contract 13, so the acceptance check runs
+/// The service build's acceptance and replay commands, and the version update's acceptance
+/// command, pass contract 13, so the acceptance check runs
 /// its cargo commands in the pinned build image. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a
 /// run on an earlier contract, or pinned to a workflow whose commands pass no contract, keeps the
 /// host's cargo unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the
@@ -98,6 +101,10 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
             tree.write("evaluation", &fixture("check-and-repair")),
         ),
         (
+            "{input:prepare-candidate}",
+            tree.write("evaluation", &fixture("check-and-repair")),
+        ),
+        (
             "{input:write-service-docs}",
             tree.write("docs", &fixture("write-service-docs")),
         ),
@@ -106,12 +113,13 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
             tree.write("acceptance", &fixture("run-acceptance")),
         ),
     ];
-    let text = fs::read_to_string(tree.work().join(WORKFLOW)).unwrap();
-    let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
-    for (step, record) in [
-        ("run-acceptance", "args"),
-        ("replay-demonstrations", "replay-args"),
+    for (path, step, record) in [
+        (WORKFLOW, "run-acceptance", "args"),
+        (WORKFLOW, "replay-demonstrations", "replay-args"),
+        (VERSION_UPDATE, "exercise-candidate", "args"),
     ] {
+        let text = fs::read_to_string(repo().join(path)).unwrap();
+        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
         let command = workflow["steps"]
             .as_vec()
             .unwrap()
