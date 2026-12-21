@@ -12,7 +12,7 @@
 
 Output getting-started.gif
 Set Shell bash
-Set FontSize 14
+Set FontSize 28
 Set Width 1700
 Set Height 900
 Set TypingSpeed 4ms
