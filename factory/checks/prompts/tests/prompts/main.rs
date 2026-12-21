@@ -117,6 +117,10 @@ const TESTS: &[harness::Test] = &[
         image::a_coverage_container_left_by_an_engine_error_is_removed,
     ),
     (
+        "the_coverage_log_records_the_toolchain_probe",
+        image::the_coverage_log_records_the_toolchain_probe,
+    ),
+    (
         "coverage_refuses_settings_that_keep_crates_io",
         image::coverage_refuses_settings_that_keep_crates_io,
     ),

@@ -4,7 +4,9 @@
 //! test binary, linked onto `PATH` as `podman`, is the stand-in engine, and linked as `cargo`, it
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
-use crate::engine::{BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, committed_pins, options};
+use crate::engine::{
+    BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
+};
 use crate::owned::{check_under, pin_graph};
 use crate::support::{Checked, Tree, repo};
 use std::{fs, path::PathBuf};
@@ -521,6 +523,44 @@ pub(crate) fn the_coverage_log_shows_the_mounts_socket_and_command() {
     );
     assert!(text.contains("cleanup: removed the image "), "{text}");
     assert!(text.contains("cleanup: removed the volume "), "{text}");
+}
+
+/// The coverage run's provisioning log records the `rustc` probe's command, the version it
+/// reported, and its exit status, the facts the check accepted the toolchain image on, and the
+/// target volume's creation, as it records every other provisioning command.
+pub(crate) fn the_coverage_log_records_the_toolchain_probe() {
+    let tree = Tree::new("image-probe");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
+    result.passes("build-the-fake");
+    let text = fs::read_to_string(run_log(&tree, &result)).unwrap();
+    let channel = channel();
+    let version = format!("rustc {channel} (stand-in 2026-01-01)");
+    let lines: Vec<&str> = text.lines().collect();
+    for (kind, command) in [
+        ("rustc", r#""rustc" "--version""#),
+        ("volume", r#""volume" "create""#),
+    ] {
+        let at = lines
+            .iter()
+            .position(|line| line.starts_with("$ ") && line.contains(command))
+            .unwrap_or_else(|| panic!("the log lacks the {kind} command:\n{text}"));
+        let status = lines[at + 1..]
+            .iter()
+            .find(|line| line.starts_with('['))
+            .unwrap_or_else(|| panic!("the log lacks the {kind} status:\n{text}"));
+        assert!(status.ends_with(": 0]"), "{kind}: {status}\n{text}");
+        if kind == "rustc" {
+            assert_eq!(lines[at + 1], version, "{text}");
+        }
+    }
+    for line in [
+        format!("Toolchain image: {STAND_IN_IMAGE} is {CHECKED}, whose layers begin with "),
+        format!("Toolchain: {version}, the Rust {channel} that commit "),
+    ] {
+        assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
+    }
 }
 
 /// A failure to write the coverage run's provisioning log after the engine created the
