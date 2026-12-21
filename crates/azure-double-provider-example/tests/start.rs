@@ -386,8 +386,8 @@ fn portal_start_serves_only_the_portal_host() {
     assert_eq!(status, 200, "{head}");
 }
 
-/// Resource Manager compares the names in a request URL without regard to case
-/// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
+/// Resource Manager's resource and resource group names are case-insensitive
+/// (<https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules>),
 /// and released clients rely on it: its specification writes `resourceGroups`, but
 /// Azure.ResourceManager 1.14.0 (`ResourceGroupsRestOperations.cs`, line 45) and
 /// azure-mgmt-resource 26.0.0, which the Azure CLI uses (`resources/operations/_operations.py`,

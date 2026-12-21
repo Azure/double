@@ -489,9 +489,9 @@ fn a_graph_429_without_a_body_is_the_documented_throttling_error() {
     assert_throttled(&server.graph("GET", "/v1.0/me", None), None);
 }
 
-/// An error body for the tests' rules to answer with. Azure Resource Manager's resource provider
-/// contract requires an error's `code` and `message` under `error`
-/// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#error-response-content>),
+/// An error body for the tests' rules to answer with. Azure Resource Manager's common error
+/// response for all its APIs puts an error's `code` and `message` under `error`
+/// (<https://github.com/Azure/azure-rest-api-specs/blob/6c9cbe1b656158821552dcc822fd366d018680a7/specification/common-types/resource-management/v5/types.json#L125>),
 /// but Azure Double knows no `503` body that Microsoft documents for it, so the code and message
 /// are the test's own.
 const ARM_UNAVAILABLE: &str =

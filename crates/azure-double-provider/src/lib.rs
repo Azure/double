@@ -198,8 +198,9 @@ fn split_capture(pattern: &'static str) -> Option<(&'static str, &'static str, &
 }
 
 /// Whether the request segment `segment` matches the template's literal segment `pattern`.
-/// Resource Manager stores and compares "names of entities in the URL" without regard to case
-/// (<https://github.com/Azure/azure-resource-manager-rpc/blob/8231d7df51aec87e6ccb5bcc04478136758b0a4c/v1.0/common-api-details.md#case-insensitivity-for-requests>),
+/// Resource Manager's resource and resource group names are case-insensitive, and it tells
+/// callers to "always perform a case-insensitive comparison of names"
+/// (<https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules>),
 /// and its released clients send `resourcegroups` where its specification writes
 /// `resourceGroups`, so its routes match with `any_case`. No other host's contract says so, so
 /// their literals keep their case.
