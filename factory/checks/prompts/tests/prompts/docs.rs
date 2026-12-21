@@ -3,6 +3,7 @@ use crate::digest::sha256;
 use crate::support::{Checked, Tree, WORKFLOW, checked, fixture, repo};
 use serde_json::{Value, json};
 use std::{
+    fmt::Write as _,
     fs,
     process::{Command, Stdio},
 };
@@ -769,6 +770,59 @@ pub(crate) fn service_links_follow_github_anchors() {
     ));
     checked.names(&format!(
         "service-links: heading-missing: entra/README.md: {graph}#gone"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 2, "{}", checked.stderr);
+}
+/// `prompts --service-links DIR` reads a link's path as written: a `%` escape in it names those
+/// characters in a file name beside the page, so a path whose escapes spell an absolute path, or
+/// a path that starts with two separators as a network path does, is a missing file next to the
+/// page and nothing outside the folder is read. A fragment's escapes are still decoded.
+pub(crate) fn service_links_keep_escaped_paths_relative() {
+    let tree = Tree::new("docs-service-escaped-paths");
+    let dir = tree.root.join("files").join("services");
+    fs::create_dir_all(dir.join("entra")).unwrap();
+    fs::create_dir_all(dir.join("graph")).unwrap();
+    fs::write(
+        dir.join("services.yaml"),
+        "services:\n  - short: entra\n    name: Microsoft Entra ID\n    aliases: []\n  - short: graph\n    name: Microsoft Graph\n    aliases: []\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("graph").join("README.md"),
+        "# Microsoft Graph\n\n## Caf\u{e9}\n",
+    )
+    .unwrap();
+    let outside = tree.root.join("outside.md");
+    fs::write(&outside, "# Secret\n").unwrap();
+    let outside = fs::canonicalize(&outside).unwrap().display().to_string();
+    // On Windows the canonical path is already `\\?\C:\...`.
+    let network = if outside.starts_with(r"\\") {
+        outside.clone()
+    } else {
+        format!("/{outside}")
+    };
+    let escaped = |path: &str| {
+        path.bytes().fold(String::new(), |mut escaped, byte| {
+            write!(escaped, "%{byte:02X}").unwrap();
+            escaped
+        })
+    };
+    let absolute = escaped(&outside);
+    let network = format!("{}#secret", escaped(&network));
+    fs::write(
+        dir.join("entra").join("README.md"),
+        format!(
+            "# Microsoft Entra ID\n\n[a]({absolute}) [b]({network}) [c](../graph/README.md#caf%C3%A9)\n"
+        ),
+    )
+    .unwrap();
+
+    let checked = tree.prompts(&["--service-links", &dir.display().to_string()]);
+    checked.names(&format!(
+        "service-links: link-broken: entra/README.md: {absolute}"
+    ));
+    checked.names(&format!(
+        "service-links: link-broken: entra/README.md: {network}"
     ));
     assert_eq!(checked.stderr.lines().count(), 2, "{}", checked.stderr);
 }

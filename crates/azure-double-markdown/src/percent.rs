@@ -3,9 +3,10 @@
 /// Returns `text` with each `%` and two hexadecimal digits replaced by the
 /// byte they name, as in `%20` for a space.
 ///
-/// A link's path and fragment are both written this way, so a check decodes
-/// them before it compares them with a file name or an anchor. Bytes that
-/// aren't UTF-8 become U+FFFD.
+/// A link's fragment is written this way, so a check decodes it before it
+/// compares it with an anchor. A check that decodes a path must keep the
+/// result inside the files it checks, because an escape can spell an absolute
+/// or network path. Bytes that aren't UTF-8 become U+FFFD.
 #[must_use]
 pub fn decoded(text: &str) -> String {
     let bytes = text.as_bytes();

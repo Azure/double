@@ -1,7 +1,7 @@
 //! Reads Markdown the way GitHub shows it, for the checks that follow links between pages.
 //!
 //! [`anchors`] is the one place that finds the fragment GitHub gives each heading of a page, and
-//! [`decoded`] reads the `%` escapes of a link's path and fragment, so the checks that compare a
+//! [`decoded`] reads the `%` escapes of a link's fragment, so the checks that compare a
 //! link's fragment with a page's headings find the same anchors and read a fragment the same way.
 //! [`outside_code`], [`lines`], and [`without_code`] say which text of a page is prose rather
 //! than code, and [`definition`] reads the target of a link reference definition.
