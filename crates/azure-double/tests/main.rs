@@ -16,6 +16,7 @@ mod bind;
 mod certificate;
 mod cli;
 mod client;
+mod cloud_settings;
 mod directory;
 mod entra;
 mod entra_alias;

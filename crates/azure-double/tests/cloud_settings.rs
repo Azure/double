@@ -3,23 +3,16 @@
 //! them, as text or as one JSON document. It reads them from the running instance and changes
 //! nothing, and it names `azure-double start` when no instance answers.
 
-#[expect(dead_code, reason = "this test uses only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "this test needs only the process and its portal")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;
 use std::time::Duration;
 
-use child::Child;
-use instance::Instance;
 use serde_json::Value;
+
+use crate::support::child::Child;
+use crate::support::instance::Instance;
+use crate::support::unseeded;
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
