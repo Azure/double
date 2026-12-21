@@ -650,7 +650,7 @@ fn a_tenant_id_in_any_case_stores_the_directorys_tenant() {
 fn resource_manager_checks_the_caller_the_subscription_and_the_vault_document() {
     let server = Server::start();
     let path = Server::vault_path("sample-group", "checked-vault");
-    let (status, _, body) = exchange(
+    let (status, headers, body) = exchange(
         &server.resource_manager,
         &server.resource_manager,
         "PUT",
@@ -659,9 +659,11 @@ fn resource_manager_checks_the_caller_the_subscription_and_the_vault_document() 
         None,
     );
     assert_eq!(status, 401, "{body}");
+    assert_eq!(body["error"]["code"], "AuthenticationFailed", "{body}");
     assert_eq!(
-        body["error"]["code"], "InvalidAuthenticationToken",
-        "{body}"
+        header_named(&headers, "WWW-Authenticate").len(),
+        1,
+        "Resource Manager's challenge: {headers}"
     );
 
     let (status, _, body) = exchange(
@@ -710,6 +712,7 @@ fn resource_manager_checks_the_caller_the_subscription_and_the_vault_document() 
         &properties(TENANT, &all_secrets()),
     );
     assert_eq!(status, 201, "{body}");
+    server.create_group("other-group");
     let (status, body) = server.arm(
         "PUT",
         "other-group",
@@ -1391,9 +1394,9 @@ fn a_create_answers_once_finished_and_checks_the_name_and_the_document() {
     assert_eq!((status, body), (204, Value::Null));
 }
 
-/// A vault request needs exactly one supported api-version and a Resource Manager token, and the
-/// vault operations Azure Double doesn't serve, listing, deleted vaults and access-policy updates,
-/// answer 501.
+/// A vault request needs exactly one supported api-version and a Resource Manager token, a request
+/// without a token gets Resource Manager's challenge, and the vault operations Azure Double
+/// doesn't serve, listing, deleted vaults and access-policy updates, answer 501.
 #[test]
 fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() {
     let server = Server::start();
@@ -1422,14 +1425,11 @@ fn resource_manager_answers_api_versions_tokens_and_unserved_vault_operations() 
         None,
     );
     assert_eq!(status, 401, "{body}");
+    assert_eq!(body["error"]["code"], "AuthenticationFailed", "{body}");
     assert_eq!(
-        body["error"]["code"], "InvalidAuthenticationToken",
-        "{body}"
-    );
-    assert_eq!(
-        header_named(&headers, "WWW-Authenticate"),
-        Vec::<String>::new(),
-        "{headers}"
+        header_named(&headers, "WWW-Authenticate").len(),
+        1,
+        "Resource Manager's challenge: {headers}"
     );
 
     let provider = format!("/subscriptions/{SUBSCRIPTION}/providers/Microsoft.KeyVault");
