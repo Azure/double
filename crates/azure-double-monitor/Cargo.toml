@@ -11,11 +11,11 @@ publish.workspace = true
 [dependencies]
 azure-double-guid = { version = "0.1.0", path = "../azure-double-guid" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
-serde_json = "1.0.157"
-time = { version = "0.3.55", features = ["parsing"] }
+serde_json = { workspace = true }
+time = { workspace = true, features = ["parsing"] }
 
 [dev-dependencies]
-arc-swap = "1.9.5"
+arc-swap = { workspace = true }
 
 [package.metadata.azure-double]
 # This crate declares a provider with `declaration()`. The azure-double build calls it.

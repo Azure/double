@@ -28,15 +28,15 @@ azure-double-directory = { version = "0.1.0", path = "../azure-double-directory"
 azure-double-monitor = { version = "0.1.0", path = "../azure-double-monitor" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
-base64 = "0.23.1"
-serde_json = "1.0.157"
+base64 = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
-pem = { version = "4.0.0", default-features = false, features = ["std"] }
-rcgen = { version = "0.14.12", default-features = false }
-ring = "0.17.14"
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
-socket2 = "0.6.5"
+pem = { workspace = true }
+rcgen = { workspace = true }
+ring = { workspace = true }
+rustls = { workspace = true }
+socket2 = { workspace = true }
 
 [lints]
 workspace = true
