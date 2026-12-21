@@ -23,6 +23,7 @@ These pages are for people who change Azure Double.
 | [Providers](docs/providers.md) | The contract a provider implements to emulate an Azure service: its hosts, routes, calls, command group, and management operations, and how to add one |
 | [Service registry](docs/registry.md) | How a provider declares its hosts, dependencies, and services, and how the runtime selects providers |
 | [Resource provider control plane](docs/design/arm-control-plane.md) | How Resource Manager handles resource operations and how a test starts with defaults or restores a local environment directly |
+| [Provider dispatch design](docs/design/arm-provider-dispatch.md) | How Resource Manager learns which provider owns a resource type, calls it in-process as the caller, checks access once, and what the deployments service builds on |
 | [Emulator architecture](docs/architecture.md) | The Rust workspace, its crates and how they relate, the building blocks catalog that names one home for each recurring job, the portal server and assets, the state engine, the HTTPS certificates crate, and the lint policy |
 | [Portal extensions design](docs/design/portal-extensions.md) | The tabs, pages, header actions, and search providers an installed provider can add |
 | [Portal extension host design](docs/design/portal-extension-host.md) | How the browser loads provider pages and what happens when it refuses an extension |
