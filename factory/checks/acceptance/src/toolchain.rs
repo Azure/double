@@ -499,15 +499,14 @@ fn provision(
         "--workdir",
         "/build",
     ];
-    podman(&[
-        "exec",
-        "--env",
-        "PORTAL=false",
-        &name,
-        "bash",
-        script,
-        "system",
-    ])?;
+    // `cargo xtask input-cache` keys the cached system packages by the full list, Node.js
+    // included, so the system step installs that list from a cache.
+    let portal = if sources.cache.is_some() {
+        "PORTAL=true"
+    } else {
+        "PORTAL=false"
+    };
+    podman(&["exec", "--env", portal, &name, "bash", script, "system"])?;
     if let Some(config) = &sources.config {
         let settings = "/home/dev/.cargo/config.toml";
         podman(&[

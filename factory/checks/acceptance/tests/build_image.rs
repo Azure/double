@@ -1111,12 +1111,11 @@ fn scripted(stand_ins: &StandIns) -> PathBuf {
 
 /// Fills an input cache at `$2` for the worktree at `$1` as `cargo xtask input-cache` does,
 /// with a stand-in package for the remote engine client and one for the system packages, under
-/// the key that `provision.sh` gives the system step's packages.
+/// the key that `fill-system` gives them: the full package list, with no `PORTAL` setting.
 const FILL: &str = r#"
 posix() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
 root=$(posix "$1") filled=$(posix "$2")
 cd "$root"
-PORTAL=false
 source xtask/ci/provision.sh
 cache=$filled
 key=$(system_key)
