@@ -19,8 +19,7 @@ pub fn declaration() -> Declaration {
         let directory = handles.require(&DIRECTORY)?;
         let clock = handles.require(&CLOCK)?;
         let resources = handles.require(&RESOURCES)?;
-        let vault = KeyVault::with_clock(directory, clock);
-        resources.register("key-vault", vault.holdings());
+        let vault = KeyVault::with_clock(directory, clock).with_resources(resources);
         Ok(Built::new().provider(Box::new(vault)))
     })
     .needs(&DIRECTORY)

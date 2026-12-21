@@ -38,6 +38,15 @@
 //! committed while it ran is still there at its end. The first request that sees the end records
 //! how the delete finished, and every later request reads that record.
 //!
+//! A provider publishes a resource in a group through [`Resources::commit`], which opens the
+//! group to that one write with a compare-and-swap on the group's own entry, and closes it when
+//! the publish returns. A group is open only while no delete is pending, so a delete can't finish
+//! while a write it didn't see is still publishing: its poll stays `202` past its end until the
+//! write closes, and then finds the resource. A write that reaches its publish after a delete
+//! started is refused there as at the gate, and after the delete finished with the gateway's
+//! `404 ResourceGroupNotFound` that a Key Vault `PUT` into a missing group gets in an
+//! [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240).
+//!
 //! A request that no published Azure response covers gets Azure Double's own `501
 //! NotImplemented`, naming the operation and the case, instead of an imitation of an Azure error.
 
@@ -146,11 +155,14 @@ impl Default for Groups {
     }
 }
 
-/// A stored group, and where its delete stands.
+/// A stored group, where its delete stands, and how many writes it is open to: writes of
+/// resources in it that [`Scopes::enter`] admitted and that haven't finished publishing.
 #[derive(Clone, Debug)]
 struct Group {
-    group: Map<String, Value>,
+    /// The group as the provider answers it.
+    document: Map<String, Value>,
     deletion: Deletion,
+    writers: u32,
 }
 
 /// Where a group's delete stands.
@@ -244,7 +256,10 @@ impl Ledger<'_> {
             let Deletion::Pending { due, operation } = &current.value.deletion else {
                 return Some(current);
             };
-            if !due.reached(at) {
+            // A write that entered the group before its delete started may still publish a
+            // resource in it, so the delete finishes only once no write is open. No write can
+            // enter while the delete is pending, so none opens after this read.
+            if !due.reached(at) || current.value.writers > 0 {
                 return Some(current);
             }
             let deletion = match self.finish(operation, resources) {
@@ -252,8 +267,9 @@ impl Ledger<'_> {
                 Outcome::Kept => Deletion::None,
             };
             let next = Group {
-                group: Map::clone(&current.value.group),
+                document: Map::clone(&current.value.document),
                 deletion,
+                writers: current.value.writers,
             };
             // The write names the version it read, so a concurrent request that recorded the
             // same end first makes it fail, and the next pass reads that record.
@@ -294,13 +310,39 @@ impl Ledger<'_> {
     }
 }
 
-/// The groups' answer to the gate about a write to a resource in a group: a group whose delete is
-/// in progress refuses it. It holds the stores weakly, so the index it registers with doesn't keep
-/// them alive.
+/// The groups' answer about a write to a resource in a group: to the gate, and again when the
+/// write publishes. A group whose delete is in progress refuses it, and a group a delete deleted
+/// refuses it when it publishes. It holds the stores weakly, so the index it registers with
+/// doesn't keep them alive.
 struct Deleting {
     store: Weak<Store<Group>>,
     operations: Weak<Store<Operation>>,
     clock: ServiceClock,
+}
+
+/// The subscription and the decoded group name of a request path to a resource under a resource
+/// group, or `None` for any other path.
+fn group_of(path: &str) -> Option<(&str, String)> {
+    let segments: Vec<&str> = path.split('/').collect();
+    let [
+        "",
+        subscriptions,
+        subscription,
+        groups,
+        name,
+        providers,
+        _,
+        _,
+        _,
+        ..,
+    ] = segments.as_slice()
+    else {
+        return None;
+    };
+    let under_group = subscriptions.eq_ignore_ascii_case("subscriptions")
+        && groups.eq_ignore_ascii_case("resourceGroups")
+        && providers.eq_ignore_ascii_case("providers");
+    under_group.then(|| (*subscription, decode(name)))
 }
 
 impl Scopes for Deleting {
@@ -310,37 +352,85 @@ impl Scopes for Deleting {
     /// cites. A path that isn't a resource under a resource group, or a group without a delete in
     /// progress, refuses nothing here.
     fn refuse_write(&self, path: &str, resources: &Resources) -> Option<Response> {
-        let segments: Vec<&str> = path.split('/').collect();
-        let [
-            "",
-            subscriptions,
-            subscription,
-            groups,
-            name,
-            providers,
-            _,
-            _,
-            _,
-            ..,
-        ] = segments.as_slice()
-        else {
-            return None;
-        };
-        let under_group = subscriptions.eq_ignore_ascii_case("subscriptions")
-            && groups.eq_ignore_ascii_case("resourceGroups")
-            && providers.eq_ignore_ascii_case("providers");
-        if !under_group {
-            return None;
-        }
+        let (subscription, name) = group_of(path)?;
         let (store, operations) = (self.store.upgrade()?, self.operations.upgrade()?);
         let ledger = Ledger {
             store: &store,
             operations: &operations,
         };
-        let name = decode(name);
         let stored =
             ledger.settled(&key(subscription, &name), &self.clock.progress(), resources)?;
         stored.value.being_deleted().then(|| being_deleted(&name))
+    }
+
+    /// Opens the group of the resource at `path` to one write that is about to publish it, with
+    /// one compare-and-swap on the group's own entry, the entry each step of its delete changes.
+    /// So a write and a delete agree without a lock:
+    ///
+    /// - A group whose delete is in progress refuses the write with the gate's `409
+    ///   ResourceGroupBeingDeleted`, so a write the gate admitted before the delete started
+    ///   doesn't publish into it.
+    /// - A group a delete deleted refuses it with the gateway's `404 ResourceGroupNotFound`, with
+    ///   the status, code, message and `x-ms-failure-cause` header of a vault `PUT` into a missing
+    ///   group in an
+    ///   [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240).
+    /// - A delete that starts while the group is open to the write doesn't finish until the write
+    ///   leaves, and then sees the resource the write published.
+    ///
+    /// A path that isn't a resource under a resource group, or a group Resource Manager never
+    /// created, opens nothing and refuses nothing.
+    fn enter(&self, path: &str, resources: &Resources) -> Result<Option<String>, Response> {
+        let Some((subscription, name)) = group_of(path) else {
+            return Ok(None);
+        };
+        let (Some(store), Some(operations)) = (self.store.upgrade(), self.operations.upgrade())
+        else {
+            return Ok(None);
+        };
+        let ledger = Ledger {
+            store: &store,
+            operations: &operations,
+        };
+        let group = key(subscription, &name);
+        loop {
+            let Some(current) = ledger.settled(&group, &self.clock.progress(), resources) else {
+                return Ok(None);
+            };
+            if current.value.gone() {
+                return Err(not_found(&name));
+            }
+            if current.value.being_deleted() {
+                return Err(being_deleted(&name));
+            }
+            let mut next = Group::clone(&current.value);
+            next.writers += 1;
+            // The write names the version it read, so a delete that marks the group after this
+            // read makes it fail, and the next pass refuses.
+            if store
+                .put(&group, next, Precondition::Matches(current.version))
+                .is_ok()
+            {
+                return Ok(Some(group));
+            }
+        }
+    }
+
+    /// Closes the group under `key` to one write that [`Deleting::enter`] opened it to, whatever
+    /// its delete's state.
+    fn leave(&self, key: &str) {
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        while let Some(current) = store.get(key) {
+            let mut next = Group::clone(&current.value);
+            next.writers = next.writers.saturating_sub(1);
+            if store
+                .put(key, next, Precondition::Matches(current.version))
+                .is_ok()
+            {
+                return;
+            }
+        }
     }
 }
 
@@ -478,7 +568,7 @@ impl Groups {
                 return being_deleted(name);
             }
             let (mut group, status) = match existing {
-                Some(stored) => (Map::clone(&stored.value.group), StatusCode::OK),
+                Some(stored) => (Map::clone(&stored.value.document), StatusCode::OK),
                 None => (entity(subscription, name, location), StatusCode::CREATED),
             };
             let precondition = current.as_ref().map_or(Precondition::Absent, |stored| {
@@ -525,8 +615,9 @@ impl Groups {
             // The write names the version it read, so a concurrent create or update makes it
             // fail and the next pass reads the result.
             let entry = Group {
-                group: group.clone(),
+                document: group.clone(),
                 deletion: Deletion::None,
+                writers: current.as_ref().map_or(0, |stored| stored.value.writers),
             };
             if self.store.put(&key, entry, precondition).is_ok() {
                 return json_response(status, &Value::Object(group));
@@ -684,7 +775,7 @@ impl Groups {
             .filter(|(key, _)| after.as_deref().is_none_or(|after| *key > after))
             .filter(|(_, stored)| {
                 tag.as_ref()
-                    .is_none_or(|tag| tag.selects(&stored.value.group))
+                    .is_none_or(|tag| tag.selects(&stored.value.document))
             })
             .peekable();
         let mut page = Vec::new();
@@ -694,7 +785,7 @@ impl Groups {
                 break;
             };
             last = key.get(prefix.len()..).unwrap_or_default();
-            page.push(Value::Object(Map::clone(&stored.value.group)));
+            page.push(Value::Object(Map::clone(&stored.value.document)));
         }
         let mut body = json!({"value": page});
         if groups.peek().is_some() {
@@ -717,7 +808,7 @@ impl Groups {
             .settled(&key(subscription, name), at, resources)
         {
             Some(stored) if !stored.value.gone() => {
-                let mut group = Map::clone(&stored.value.group);
+                let mut group = Map::clone(&stored.value.document);
                 if stored.value.being_deleted() {
                     group.insert(
                         "properties".to_owned(),
@@ -810,11 +901,12 @@ impl Groups {
                 return refuse("for a group whose delete has started");
             }
             let marked = Group {
-                group: Map::clone(&current.value.group),
+                document: Map::clone(&current.value.document),
                 deletion: Deletion::Pending {
                     due,
                     operation: record.clone(),
                 },
+                writers: current.value.writers,
             };
             // The mark names the version it read, so a concurrent write makes it fail and the
             // next pass reads the result.
@@ -854,12 +946,21 @@ impl Groups {
             return not_emulated(call, "for an operation this subscription didn't start");
         };
         if stored.value.outcome.is_some() || stored.value.due.reached(at) {
-            // The group's read records how the delete finished, in the group and then here.
-            let _ = self.ledger().settled(&stored.value.group, at, resources);
-            return match self.ledger().finish(&record, resources) {
-                Outcome::Deleted => empty(StatusCode::OK),
-                Outcome::Kept => not_emulated(call, HOLDS),
-            };
+            // The group's read records how the delete finished, in the group and then here. A
+            // group still pending for this operation is open to a write that entered it before
+            // the delete started, so the delete hasn't finished.
+            let group = self.ledger().settled(&stored.value.group, at, resources);
+            let open = stored.value.outcome.is_none()
+                && group.is_some_and(|group| {
+                    matches!(&group.value.deletion,
+                        Deletion::Pending { operation, .. } if *operation == record)
+                });
+            if !open {
+                return match self.ledger().finish(&record, resources) {
+                    Outcome::Deleted => empty(StatusCode::OK),
+                    Outcome::Kept => not_emulated(call, HOLDS),
+                };
+            }
         }
         let mut response = empty(StatusCode::ACCEPTED);
         response

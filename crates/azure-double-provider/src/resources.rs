@@ -10,6 +10,10 @@
 //! Resource Manager `PUT` that its authorizer lets through, before the provider that serves the
 //! resource changes anything, so a scope that refuses writes, such as a group whose delete is in
 //! progress, refuses them for every provider in one place.
+//!
+//! A write that the gate admitted can publish later, after a delete has started or finished. So a
+//! provider publishes each resource in a scope through [`Resources::commit`], which asks the
+//! scope again at the publish and holds it open to the write until the write has published.
 
 use std::fmt;
 use std::sync::Arc;
@@ -35,6 +39,44 @@ pub trait Scopes: Send + Sync {
     /// scope that holds it refuses the write now, or `None` when the write may go on. `resources`
     /// is the instance's index, for a scope whose state depends on what it holds.
     fn refuse_write(&self, path: &str, resources: &Resources) -> Option<Response>;
+
+    /// Opens the scope that holds the resource at the request path `path` to one write that is
+    /// about to publish the resource, and returns the scope's key to pass to [`Scopes::leave`]
+    /// once the write has published or failed. While the scope is open to a write, it doesn't
+    /// finish anything that depends on what it holds, such as its delete.
+    ///
+    /// It returns `Ok(None)` when the path isn't in a scope this provider keeps, and the answer
+    /// to the write when the scope refuses it now, in which case nothing is open.
+    ///
+    /// # Errors
+    ///
+    /// Returns the answer to the write when the scope refuses it, such as a scope that is being
+    /// deleted or is gone.
+    ///
+    /// The default opens nothing and refuses nothing, for a provider whose scopes don't depend on
+    /// the writes in them.
+    fn enter(&self, path: &str, resources: &Resources) -> Result<Option<String>, Response> {
+        let _ = (path, resources);
+        Ok(None)
+    }
+
+    /// Closes the scope under `key` to one write that [`Scopes::enter`] opened it to. The
+    /// default does nothing, as the default [`Scopes::enter`] opens nothing.
+    fn leave(&self, key: &str) {
+        let _ = key;
+    }
+}
+
+/// The scopes one write holds open while it publishes, closed when it drops, so a write that
+/// fails or panics while it publishes doesn't hold a scope open.
+struct Open(Vec<(Arc<dyn Scopes>, String)>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        for (scopes, key) in self.0.drain(..) {
+            scopes.leave(&key);
+        }
+    }
 }
 
 /// Every provider's [`Holdings`], by the name each registered under. Every clone reads and
@@ -117,6 +159,30 @@ impl Resources {
             .snapshot()
             .iter()
             .find_map(|(_, scopes)| scopes.value.refuse_write(path, self))
+    }
+
+    /// Runs `publish`, the step that makes the resource at the request path `path` reachable,
+    /// with every scope that holds it open to the write, and returns what `publish` returns.
+    ///
+    /// A provider calls this around the one store write that publishes a resource in a scope, so
+    /// the scope and the write agree without a lock: a scope that is being deleted or is gone
+    /// refuses the write before it publishes, and a scope that is open to the write doesn't
+    /// finish its delete until the write has published, when the delete sees the resource. Each
+    /// scope closes when `publish` returns or panics.
+    ///
+    /// # Errors
+    ///
+    /// Returns the answer of the first scope that refuses the write. Nothing is published then.
+    pub fn commit<T>(&self, path: &str, publish: impl FnOnce() -> T) -> Result<T, Response> {
+        let mut open = Open(Vec::new());
+        for (_, scopes) in self.scopes.snapshot().iter() {
+            if let Some(key) = scopes.value.enter(path, self)? {
+                open.0.push((Arc::clone(&scopes.value), key));
+            }
+        }
+        let published = publish();
+        drop(open);
+        Ok(published)
     }
 }
 

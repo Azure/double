@@ -1162,3 +1162,371 @@ fn the_instant_form_is_rfc_3339() {
     // 2030-01-02T03:04:05Z.
     assert_eq!(instant(ISSUED_SECONDS), ISSUED);
 }
+
+/// A vault write that the gate admitted and that publishes while a delete of its group runs, run
+/// in process against the real Resource Manager and Key Vault providers, so the test decides
+/// where the write pauses without a sleep. A delete that succeeds never leaves a readable vault:
+/// either the write fails, or the delete doesn't finish while the vault exists.
+mod publish {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::time::SystemTime;
+
+    use azure_double_ambient::ServiceClock;
+    use azure_double_arm::ResourceManager;
+    use azure_double_directory::Directory;
+    use azure_double_keyvault::KeyVault;
+    use azure_double_provider::http::{Method, StatusCode, header::LOCATION};
+    use azure_double_provider::resources::{Resources, Scopes};
+    use azure_double_provider::{
+        Ask, Authorizer, Call, Decision, Gate, Host, Origins, Principal, Provider, Reason, Request,
+        Response,
+    };
+    use serde_json::{Value, json};
+
+    const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+    const SUB: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const GROUPS: &str = "api-version=2024-11-01";
+    const VAULTS: &str = "api-version=2026-05-15";
+
+    /// Lets every request through as one principal of the tenant, so the test needs no token.
+    #[derive(Debug)]
+    struct Allows;
+
+    impl Authorizer for Allows {
+        fn decide(&self, _ask: Ask<'_>) -> Decision {
+            Decision::Allow {
+                principal: Principal::verified(
+                    "44444444-4444-4444-8444-444444444444".to_owned(),
+                    Some(TENANT.to_owned()),
+                ),
+                reason: Reason::Provider,
+            }
+        }
+    }
+
+    thread_local! {
+        /// The step a pausing scope runs once, on the test's own thread, where the provider
+        /// handles the request.
+        static STEP: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// Arms the step the next pausing scope runs.
+    fn arm(step: impl FnOnce() + 'static) {
+        STEP.with(|slot| slot.set(Some(Box::new(step))));
+    }
+
+    /// Runs the armed step, once: it is taken before it runs, so the requests it sends pass.
+    fn pause() {
+        if let Some(step) = STEP.with(Cell::take) {
+            step();
+        }
+    }
+
+    /// Runs the armed step at the end of the gate's admission of a write. It registers after the
+    /// resource groups, so the gate has already asked them: the write is admitted, and the step
+    /// runs before the provider publishes.
+    struct Admitted;
+
+    impl Scopes for Admitted {
+        fn refuse_write(&self, _path: &str, _resources: &Resources) -> Option<Response> {
+            pause();
+            None
+        }
+    }
+
+    /// One instance's Resource Manager and Key Vault over one resource index, on a stopped clock.
+    struct Instance {
+        arm: ResourceManager,
+        vaults: KeyVault,
+        resources: Resources,
+        clock: ServiceClock,
+        start: SystemTime,
+    }
+
+    impl Instance {
+        fn new() -> Arc<Self> {
+            let document = json!({
+                "organization": {"id": TENANT, "displayName": "Contoso",
+                    "verifiedDomains": [{"name": "contoso.example"}]},
+                "subscriptions": [{"subscriptionId": SUB, "displayName": "First"}]
+            });
+            let directory = Directory::new();
+            directory
+                .import(document.as_object().expect("an object"), None)
+                .expect("the tenant imports");
+            let directory = Arc::new(directory);
+            let clock = ServiceClock::new();
+            let start = clock.stop(None).expect("a new clock stops").reading.instant;
+            let resources = Resources::default();
+            let arm = ResourceManager::new(Arc::clone(&directory), clock.clone())
+                .with_resources(resources.clone());
+            let vaults =
+                KeyVault::with_clock(directory, clock.clone()).with_resources(resources.clone());
+            Arc::new(Self {
+                arm,
+                vaults,
+                resources,
+                clock,
+                start,
+            })
+        }
+
+        /// Sends `method` to `path` with `body` on `route` of `provider`, through the gate of the
+        /// instance's resource index.
+        fn send(
+            &self,
+            provider: &dyn Provider,
+            (route, method, path): (&'static str, Method, &str),
+            params: &[(&'static str, String)],
+            body: &Value,
+        ) -> Response {
+            let body = if body.is_null() {
+                Vec::new()
+            } else {
+                body.to_string().into_bytes()
+            };
+            let request: Request = azure_double_provider::http::Request::builder()
+                .method(method)
+                .uri(path)
+                .body(body.into())
+                .expect("a valid request");
+            let origins = Origins::new(vec![
+                (Host::Authority, "https://localhost:7400/".to_owned()),
+                (Host::ResourceManager, "https://localhost:7401/".to_owned()),
+                (Host::KeyVault, "https://keys.localhost:7404/".to_owned()),
+            ]);
+            let gate = Gate::new(Arc::new(Allows)).with_resources(self.resources.clone());
+            provider.handle(&Call::new(route, params, &request, &origins, &gate))
+        }
+
+        fn group(&self, route: &'static str, method: Method) -> Response {
+            let body = if method == Method::PUT {
+                json!({"location": "westus"})
+            } else {
+                Value::Null
+            };
+            self.send(
+                &self.arm,
+                (
+                    route,
+                    method,
+                    &format!("/subscriptions/{SUB}/resourcegroups/g?{GROUPS}"),
+                ),
+                &[
+                    ("subscriptionId", SUB.to_owned()),
+                    ("resourceGroupName", "g".to_owned()),
+                ],
+                &body,
+            )
+        }
+
+        fn poll(&self, location: &str) -> Response {
+            let operation = location
+                .split("/operationresults/")
+                .nth(1)
+                .and_then(|rest| rest.split('?').next())
+                .expect("an operation link")
+                .to_owned();
+            self.send(
+                &self.arm,
+                (
+                    "group-operation",
+                    Method::GET,
+                    &format!("/subscriptions/{SUB}/operationresults/{operation}?{GROUPS}"),
+                ),
+                &[
+                    ("subscriptionId", SUB.to_owned()),
+                    ("operationId", operation.clone()),
+                ],
+                &Value::Null,
+            )
+        }
+
+        fn vault(&self, route: &'static str, method: Method) -> Response {
+            let body = if method == Method::PUT {
+                json!({
+                    "location": "eastus",
+                    "properties": {
+                        "tenantId": TENANT,
+                        "sku": {"family": "A", "name": "standard"},
+                        "accessPolicies": [],
+                    },
+                })
+            } else {
+                Value::Null
+            };
+            self.send(
+                &self.vaults,
+                (
+                    route,
+                    method,
+                    &format!(
+                        "/subscriptions/{SUB}/resourceGroups/g/providers/Microsoft.KeyVault/vaults/vault-one?{VAULTS}"
+                    ),
+                ),
+                &[
+                    ("subscriptionId", SUB.to_owned()),
+                    ("resourceGroupName", "g".to_owned()),
+                    ("vaultName", "vault-one".to_owned()),
+                ],
+                &body,
+            )
+        }
+
+        /// Moves service time to the end of a delete started at the start.
+        fn past_the_delete(&self) {
+            self.clock
+                .set(self.start + std::time::Duration::from_secs(10), None)
+                .expect("the clock is set");
+        }
+    }
+
+    fn location(answer: &Response) -> String {
+        answer.headers()[LOCATION]
+            .to_str()
+            .expect("a text header")
+            .to_owned()
+    }
+
+    fn error(answer: &Response) -> Value {
+        serde_json::from_slice::<Value>(answer.body()).expect("a JSON body")["error"].clone()
+    }
+
+    /// A vault `PUT` is admitted, then pauses before it publishes. Meanwhile the group's delete
+    /// starts, service time reaches its end, and its poll is `200`. When the write goes on, the
+    /// group is gone, so the `PUT` is the gateway's `404 ResourceGroupNotFound` and publishes
+    /// nothing: the group, the vault and the poll all agree the delete succeeded.
+    #[test]
+    fn a_vault_write_admitted_before_a_delete_finishes_doesnt_publish_after_it() {
+        let instance = Instance::new();
+        assert_eq!(
+            instance.group("group-create", Method::PUT).status(),
+            StatusCode::CREATED
+        );
+        instance.resources.govern("zz-pause", Arc::new(Admitted));
+        let polled = Rc::new(Cell::new(None));
+        let (during, seen) = (Arc::clone(&instance), Rc::clone(&polled));
+        arm(move || {
+            let deleted = during.group("group-delete", Method::DELETE);
+            assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+            during.past_the_delete();
+            let link = location(&deleted);
+            let done = during.poll(&link);
+            seen.set(Some((link, done.status())));
+        });
+
+        let put = instance.vault("vault-create-or-update", Method::PUT);
+        let (link, status) = polled
+            .take()
+            .expect("the delete ran while the write paused");
+        assert_eq!(status, StatusCode::OK, "the delete succeeded");
+        assert_eq!(put.status(), StatusCode::NOT_FOUND);
+        assert_eq!(put.headers()["x-ms-failure-cause"], "gateway");
+        assert_eq!(
+            error(&put),
+            json!({"code": "ResourceGroupNotFound",
+                "message": "Resource group 'g' could not be found."})
+        );
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::NOT_FOUND,
+            "no vault outlives the delete"
+        );
+        assert_eq!(
+            instance.group("group-get", Method::GET).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(instance.poll(&link).status(), StatusCode::OK);
+    }
+
+    /// A scope that runs its armed step once, when the write it opens is about to publish: it
+    /// registers after the resource groups, so the group is already open to the write.
+    struct Publishing;
+
+    impl Scopes for Publishing {
+        fn refuse_write(&self, _path: &str, _resources: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn enter(&self, _path: &str, _resources: &Resources) -> Result<Option<String>, Response> {
+            pause();
+            Ok(None)
+        }
+    }
+
+    /// A vault `PUT` opens its group before the group's delete starts, then pauses before it
+    /// publishes. The delete starts, since the group holds nothing yet, and service time passes
+    /// its end, but its poll stays `202` and the group reads `Deleting` while the write is open.
+    /// The write publishes, and the delete's end then finds the vault: its poll is the `501` of a
+    /// group that holds resources, and the group and the vault both stay readable. With the
+    /// vault deleted, a new delete succeeds.
+    #[test]
+    fn a_delete_doesnt_finish_while_a_vault_write_in_its_group_is_open() {
+        let instance = Instance::new();
+        assert_eq!(
+            instance.group("group-create", Method::PUT).status(),
+            StatusCode::CREATED
+        );
+        instance.resources.govern("zz-pause", Arc::new(Publishing));
+        let started = Rc::new(Cell::new(None));
+        let (during, seen) = (Arc::clone(&instance), Rc::clone(&started));
+        arm(move || {
+            let deleted = during.group("group-delete", Method::DELETE);
+            assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+            during.past_the_delete();
+            let link = location(&deleted);
+            let open = during.poll(&link);
+            let read = during.group("group-get", Method::GET);
+            let state = serde_json::from_slice::<Value>(read.body()).expect("a group")
+                ["properties"]["provisioningState"]
+                .clone();
+            seen.set(Some((link, open.status(), state)));
+        });
+
+        let put = instance.vault("vault-create-or-update", Method::PUT);
+        assert_eq!(
+            put.status(),
+            StatusCode::CREATED,
+            "{:?}",
+            String::from_utf8_lossy(put.body())
+        );
+        let (link, open, state) = started
+            .take()
+            .expect("the delete ran while the write paused");
+        assert_eq!(open, StatusCode::ACCEPTED, "the delete waits for the write");
+        assert_eq!(state, "Deleting");
+
+        let kept = instance.poll(&link);
+        assert_eq!(kept.status(), StatusCode::NOT_IMPLEMENTED);
+        let message = error(&kept)["message"]
+            .as_str()
+            .expect("a message")
+            .to_owned();
+        assert!(message.contains("delete them first"), "{message}");
+        assert_eq!(
+            instance.group("group-get", Method::GET).status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::OK
+        );
+
+        assert_eq!(
+            instance.vault("vault-delete", Method::DELETE).status(),
+            StatusCode::OK
+        );
+        let again = location(&instance.group("group-delete", Method::DELETE));
+        instance
+            .clock
+            .set(instance.start + std::time::Duration::from_secs(20), None)
+            .expect("the clock is set");
+        assert_eq!(instance.poll(&again).status(), StatusCode::OK);
+        assert_eq!(
+            instance.group("group-get", Method::GET).status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}

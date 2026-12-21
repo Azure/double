@@ -18,7 +18,7 @@ use std::sync::{Arc, Weak};
 use azure_double_ambient::Randomness;
 use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
-use azure_double_provider::resources::{self, Holdings};
+use azure_double_provider::resources::{self, Holdings, Resources};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict,
@@ -102,7 +102,7 @@ impl Holdings for Held {
 
 impl KeyVault {
     /// The vaults this provider holds, for the instance's
-    /// [`Resources`](azure_double_provider::resources::Resources) index, so the Resource Manager
+    /// [`Resources`] index, so the Resource Manager
     /// sees a vault in a group it's asked to delete.
     #[must_use]
     pub fn holdings(&self) -> Arc<dyn Holdings> {
@@ -239,14 +239,17 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
     let id =
         format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{TYPE}/{name}");
     let answer = match *call.request.method() {
-        Method::PUT => put(
+        Method::PUT => match put(
             vault,
             call.origins,
             &id,
             tenant.id(),
             name,
             call.request.body(),
-        ),
+        ) {
+            Ok(answer) => answer,
+            Err(refused) => return refused,
+        },
         Method::DELETE => delete(&vault.vaults, &id, name),
         _ => get(&vault.vaults, &id, name),
     };
@@ -279,6 +282,10 @@ struct Request<'a> {
 /// A vault whose endpoint the Key Vault listener can't route, because
 /// the listener shares its port under concrete names or its wildcard origin isn't
 /// `*.vault.<suffix>`, answers 400 and isn't written.
+///
+/// The write publishes through the instance's resource index, so the group that holds the vault
+/// agrees with it: a group whose delete is in progress or has finished refuses the write with its
+/// answer, which this returns as the error, and nothing is published.
 fn put(
     parent: &KeyVault,
     origins: &Origins,
@@ -286,16 +293,20 @@ fn put(
     tenant: &str,
     name: &str,
     body: &[u8],
-) -> Answer {
+) -> Result<Answer, Response> {
     let request = match checked(parent, origins, id, tenant, name, body) {
         Ok(request) => request,
-        Err(answer) => return answer,
+        Err(answer) => return Ok(answer),
     };
-    loop {
-        if let Some(answer) = attempt(parent, &request, parent.vaults.get(&request.key).as_ref()) {
-            return answer;
+    parent.resources.commit(id, || {
+        loop {
+            if let Some(answer) =
+                attempt(parent, &request, parent.vaults.get(&request.key).as_ref())
+            {
+                return answer;
+            }
         }
-    }
+    })
 }
 
 fn checked<'a>(
@@ -498,6 +509,7 @@ fn child(parent: &KeyVault, request: &Request<'_>) -> KeyVault {
         identifiers: AtomicU64::new(0),
         request_ids: AtomicU64::new(0),
         vaults: Arc::new(Store::new()),
+        resources: Resources::default(),
         home: Some(Home {
             endpoint: request.vault_uri.clone(),
             key: request.key.clone(),
@@ -980,7 +992,8 @@ mod tests {
     fn a_stale_update_never_publishes_its_settings_over_a_newer_write() {
         let origins = own_port();
         let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
-        let created = put(&vault, &origins, ID, TENANT, "sample-vault", &body("first"));
+        let created = put(&vault, &origins, ID, TENANT, "sample-vault", &body("first"))
+            .expect("no scope refuses the write");
         assert_eq!(created.status, 201, "{created:?}");
         let child = Arc::clone(
             &vault
@@ -994,7 +1007,8 @@ mod tests {
         // Update A reads the vault, then update B writes before A does.
         let a = request(&vault, &origins, &body("a"));
         let read_by_a = vault.vaults.get("sample-vault");
-        let b = put(&vault, &origins, ID, TENANT, "sample-vault", &body("b"));
+        let b = put(&vault, &origins, ID, TENANT, "sample-vault", &body("b"))
+            .expect("no scope refuses the write");
         assert_eq!(b.status, 200, "{b:?}");
 
         // A's write fails, and leaves B's resource and settings published together.
@@ -1048,7 +1062,8 @@ mod tests {
             (&Origins::default(), false),
         ] {
             let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
-            let answer = put(&vault, layout, ID, TENANT, "sample-vault", &body("first"));
+            let answer = put(&vault, layout, ID, TENANT, "sample-vault", &body("first"))
+                .expect("no scope refuses the write");
             if routed {
                 assert_eq!(answer.status, StatusCode::CREATED, "{layout:?}: {answer:?}");
                 assert!(vault.vaults.get("sample-vault").is_some(), "{layout:?}");
@@ -1105,7 +1120,8 @@ mod tests {
             ),
         ] {
             let vault = KeyVault::with_clock(Arc::new(Directory::new()), ServiceClock::new());
-            let created = put(&vault, &layout, ID, TENANT, "sample-vault", &body("first"));
+            let created = put(&vault, &layout, ID, TENANT, "sample-vault", &body("first"))
+                .expect("no scope refuses the write");
             assert_eq!(created.status, StatusCode::CREATED, "{created:?}");
             assert_eq!(answer_at(&vault, &layout, host), StatusCode::UNAUTHORIZED);
             let deleted = delete(&vault.vaults, ID, "sample-vault");
