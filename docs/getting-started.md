@@ -2,7 +2,7 @@
 
 The [README](../README.md#usage) starts Azure Double in a container and signs in with the Azure CLI from Microsoft's container image. This page covers what to do next.
 
-![Terminal recording of the README's Installation block downloading and starting the latest build, then its Usage block adding the fictional tenant, starting the Azure CLI from Microsoft's image and signing in, which lists the subscription Contoso Test. No user data shown.](images/getting-started.gif)
+![Terminal recording of the README's Installation block pulling and starting the latest release, then its Usage block adding the fictional tenant, starting the Azure CLI from Microsoft's image and signing in, which lists the subscription Contoso Test. No user data shown.](images/getting-started.gif)
 
 ## Run Other Azure CLI Commands
 
