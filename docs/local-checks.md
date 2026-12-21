@@ -13,19 +13,26 @@ The proof has its own [lockfile](../crates/azure-double-state/verus/Cargo.lock).
 ```bash
 source xtask/ci/prepare.sh
 archive="verus-$version-x86-linux.zip"
-download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum" && unzip -q "$HOME/$archive" -d "$HOME"
+download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
+unzip -q "$HOME/$archive" -d "$HOME"
 cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
 ```
 
-**Check offline.** Keep the prepared home and checkout, then run with `--network none`. Compare the three version reports with the pins. The verifier uses the [workspace Rust toolchain](../rust-toolchain.toml). Start with an empty target directory so Cargo cannot reuse a previous result.
+**Check offline.** Keep the prepared home and checkout, then start a fresh Bash session with `--network none`. The verifier uses the [workspace Rust toolchain](../rust-toolchain.toml).
 
 ```bash
+set -euo pipefail
 export CARGO_NET_OFFLINE=true
 export PATH="$HOME/verus-x86-linux:$PATH" VERUS_Z3_PATH="$HOME/verus-x86-linux/z3"
 rustc --version
 verus --version
 "$VERUS_Z3_PATH" -version
 cargo xtask deny --manifest-path crates/azure-double-state/verus/Cargo.toml
+```
+
+Continue only if all three versions match the pins and `cargo xtask deny` exits with status 0 and reports that all four checks pass. Use a fresh target directory so Cargo cannot reuse a previous result.
+
+```bash
 target=$(mktemp -d)
 time cargo verus verify --manifest-path crates/azure-double-state/verus/Cargo.toml --locked --offline --check-toolchain --target-dir "$target" --fwd-verus-args-to roots -- --no-cheating --output-json --time
 ```
@@ -34,7 +41,7 @@ time cargo verus verify --manifest-path crates/azure-double-state/verus/Cargo.to
 
 Require exit status 0 and read the JSON after the separate `vstd` summary. Under `verification-results`, check for `success: true`, a positive `verified` count and zero `errors`. In the solver's `function-breakdown`, look for `azure_double_state::Precondition::check` with `success: true`. A count alone can include generated methods even when the decision is missing. In a disposable copy, change `found.0 == version.0` to `found.0 != version.0` and rerun with a fresh target. The command must fail at the success clause.
 
-One offline run on six virtual CPUs took 136.661 seconds with a fresh target, including dependencies. Verus reported 1,001 milliseconds for the proof package and 2,919 microseconds of solver time for `Precondition::check`. Of 15 verified functions, 14 were generated methods. These are verification costs, not request timings. When changing the verifier, check the required Rust and Z3 versions, update the archive checksum and matching `vstd` pin and lockfile, and repeat both checks.
+One offline run on six virtual CPUs takes 136.661 seconds with a fresh target, including dependencies. Verus reports 1,001 milliseconds for the proof package and 2,919 microseconds of solver time for `Precondition::check`. Of the 15 verified functions, 14 are generated methods. These are verification costs, not request timings. When changing the verifier, check the required Rust and Z3 versions, update the archive checksum and matching `vstd` pin and lockfile, and repeat both checks.
 
 ## Terminal tests
 
