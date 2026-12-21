@@ -25,6 +25,27 @@ use crate::environment::{Environment, Variable};
 
 mod status;
 
+/// The operating system whose commands and files `status` names. It's a parameter so that tests
+/// on one system check the text for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Linux,
+    Windows,
+    MacOs,
+}
+
+impl Platform {
+    const fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
+}
+
 /// The cloud the Azure CLI selects when nothing else was selected before `register`.
 const AZURE_CLI_DEFAULT_CLOUD: &str = "AzureCloud";
 
@@ -75,18 +96,19 @@ const STATUS_HELP: &str = "\
 Usage: azure-double status [--portal <url>] [--output json]
 
 Checks whether this machine is ready for the addressing of the running Azure Double: that an
-instance answers, that the system trust store holds the installation root, and that each name
-the instance serves, other than localhost and IP addresses, resolves to loopback, as does a
-sample name under the vault names. Each gap names the command that closes it, or the resolver
-setting that does. It changes nothing. Exits with 1 when any check isn't ready.
+instance answers, that the system trust store holds the installation root when the instance
+serves HTTPS, and that each name the instance serves, other than localhost and IP addresses,
+resolves to loopback, as does a sample name under the vault names. Each gap names what closes
+it on this system: a command, the resolver setting on Linux, or a hosts-file line on Windows
+and macOS. It changes nothing. Exits with 1 when any check isn't ready.
 
 Options:
   --portal <url>
            The running instance's portal address.
            Default: http://127.0.0.1:7400/
   --output json
-           Print one JSON document instead of text. It lists each check, its state, and the
-           command or resolver setting that closes a gap.
+           Print one JSON document instead of text. It lists each check, its state, and what
+           closes a gap.
   --help   Show this help.
 ";
 
@@ -331,7 +353,7 @@ pub(super) fn status(
     environment: &Environment,
 ) -> io::Result<ExitCode> {
     match parse(Some(Command::Status), args) {
-        Ok(Some(request)) => status::run(&request, environment),
+        Ok(Some(request)) => status::run(&request, environment, Platform::current()),
         Ok(None) => help(STATUS_HELP),
         Err(Usage(message, argument)) => usage_error(message, &argument, STATUS_HELP_COMMAND),
     }
