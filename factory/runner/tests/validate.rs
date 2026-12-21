@@ -14,22 +14,24 @@ use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
-/// A private copy of the fixture directory, removed when the test ends.
+/// A private workflow folder holding a copy of the fixture schemas, inside a private folder of
+/// its own, the scope its schema references may read, removed when the test ends.
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        fs::remove_dir_all(self.0.parent().unwrap()).unwrap();
     }
 }
 
 impl Scratch {
     fn new(test: &str) -> Self {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        let scope = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("validate-{test}-{}", std::process::id()));
-        if root.exists() {
-            fs::remove_dir_all(&root).unwrap();
+        if scope.exists() {
+            fs::remove_dir_all(&scope).unwrap();
         }
+        let root = scope.join("workflows");
         fs::create_dir_all(root.join("schemas")).unwrap();
         for entry in fs::read_dir(Path::new(FIXTURES).join("schemas")).unwrap() {
             let entry = entry.unwrap();
@@ -1780,11 +1782,122 @@ const CONDITIONS: &[(&str, Option<&str>)] = &[
 
 #[test]
 fn validate_decides_the_conditions_on_the_way_to_a_hold() {
-    let scratch = Scratch::new("conditions");
-    let mut wrong = Vec::new();
-    for (hold, finding) in CONDITIONS {
+    decides("conditions", CONDITIONS);
+}
+
+/// Holds under the parents of `siblings.schema.json`, each with what `runner validate` reports
+/// about it, or `None` for a hold that some output can have: properties beside the block that a
+/// parent requires or its conditions name, whose schemas allow a value or none, through `false`
+/// nested in an object, a reference, an array of `false`, or numbers that differ by value, and a
+/// schema the check can neither satisfy nor prove empty; and blocks that require a property no
+/// value fits, list one whose nested value its schema refuses, or constrain `cause` by a
+/// `pattern` and a length.
+const SIBLINGS: &[(&str, Option<&str>)] = &[
+    (
+        "/impossible/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/siblings.schema.json#/properties/impossible` allows has `block`",
+        ),
+    ),
+    ("/optional/block", None),
+    (
+        "/referenced/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/siblings.schema.json#/properties/referenced` allows has `block`",
+        ),
+    ),
+    (
+        "/mentioned/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/siblings.schema.json#/properties/mentioned` allows has `block`",
+        ),
+    ),
+    ("/nested/block", None),
+    (
+        "/unequal_counts/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/siblings.schema.json#/properties/unequal_counts` allows has `block`",
+        ),
+    ),
+    (
+        "/unsettled/block",
+        Some(
+            "uses a schema at \
+             `schemas/siblings.schema.json#/properties/unsettled/properties/extra` for which \
+             this check can neither build a value nor prove there is none",
+        ),
+    ),
+    (
+        "/noted_deep",
+        Some(
+            "names a block that requires `note`, whose schema allows no value, so no output can \
+             hold the run",
+        ),
+    ),
+    (
+        "/listed_deep",
+        Some("names a property that can't hold a block"),
+    ),
+    (
+        "/short_cause",
+        Some(
+            "uses a schema at \
+             `schemas/siblings.schema.json#/properties/short_cause/properties/cause` for which \
+             this check can neither build a value nor prove there is none",
+        ),
+    ),
+    ("/long_cause", None),
+];
+
+#[test]
+fn validate_decides_whether_the_properties_beside_a_hold_can_have_a_value() {
+    decides("siblings", SIBLINGS);
+}
+
+/// `const` and `enum` compare numbers by value, as JSON Schema does, also inside arrays and
+/// objects: `runner validate` accepts each hold beside or in a block that lists `1.0` where
+/// another keyword lists `1`, and boon, a JSON Schema evaluator, accepts an output with each.
+#[test]
+fn validate_compares_listed_numbers_by_value() {
+    let scratch = Scratch::new("numbers");
+    let path = scratch.0.join("schemas").join("siblings.schema.json");
+    let mut schemas = Schemas::new();
+    let index = Compiler::new()
+        .compile(path.to_str().unwrap(), &mut schemas)
+        .unwrap();
+    let block = json!({ "cause": "c", "clears": "k" });
+    let output = json!({
+        "official_implementation": true,
+        "counted": { "block": block, "count": 1 },
+        "listed_counts": { "block": block, "count": [1, { "a": 2 }] },
+        "listed_number": { "cause": "No outcome.", "clears": "An outcome.", "note": 1 },
+    });
+    if let Err(error) = schemas.validate(&output, index) {
+        panic!("boon refuses {output}: {error}");
+    }
+    for hold in ["/counted/block", "/listed_counts/block", "/listed_number"] {
         let mut workflow = service_build();
-        holds(&mut workflow, "conditions.schema.json", hold);
+        holds(&mut workflow, "siblings.schema.json", hold);
+        let output = scratch.validate(&workflow);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{hold}: {error}");
+    }
+}
+
+/// Checks each hold in `cases` on the parents of `tests/fixtures/schemas/{name}.schema.json`: a
+/// hold with a finding is rejected with it, and the reason and the principle follow exactly the
+/// findings outside the subset the check reads; a hold without one is accepted.
+fn decides(name: &str, cases: &[(&str, Option<&str>)]) {
+    let scratch = Scratch::new(name);
+    let file = format!("{name}.schema.json");
+    let mut wrong = Vec::new();
+    for (hold, finding) in cases {
+        let mut workflow = service_build();
+        holds(&mut workflow, &file, hold);
         let output = scratch.validate(&workflow);
         let error = String::from_utf8_lossy(&output.stderr);
         let Some(finding) = finding else {
@@ -1874,35 +1987,274 @@ fn generated_parents() -> Vec<(String, Value)> {
 }
 
 /// Objects with the block to try against each generated parent: `flag` absent, true, or false,
-/// and `kind` absent, the value a condition tests, or another. A generated parent tests only
-/// presence and these values, so these objects stand for every object with the block.
+/// `kind` absent, the value a condition tests, or another, and `detail` absent or each value of
+/// `sibling_values`. A generated parent tests only presence and these values, and each sibling
+/// schema that allows a value allows one of these, so these objects stand for every object with
+/// the block.
 fn parent_candidates() -> Vec<Value> {
     let mut candidates = Vec::new();
     for flag in [None, Some(json!(true)), Some(json!(false))] {
         for kind in [None, Some(json!("a")), Some(json!("b"))] {
-            let mut candidate = json!({ "block": { "cause": "c", "clears": "k" } });
-            if let Some(flag) = &flag {
-                candidate["flag"] = flag.clone();
+            for detail in sibling_values() {
+                let mut candidate = json!({ "block": { "cause": "c", "clears": "k" } });
+                if let Some(flag) = &flag {
+                    candidate["flag"] = flag.clone();
+                }
+                if let Some(kind) = &kind {
+                    candidate["kind"] = kind.clone();
+                }
+                if let Some(detail) = detail {
+                    candidate["detail"] = detail;
+                }
+                candidates.push(candidate);
             }
-            if let Some(kind) = kind {
-                candidate["kind"] = kind;
-            }
-            candidates.push(candidate);
         }
     }
     candidates
 }
 
+/// Schemas for a property beside a hold's block, each with a label: schemas that allow a value
+/// and schemas that allow none, through `false`, nesting, references, arrays, numbers equal or
+/// unequal by value, numeric bounds, lengths, and applicators. The check refuses the ones in
+/// `REFUSED_SIBLINGS`, which it can neither satisfy nor prove empty.
+fn sibling_schemas() -> Vec<(&'static str, Value)> {
+    vec![
+        ("false", json!(false)),
+        ("true", json!(true)),
+        ("empty", json!({})),
+        (
+            "object requiring false",
+            json!({ "type": "object", "required": ["x"], "properties": { "x": false } }),
+        ),
+        (
+            "object requiring a long string",
+            json!({
+                "type": "object",
+                "required": ["x"],
+                "properties": { "x": { "type": "string", "minLength": 2 } },
+            }),
+        ),
+        (
+            "closed object requiring an undeclared property",
+            json!({ "type": "object", "required": ["x"], "additionalProperties": false }),
+        ),
+        (
+            "array of false",
+            json!({ "type": "array", "minItems": 1, "items": false }),
+        ),
+        (
+            "array of strings",
+            json!({ "type": "array", "minItems": 1, "items": { "type": "string" } }),
+        ),
+        (
+            "two unique of 1 and 1.0",
+            json!({
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": { "enum": [1, 1.0] },
+            }),
+        ),
+        ("reference to none", json!({ "$ref": "#/$defs/never" })),
+        ("reference to text", json!({ "$ref": "#/$defs/text" })),
+        ("1.0 listed as 1", json!({ "const": 1.0, "enum": [1] })),
+        (
+            "nested numbers equal",
+            json!({ "const": [1.0, { "a": 2.0 }], "enum": [[1, { "a": 2 }]] }),
+        ),
+        (
+            "nested numbers unequal",
+            json!({ "const": [1.5], "enum": [[1]] }),
+        ),
+        ("integer 2.0", json!({ "type": "integer", "const": 2.0 })),
+        ("integer 1.5", json!({ "type": "integer", "enum": [1.5] })),
+        (
+            "pattern and its negation",
+            json!({ "type": "string", "pattern": "^a$", "not": { "pattern": "a" } }),
+        ),
+        (
+            "false or null",
+            json!({ "anyOf": [false, { "type": "null" }] }),
+        ),
+        (
+            "number from 0.25 to 0.75",
+            json!({ "type": "number", "minimum": 0.25, "maximum": 0.75 }),
+        ),
+        (
+            "integer from 0.25 to 0.75",
+            json!({ "type": "integer", "minimum": 0.25, "maximum": 0.75 }),
+        ),
+        (
+            "length 2 to 1",
+            json!({ "type": "string", "minLength": 2, "maxLength": 1 }),
+        ),
+        (
+            "one of two strings",
+            json!({ "oneOf": [{ "type": "string" }, { "type": "string" }] }),
+        ),
+        (
+            "all of string and number",
+            json!({ "allOf": [{ "type": "string" }, { "type": "number" }] }),
+        ),
+        ("not anything", json!({ "not": {} })),
+        ("date", json!({ "type": "string", "format": "date" })),
+    ]
+}
+
+/// The sibling schemas the check refuses: no value satisfies any of them, but proving it takes
+/// more than the check decides.
+const REFUSED_SIBLINGS: &[&str] = &[
+    "two unique of 1 and 1.0",
+    "pattern and its negation",
+    "one of two strings",
+];
+
+/// The values a sibling may take in a candidate, `None` for none: for each schema of
+/// `sibling_schemas` that allows a value, one it allows.
+fn sibling_values() -> Vec<Option<Value>> {
+    let values = [
+        json!("x"),
+        json!({ "x": "ab" }),
+        json!(["x"]),
+        json!(1),
+        json!([1, { "a": 2 }]),
+        json!(2),
+        json!(null),
+        json!(0.5),
+        json!("2000-01-01"),
+    ];
+    std::iter::once(None)
+        .chain(values.into_iter().map(Some))
+        .collect()
+}
+
+/// The `$defs` that the generated schemas reference: a schema that allows no value and one that
+/// allows any string.
+fn sibling_defs() -> Value {
+    json!({
+        "never": {
+            "type": "object",
+            "required": ["text"],
+            "properties": { "text": { "type": "string", "minLength": 2, "maxLength": 1 } },
+        },
+        "text": { "type": "string" },
+    })
+}
+
+/// Parents of a block beside a property `detail` with each sibling schema, which the parent
+/// requires, requires with its properties closed, or requires through `anyOf` whenever it has
+/// the block.
+fn sibling_parents() -> Vec<(String, Value)> {
+    let mut parents = Vec::new();
+    for (label, detail) in sibling_schemas() {
+        let properties = json!({ "block": { "$ref": "#/$defs/block" }, "detail": detail });
+        let required =
+            json!({ "type": "object", "required": ["detail"], "properties": properties });
+        let mut closed = required.clone();
+        closed["additionalProperties"] = false.into();
+        let named = json!({
+            "type": "object",
+            "properties": properties,
+            "anyOf": [{ "required": ["detail"] }, { "not": { "required": ["block"] } }],
+        });
+        for (shape, parent) in [
+            ("required", required),
+            ("required, closed", closed),
+            ("named by anyOf", named),
+        ] {
+            parents.push((format!("detail {label}, {shape}"), parent));
+        }
+    }
+    parents
+}
+
+/// How a differential test's holds came out: accepted or rejected as boon decides, refused as
+/// outside the subset the check reads, or decided against boon.
+#[derive(Default)]
+struct Tally {
+    accepted: usize,
+    rejected: usize,
+    refused: Vec<String>,
+    mismatches: Vec<String>,
+}
+
+impl Tally {
+    /// Counts one hold, `label`, given the finding `runner validate` reports for it, if any, and
+    /// whether some output the schema allows holds the run.
+    fn count(&mut self, label: &str, finding: Option<&str>, satisfiable: bool) {
+        match finding {
+            Some(line) if line.contains(" uses ") => {
+                self.refused
+                    .push(format!("{label}: satisfiable {satisfiable}: {line}"));
+            }
+            None if satisfiable => self.accepted += 1,
+            Some(_) if !satisfiable => self.rejected += 1,
+            _ => {
+                let verdict = finding.unwrap_or("accepted");
+                self.mismatches
+                    .push(format!("{label}: satisfiable {satisfiable}, {verdict}"));
+            }
+        }
+    }
+
+    /// Reports the counts and fails on any mismatch, or any refusal other than of a schema in
+    /// `REFUSED_SIBLINGS` that no value satisfies.
+    #[expect(
+        clippy::print_stderr,
+        reason = "the counts are the differential's evidence, shown when the test runs with --nocapture"
+    )]
+    fn check(self, what: &str) {
+        let unexpected: Vec<&String> = self
+            .refused
+            .iter()
+            .filter(|line| {
+                !line.contains("satisfiable false")
+                    || !REFUSED_SIBLINGS
+                        .iter()
+                        .any(|label| line.contains(&format!(" {label},")))
+            })
+            .collect();
+        let total = self.accepted + self.rejected + self.refused.len() + self.mismatches.len();
+        let summary = format!(
+            "{what}: {total} holds, {} accepted, {} rejected, {} refused, {} mismatched",
+            self.accepted,
+            self.rejected,
+            self.refused.len(),
+            self.mismatches.len()
+        );
+        eprintln!("{summary}");
+        assert!(
+            self.mismatches.is_empty() && unexpected.is_empty(),
+            "{summary}\nmismatched:\n{}\nrefused unexpectedly:\n{}",
+            self.mismatches.join("\n"),
+            unexpected
+                .iter()
+                .map(|line| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
+/// A JSON Schema evaluator that asserts `format`, as the prompts check does when it validates a
+/// step's output.
+fn evaluator() -> Compiler {
+    let mut compiler = Compiler::new();
+    compiler.enable_format_assertions();
+    compiler
+}
+
 /// `runner validate` accepts a hold under a parent with conditions exactly when some object the
 /// parent allows has the block, for every combination of `not`, `allOf`, `anyOf`, `oneOf`, and
-/// `if`, `then`, and `else` over the generated atoms. boon, a JSON Schema evaluator, decides
-/// which candidate objects each parent allows.
+/// `if`, `then`, and `else` over the generated atoms, and for each sibling schema beside the
+/// block. boon, a JSON Schema evaluator, decides which candidate objects each parent allows.
 #[test]
 fn validate_accepts_a_hold_exactly_when_its_parent_allows_the_block() {
     let scratch = Scratch::new("parents");
     let candidates = parent_candidates();
-    let parents = generated_parents();
-    let mut mismatches = Vec::new();
+    let mut parents = generated_parents();
+    parents.extend(sibling_parents());
+    let mut tally = Tally::default();
     for (chunk, part) in parents.chunks(HOLDS_PER_RUN).enumerate() {
         let file = format!("parents-{chunk}.schema.json");
         let mut properties = Map::new();
@@ -1923,6 +2275,8 @@ fn validate_accepts_a_hold_exactly_when_its_parent_allows_the_block() {
                     "required": ["cause", "clears"],
                     "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } },
                 },
+                "never": sibling_defs()["never"],
+                "text": sibling_defs()["text"],
             },
         });
         let path = scratch.0.join("schemas").join(&file);
@@ -1939,35 +2293,23 @@ fn validate_accepts_a_hold_exactly_when_its_parent_allows_the_block() {
         let output = scratch.validate(&workflow);
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.success(), error.is_empty(), "{error}");
-        let mut compiler = Compiler::new();
+        let mut compiler = evaluator();
         let mut schemas = Schemas::new();
         let path = path.to_str().unwrap();
         for (index, (label, _)) in part.iter().enumerate() {
             let finding = error
                 .lines()
                 .find(|line| line.contains(&format!("branch hold `/p{index}/block` ")));
-            if let Some(line) = finding {
-                assert!(!line.contains(" uses "), "{label}: {line}");
-            }
             let parent = compiler
                 .compile(&format!("{path}#/properties/p{index}"), &mut schemas)
                 .unwrap();
             let satisfiable = candidates
                 .iter()
                 .any(|candidate| schemas.validate(candidate, parent).is_ok());
-            if finding.is_none() != satisfiable {
-                let verdict = finding.unwrap_or("accepted");
-                mismatches.push(format!("{label}: satisfiable {satisfiable}, {verdict}"));
-            }
+            tally.count(label, finding, satisfiable);
         }
     }
-    assert!(
-        mismatches.is_empty(),
-        "{} of {} parents mismatch:\n{}",
-        mismatches.len(),
-        parents.len(),
-        mismatches.join("\n")
-    );
+    tally.check("parents");
 }
 
 /// The block properties that the generated hold blocks combine, each with a label and its schema,
@@ -2157,81 +2499,146 @@ const HOLDS_PER_RUN: usize = 32;
 
 /// `runner validate` accepts a hold exactly when some block that the output schema allows holds
 /// the run and resumes it, for every combination of closed properties, required names, field
-/// schemas, listed blocks, and workflow inputs read that the generated blocks cover. boon, a
-/// JSON Schema evaluator, decides which candidate blocks each schema allows.
+/// schemas, listed blocks, and workflow inputs read that the generated blocks cover, and for each
+/// sibling schema as a `note` beside `cause` and `clears`. boon, a JSON Schema evaluator, decides
+/// which candidate blocks each schema allows.
 #[test]
 fn validate_accepts_a_hold_exactly_when_some_block_can_hold_the_run() {
     let scratch = Scratch::new("satisfiable");
-    let candidates = candidate_blocks();
-    let blocks = generated_blocks();
-    let mut mismatches = Vec::new();
-    for read in [true, false] {
-        let resumable: &[&str] = if read { &["versions"] } else { &[] };
-        for (chunk, part) in blocks.chunks(HOLDS_PER_RUN).enumerate() {
-            let file = format!("blocks-{read}-{chunk}.schema.json");
-            let mut properties = Map::new();
-            properties.insert(
-                "official_implementation".into(),
-                json!({ "type": "boolean" }),
-            );
-            for (index, (_, block)) in part.iter().enumerate() {
-                properties.insert(format!("p{index}"), block.clone());
-            }
-            let schema = json!({
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": properties,
-            });
-            let path = scratch.0.join("schemas").join(&file);
-            fs::write(&path, schema.to_string()).unwrap();
-            let mut workflow = service_build();
-            let select = step(&mut workflow, "select-scope");
-            select["output_schema"] = format!("schemas/{file}").into();
-            if !read {
-                select["inputs"] = json!([]);
-            }
-            for index in 0..part.len() {
-                let hold = format!("/p{index}");
-                let branch =
-                    json!({ "when": "/official_implementation", "to": "blocked", "hold": hold });
-                push(&mut select["transitions"]["branches"], branch);
-            }
-            let output = scratch.validate(&workflow);
-            let error = String::from_utf8(output.stderr).unwrap();
-            assert_eq!(output.status.success(), error.is_empty(), "{error}");
-            let mut compiler = Compiler::new();
-            let mut schemas = Schemas::new();
-            let path = path.to_str().unwrap();
-            for (index, (label, _)) in part.iter().enumerate() {
-                let finding = error
-                    .lines()
-                    .find(|line| line.contains(&format!("branch hold `/p{index}` ")));
-                if let Some(line) = finding {
-                    assert!(!line.contains(" uses "), "{label}: {line}");
+    let suites = [
+        (generated_blocks(), candidate_blocks()),
+        (sibling_blocks(), sibling_block_candidates()),
+    ];
+    let mut tally = Tally::default();
+    for (suite, (blocks, candidates)) in suites.iter().enumerate() {
+        for read in [true, false] {
+            let resumable: &[&str] = if read { &["versions"] } else { &[] };
+            for (chunk, part) in blocks.chunks(HOLDS_PER_RUN).enumerate() {
+                let file = format!("blocks-{suite}-{read}-{chunk}.schema.json");
+                let mut properties = Map::new();
+                properties.insert(
+                    "official_implementation".into(),
+                    json!({ "type": "boolean" }),
+                );
+                for (index, (_, block)) in part.iter().enumerate() {
+                    properties.insert(format!("p{index}"), block.clone());
                 }
-                let held = compiler
-                    .compile(&format!("{path}#/properties/p{index}"), &mut schemas)
-                    .unwrap();
-                let satisfiable = candidates.iter().any(|block| {
-                    holds_the_run(block, resumable) && schemas.validate(block, held).is_ok()
+                let schema = json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": properties,
+                    "$defs": sibling_defs(),
                 });
-                if finding.is_none() != satisfiable {
+                let path = scratch.0.join("schemas").join(&file);
+                fs::write(&path, schema.to_string()).unwrap();
+                let mut workflow = service_build();
+                let select = step(&mut workflow, "select-scope");
+                select["output_schema"] = format!("schemas/{file}").into();
+                if !read {
+                    select["inputs"] = json!([]);
+                }
+                for index in 0..part.len() {
+                    let hold = format!("/p{index}");
+                    let branch = json!({
+                        "when": "/official_implementation",
+                        "to": "blocked",
+                        "hold": hold,
+                    });
+                    push(&mut select["transitions"]["branches"], branch);
+                }
+                let output = scratch.validate(&workflow);
+                let error = String::from_utf8(output.stderr).unwrap();
+                assert_eq!(output.status.success(), error.is_empty(), "{error}");
+                let mut compiler = evaluator();
+                let mut schemas = Schemas::new();
+                let path = path.to_str().unwrap();
+                for (index, (label, _)) in part.iter().enumerate() {
+                    let finding = error
+                        .lines()
+                        .find(|line| line.contains(&format!("branch hold `/p{index}` ")));
+                    let held = compiler
+                        .compile(&format!("{path}#/properties/p{index}"), &mut schemas)
+                        .unwrap();
+                    let satisfiable = candidates.iter().any(|block| {
+                        holds_the_run(block, resumable) && schemas.validate(block, held).is_ok()
+                    });
                     let reads = if read { "versions" } else { "nothing" };
-                    let verdict = finding.unwrap_or("accepted");
-                    mismatches.push(format!(
-                        "{label}, step reads {reads}: satisfiable {satisfiable}, {verdict}"
-                    ));
+                    tally.count(
+                        &format!("{label}, step reads {reads}"),
+                        finding,
+                        satisfiable,
+                    );
                 }
             }
         }
     }
-    assert!(
-        mismatches.is_empty(),
-        "{} of {} holds mismatch:\n{}",
-        mismatches.len(),
-        blocks.len() * 2,
-        mismatches.join("\n")
-    );
+    tally.check("blocks");
+}
+
+/// The values a generated sibling block lists for its `note`: numbers written as fractions where
+/// the sibling schemas write integers, nested and not, and values of other kinds.
+fn listed_notes() -> [Value; 4] {
+    [
+        json!(1.0),
+        json!([1.0, { "a": 2.0 }]),
+        json!({ "x": "ab" }),
+        json!("x"),
+    ]
+}
+
+/// Blocks with string `cause` and `clears` and a `note` of each sibling schema, required or
+/// not, and listing no block or one block with each of `listed_notes`.
+fn sibling_blocks() -> Vec<(String, Value)> {
+    let mut blocks = Vec::new();
+    for (label, note) in sibling_schemas() {
+        for required in [false, true] {
+            let listings = std::iter::once(None).chain(listed_notes().into_iter().map(Some));
+            for listed in listings {
+                let mut block = json!({
+                    "type": "object",
+                    "required": ["cause", "clears"],
+                    "properties": {
+                        "cause": { "type": "string" },
+                        "clears": { "type": "string" },
+                        "note": note,
+                    },
+                });
+                if required {
+                    push(&mut block["required"], json!("note"));
+                }
+                let listing = match listed {
+                    Some(value) => {
+                        let listed = json!({ "cause": "c", "clears": "k", "note": value });
+                        let shown = listed["note"].to_string();
+                        block["const"] = listed;
+                        shown
+                    }
+                    None => "-".into(),
+                };
+                let label = format!("note {label}, required {required}, listed {listing}");
+                blocks.push((label, block));
+            }
+        }
+    }
+    blocks
+}
+
+/// Blocks to try against each sibling block: with `note` absent, each of `sibling_values`, and
+/// each of `listed_notes`. A sibling block constrains only `note` beyond the kinds of `cause`
+/// and `clears`, and each note schema that allows a value allows one of these.
+fn sibling_block_candidates() -> Vec<Value> {
+    let notes = sibling_values()
+        .into_iter()
+        .chain(listed_notes().into_iter().map(Some));
+    notes
+        .map(|note| {
+            let mut block = json!({ "cause": "c", "clears": "k" });
+            if let Some(note) = note {
+                block["note"] = note;
+            }
+            block
+        })
+        .collect()
 }
 
 /// On Windows, `C:x` resolves against drive C's current directory, not the workflow.
@@ -2250,47 +2657,58 @@ fn validate_rejects_drive_relative_output_schema() {
     );
 }
 
-/// A hold follows a `$ref` to another file only when the reference names a file beside the
-/// output schema by its name alone and that file, with its links resolved, is in the same
-/// directory; the validator refuses any other reference before it reads the file. Each refused
-/// name is a file the validator could read where the platform allows the name, so only the
-/// confinement refuses it.
+/// A hold follows a `$ref` to another file only when the reference's file part is a plain
+/// relative path, `/`-separated names of letters, digits, `.`, `_`, and `-`, and that file,
+/// with its links resolved, is in the folder that holds the workflow's folder; the validator
+/// refuses any other reference before it reads the file. Each refused name is a file the
+/// validator could read where the platform allows the name, so only the confinement refuses it.
 #[test]
-fn validate_reads_schemas_only_inside_their_directories() {
+fn validate_reads_schemas_only_inside_the_folder_that_holds_the_workflow() {
     let scratch = Scratch::new("confined");
     let schemas = scratch.0.join("schemas");
+    let scope = scratch.0.parent().unwrap();
     let block = json!({ "$defs": { "block": {
         "type": "object",
         "required": ["cause", "clears"],
         "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } }
     } } })
     .to_string();
-    let outside = scratch.0.join("outside.schema.json");
-    fs::write(&outside, &block).unwrap();
+    let beyond = scope.parent().unwrap().join(format!(
+        "outside-confined-{}.schema.json",
+        std::process::id()
+    ));
+    fs::write(&beyond, &block).unwrap();
+    fs::write(scratch.0.join("outside.schema.json"), &block).unwrap();
+    fs::write(scope.join("outside.schema.json"), &block).unwrap();
     fs::write(schemas.join("beside.schema.json"), &block).unwrap();
     fs::create_dir(schemas.join("nested")).unwrap();
-    let refused = [
-        "../outside.schema.json",
-        outside.to_str().unwrap(),
-        "nested/../beside.schema.json",
+    let accepted = [
+        "beside.schema.json",
         "./beside.schema.json",
+        "nested/../beside.schema.json",
+        "../outside.schema.json",
+        "../../outside.schema.json",
+    ];
+    let escaped = format!(
+        "../../../outside-confined-{}.schema.json",
+        std::process::id()
+    );
+    // A link beside the output schema to a file outside the scope, where links exist.
+    let linked = cfg!(unix).then_some("link.schema.json");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&beyond, schemas.join("link.schema.json")).unwrap();
+    let outside = std::iter::once(escaped.as_str()).chain(linked);
+    let unplain = [
+        beyond.to_str().unwrap(),
         "C:outside.schema.json",
         r"..\outside.schema.json",
         r"\\server\share\outside.schema.json",
         r"\\?\C:\outside.schema.json",
     ];
-    // A link beside the output schema to a file outside its directory, where links exist.
-    let linked: &[&str] = if cfg!(unix) {
-        &["link.schema.json"]
-    } else {
-        &[]
-    };
     #[cfg(unix)]
-    for name in &refused[4..] {
+    for name in &unplain[1..] {
         fs::write(schemas.join(name), &block).unwrap();
     }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, schemas.join(linked[0])).unwrap();
     let fields = fs::read_to_string(schemas.join("block-fields.schema.json")).unwrap();
     let hold = |file: &str| {
         let mut schema: Value = serde_json::from_str(&fields).unwrap();
@@ -2301,19 +2719,33 @@ fn validate_reads_schemas_only_inside_their_directories() {
         holds(&mut workflow, "references.schema.json", "/referenced");
         (reference, scratch.validate(&workflow))
     };
-    let (_, output) = hold("beside.schema.json");
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{error}");
-    for &file in refused.iter().chain(linked) {
+    for file in accepted {
+        let (_, output) = hold(file);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{file}: {error}");
+    }
+    let refusals = outside
+        .map(|file| {
+            (
+                file,
+                "to a file outside the folder that holds the workflow's folder",
+            )
+        })
+        .chain(
+            unplain
+                .into_iter()
+                .map(|file| (file, "whose file part isn't a plain relative path")),
+        );
+    for (file, why) in refusals {
         let (reference, output) = hold(file);
         let error = rejected(&output);
         let expected = format!(
             "step `select-scope`: branch hold `/referenced` names a schema reference, \
-             `{reference}` at `schemas/references.schema.json#/properties/referenced`, to a \
-             file outside the directory of its output schema"
+             `{reference}` at `schemas/references.schema.json#/properties/referenced`, {why}"
         );
         assert!(error.contains(&expected), "{file}: {error}");
     }
+    fs::remove_file(beyond).unwrap();
 }
 
 /// An output schema whose file, its links resolved, is outside the workflow's directory is
