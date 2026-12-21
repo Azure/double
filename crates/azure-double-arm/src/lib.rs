@@ -13,7 +13,7 @@ use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources};
-use azure_double_provider::{Call, Host, Origins, Provider, Response, Route};
+use azure_double_provider::{ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route};
 use serde_json::{Map, Value, json};
 
 /// Declares the Resource Manager provider.
@@ -21,6 +21,9 @@ use serde_json::{Map, Value, json};
 /// It needs the tenant store, where it reads tenants and subscriptions, the service clock, which
 /// checks token lifetimes and times deletes, and the platform's resource index, which says
 /// whether a group still holds a resource.
+///
+/// It offers Resource Manager's checks under [`ADMISSION`], which the server runs for a route that
+/// declares access.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new(
@@ -30,14 +33,16 @@ pub fn declaration() -> Declaration {
             let directory = handles.require(&DIRECTORY)?;
             let clock = handles.require(&CLOCK)?;
             let resources = handles.require(&RESOURCES)?;
-            Ok(Built::new().provider(Box::new(
-                ResourceManager::new(directory, clock).with_resources(resources),
-            )))
+            let manager = ResourceManager::new(directory, clock).with_resources(resources);
+            Ok(Built::new()
+                .offer(&ADMISSION, manager.admission())
+                .provider(Box::new(manager)))
         },
     )
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)
+    .offers(&ADMISSION)
     .hosts(&[Host::ResourceManager])
 }
 
@@ -50,7 +55,7 @@ pub fn declaration() -> Declaration {
 pub struct ResourceManager {
     directory: Arc<Directory>,
     clock: ServiceClock,
-    groups: resource_groups::Groups,
+    groups: Arc<resource_groups::Groups>,
     resources: Resources,
 }
 
@@ -61,7 +66,7 @@ impl ResourceManager {
         Self {
             directory,
             clock,
-            groups: resource_groups::Groups::default(),
+            groups: Arc::default(),
             resources: Resources::default(),
         }
     }
@@ -74,6 +79,19 @@ impl ResourceManager {
     pub fn with_resources(self, resources: Resources) -> Self {
         resources.govern("resourceGroups", self.groups.scopes(self.clock.clone()));
         Self { resources, ..self }
+    }
+
+    /// Resource Manager's checks for a route that declares access, over this service's tenant
+    /// store, clock, resource groups and resource index, as [`ResourceManager::with_resources`]
+    /// last set it.
+    #[must_use]
+    pub fn admission(&self) -> Arc<dyn Admission> {
+        Arc::new(admission::Gateway {
+            directory: Arc::clone(&self.directory),
+            clock: self.clock.clone(),
+            groups: Arc::clone(&self.groups),
+            resources: self.resources.clone(),
+        })
     }
 }
 

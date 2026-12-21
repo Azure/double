@@ -38,7 +38,7 @@ pub use fetch::{FETCH_LIMIT, FETCH_TIMEOUT, FetchError};
 pub use management::{
     Field, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output, Record, Reply,
 };
-pub use resource_manager::{Dispatch, ResourceManager, Unreachable};
+pub use resource_manager::{ADMISSION, Access, Admission, Dispatch, ResourceManager, Unreachable};
 pub use trust::TrustError;
 
 /// A request whose body the server has read in full.
@@ -54,6 +54,14 @@ pub trait Provider: Send + Sync {
 
     /// Answers a request that matched one of this provider's routes.
     fn handle(&self, call: &Call<'_>) -> Response;
+
+    /// The [`Access`] the route whose [`Route::id`] is `route` declares, which puts it behind
+    /// Resource Manager's checks: the server runs them before [`Provider::handle`], answers a
+    /// request that fails one without calling it, and sets [`Call::admitted`] for one that
+    /// passes. The default declares none, so each route keeps its own checks.
+    fn access(&self, _route: &str) -> Option<Access> {
+        None
+    }
 
     /// Answers a request before the server matches it to any provider's route, such as a fault
     /// rule that answers before the matching route does. Returns `None` to let routing continue
@@ -525,6 +533,10 @@ pub struct Call<'a> {
     /// Resource Manager, through which the provider sends a request to another provider's route
     /// in-process with [`ResourceManager::dispatch`].
     pub resource_manager: &'a dyn ResourceManager,
+    /// The caller Resource Manager's checks admitted, for a route that declares [`Access`], and
+    /// `None` for any other route. The server sets it after the checks pass, with
+    /// [`Call::with_admitted`]; no header of the request can.
+    pub admitted: Option<Principal>,
 }
 
 impl<'a> Call<'a> {
@@ -533,7 +545,8 @@ impl<'a> Call<'a> {
     ///
     /// The server builds each call this way. A test that calls a provider without the server
     /// does the same, and passes [`Gate::standard`] to get the provider's own checks. The call
-    /// reaches Resource Manager as [`Unreachable`].
+    /// reaches Resource Manager as [`Unreachable`] and has no [`admitted`](Self::admitted)
+    /// caller.
     #[must_use]
     pub fn new(
         route: &'static str,
@@ -549,6 +562,7 @@ impl<'a> Call<'a> {
             origins,
             gate,
             resource_manager: &Unreachable,
+            admitted: None,
         }
     }
 
@@ -556,6 +570,13 @@ impl<'a> Call<'a> {
     #[must_use]
     pub fn with_resource_manager(mut self, resource_manager: &'a dyn ResourceManager) -> Self {
         self.resource_manager = resource_manager;
+        self
+    }
+
+    /// The call, with `principal` as the caller Resource Manager's checks admitted.
+    #[must_use]
+    pub fn with_admitted(mut self, principal: Principal) -> Self {
+        self.admitted = Some(principal);
         self
     }
 }

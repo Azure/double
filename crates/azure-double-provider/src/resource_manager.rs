@@ -1,17 +1,63 @@
-//! Resource Manager as a provider reaches it in-process: the [`ResourceManager`] a provider calls
-//! to send a request to another provider's route on the Resource Manager host without a socket,
-//! as the deployment engine does for each resource in a template.
+//! Resource Manager's in-process contract: the [`Access`] a route declares to put itself behind
+//! Resource Manager's checks, the [`Admission`] that runs those checks once, and the
+//! [`ResourceManager`] a provider calls to send a request to another provider's route without a
+//! socket, as the deployment engine does for each resource in a template.
 //!
-//! The design is
+//! A route that declares no access keeps its own checks, and the server answers it exactly as
+//! before. The design is
 //! [Provider dispatch through Resource Manager](https://github.com/Azure/double/blob/main/docs/design/arm-provider-dispatch.md).
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::http::{Method, StatusCode};
+use crate::registry::Handle;
 use crate::serde_json::json;
-use crate::{Bytes, Response};
+use crate::{Bytes, Call, Principal, Response};
 
-/// A request a provider sends through Resource Manager in-process.
+/// What a route declares to put itself behind Resource Manager's checks.
+///
+/// The checks run before the route's handler, once, for a request from a client and for a
+/// dispatched one alike.
+#[derive(Clone, Copy, Debug)]
+pub struct Access {
+    /// The Azure role-based access control action the route performs, such as
+    /// `Microsoft.KeyVault/vaults/write`, which Resource Manager asks the authorization point for.
+    pub action: &'static str,
+    /// The api-versions the route serves. Resource Manager answers a request for another version
+    /// with [`Access::unsupported_version`] and never calls the handler.
+    pub api_versions: &'static [&'static str],
+    /// The provider's answer to a request whose api-version the route doesn't serve, written with
+    /// its service's status, code and message. It receives every `api-version` the request sent:
+    /// none when it sent none, and more than one when it repeated the field.
+    pub unsupported_version: fn(&[&str]) -> Response,
+}
+
+/// Runs Resource Manager's checks for a route that declares [`Access`].
+///
+/// The checks are the api-version, the caller's token, the authorization point, and the scope, in
+/// that order. The Resource Manager service offers them under [`ADMISSION`], and the server asks
+/// them before such a route's handler.
+pub trait Admission: fmt::Debug + Send + Sync {
+    /// Checks `call` for the route's `access`. `dispatched` is the caller of a dispatched call,
+    /// which skips the token check; a request from a client passes `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the answer of the first check that fails, which the server sends instead of
+    /// calling the handler.
+    fn admit(
+        &self,
+        call: &Call<'_>,
+        access: &Access,
+        dispatched: Option<Principal>,
+    ) -> Result<Principal, Response>;
+}
+
+/// The [`Admission`] the Resource Manager service offers.
+pub const ADMISSION: Handle<Arc<dyn Admission>> = Handle::new("arm.admission");
+
+/// A request a provider sends through Resource Manager in-process, as `principal`.
 #[derive(Debug)]
 pub struct Dispatch<'a> {
     /// The method, such as `PUT`.
@@ -19,6 +65,9 @@ pub struct Dispatch<'a> {
     /// The path and query on the Resource Manager host, such as
     /// `/subscriptions/{id}/resourceGroups/{name}/providers/Microsoft.KeyVault/vaults/{name}?api-version=2026-05-15`.
     pub path_and_query: &'a str,
+    /// The caller the request runs as, which Resource Manager's checks authorize in place of a
+    /// token.
+    pub principal: Principal,
     /// The request body.
     pub body: Bytes,
     /// The `If-Match` header to send, if any.
@@ -30,12 +79,13 @@ pub struct Dispatch<'a> {
 pub trait ResourceManager: fmt::Debug + Send + Sync {
     /// Sends `dispatch` to the route on the Resource Manager host that serves it, and returns that
     /// route's answer unchanged. The request passes the same interceptors, such as fault rules,
-    /// as a request on the Resource Manager listener, and runs on the calling thread.
+    /// as a request on the Resource Manager listener, and Resource Manager's checks for a route
+    /// that declares [`Access`], with the dispatched principal as the caller. It runs on the
+    /// calling thread.
     fn dispatch(&self, dispatch: Dispatch<'_>) -> Response;
 }
 
-/// The Resource Manager of a [`Call`](crate::Call) built without the server, such as in a
-/// provider's unit test.
+/// The Resource Manager of a [`Call`] built without the server, such as in a provider's unit test.
 ///
 /// It reaches no route, so each dispatch answers `501 NotImplemented`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -59,7 +109,7 @@ mod tests {
 
     use super::Dispatch;
     use crate::http::{Method, StatusCode};
-    use crate::{Bytes, Call, Gate, Origins, Request, Standard};
+    use crate::{Bytes, Call, Gate, Origins, Principal, Request, Standard};
 
     /// A call built without the server reaches no route: each dispatch through its Resource
     /// Manager answers `501 NotImplemented`, naming the method and the path.
@@ -73,6 +123,7 @@ mod tests {
         let answer = call.resource_manager.dispatch(Dispatch {
             method: Method::PUT,
             path_and_query: "/subscriptions/s/resourceGroups/g?api-version=2025-04-01",
+            principal: Principal::verified("caller".to_owned(), None),
             body: Bytes::new(),
             if_match: None,
         });

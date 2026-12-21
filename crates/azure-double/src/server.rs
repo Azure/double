@@ -14,7 +14,7 @@ use std::time::Duration;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::resources::Resources;
-use azure_double_provider::{Authorizer, Host, Origins, Provider};
+use azure_double_provider::{Admission, Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper::rt::{Read, Write};
@@ -85,6 +85,9 @@ pub(crate) struct Services {
     pub(crate) authorizer: Arc<dyn Authorizer>,
     /// The instance's resource index, whose scopes each gate asks about Resource Manager writes.
     pub(crate) resources: Resources,
+    /// Resource Manager's checks, which the Resource Manager service offers, for the routes that
+    /// declare access. `None` when that service doesn't run.
+    pub(crate) admission: Option<Arc<dyn Admission>>,
 }
 
 /// One listener the server runs.
