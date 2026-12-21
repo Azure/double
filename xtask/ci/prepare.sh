@@ -42,7 +42,7 @@ portal=${PORTAL:-true}
 # Prints the system packages that the system step installs, one per line. xtask/ci/provision.sh
 # reads the same list to fill and install from an input cache.
 system_packages() {
-  printf '%s\n' ca-certificates curl gcc git glibc-devel gzip make shadow-utils tar util-linux-script
+  printf '%s\n' ca-certificates curl gcc git glibc-devel gzip jq make shadow-utils tar util-linux-script
   if [[ $portal == true ]]; then
     printf '%s\n' nodejs24 nodejs24-npm
   fi
