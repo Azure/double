@@ -496,13 +496,24 @@ fn watch(
         if let Some(status) = copilot.try_wait()? {
             break status;
         }
-        if let Some(spending) = tally
-            .as_mut()
-            .and_then(|tally| units(tally.nano(), per_unit))
-            && spending > reported
-        {
-            reported = spending;
-            report(&json!({ "spending": spending }));
+        match tally.as_mut().map(Tally::nano) {
+            Some(Some(nano)) => {
+                if let Some(spending) = units(nano, per_unit)
+                    && spending > reported
+                {
+                    reported = spending;
+                    report(&json!({ "spending": spending }));
+                }
+            }
+            // The record was rewritten, so what it said is withdrawn and the call is charged
+            // as if it had reported no spending.
+            Some(None) => {
+                if reported > 0 {
+                    report(&json!({ "spending": null }));
+                }
+                tally = None;
+            }
+            None => {}
         }
         thread::sleep(TICK);
     };

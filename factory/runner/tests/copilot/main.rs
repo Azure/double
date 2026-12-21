@@ -188,6 +188,18 @@ const TESTS: &[harness::Test] = &[
         "recorded_spending_matches_the_usage_report",
         spending::recorded_spending_matches_the_usage_report,
     ),
+    (
+        "time_limit_stop_without_a_record_charges_the_reservation",
+        spending::time_limit_stop_without_a_record_charges_the_reservation,
+    ),
+    (
+        "a_rewritten_record_withdraws_its_spending",
+        spending::a_rewritten_record_withdraws_its_spending,
+    ),
+    (
+        "chosen_sessions_get_no_session_id_or_spending",
+        spending::chosen_sessions_get_no_session_id_or_spending,
+    ),
 ];
 
 #[expect(

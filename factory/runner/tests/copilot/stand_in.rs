@@ -9,6 +9,8 @@
 //! - `record`, when present, is the record of the session's events that Copilot keeps as it
 //!   works, written to `session-state/ID/events.jsonl` under `COPILOT_HOME` for the ID given
 //!   with `--session-id`, before anything else the stand-in does.
+//! - `shrink`, when present, is how many milliseconds after writing its `record` the stand-in
+//!   empties it, as something rewriting the record would.
 //! - `hold`, when present, is how many milliseconds the stand-in works, after it writes its
 //!   `record`, before it writes its usage and replies.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
@@ -60,6 +62,10 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         let session = Path::new(&home).join("session-state").join(id);
         fs::create_dir_all(&session).unwrap();
         fs::write(session.join("events.jsonl"), record).unwrap();
+        if let Some(shrink) = answer["shrink"].as_u64() {
+            thread::sleep(Duration::from_millis(shrink));
+            fs::write(session.join("events.jsonl"), "").unwrap();
+        }
     }
     if let Some(hold) = answer["hold"].as_u64() {
         thread::sleep(Duration::from_millis(hold));

@@ -10,7 +10,7 @@
 use serde_json::Value;
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::PathBuf,
 };
 
@@ -37,15 +37,22 @@ impl Tally {
     }
 
     /// The AI credits, in billionths, of every whole line in the record now. A line counts once
-    /// Copilot ends it, and a line that isn't a JSON event counts nothing.
-    pub(super) fn nano(&mut self) -> u64 {
+    /// Copilot ends it, and a line that isn't a JSON event counts nothing. `None` once the
+    /// record is shorter than what was read, or gone after it was read: something rewrote it,
+    /// so what was read no longer says what the session spent.
+    pub(super) fn nano(&mut self) -> Option<u64> {
         let mut added = Vec::new();
         let read = File::open(&self.record).and_then(|mut file| {
+            if file.metadata()?.len() < self.read {
+                return Err(io::ErrorKind::NotFound.into());
+            }
             file.seek(SeekFrom::Start(self.read))?;
             file.read_to_end(&mut added)
         });
-        if read.is_err() {
-            return self.nano;
+        match read {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && self.read > 0 => return None,
+            Err(_) => return Some(self.nano),
+            Ok(_) => {}
         }
         self.read += added.len() as u64;
         self.partial.extend(added);
@@ -53,10 +60,9 @@ impl Tally {
             let line: Vec<u8> = self.partial.drain(..=end).collect();
             self.nano = self.nano.saturating_add(charged(&line));
         }
-        self.nano
+        Some(self.nano)
     }
 }
-
 /// The AI credits, in billionths, one event of the record charges.
 fn charged(line: &[u8]) -> u64 {
     let Ok(event) = serde_json::from_slice::<Value>(line) else {

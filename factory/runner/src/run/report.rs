@@ -9,8 +9,8 @@ use std::{fs, path::Path};
 pub(crate) struct Report {
     /// The last whole-number `spent`; `None` when it reported none.
     pub(crate) spent: Option<u64>,
-    /// The last whole-number `spending`: what the work had spent so far when the program last
-    /// said; `None` when it reported none.
+    /// The last `spending`, when it is a whole number: what the work had spent so far when the
+    /// program last said; `None` when it reported none or withdrew it with `null`.
     pub(crate) spending: Option<u64>,
     /// The last `started`.
     pub(crate) started: Option<bool>,
@@ -56,7 +56,8 @@ pub(crate) fn reported(stdout: &Path) -> Report {
         spending: lines
             .iter()
             .rev()
-            .find_map(|line| line.get("spending")?.as_u64()),
+            .find_map(|line| line.get("spending"))
+            .and_then(Value::as_u64),
         started: started.and_then(|line| line["started"].as_bool()),
         reason: started.and_then(|line| line["reason"].as_str().map(str::to_owned)),
         prompt: lines
