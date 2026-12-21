@@ -377,6 +377,28 @@ impl Origins {
         (!suffix.is_empty() && !suffix.contains(['/', '*'])).then(|| suffix.to_ascii_lowercase())
     }
 
+    /// The name every vault created through Resource Manager is a label under, with the Key Vault
+    /// listener's port when it isn't the scheme's default.
+    ///
+    /// For a wildcard origin, it's [`Origins::key_vault_dns_suffix`]. For any other Key Vault
+    /// origin, it's the cloud's [`CloudProfile::vault_parent`], where the Key Vault provider
+    /// serves each created vault, such as `vault.azure-double.localhost:7404` under the default.
+    /// Without a Key Vault origin, there's none.
+    #[must_use]
+    pub fn vault_host_suffix(&self) -> Option<String> {
+        if let Some(suffix) = self.key_vault_dns_suffix() {
+            return Some(suffix);
+        }
+        let (scheme, _, port) = origin_parts(self.get(Host::KeyVault)?);
+        let parent = self.cloud().vault_parent();
+        let default = if scheme == "https" { 443 } else { 80 };
+        Some(if port == default {
+            parent.to_owned()
+        } else {
+            format!("{parent}:{port}")
+        })
+    }
+
     /// Records the other origins at which a running host's listener serves it, such as
     /// `https://authority.azure-double.localhost:7402/` for an authority whose origin is
     /// `https://localhost:7402/`. [`Origins::fetch`] calls these too; [`Origins::get`] still
@@ -607,5 +629,38 @@ mod tests {
         assert_eq!(route.capture("/v1.0/items(KEY='a')"), None);
         assert_eq!(route.capture("/v1.0/items(key='a'"), None);
         assert_eq!(route.capture("/v1.0/items"), None);
+    }
+
+    #[test]
+    fn the_vault_host_suffix_is_the_wildcard_suffix_or_else_the_cloud_vault_parent() {
+        use super::{Origins, cloud::CloudProfile};
+        let origins = |origin: &str, cloud: CloudProfile| {
+            Origins::new(vec![(Host::KeyVault, origin.to_owned())]).with_cloud(cloud)
+        };
+        let team = CloudProfile::azure_double("team.localhost").expect("a valid suffix");
+        let wildcard = origins("https://*.vault.team.localhost:7404/", team.clone());
+        assert_eq!(
+            wildcard.vault_host_suffix(),
+            wildcard.key_vault_dns_suffix(),
+            "a wildcard origin gives one suffix both ways"
+        );
+        assert_eq!(
+            wildcard.vault_host_suffix().as_deref(),
+            Some("vault.team.localhost:7404")
+        );
+        let default = origins("https://localhost:7404/", CloudProfile::public());
+        assert_eq!(default.key_vault_dns_suffix(), None);
+        assert_eq!(
+            default.vault_host_suffix().as_deref(),
+            Some("vault.azure-double.localhost:7404"),
+            "under the default, created vaults are under vault.azure-double.localhost"
+        );
+        assert_eq!(
+            origins("https://localhost/", team)
+                .vault_host_suffix()
+                .as_deref(),
+            Some("vault.team.localhost")
+        );
+        assert_eq!(Origins::new(Vec::new()).vault_host_suffix(), None);
     }
 }

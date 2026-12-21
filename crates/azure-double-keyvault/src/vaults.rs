@@ -21,7 +21,7 @@ use azure_double_provider::authority::{listener_host, target_name};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict,
-    cloud::{self, CloudProfile},
+    cloud::CloudProfile,
     http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store, Versioned};
@@ -345,7 +345,7 @@ fn configured_host(parent: &KeyVault, origins: &Origins) -> Option<String> {
 /// its endpoint, so the configured vault can't take that host.
 pub(crate) fn holds_host(parent: &KeyVault, origins: &Origins, host: &str) -> bool {
     host.to_ascii_lowercase()
-        .strip_suffix(&format!(".{}", vault_parent(origins.cloud())))
+        .strip_suffix(&format!(".{}", origins.cloud().vault_parent()))
         .is_some_and(|label| parent.vaults.get(label).is_some())
 }
 
@@ -825,23 +825,12 @@ pub(crate) fn created(parent: &KeyVault, call: &Call<'_>) -> Option<Arc<KeyVault
 pub(crate) struct Domain {
     scheme: String,
     port: Option<u16>,
-    /// The name every created vault's name is a label under, [`vault_parent`].
+    /// The name every created vault's name is a label under, [`CloudProfile::vault_parent`].
     parent: String,
     /// The host of the listener's own origin, which keeps reaching the configured vault even when
     /// it is a name under the vault parent, such as `contoso.vault.azure-double.localhost`. A
     /// wildcard origin keeps its `*.` prefix.
     own: String,
-}
-
-/// The parent of every created vault's name under `cloud`: its Key Vault DNS suffix,
-/// `vault.<suffix>` under Azure Double's own cloud, and `vault.azure-double.localhost`, the default
-/// Key Vault wildcard name without its `*.` label, under the public profile, whose real suffix
-/// names Azure.
-fn vault_parent(cloud: &CloudProfile) -> &str {
-    cloud
-        .key_vault_dns_suffix
-        .as_deref()
-        .unwrap_or_else(|| cloud::KEY_VAULT_WILDCARD.trim_start_matches("*."))
 }
 
 /// The host that vault `name` is served at under `cloud`, `<name>.vault.<suffix>`.
@@ -850,7 +839,7 @@ fn vault_parent(cloud: &CloudProfile) -> &str {
 /// name its secrets are reached at on the Key Vault listener.
 #[must_use]
 pub fn vault_host(cloud: &CloudProfile, name: &str) -> String {
-    format!("{name}.{}", vault_parent(cloud))
+    format!("{name}.{}", cloud.vault_parent())
 }
 
 impl Domain {
@@ -866,7 +855,7 @@ impl Domain {
         Self {
             scheme: scheme.to_owned(),
             port: port.filter(|port| *port != default),
-            parent: vault_parent(origins.cloud()).to_owned(),
+            parent: origins.cloud().vault_parent().to_owned(),
             own: host.to_ascii_lowercase(),
         }
     }

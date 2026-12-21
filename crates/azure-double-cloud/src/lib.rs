@@ -149,6 +149,16 @@ impl CloudProfile {
         })
     }
 
+    /// The parent of every created vault's name: the Key Vault DNS suffix, `vault.<suffix>` under
+    /// Azure Double's own cloud, and `vault.azure-double.localhost`, the default Key Vault wildcard
+    /// name without its `*.` label, under the public profile, whose real suffix names Azure.
+    #[must_use]
+    pub fn vault_parent(&self) -> &str {
+        self.key_vault_dns_suffix
+            .as_deref()
+            .unwrap_or_else(|| KEY_VAULT_WILDCARD.trim_start_matches("*."))
+    }
+
     /// The Resource Manager audience a client asks for: the first one the metadata publishes.
     #[must_use]
     pub fn resource_manager_audience(&self) -> &str {
