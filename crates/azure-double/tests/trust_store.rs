@@ -520,12 +520,12 @@ fn checks(report: &Value) -> &Vec<Value> {
         .unwrap_or_else(|| panic!("a list of checks: {report}"))
 }
 
-/// Each check the report lists that isn't ready, as its subject and the command or resolver
-/// setting that closes it.
+/// Each check the report lists that isn't ready or not needed, as its subject and the command or
+/// resolver setting that closes it.
 fn gaps(report: &Value) -> Vec<(String, String)> {
     checks(report)
         .iter()
-        .filter(|check| check["state"] != "ready")
+        .filter(|check| check["state"] != "ready" && check["state"] != "not needed")
         .map(|check| {
             (
                 check["name"].as_str().unwrap_or_default().to_owned(),
@@ -580,7 +580,11 @@ fn start(claim: &TrustStoreClaim, extra: &[&str]) -> Instance {
 fn status_names_the_trust_gap_until_trust_closes_it() {
     let claim = TrustStoreClaim::new("status");
     let before = trust_stores();
-    let instance = start(&claim, &[]);
+    // An HTTPS listener needs the root trusted; with only HTTP ones, root trust isn't needed.
+    let instance = start(
+        &claim,
+        &["--resource-manager-origin", "https://localhost:0"],
+    );
     let portal = instance.endpoint("portal");
     let hosts = HostsFile::new();
     hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
@@ -821,6 +825,105 @@ fn status_names_the_resolver_setting_when_vault_names_do_not_resolve_under_the_d
     assert_eq!(gaps(&resolved), Vec::new(), "{resolved}");
 }
 
+#[test]
+fn status_needs_no_root_trust_when_the_instance_serves_only_http() {
+    let claim = TrustStoreClaim::new("status-http");
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+    let hosts = HostsFile::new();
+    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
+
+    let (code, report) = status(&claim, portal);
+    drop(hosts);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["ready"], true, "{report}");
+    let trust = checks(&report)
+        .iter()
+        .find(|check| check["name"] == "root trust")
+        .unwrap_or_else(|| panic!("a root trust check: {report}"));
+    assert_eq!(trust["state"], "not needed", "{report}");
+    assert_eq!(trust.get("command"), None, "{report}");
+}
+
+#[test]
+fn status_names_no_resolver_setting_when_the_vault_names_resolve_elsewhere() {
+    let claim = TrustStoreClaim::new("status-vault-elsewhere");
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+    let hosts = HostsFile::new();
+    let mut mapped = hosts.0.clone();
+    mapped.push_str("\n10.0.0.1 ");
+    mapped.push_str(DEFAULT_VAULT_SAMPLE);
+    mapped.push('\n');
+    fs::write(HostsFile::PATH, mapped).expect("the hosts file");
+
+    let (code, report) = status(&claim, portal);
+    drop(hosts);
+    assert_eq!(code, Some(1), "{report}");
+    assert_eq!(
+        gaps(&report),
+        [(DEFAULT_VAULTS.to_owned(), String::new())],
+        "only the vault names fail: {report}"
+    );
+    let vaults = checks(&report)
+        .iter()
+        .find(|check| check["name"] == DEFAULT_VAULTS)
+        .unwrap_or_else(|| panic!("a check of the vault names: {report}"));
+    assert_eq!(
+        vaults["addresses"],
+        serde_json::json!(["10.0.0.1"]),
+        "{report}"
+    );
+    assert_eq!(
+        vaults.get("setting"),
+        None,
+        "the resolver setting can't override a hosts line: {report}"
+    );
+    assert_eq!(vaults["remove"], DEFAULT_VAULT_SAMPLE, "{report}");
+    assert_eq!(vaults["file"], "/etc/hosts", "{report}");
+}
+
+/// Moves the system certificate bundle aside, and back when dropped, even when a step panics.
+struct NoBundle(PathBuf);
+
+impl NoBundle {
+    fn new() -> Self {
+        let aside = PathBuf::from(format!("{}.status-test", AZURE_LINUX.bundle));
+        fs::rename(AZURE_LINUX.bundle, &aside).expect("the bundle moves aside");
+        Self(aside)
+    }
+}
+
+impl Drop for NoBundle {
+    fn drop(&mut self) {
+        let _ = fs::rename(&self.0, AZURE_LINUX.bundle);
+    }
+}
+
+#[test]
+fn status_reports_root_trust_unknown_without_the_system_bundle() {
+    let claim = TrustStoreClaim::new("status-no-bundle");
+    let bundle = NoBundle::new();
+    let (code, report) = status(&claim, "http://127.0.0.1:1/");
+    drop(bundle);
+    assert_eq!(code, Some(1), "{report}");
+    let trust = checks(&report)
+        .iter()
+        .find(|check| check["name"] == "root trust")
+        .unwrap_or_else(|| panic!("a root trust check: {report}"));
+    assert_eq!(trust["state"], "unknown", "{report}");
+    assert_eq!(
+        trust.get("command"),
+        None,
+        "certificate trust can't add the root without the bundle: {report}"
+    );
+    assert!(
+        trust["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains(AZURE_LINUX.bundle)),
+        "{report}"
+    );
+}
 #[test]
 fn status_names_start_when_no_instance_answers() {
     let claim = TrustStoreClaim::new("status-none");
