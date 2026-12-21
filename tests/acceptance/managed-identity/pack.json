@@ -1,0 +1,194 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "imds-system-assigned",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "Azure.Identity 1.21.0 (MSAL.NET 4.93.0) ManagedIdentityCredential(ManagedIdentityId.SystemAssigned).GetTokenAsync for https://vault.azure.net/.default, with IDENTITY_ENDPOINT and IDENTITY_HEADER unset so the client uses IMDS. Test: tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_system_assigned.",
+        "expected_result": "The client returns a token. The request log shows GET /metadata/identity/oauth2/token answered 200 with api-version=2018-02-01 and a resource parameter, and no client_id, object_id or msi_res_id selector (IMDS request: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token; address: https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service). The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token",
+          "license": "CC-BY-4.0 (Microsoft Learn documentation)",
+          "version": "retrieved 2026-12-16"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2018-02-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. MSI_ENDPOINT, MSI_SECRET, IMDS_ENDPOINT, IDENTITY_SERVER_THUMBPRINT, AZURE_POD_IDENTITY_AUTHORITY_HOST and AZURE_CLIENT_ID are unset. IDENTITY_ENDPOINT and IDENTITY_HEADER are unset.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "imds-user-assigned-client-id",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "Azure.Identity 1.21.0 (MSAL.NET 4.93.0) ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(<user identity client ID>)).GetTokenAsync for https://vault.azure.net/.default through IMDS, after assigning the user-assigned identity to the host. Test: tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_user_assigned_client_id.",
+        "expected_result": "The client returns a token for the user-assigned identity, not the system-assigned one. The request log shows GET /metadata/identity/oauth2/token answered 200 with api-version=2018-02-01 and a client_id selector (https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token). The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token",
+          "license": "CC-BY-4.0 (Microsoft Learn documentation)",
+          "version": "retrieved 2026-12-16"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2018-02-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. MSI_ENDPOINT, MSI_SECRET, IMDS_ENDPOINT, IDENTITY_SERVER_THUMBPRINT, AZURE_POD_IDENTITY_AUTHORITY_HOST and AZURE_CLIENT_ID are unset. IDENTITY_ENDPOINT and IDENTITY_HEADER are unset.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "app-service-system-assigned",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "With IDENTITY_ENDPOINT=http://169.254.169.254/MSI/token and IDENTITY_HEADER set to the host's value, Azure.Identity 1.21.0 (MSAL.NET 4.93.0) ManagedIdentityCredential(ManagedIdentityId.SystemAssigned).GetTokenAsync for https://vault.azure.net/.default; then a direct GET of the documented request with X-IDENTITY-HEADER. Test: tests/acceptance/managed-identity/dotnet/Program.cs::test_app_service_system_assigned.",
+        "expected_result": "The client returns a token and the request log shows GET /MSI/token answered 200 with api-version=2019-08-01. The direct request gets HTTP 200 JSON whose access_token, expires_on, resource, token_type and client_id are strings, client_id is the identity's client ID, resource echoes the request and expires_on is in the future (https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference). The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference",
+          "license": "CC-BY-4.0 (Microsoft Learn documentation)",
+          "version": "retrieved 2026-12-16"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2019-08-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. MSI_ENDPOINT, MSI_SECRET, IMDS_ENDPOINT, IDENTITY_SERVER_THUMBPRINT, AZURE_POD_IDENTITY_AUTHORITY_HOST and AZURE_CLIENT_ID are unset.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "app-service-wrong-header",
+        "kind": "negative",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "With IDENTITY_ENDPOINT=http://169.254.169.254/MSI/token and IDENTITY_HEADER set to a value that isn't the host's, Azure.Identity 1.21.0 (MSAL.NET 4.93.0) ManagedIdentityCredential.GetTokenAsync; then the same request with the host's value. Test: tests/acceptance/managed-identity/dotnet/Program.cs::test_app_service_wrong_header.",
+        "expected_result": "With the wrong value the client returns no token and throws AuthenticationFailedException or CredentialUnavailableException, and the request log shows /MSI/token answered with a 4xx status by identity-header. App Service documents X-IDENTITY-HEADER as the defense against server-side request forgery, carrying the IDENTITY_HEADER value (https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference). With the host's value the client returns a token. The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference",
+          "license": "CC-BY-4.0 (Microsoft Learn documentation)",
+          "version": "retrieved 2026-12-16"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2019-08-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. MSI_ENDPOINT, MSI_SECRET, IMDS_ENDPOINT, IDENTITY_SERVER_THUMBPRINT, AZURE_POD_IDENTITY_AUTHORITY_HOST and AZURE_CLIENT_ID are unset.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "imds-token-accepted-by-key-vault",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls. The Key Vault resource service principal also lists https://vault.azure-double.localhost:18444 among its servicePrincipalNames, and the test configures the product's Key Vault with PUT /api/management/key-vault/configuration: the tenant, the authority http://localhost:7402/, a grant of set and get to the system-assigned identity's object ID, and the vaultName managed-identity, which a wildcard Key Vault origin requires (docs/services/key-vault/configure.md). The product was also started with --key-vault-origin https://*.vault.azure-double.localhost:18444, so every name under that suffix is a name of one local vault; its listener presents a certificate from the product's installation root, which the product image exports and the client image copies.",
+        "action": "Azure.Security.KeyVault.Secrets 4.12.0 SecretClient for https://managed-identity.vault.azure-double.localhost:18444/ with Azure.Identity 1.21.0 (MSAL.NET 4.93.0) ManagedIdentityCredential(ManagedIdentityId.SystemAssigned) through IMDS sets a synthetic secret, then reads it. The client keeps its default challenge resource verification. Its transport trusts only the product's installation root, with the chain, host name and date checks on, and connects the .localhost name to the loopback address, as the Key Vault acceptance tests do. Test: tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_token_accepted_by_key_vault.",
+        "expected_result": "Set and get succeed and the value reads back unchanged, so the product's Key Vault accepted the managed identity token as a bearer token. Key Vault's 401 challenge names the resource https://vault.azure-double.localhost:18444, the wildcard origin without its *. label (docs/services/key-vault/configure.md, Client settings), the vault host is a subdomain of that resource's host, and SecretClient asks the credential for that resource plus /.default (Azure.Security.KeyVault.Secrets 4.12.0 ChallengeBasedAuthenticationPolicy: https://github.com/Azure/azure-sdk-for-net/blob/Azure.Security.KeyVault.Secrets_4.12.0/sdk/keyvault/Azure.Security.KeyVault.Shared/src/ChallengeBasedAuthenticationPolicy.cs). The request log shows GET /metadata/identity/oauth2/token answered 200 with api-version=2018-02-01 (https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token). The bearer token of the request Key Vault answered with success, with resource https://vault.azure-double.localhost:18444: The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#get-a-token-using-the-azure-identity-client-library",
+          "license": "CC-BY-4.0 (Microsoft Learn documentation)",
+          "retrieved_on": "2026-12-19",
+          "content": "ManagedIdentityCredential credential = new(ManagedIdentityId.FromUserAssignedClientId(\"<managed_identity_client_ID>\")); ... Pass the credential object to the Azure service client constructor. Token acquisition is triggered on the GetSecretAsync method call. SecretClient client = new(new Uri(\"https://myvault.vault.azure.net/\"), credential); KeyVaultSecret secret = await client.GetSecretAsync(\"MySecret\");"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only. Never print the secret value.",
+        "api_version": "2018-02-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. MSI_ENDPOINT, MSI_SECRET, IMDS_ENDPOINT, IDENTITY_SERVER_THUMBPRINT, AZURE_POD_IDENTITY_AUTHORITY_HOST and AZURE_CLIENT_ID are unset. IDENTITY_ENDPOINT and IDENTITY_HEADER are unset. The Key Vault request runs in a fresh process with only these settings.",
+        "client": {
+          "name": "Azure.Identity",
+          "version": "1.21.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-imds-system-assigned",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "azure-identity 1.27.1 (msal 1.40.0) ManagedIdentityCredential().get_token('https://vault.azure.net/.default') with IDENTITY_ENDPOINT and IDENTITY_HEADER unset, so the client uses IMDS at http://169.254.169.254. Test: tests/acceptance/managed-identity/python/run.py::test_python_imds_system_assigned.",
+        "expected_result": "The client returns a token. The request log shows GET /metadata/identity/oauth2/token answered 200 with api-version=2018-02-01 and a resource parameter, and no client_id, object_id or msi_res_id selector (https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token). The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py",
+          "license": "MIT",
+          "version": "v1.40.0"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2018-02-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. IDENTITY_SERVER_THUMBPRINT, IMDS_ENDPOINT, MSI_ENDPOINT, MSI_SECRET, AZURE_POD_IDENTITY_AUTHORITY_HOST, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_FEDERATED_TOKEN_FILE and AZURE_AUTHORITY_HOST are unset. The credential is used alone, not in a chain, so the client sends no IMDS probe. IDENTITY_ENDPOINT and IDENTITY_HEADER are unset.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-imds-user-assigned-client-id",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "azure-identity 1.27.1 (msal 1.40.0) ManagedIdentityCredential(client_id=<user identity client ID>).get_token('https://vault.azure.net/.default') through IMDS, after assigning the user-assigned identity to the host. Test: tests/acceptance/managed-identity/python/run.py::test_python_imds_user_assigned_client_id.",
+        "expected_result": "The client returns a token for the user-assigned identity, not the system-assigned one. The request log shows GET /metadata/identity/oauth2/token answered 200 with api-version=2018-02-01 and a client_id selector (https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token). The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py",
+          "license": "MIT",
+          "version": "v1.40.0"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2018-02-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. IDENTITY_SERVER_THUMBPRINT, IMDS_ENDPOINT, MSI_ENDPOINT, MSI_SECRET, AZURE_POD_IDENTITY_AUTHORITY_HOST, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_FEDERATED_TOKEN_FILE and AZURE_AUTHORITY_HOST are unset. The credential is used alone, not in a chain, so the client sends no IMDS probe. IDENTITY_ENDPOINT and IDENTITY_HEADER are unset.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-app-service-system-assigned",
+        "kind": "positive",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "With IDENTITY_ENDPOINT=http://169.254.169.254/MSI/token and IDENTITY_HEADER set to the host's value, azure-identity 1.27.1 (msal 1.40.0) ManagedIdentityCredential().get_token('https://vault.azure.net/.default'). Test: tests/acceptance/managed-identity/python/run.py::test_python_app_service_system_assigned.",
+        "expected_result": "The client returns a token and the request log shows GET /MSI/token answered 200 with api-version=2019-08-01 (https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference). The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py",
+          "license": "MIT",
+          "version": "v1.40.0"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2019-08-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. IDENTITY_SERVER_THUMBPRINT, IMDS_ENDPOINT, MSI_ENDPOINT, MSI_SECRET, AZURE_POD_IDENTITY_AUTHORITY_HOST, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_FEDERATED_TOKEN_FILE and AZURE_AUTHORITY_HOST are unset. The credential is used alone, not in a chain, so the client sends no IMDS probe.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "python-app-service-wrong-header",
+        "kind": "negative",
+        "initial_state": "Through the management API only, the test imports a synthetic tenant with a system-assigned and a user-assigned ManagedIdentity service principal and the Key Vault and Azure Resource Manager resource service principals, then assigns the host's identities with PUT /api/management/managed-identity/configuration (If-Match with the current etag on update). The product listens for managed identity at http://169.254.169.254 port 80 and was started with --managed-identity-header set to the value the client sees as IDENTITY_HEADER. No external calls.",
+        "action": "With IDENTITY_ENDPOINT=http://169.254.169.254/MSI/token and IDENTITY_HEADER set to a value that isn't the host's, azure-identity 1.27.1 (msal 1.40.0) ManagedIdentityCredential().get_token('https://vault.azure.net/.default'); then the same request with the host's value. Test: tests/acceptance/managed-identity/python/run.py::test_python_app_service_wrong_header.",
+        "expected_result": "With the wrong value the client returns no token and raises CredentialUnavailableError: msal 1.40.0 parses the refusal's JSON body, finds no access_token and returns an error result, which azure-identity 1.27.1 raises as CredentialUnavailableError. The request log shows /MSI/token answered with a 4xx status by identity-header. App Service documents X-IDENTITY-HEADER as the defense against server-side request forgery, carrying the IDENTITY_HEADER value (https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference). With the host's value the client returns a token. The token validates as the resource would: its signature against the keys at the jwks_uri the tenant's v1 metadata at http://localhost:7402/{tenant}/.well-known/openid-configuration publishes (plain HTTP to a loopback authority is emulator-only), issuer https://sts.windows.net/{tenant}/, aud equal to the resource, a future exp, ver 1.0, tid the tenant, oid the identity's service principal object ID and appid its client ID (access token claims: https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).",
+        "source": {
+          "location": "https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py",
+          "license": "MIT",
+          "version": "v1.40.0"
+        },
+        "comparison_rules": "Never compare token bytes. Never print tokens or the IDENTITY_HEADER value. Request-log query values other than api-version are redacted; match parameter names only.",
+        "api_version": "2019-08-01",
+        "conditions": "The released client is unmodified, offline and never patched. Each token request runs in a fresh process, so no token cache is shared. IDENTITY_SERVER_THUMBPRINT, IMDS_ENDPOINT, MSI_ENDPOINT, MSI_SECRET, AZURE_POD_IDENTITY_AUTHORITY_HOST, AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_FEDERATED_TOKEN_FILE and AZURE_AUTHORITY_HOST are unset. The credential is used alone, not in a chain, so the client sends no IMDS probe.",
+        "client": {
+          "name": "azure-identity",
+          "version": "1.27.1"
+        }
+      }
+    }
+  ]
+}

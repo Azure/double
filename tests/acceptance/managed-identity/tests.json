@@ -1,0 +1,29 @@
+{
+  "imds-system-assigned": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_system_assigned"
+  ],
+  "imds-user-assigned-client-id": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_user_assigned_client_id"
+  ],
+  "app-service-system-assigned": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_app_service_system_assigned"
+  ],
+  "app-service-wrong-header": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_app_service_wrong_header"
+  ],
+  "imds-token-accepted-by-key-vault": [
+    "tests/acceptance/managed-identity/dotnet/Program.cs::test_imds_token_accepted_by_key_vault"
+  ],
+  "python-imds-system-assigned": [
+    "tests/acceptance/managed-identity/python/run.py::test_python_imds_system_assigned"
+  ],
+  "python-imds-user-assigned-client-id": [
+    "tests/acceptance/managed-identity/python/run.py::test_python_imds_user_assigned_client_id"
+  ],
+  "python-app-service-system-assigned": [
+    "tests/acceptance/managed-identity/python/run.py::test_python_app_service_system_assigned"
+  ],
+  "python-app-service-wrong-header": [
+    "tests/acceptance/managed-identity/python/run.py::test_python_app_service_wrong_header"
+  ]
+}

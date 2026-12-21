@@ -4,13 +4,17 @@ import argparse
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
+
+# The loop the acceptance suites share. The client image copies it next to this file.
+sys.path.append(str(Path(__file__).resolve().parent.parent / "shared"))
+from suite_runner import run_suite  # noqa: E402
 
 CERTIFICATE_CASES = {
     "certificate-client-credentials", "unregistered-certificate-refused", "python-certificate-needs-instance-discovery",
 }
 PREFIX = "request-evidence: "
+TIMEOUT = 180
 
 
 def request_evidence(stdout):
@@ -35,58 +39,54 @@ def request_evidence(stdout):
         yield row
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--client", choices=["dotnet", "python"], required=True)
-parser.add_argument("--results", required=True)
-args = parser.parse_args()
-root = Path(__file__).parent
-pack = json.loads((root / "pack.json").read_text())
-names = json.loads((root / "tests.json").read_text())
-cases = []
-for scenario in pack["scenarios"]:
-  case = scenario["case"]
-  tests = names[case["id"]]
-  selected = [test for test in tests if test.split("::")[0].endswith(
-    ".cs" if args.client == "dotnet" else ".py")]
-  if not selected:
-    continue
-  if (case.get("client") or {}).get("version") == "4.7.0":
-    cases.append({"id": case["id"], "outcome": "error", "tests": [],
-           "detail": "The pinned Python 4.7.0 image is unavailable."})
-    continue
-  ran = []
-  failures = []
-  observations = []
-  certificate = case["id"] in CERTIFICATE_CASES
-  for test in selected:
-    method = test.split("::")[1]
+def judge(case, runs):
+    """A case fails on any test that times out or exits nonzero. A certificate case's detail holds
+    only the request evidence its tests printed, never their raw output."""
+    failures = []
+    observations = []
+    certificate = case["id"] in CERTIFICATE_CASES
+    for run in runs:
+        if run.code is None:
+            failures.append(f"{run.test}: timed out after {TIMEOUT} seconds.")
+            continue
+        if certificate:
+            try:
+                rows = list(request_evidence(run.stdout))
+                observations.extend(rows)
+                if not rows and not run.code:
+                    failures.append(f"{run.test}: no request evidence.")
+            except ValueError:
+                failures.append(f"{run.test}: invalid request evidence.")
+            if run.code:
+                failures.append(f"{run.test}: client test failed (exit {run.code}).")
+        elif run.code:
+            failures.append(run.stdout + run.stderr)
+    detail = "\n".join(failures)
+    if observations:
+        detail = "\n".join(filter(None, (detail, json.dumps(observations))))
+    return failures, detail
+
+
+def skip(case):
+    if (case.get("client") or {}).get("version") == "4.7.0":
+        return "The pinned Python 4.7.0 image is unavailable."
+    return None
+
+
+def command(client, root):
+    if client == "python":
+        return lambda method: [sys.executable, "-m", "unittest", "run.Cases." + method]
     assembly = root / "dotnet" / "KeyVaultAcceptance.dll"
     if not assembly.exists():
-      assembly = root / "dotnet" / "bin" / "Debug" / "net10.0" / "KeyVaultAcceptance.dll"
-    command = (["dotnet", str(assembly), method]
-          if args.client == "dotnet" else
-          [sys.executable, "-m", "unittest", "run.Cases." + method])
-    ran.append(test)
-    try:
-      result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=180)
-    except subprocess.TimeoutExpired:
-      failures.append(f"{test}: timed out after 180 seconds.")
-      continue
-    if certificate:
-      try:
-        rows = list(request_evidence(result.stdout))
-        observations.extend(rows)
-        if not rows and not result.returncode:
-          failures.append(f"{test}: no request evidence.")
-      except ValueError:
-        failures.append(f"{test}: invalid request evidence.")
-      if result.returncode:
-        failures.append(f"{test}: client test failed (exit {result.returncode}).")
-    elif result.returncode:
-      failures.append(result.stdout + result.stderr)
-  detail = "\n".join(failures)
-  if observations:
-    detail = "\n".join(filter(None, (detail, json.dumps(observations))))
-  cases.append({"id": case["id"], "outcome": "failed" if failures else "passed",
-         "detail": detail, "tests": ran})
-Path(args.results).write_text(json.dumps({"cases": cases}, indent=2))
+        assembly = root / "dotnet" / "bin" / "Debug" / "net10.0" / "KeyVaultAcceptance.dll"
+    return lambda method: ["dotnet", str(assembly), method]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--client", choices=["dotnet", "python"], required=True)
+    parser.add_argument("--results", required=True)
+    args = parser.parse_args()
+    root = Path(__file__).parent
+    sys.exit(run_suite(root, args.results, ".cs" if args.client == "dotnet" else ".py",
+                       command(args.client, root), judge, TIMEOUT, skip))
