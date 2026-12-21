@@ -4,10 +4,14 @@
 //! ends in JSON that doesn't parse.
 use super::brief;
 use serde_json::{Map, Value, json};
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
 /// The reason this program gives when the agent's reply has no result it can keep.
 const NOT_JSON: &str = "reply-not-json";
+
+/// The reason this program gives when the file the agent wrote its result to doesn't hold a JSON
+/// object. The file decides the step's output, so the reply is not used in its place.
+const NOT_OBJECT: &str = "output-file-not-json";
 
 /// The reason this program gives when the agent's reply ends with a question and its step has no
 /// route back. A run is unattended, so no one answers, and a result the agent still asks about
@@ -33,6 +37,60 @@ const SCOPE_PHRASES: [&str; 8] = [
 pub(super) struct RouteBack {
     pub(super) to: String,
     pub(super) when: String,
+}
+
+/// Writes the JSON object the agent wrote to `file` to `output`, and says whether `file` held one.
+/// A missing file is no failure: the agent had no tool that writes one, or ended its reply with
+/// the result instead. A file that isn't a JSON object fails, naming the file and the position of
+/// the parse error.
+pub(super) fn from_file(file: &Path, output: &Path) -> Result<bool, String> {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "{NOT_OBJECT}: cannot read `{}`: {error}",
+                file.display()
+            ));
+        }
+    };
+    let text = String::from_utf8(bytes).map_err(|error| {
+        format!(
+            "{NOT_OBJECT}: `{}` isn't UTF-8: invalid byte at byte offset {}",
+            file.display(),
+            error.utf8_error().valid_up_to()
+        )
+    })?;
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(_)) => {}
+        Ok(_) => {
+            return Err(format!(
+                "{NOT_OBJECT}: `{}` holds JSON that isn't an object, so the step has no output",
+                file.display()
+            ));
+        }
+        Err(error) => {
+            let (line, column) = (error.line(), error.column());
+            let offset: usize = text
+                .split_inclusive('\n')
+                .take(line.saturating_sub(1))
+                .map(str::len)
+                .sum::<usize>()
+                + column.saturating_sub(1);
+            let message = error.to_string();
+            let message = message
+                .rsplit_once(" at line ")
+                .map_or(&*message, |(message, _)| message);
+            return Err(format!(
+                "{NOT_OBJECT}: `{}` doesn't parse: {message} at line {line}, column {column}, \
+                 byte offset {offset}, so the step has no output",
+                file.display()
+            ));
+        }
+    }
+    fs::write(output, format!("{}\n", text.trim()))
+        .map_err(|error| format!("cannot write `{}`: {error}", output.display()))?;
+    Ok(true)
 }
 
 /// Writes the JSON object that ends the agent's reply to `output`, as the agent wrote it. A reply

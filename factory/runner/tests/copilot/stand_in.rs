@@ -18,6 +18,9 @@
 //!   writes its warnings there.
 //! - `session`, when present, holds an `id` and the `events` text that Copilot keeps as its
 //!   record of the session, in `session-state/ID/events.jsonl` under `COPILOT_HOME`.
+//! - `file`, when present, is what the agent writes to the file its prompt asks it to write the
+//!   result to, as an agent with a tool that writes files would. A prompt that asks for no file
+//!   gets none.
 //! - `exit` is the exit code, or 0.
 //!
 //! When the prompt names a file between backticks that lies in a directory given with `--add-dir`,
@@ -86,6 +89,9 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
         let events = answer["session"]["events"].as_str().unwrap();
         fs::write(record.join("events.jsonl"), events).unwrap();
     }
+    if let (Some(content), Some(path)) = (answer["file"].as_str(), asked_file(value(&args, "-p"))) {
+        fs::write(path, content).unwrap();
+    }
     let made = answer["output"].as_str().map_or_else(
         || "done.".to_owned(),
         |output| {
@@ -99,6 +105,13 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     stdout.flush().unwrap();
     let code = answer["exit"].as_u64().unwrap_or(0);
     ExitCode::from(u8::try_from(code).unwrap())
+}
+
+/// The file the prompt asks the agent to write its result to: the path between backticks after
+/// `write the JSON object to the file`.
+fn asked_file(prompt: &str) -> Option<&str> {
+    let (_, after) = prompt.split_once("write the JSON object to the file `")?;
+    after.split_once('`').map(|(path, _)| path)
 }
 
 /// The file the prompt points to, read through a directory the agent may read: the first path

@@ -6,8 +6,16 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 
-/// The sentence the dispatch program adds after the prompt to say how to return the result.
-const REPLY: &str = "When you finish, end your reply with the JSON object, with nothing after it.";
+/// The sentences the dispatch program adds after the prompt to say how to return the result, for
+/// an attempt whose directory is `dir`.
+fn reply(dir: &Path) -> String {
+    format!(
+        "When you finish, write the JSON object to the file `{}`, and end your reply with a \
+         sentence that says you did. If you have no tool that writes a file, end your reply with \
+         the JSON object instead, with nothing after it.",
+        dir.join("result").join("result.json").display()
+    )
+}
 
 /// Every `flag` value in `args`, in order.
 fn values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
@@ -43,7 +51,6 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     assert!(same(plugin, &scratch.work.join("plugin")));
 
     let (body, last) = value(args, "-p").rsplit_once("\n\n").unwrap();
-    assert_eq!(last, REPLY);
     let scope = body.split('`').nth(1).unwrap();
     assert_eq!(fs::read_to_string(scope).unwrap(), "widgets\n");
     let expected = format!("Plan the work for `{scope}`.\n\n## Output\n\nReturn one JSON object.");
@@ -53,17 +60,25 @@ pub(crate) fn runs_the_step_agent_with_its_prompt() {
     assert_eq!(usage.file_name().unwrap(), "usage.json");
     let dir = usage.parent().unwrap();
     assert_eq!(dir.file_name().unwrap(), "1");
+    assert_eq!(last, reply(dir));
     let logs = Path::new(value(args, "--log-dir"));
     assert_eq!(logs.file_name().unwrap(), "copilot-logs");
     assert!(same(logs.parent().unwrap(), dir));
     assert_eq!(value(args, "--max-ai-credits"), "40");
-    // The agent reads its input's directory, and doesn't need to write into the run's record.
+    // The agent reads its input's directory and writes its result in a directory of its own, and
+    // doesn't need to reach the rest of the run's record.
     let added = values(args, "--add-dir");
     let parent = Path::new(scope).parent().unwrap();
     assert!(
         added.iter().any(|path| same(Path::new(path), parent)),
         "{} isn't in {added:?}",
         parent.display()
+    );
+    assert!(
+        added
+            .iter()
+            .any(|path| same(Path::new(path), &dir.join("result"))),
+        "{added:?}"
     );
     assert!(
         !added.iter().any(|path| same(Path::new(path), dir)),
@@ -127,12 +142,13 @@ pub(crate) fn long_prompt_goes_to_a_file() {
         "Copilot got {} characters",
         given.len()
     );
-    assert!(given.ends_with(REPLY), "{given}");
     let file = Path::new(given.split('`').nth(1).unwrap());
+    let attempt = file.parent().unwrap().parent().unwrap();
+    assert!(given.ends_with(&reply(attempt)), "{given}");
     let full = fs::read_to_string(file).unwrap();
     assert!(full.starts_with("Plan the work for `"), "{}", &full[..80]);
     assert!(full.contains(filler.trim_end()));
-    assert!(full.ends_with(&format!("\n\n{REPLY}")));
+    assert!(full.ends_with(&format!("\n\n{}", reply(attempt))));
     // The agent reads the file through a directory it was given.
     assert_eq!(scratch.read(), full);
 
@@ -141,6 +157,12 @@ pub(crate) fn long_prompt_goes_to_a_file() {
         .unwrap();
     assert!(same(file.parent().unwrap().parent().unwrap(), dir));
     let added = values(args, "--add-dir");
+    assert!(
+        added
+            .iter()
+            .any(|path| same(Path::new(path), &dir.join("result"))),
+        "{added:?}"
+    );
     assert!(
         !added.iter().any(|path| same(Path::new(path), dir)),
         "{added:?}"

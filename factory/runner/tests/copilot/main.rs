@@ -13,6 +13,7 @@ mod dispatch;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod models;
+mod outputs;
 mod replies;
 mod spending;
 mod stand_in;
@@ -23,6 +24,26 @@ use std::{env, path::Path, process::ExitCode};
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "large_output_file_is_the_output",
+        outputs::large_output_file_is_the_output,
+    ),
+    (
+        "output_file_beats_a_cut_off_reply",
+        outputs::output_file_beats_a_cut_off_reply,
+    ),
+    (
+        "output_file_beats_a_reply_that_lost_events",
+        outputs::output_file_beats_a_reply_that_lost_events,
+    ),
+    (
+        "malformed_output_file_fails_at_its_position",
+        outputs::malformed_output_file_fails_at_its_position,
+    ),
+    (
+        "reply_result_is_used_without_an_output_file",
+        outputs::reply_result_is_used_without_an_output_file,
+    ),
     (
         "runs_the_step_agent_with_its_prompt",
         dispatch::runs_the_step_agent_with_its_prompt,
