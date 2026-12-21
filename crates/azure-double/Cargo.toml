@@ -77,10 +77,6 @@ name = "main"
 path = "tests/main.rs"
 
 [[test]]
-name = "management"
-path = "tests/main.rs"
-
-[[test]]
 name = "devops_node"
 required-features = ["engine"]
 
