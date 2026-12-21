@@ -12,6 +12,7 @@ use std::time::Duration;
 use azure_double_ambient::ServiceClock;
 use azure_double_arm::ResourceManager as Arm;
 use azure_double_directory::Directory;
+use azure_double_keyvault::KeyVault;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{Built, Declaration, Handles, Registry};
@@ -298,18 +299,24 @@ impl Server {
     /// as its authorization point, a tenant that holds [`SUBSCRIPTION`] and
     /// [`DISABLED_SUBSCRIPTION`], and the scope of [`CLOSING`] in its resource index.
     fn start(authorizer: Arc<dyn Authorizer>) -> Self {
-        Self::with_tenant(authorizer, true)
+        Self::with_tenant(authorizer, true, false)
     }
 
     /// Starts the server as [`Server::start`] does, without the Resource Manager service.
     fn without_resource_manager() -> Self {
-        Self::with_tenant(Arc::new(LetsRefusalsThrough), false)
+        Self::with_tenant(Arc::new(LetsRefusalsThrough), false, false)
+    }
+
+    /// Starts the server as [`Server::start`] does, with the Key Vault service as well, sharing
+    /// Resource Manager's directory and resource index.
+    fn with_vaults(authorizer: Arc<dyn Authorizer>) -> Self {
+        Self::with_tenant(authorizer, true, true)
     }
 
     /// Starts the server with the widget and gadget types, the relay, the fault rule and
-    /// `authorizer`, and with the Resource Manager service and its checks when `resource_manager`
-    /// is set.
-    fn with_tenant(authorizer: Arc<dyn Authorizer>, resource_manager: bool) -> Self {
+    /// `authorizer`, with the Resource Manager service and its checks when `resource_manager` is
+    /// set, and with the Key Vault service when `vaults` is set.
+    fn with_tenant(authorizer: Arc<dyn Authorizer>, resource_manager: bool, vaults: bool) -> Self {
         let directory = Directory::new();
         let tenant = value!({
             "organization": {"id": TENANT, "displayName": "Contoso",
@@ -323,6 +330,7 @@ impl Server {
             .import(tenant.as_object().expect("an object"), None)
             .expect("the tenant imports");
         let resources = Resources::default();
+        let directory = Arc::new(directory);
         let widgets = Arc::new(Widgets::default());
         let mut providers: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Faulty),
@@ -334,9 +342,13 @@ impl Server {
         let mut admission = None;
         if resource_manager {
             let arm =
-                Arm::new(Arc::new(directory), clock.clone()).with_resources(resources.clone());
+                Arm::new(Arc::clone(&directory), clock.clone()).with_resources(resources.clone());
             admission = Some(arm.admission());
             providers.insert(1, Arc::new(arm));
+        }
+        if vaults {
+            let vault = KeyVault::with_clock(directory, ServiceClock::new());
+            providers.push(Arc::new(vault.with_resources(resources.clone())));
         }
         let catalog = Catalog::new(&providers).expect("the providers declare no operations");
         Self::serving(
@@ -770,6 +782,44 @@ fn a_pending_group_delete_counts_as_present_and_a_finished_one_answers_404() {
     assert_eq!(server.handled(), 2);
     let polled = server.send("GET", &group, "");
     assert_eq!(polled.status, 404, "the delete finished: {}", polled.body);
+}
+
+/// A Key Vault vault request passes the same checks: a caller the authorization point refuses
+/// gets its `403` for an existing and a missing group alike, and the vault service never sees the
+/// request. With the refusal let through, a missing group is Resource Manager's `404`.
+#[test]
+fn a_refused_vault_caller_learns_nothing_about_the_group() {
+    let refusing = Server::with_vaults(Arc::new(NoWidgetRole));
+    refusing.create_group("present");
+    let vault = |group: &str| {
+        format!(
+            "/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/v?api-version=2026-05-15"
+        )
+    };
+    let body = value!({"location": "eastus", "properties": {"tenantId": TENANT,
+        "sku": {"family": "A", "name": "standard"}, "accessPolicies": []}})
+    .to_string();
+    let answers: Vec<(u16, String)> = ["present", "absent"]
+        .iter()
+        .map(|group| {
+            let answer = refusing.send("PUT", &vault(group), &body);
+            (answer.status, answer.body)
+        })
+        .collect();
+    let forbidden = (
+        403,
+        r#"{"error":{"code":"AuthorizationFailed","message":"no role"}}"#.to_owned(),
+    );
+    assert_eq!(answers, vec![forbidden; 2]);
+
+    let allowed = Server::with_vaults(Arc::new(LetsRefusalsThrough));
+    let absent = allowed.send("PUT", &vault("absent"), &body);
+    assert_eq!(absent.status, 404, "{}", absent.body);
+    assert_eq!(
+        absent.json(),
+        value!({"error": {"code": "ResourceGroupNotFound",
+            "message": "Resource group 'absent' could not be found."}})
+    );
 }
 
 /// An api-version the route doesn't declare, or a repeated one, gets the route's declared
