@@ -84,6 +84,11 @@ fn check() -> Result<bool, String> {
     {
         return refused_setup(&args, &suite, plan, &refused);
     }
+    // Provisioning starts containers, so in build-image mode a refused address setup stops the
+    // check before it; otherwise the check refuses it just before the run starts.
+    if args.build_image {
+        addresses(&args, &suite)?;
+    }
     // What the check created for its build image is removed when the check returns.
     let (cargo, build) = if args.build_image {
         let kept = args
@@ -123,11 +128,8 @@ fn check() -> Result<bool, String> {
         let summary = "required scenarios don't trace to the specification pack; no client ran";
         return finish(&args, report, &untraced, summary, ("accepted", log));
     }
-    // Address setup runs the operator's approved tools image on rootless Podman, so another
-    // image or a rootful engine is refused before any run or container starts.
-    suite.approved(args.tools.as_deref())?;
-    if !suite.link_local().is_empty() {
-        session::rootless()?;
+    if !args.build_image {
+        addresses(&args, &suite)?;
     }
     let mut run = Run::start(&cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
@@ -173,6 +175,16 @@ fn check() -> Result<bool, String> {
     finish(&args, report, &reasons, &summary, ("accepted", log))
 }
 
+/// Refuses the suite's address setup unless it runs the operator's approved tools image on
+/// rootless Podman, before any run or container starts.
+fn addresses(args: &Args, suite: &suite::Suite) -> Result<(), String> {
+    suite.approved(args.tools.as_deref())?;
+    if !suite.link_local().is_empty() {
+        session::rootless()?;
+    }
+    Ok(())
+}
+
 /// The replay plan in the file at `path`.
 fn read_plan(path: &Path) -> Result<replay::Plan, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -204,9 +216,8 @@ fn replayed(
     cargo: &Cargo,
     log: Option<&Path>,
 ) -> Result<bool, String> {
-    suite.approved(args.tools.as_deref())?;
-    if !suite.link_local().is_empty() {
-        session::rootless()?;
+    if !args.build_image {
+        addresses(args, suite)?;
     }
     let mut run = Run::start(cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);

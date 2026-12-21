@@ -147,6 +147,7 @@ fn main() -> ExitCode {
         provisioning_starts_from_the_checked_image,
         two_reports_in_one_folder_keep_their_own_logs,
         a_refused_replay_setup_runs_no_engine_command,
+        unapproved_address_setup_provisions_nothing,
         the_log_shows_the_mounts_socket_and_cleanup,
         settings_edited_during_provisioning_dont_reach_the_image,
         a_log_write_failure_still_removes_what_was_created,
@@ -1455,6 +1456,49 @@ fn the_committed_pins_are_checked_not_the_worktree(stand_ins: &StandIns) {
         "{:?}",
         checked.commands
     );
+}
+
+/// A suite with addresses whose tools image the operator hasn't approved is refused before the
+/// build image is provisioned, so the refusal starts no container and runs no engine command.
+fn unapproved_address_setup_provisions_nothing(stand_ins: &StandIns) {
+    let pass = fs::read_to_string(&stand_ins.suite).unwrap();
+    let pack = stand_ins.suite.with_file_name("pass-pack.json");
+    let suite = stand_ins.dir.join("addresses.toml");
+    let text = pass
+        .replace(
+            "pack = \"pass-pack.json\"",
+            &format!("pack = '{}'", pack.display()),
+        )
+        .replace(
+            "tools = \"localhost/acceptance-check-tools\"",
+            &format!(
+                "tools = \"localhost/acceptance-check-tools@sha256:{}\"",
+                "0".repeat(64)
+            ),
+        )
+        .replace(
+            "ready_seconds",
+            "addresses = [\"169.254.169.254/32\"]\nready_seconds",
+        );
+    fs::write(&suite, text).unwrap();
+    let settings = stand_ins.settings();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command
+        .env(ENGINE, "remote")
+        .env(SERVICE, "")
+        .env_remove("ACCEPTANCE_TOOLS_IMAGE");
+    let vars = [
+        (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+        ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+    ];
+    let checked = stand_ins.run_suite(command, &vars, &suite, OsStr::new("-"));
+    assert_eq!(checked.code, Some(2), "{}", checked.stderr);
+    assert!(
+        checked.stderr.contains("ACCEPTANCE_TOOLS_IMAGE"),
+        "{}",
+        checked.stderr
+    );
+    assert!(checked.commands.is_empty(), "{:?}", checked.commands);
 }
 
 /// Runs the check with the stand-in toolchain image and `vars`, and returns what it printed and
