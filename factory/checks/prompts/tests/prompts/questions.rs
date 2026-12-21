@@ -83,7 +83,7 @@ pub(crate) fn repeated_question_names_the_gap() {
     ));
     scope["evidence_answers"][0] = json!({
         "question": question,
-        "answer": "Follow the stated requirements and leave Azure validation open.",
+        "answer": "Build every locked scenario and keep an unsourced requirement unresolved.",
         "sources": ["factory/prompts/service-build/open-choices.md"]
     });
     tree.check_under(
@@ -95,19 +95,22 @@ pub(crate) fn repeated_question_names_the_gap() {
     .names("build-the-fake: reply-asks-question: ");
 }
 
-/// A question the scenarios step routes back is answered like the build's: scope fails a reply
-/// that leaves it out and passes one that answers it.
+/// From contract 9, a question the scenarios step routes back is answered like the build's:
+/// scope fails a reply that leaves it out and passes one that answers it. Under contract 8 the
+/// scenarios step doesn't route back, so scope doesn't read its questions.
 pub(crate) fn scope_answers_a_scenarios_question() {
     let tree = Tree::new("question-scenarios");
     let question = "Does the use case put tenant filtering in scope?";
     let scenarios = asked(question, "select-scope");
     let routed = [("write-and-validate-scenarios", &scenarios)];
     let mut reply = fixture("select-scope");
+    tree.check_under(Some("8"), "select-scope", &reply, &routed)
+        .passes("select-scope");
     tree.check_under(Some("9"), "select-scope", &reply, &routed)
         .names(&format!("select-scope: question-unanswered: {question}"));
     reply["evidence_answers"] = json!([{
         "question": question,
-        "answer": "Yes: the use case states it as a requirement the run follows.",
+        "answer": "Yes: the use case lists tenant filtering as a requirement.",
         "sources": ["factory/prompts/service-build/open-choices.md"]
     }]);
     tree.check_under(Some("9"), "select-scope", &reply, &routed)

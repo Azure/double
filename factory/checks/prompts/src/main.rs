@@ -167,6 +167,14 @@ const CURRENT: u8 = 10;
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
 
+/// The steps whose questions scope and discovery answer under `contract`: the scenarios step
+/// routes back from contract 9, and the build under every contract.
+fn askers(contract: u8) -> impl Iterator<Item = &'static str> {
+    ASKERS
+        .into_iter()
+        .filter(move |asker| contract >= 9 || *asker == "build-the-fake")
+}
+
 /// What the command line asks for.
 enum Mode {
     Step {
@@ -352,7 +360,7 @@ fn check_step(
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
             let use_case = input("use-case").and_then(Value::as_str);
             defects.extend(usecase::account(&output, use_case, contract >= 3));
-            for asker in ASKERS {
+            for asker in askers(contract) {
                 defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
             }
             defects.extend(scope::kept(&output, input(step)));
@@ -365,7 +373,7 @@ fn check_step(
             if contract >= 5 {
                 defects.extend(forms::discovered(&output, scope, &registry));
             }
-            for asker in ASKERS {
+            for asker in askers(contract) {
                 defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
             }
             defects.extend(scope::kept(&output, input(step)));
