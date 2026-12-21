@@ -13,12 +13,12 @@ name = "prompts"
 path = "src/main.rs"
 
 [dependencies]
-boon = "0.6.1"
+boon = { workspace = true }
 azure-double-service-registry = { version = "0.1.0", path = "../../../crates/azure-double-service-registry" }
 factory-schemas = { path = "../../schemas" }
-serde_json = "1.0.157"
-toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
-yaml-rust2 = { version = "0.13.2", default-features = false }
+serde_json = { workspace = true }
+toml = { workspace = true }
+yaml-rust2 = { workspace = true }
 
 [lints]
 workspace = true

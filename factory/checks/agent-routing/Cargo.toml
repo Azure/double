@@ -13,7 +13,7 @@ name = "agent-routing"
 path = "src/main.rs"
 
 [dependencies]
-serde_json = "1.0.157"
+serde_json = { workspace = true }
 
 [features]
 engine = []

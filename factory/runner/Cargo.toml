@@ -43,15 +43,15 @@ harness = false
 
 [dependencies]
 azure-double-ambient = { path = "../../crates/azure-double-ambient" }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-yaml-rust2 = { version = "0.13.2", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+yaml-rust2 = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["process", "std"] }
+rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-boon = "0.6.1"
+boon = { workspace = true }
 
 [lints]
 workspace = true

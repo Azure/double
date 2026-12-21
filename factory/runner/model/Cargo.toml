@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde = { version = "1.0.230", features = ["derive"] }
+serde = { workspace = true }
 stateright = "0.31.0"
 
 [lints]

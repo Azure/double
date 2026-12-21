@@ -13,8 +13,8 @@ azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-bearer = { version = "0.1.0", path = "../azure-double-bearer" }
 azure-double-directory = { version = "0.1.0", path = "../azure-double-directory" }
 azure-double-provider = { version = "0.1.0", path = "../azure-double-provider" }
-serde_json = "1.0.157"
-time = { version = "0.3.55", default-features = false, features = ["std"] }
+serde_json = { workspace = true }
+time = { workspace = true, features = ["std"] }
 
 [package.metadata.azure-double]
 # This crate declares a provider with `declaration()`. The azure-double build calls it.
