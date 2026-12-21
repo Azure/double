@@ -195,6 +195,15 @@ pub(crate) struct Pending {
     /// A finished attempt's result, kept unchecked because its check program changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) checking: Option<Checking>,
+    /// The commit the working directory's `HEAD` named when an agent attempt began. Absent for
+    /// a command step, outside a Git repository, and in records written before the runner kept
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) head: Option<String>,
+    /// The attempt answers an ask for the list its previous attempt left out, so its check
+    /// can't ask again. Kept with the pending work so that a stopped process doesn't reset it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) answers: bool,
 }
 
 /// The retained output and reported spending of an attempt whose check waits for `runner pin`.
@@ -226,6 +235,11 @@ pub(crate) struct StepResult {
     /// numbered and charged, but it doesn't count toward the step's attempt limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) interrupted: bool,
+    /// The attempt committed work, and its check failed only because the output left out a list
+    /// that describes that work, so the step was asked once more for the list. It is numbered
+    /// and charged, but it doesn't count toward the step's attempt limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) asked_again: bool,
     /// Set when `revalidate` turned this passing result into a failing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,

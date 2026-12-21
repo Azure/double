@@ -110,7 +110,7 @@ pub(crate) fn missing_dispatch_program_names_path() {
 
 /// Kills the runner while the stand-in hangs in `build`, then lets that stand-in finish and
 /// rearms the markers for the next hang.
-fn interrupt_build(scratch: &Scratch, mut runner: Child) {
+pub(crate) fn interrupt_build(scratch: &Scratch, mut runner: Child) {
     scratch.wait_while_running(&mut runner, "started");
     runner.kill().unwrap();
     runner.wait().unwrap();

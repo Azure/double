@@ -421,6 +421,26 @@ const TESTS: &[harness::Test] = &[
         owned::earlier_contract_skips_the_path_check,
     ),
     (
+        "committed_build_without_its_scenarios_is_unlisted",
+        owned::committed_build_without_its_scenarios_is_unlisted,
+    ),
+    (
+        "unlisted_build_fails_as_before_under_earlier_contract",
+        owned::unlisted_build_fails_as_before_under_earlier_contract,
+    ),
+    (
+        "unlisted_build_with_another_defect_fails",
+        owned::unlisted_build_with_another_defect_fails,
+    ),
+    (
+        "unlisted_build_with_failed_package_fails",
+        owned::unlisted_build_with_failed_package_fails,
+    ),
+    (
+        "unlisted_build_behind_head_fails",
+        owned::unlisted_build_behind_head_fails,
+    ),
+    (
         "existing_provider_crate_files_pass_only_for_their_service",
         owned::existing_provider_crate_files_pass_only_for_their_service,
     ),

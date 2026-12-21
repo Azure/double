@@ -496,6 +496,36 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+/// From contract 10, `scenarios-unlisted` when the build's only defects come from an empty
+/// `scenarios` list: its commit is the repository's `HEAD` at `root` and its package passed, so
+/// the work stands and only the list that describes it is missing. The check then exits 3, and
+/// the runner asks the build once for the list instead of counting a failed attempt.
+pub(crate) fn unlisted(build: &Value, root: &Path, defects: &[Defect]) -> Option<Defect> {
+    let empty = build["scenarios"].as_array().is_some_and(Vec::is_empty);
+    let missing = defects.iter().any(|found| found.code == "scenario-missing");
+    let only = defects.iter().all(|found| {
+        found.code == "scenario-missing"
+            || (found.code == "schema-invalid" && found.detail.starts_with("/scenarios: "))
+    });
+    let commit = text(build, "commit");
+    if !(empty && missing && only)
+        || text(&build["package"], "result") != "passed"
+        || !commit_id(commit)
+    {
+        return None;
+    }
+    let head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok()?;
+    (String::from_utf8_lossy(&head).trim() == commit).then(|| {
+        defect(
+            "scenarios-unlisted",
+            format!(
+                "the result lists no scenarios for commit {commit}, whose package passed; return \
+                 the result for that commit with each scenario's status"
+            ),
+        )
+    })
+}
+
 /// The files the build's commit changed since the commit it started from, in the repository
 /// at `root`. Renames count as a removal and an addition, so both paths are checked.
 fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {

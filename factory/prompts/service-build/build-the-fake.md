@@ -11,6 +11,8 @@ You are Rowan. You implement and repair. This step builds the service's request 
 
 ## What to do
 
+Do these steps unless this step is asked for the result of a commit an earlier attempt made, as [Asked for the result of a commit](#asked-for-the-result-of-a-commit) says.
+
 1. Start from `{input:target-base}` in the service worktree, and record the full SHA of the commit you start from as `base`.
 2. Change only the service's registered `paths`, its registered `provider_crate` if it meets the rule in the [service-build workflow guide](../../../docs/factory/workflows/service-build.md), the files the workflow explicitly allows with `--shared`, and, for step 7, the service's own `spec` pin in `docs/services/services.yaml` and its own entry in `docs/services/specs.json`. The check reports `path-not-owned` for changes outside those paths, and `pin-not-owned` for a change to another service's entry or to anything else in those two files. If the build needs such a change, stop and describe it in your output's `documentation` instead of making it.
 3. Before you write code, read the [building blocks](../../../docs/architecture.md#building-blocks) catalog. When the build needs a job that the catalog lists or that existing code already does, such as reading the service time, building an error body, or starting a test instance, use that home, and extend it when it lacks something. Don't add a second way to do the job. When the home is outside the paths you may change, describe the extension in your output's `documentation`, as step 2 says.
@@ -25,6 +27,10 @@ You are Rowan. You implement and repair. This step builds the service's request 
 8. Update the documentation that describes the new behavior. For each CLI command the build adds or changes, run the command against a build of the package and show in that documentation the exact command line and the output it printed, as a text block with fictional names and values.
 9. Build the package and run its checks. Record the command and whether it passed.
 10. Commit the change and record the full commit SHA and branch.
+
+## Asked for the result of a commit
+
+When a repair task at the end of this prompt names a commit and says that this step is asked once for the result that describes that commit, an earlier attempt already committed the work and returned an empty `scenarios` list. Don't do steps 1 to 10 again, and don't start from `{input:target-base}`. Leave the service worktree and the named commit unchanged, and make no new commit. Return the complete result for the named commit: its `commit` is the named commit, its `base` is the commit that work started from, and its `scenarios` list every scenario, as step 5 says, with the tests that commit contains.
 
 ## Implemented means tested through the released client
 

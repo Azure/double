@@ -38,6 +38,11 @@ pub(crate) struct Step {
     /// itself, so a step that runs again can compare its new output with the one it replaces.
     #[serde(default)]
     pub(crate) reads_own_output: bool,
+    /// A check that exits with status 3 after the attempt moved `HEAD` asks the step once more
+    /// for the result that describes the commit, instead of taking the failure transition and
+    /// counting the attempt. Only an agent step may opt in.
+    #[serde(default)]
+    pub(crate) ask_again_after_commit: bool,
     pub(crate) output_schema: Option<String>,
     pub(crate) validation: Option<Vec<String>>,
     #[serde(default)]

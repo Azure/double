@@ -28,6 +28,7 @@
     "text": { "type": "string", "pattern": "\\S" },
     "argv": { "type": "array", "minItems": 1, "prefixItems": [{ "$ref": "#/$defs/text" }], "items": { "type": "string" } },
     "target": { "$ref": "#/$defs/identifier", "description": "A step identifier, `complete`, or `blocked`." },
+    "asks_again": { "required": ["ask_again_after_commit"], "properties": { "ask_again_after_commit": { "const": true } }, "description": "A step that opts in to `ask_again_after_commit`, which only an agent step may do." },
     "step": {
       "type": "object",
       "additionalProperties": false,
@@ -49,6 +50,7 @@
         "workflow": { "$ref": "#/$defs/identifier" },
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
         "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself; `{input:STEP}` for it is `none` until then." },
+        "ask_again_after_commit": { "type": "boolean", "description": "Only for an agent step. When the step's check exits with status 3 after the attempt moved `HEAD`, the step is asked once more for the result that describes that commit, instead of taking the failure transition and counting the attempt. Without it, status 3 is an ordinary failure." },
         "output_schema": { "$ref": "#/$defs/text", "description": "A JSON Schema file, relative to the workflow file." },
         "validation": { "$ref": "#/$defs/argv" },
         "checks": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
@@ -102,9 +104,9 @@
         }
       },
       "oneOf": [
-        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }] } },
+        { "properties": { "kind": { "const": "command" } }, "required": ["command"], "not": { "anyOf": [{ "required": ["agent"] }, { "required": ["workflow"] }, { "$ref": "#/$defs/asks_again" }] } },
         { "properties": { "kind": { "const": "agent" } }, "required": ["agent"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["workflow"] }] } },
-        { "properties": { "kind": { "const": "workflow" } }, "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["agent"] }] } }
+        { "properties": { "kind": { "const": "workflow" } }, "required": ["workflow"], "not": { "anyOf": [{ "required": ["command"] }, { "required": ["agent"] }, { "$ref": "#/$defs/asks_again" }] } }
       ]
     }
   }
