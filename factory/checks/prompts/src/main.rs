@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build and version-update workflows pass `--contract 12` to every step. A
+//!   The service-build and version-update workflows pass `--contract 13` to every step. A
 //!   validation that passes none is checked under contract 1, which holds a step to the base
 //!   fields and rules and not to the fields and rules a later contract adds.
 //!
@@ -93,7 +93,7 @@
 //!   failed before. The build's check reads `--input select-scope` and `--input
 //!   discover-behavior` for this rule, and the scenarios check already reads both.
 //!
-//!   From contract 12, acceptance runs inside the CI build image unless
+//!   From contract 13, acceptance runs inside the CI build image unless
 //!   `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out: the acceptance and replay modes pass the
 //!   `acceptance` check `--build-image`. A run on an earlier contract keeps the host's cargo
 //!   unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in, which changes only where cargo runs.
@@ -195,7 +195,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 12;
+const CURRENT: u8 = 13;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];

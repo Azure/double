@@ -108,6 +108,8 @@ const EDIT: &str = "BUILD_IMAGE_TEST_EDIT";
 const PROVISIONED: &str = "sha256:provisioned";
 /// `run` or `commit`, a tab, and the folder whose provisioning logs break once that command ran.
 const BREAK: &str = "BUILD_IMAGE_TEST_BREAK";
+/// When set, the stand-in engine fails the first `container rm`.
+const FAIL_RM: &str = "BUILD_IMAGE_TEST_FAIL_RM";
 
 #[expect(
     clippy::disallowed_methods,
@@ -153,6 +155,7 @@ fn main() -> ExitCode {
         the_log_shows_the_mounts_socket_and_cleanup,
         settings_edited_during_provisioning_dont_reach_the_image,
         a_log_write_failure_still_removes_what_was_created,
+        a_failed_removal_is_tried_again_before_the_image,
         settings_that_keep_crates_io_are_refused,
         the_crates_step_refuses_settings_that_keep_crates_io,
     ];
@@ -247,6 +250,7 @@ fn podman(args: &[String]) -> ExitCode {
             inspect(words[0], name)
         }
         ["image", "inspect", image] => toolchain(image),
+        ["container", "rm", .., name] if fails_removal(name) => ExitCode::from(125),
         ["container" | "image" | "volume", "rm", .., name] => {
             let _ = fs::remove_file(state(words[0], name));
             ExitCode::SUCCESS
@@ -289,6 +293,21 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+/// Whether removing the container `name` fails: only the first removal, when [`FAIL_RM`] is set.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn fails_removal(name: &str) -> bool {
+    let failed = state("record", "rm-failed");
+    if env::var_os(FAIL_RM).is_none() || failed.exists() {
+        return false;
+    }
+    fs::write(failed, name).unwrap();
+    eprintln!("the stand-in engine can't remove {name} this time");
+    true
 }
 
 /// Starts the stand-in provisioning container that `args`, `words` as text, describe, and keeps
@@ -718,6 +737,7 @@ impl StandIns {
             .env_remove(MOVE)
             .env_remove(EDIT)
             .env_remove(BREAK)
+            .env_remove(FAIL_RM)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove(TOOLCHAIN)
@@ -1927,6 +1947,52 @@ fn a_log_write_failure_still_removes_what_was_created(stand_ins: &StandIns) {
                 checked.stderr
             );
         }
+    }
+}
+
+/// When removing the provisioning container after the commit fails, the container stays on the
+/// cleanup list, and cleanup removes it before it removes the committed image.
+fn a_failed_removal_is_tried_again_before_the_image(stand_ins: &StandIns) {
+    let checked = stand_ins.check_in(&stand_ins.root, &[(FAIL_RM, OsStr::new("1"))]);
+    assert_ne!(checked.code, Some(0), "{}", checked.stderr);
+    assert!(
+        checked.stderr.contains("can't remove"),
+        "the removal didn't fail: {}",
+        checked.stderr
+    );
+    let removals: Vec<_> = checked
+        .commands
+        .iter()
+        .filter(|args| args.get(1).is_some_and(|word| word == "rm"))
+        .map(|args| (args[0].clone(), args.last().unwrap().clone()))
+        .collect();
+    let container = removals
+        .iter()
+        .find(|(kind, _)| kind == "container")
+        .map(|(_, name)| name.clone())
+        .unwrap_or_default();
+    let tries: Vec<_> = removals
+        .iter()
+        .enumerate()
+        .filter(|(_, (kind, name))| kind == "container" && *name == container)
+        .map(|(at, _)| at)
+        .collect();
+    let image = removals.iter().position(|(kind, _)| kind == "image");
+    assert_eq!(tries.len(), 2, "{removals:?}");
+    assert!(
+        image.is_some_and(|image| tries[1] < image),
+        "cleanup didn't try the container again before the image: {removals:?}"
+    );
+    let engine = stand_ins.dir.join("engine");
+    for kind in ["container", "image", "volume"] {
+        let left: Vec<_> = fs::read_dir(engine.join(kind))
+            .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+            .unwrap_or_default();
+        assert!(
+            left.is_empty(),
+            "the {kind}s {left:?} are left: {}",
+            checked.stderr
+        );
     }
 }
 

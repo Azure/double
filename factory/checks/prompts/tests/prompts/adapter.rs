@@ -84,7 +84,7 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     assert!(usage.stderr.contains("suite"), "{}", usage.stderr);
 }
 
-/// The workflow's acceptance and replay commands pass contract 12, so the acceptance check runs
+/// The workflow's acceptance and replay commands pass contract 13, so the acceptance check runs
 /// its cargo commands in the pinned build image. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a
 /// run on an earlier contract, or pinned to a workflow whose commands pass no contract, keeps the
 /// host's cargo unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the

@@ -310,6 +310,15 @@ configured_source() {
     fi
 }
 
+# With dev's Cargo settings and no input cache, removes any registry cache the image already has,
+# so the cache the fetch fills is the configured mirror's alone, and the link that names it
+# crates.io's after the settings are removed can't pick another registry's.
+fresh_registry() {
+    if [[ ! -d $cache && -f $HOME/.cargo/config.toml ]]; then
+        rm -rf "$HOME/.cargo/registry"
+    fi
+}
+
 # Installs the tools and fetches the locked packages, or with `crates` as $3, only fetches the
 # locked crates with the toolchain the image has, from the input cache or the source dev's Cargo
 # settings name.
@@ -327,8 +336,10 @@ provision_packages() {
         export RUSTUP_AUTO_INSTALL=0
         installed_toolchain
         [[ -d $cache ]] || configured_source
+        fresh_registry
         cargo fetch --locked
     else
+        fresh_registry
         # The offline run includes the portal-assets step and the portal tests, which need the
         # installed dependencies.
         bash "$here/prepare.sh" tools
@@ -340,13 +351,20 @@ provision_packages() {
         rm "$HOME/.cargo/config.toml"
         # Cargo keys sparse caches by registry URL. Keep the fetched crates usable
         # under the lockfile's crates.io source after removing the mirror settings.
-        local kind dir mirror default
+        # fresh_registry emptied the registry, so each kind holds only the mirror's cache.
+        local kind dir entry
+        local -a mirror
         for kind in index cache src; do
             dir="$HOME/.cargo/registry/$kind"
-            mirror=("$dir"/*)
-            default="$dir/index.crates.io-1949cf8c6b5b557f"
-            if [[ -d ${mirror[0]} && ! -e $default ]]; then
-                ln -s "$(basename "${mirror[0]}")" "$default"
+            mirror=()
+            for entry in "$dir"/*; do
+                [[ -d $entry ]] && mirror+=("$entry")
+            done
+            if ((${#mirror[@]} > 1)); then
+                echo "Cargo fetched into more than one registry cache in $dir: ${mirror[*]##*/}. Only the configured mirror's should be there." >&2
+                exit 1
+            elif ((${#mirror[@]} == 1)); then
+                ln -s -- "${mirror[0]##*/}" "$dir/index.crates.io-1949cf8c6b5b557f"
             fi
         done
     fi

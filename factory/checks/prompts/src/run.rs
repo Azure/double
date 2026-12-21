@@ -25,9 +25,9 @@ fn on_path(program: &str) -> Command {
 }
 
 /// The contract from which the acceptance check runs its cargo commands in the pinned build image.
-const BUILD_IMAGE: u8 = 12;
+const BUILD_IMAGE: u8 = 13;
 
-/// The `acceptance` command, which under `contract` 12 or later runs its cargo commands in the
+/// The `acceptance` command, which under `contract` 13 or later runs its cargo commands in the
 /// pinned build image, unless `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out and keeps the host's cargo.
 /// `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts a run on an earlier contract in; it changes only where
 /// cargo runs, not what is checked. Setting both is an error.

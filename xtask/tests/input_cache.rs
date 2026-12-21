@@ -473,7 +473,8 @@ fn serve_sparse(scratch: &Scratch, sum: &str) -> String {
 
 /// The one source kind the acceptance check accepts, a sparse registry that replaces crates.io,
 /// leaves crates that real Cargo resolves offline after `provision.sh crates` removes the
-/// settings, as the build image's acceptance commands need.
+/// settings, as the build image's acceptance commands need, even when the image already holds
+/// another registry's cache.
 #[test]
 fn a_sparse_registrys_crates_stay_usable_offline_after_provisioning() {
     let scratch = Scratch::new("input-cache", "sparse");
@@ -487,6 +488,13 @@ fn a_sparse_registrys_crates_stay_usable_offline_after_provisioning() {
              registry = \"sparse+http://{address}/\"\n"
         ),
     );
+    // The toolchain image may already hold another registry's cache, named to sort first.
+    for kind in ["index", "cache"] {
+        scratch.write(
+            &format!("home/.cargo/registry/{kind}/0.0.0.0-0000000000000000/unrelated"),
+            "another registry's cache\n",
+        );
+    }
     let output = provision_crates(&scratch);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(!scratch.path("home/.cargo/config.toml").exists());

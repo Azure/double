@@ -87,7 +87,8 @@ pub struct Image {
 }
 
 /// The engine resources, engine service, and scratch directory the check created for its build
-/// image, each removed when dropped. A resource is removed only while it carries the run's label.
+/// image, each removed when dropped. A resource is removed only while it carries the run's label,
+/// and stays on the cleanup list until it's removed or gone.
 #[derive(Debug, Default)]
 pub struct Build {
     id: String,
@@ -151,18 +152,23 @@ impl Build {
     }
 
     /// Removes the `kind` resource `name` if it carries the run's label, and says whether it did.
+    /// The resource leaves the cleanup list only once it's removed or found gone, so cleanup
+    /// tries again a removal that failed.
     fn remove(&mut self, kind: &'static str, name: &str) -> Result<bool, String> {
+        let removed = if ownership::owned("podman", LABEL, &self.id, kind, name)? {
+            let args = match kind {
+                "container" => ["container", "rm", "--force", "--time", "0", name].to_vec(),
+                "image" => ["image", "rm", "--no-prune", name].to_vec(),
+                _ => [kind, "rm", name].to_vec(),
+            };
+            podman(&args)?;
+            true
+        } else {
+            false
+        };
         self.resources
             .retain(|(k, n)| (*k, n.as_str()) != (kind, name));
-        if !ownership::owned("podman", LABEL, &self.id, kind, name)? {
-            return Ok(false);
-        }
-        let args = match kind {
-            "container" => ["container", "rm", "--force", "--time", "0", name].to_vec(),
-            "image" => ["image", "rm", "--no-prune", name].to_vec(),
-            _ => [kind, "rm", name].to_vec(),
-        };
-        podman(&args).map(|_| true)
+        Ok(removed)
     }
 }
 
@@ -176,7 +182,11 @@ impl Drop for Build {
                 child.id()
             ));
         }
-        while let Some((kind, name)) = self.resources.last().cloned() {
+        // Newest first, containers before the rest, since an engine keeps an image or a volume
+        // that a container still uses. Each resource is tried once.
+        let mut pending: Vec<_> = self.resources.iter().rev().cloned().collect();
+        pending.sort_by_key(|(kind, _)| *kind != "container");
+        for (kind, name) in pending {
             let line = match self.remove(kind, &name) {
                 Ok(true) => format!("cleanup: removed the {kind} {name}"),
                 Ok(false) => format!("cleanup: the {kind} {name} is gone"),
