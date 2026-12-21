@@ -77,14 +77,19 @@ fn check() -> Result<bool, String> {
         fs::read_to_string(&args.suite).map_err(|e| format!("{}: {e}", args.suite.display()))?;
     let suite = suite::parse(&text)?;
     // What the check created for its build image is removed when the check returns.
-    let (cargo, _build) = if args.build_image {
-        let (cargo, build) = toolchain::build_image()?;
+    let (cargo, build) = if args.build_image {
+        let kept = args
+            .report
+            .as_ref()
+            .map(|report| report.parent().unwrap_or(Path::new("")));
+        let (cargo, build) = toolchain::build_image(kept)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
     };
+    let log = build.as_ref().and_then(toolchain::Build::log);
     if let Some(plan) = &args.replay {
-        return replayed(&args, &suite, plan, &cargo);
+        return replayed(&args, &suite, plan, &cargo, log);
     }
     let pack = args
         .suite
@@ -108,7 +113,7 @@ fn check() -> Result<bool, String> {
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(&args, report, &untraced, summary, "accepted");
+        return finish(&args, report, &untraced, summary, ("accepted", log));
     }
     // Address setup runs the operator's approved tools image on rootless Podman, so another
     // image or a rootful engine is refused before any run or container starts.
@@ -157,12 +162,18 @@ fn check() -> Result<bool, String> {
     if reasons.is_empty() && args.control {
         control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
-    finish(&args, report, &reasons, &summary, "accepted")
+    finish(&args, report, &reasons, &summary, ("accepted", log))
 }
 
 /// Replays the demonstrations in the `plan` file on the product, under its setup, and reports the
 /// transcript. The verdict says only whether the replay ran inside the boundary.
-fn replayed(args: &Args, suite: &suite::Suite, plan: &Path, cargo: &Cargo) -> Result<bool, String> {
+fn replayed(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: &Path,
+    cargo: &Cargo,
+    log: Option<&Path>,
+) -> Result<bool, String> {
     let text = fs::read_to_string(plan).map_err(|e| format!("{}: {e}", plan.display()))?;
     let plan: replay::Plan =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", plan.display()))?;
@@ -172,7 +183,7 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path, cargo: &Cargo) -> Re
             "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
             "demonstrations": replay::transcript(&plan, "", "")});
         let summary = "replayed no command, because the setup isn't one the replay runs";
-        return finish(args, report, &[], summary, "replayed");
+        return finish(args, report, &[], summary, ("replayed", log));
     }
     suite.approved(args.tools.as_deref())?;
     if !suite.link_local().is_empty() {
@@ -213,19 +224,23 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path, cargo: &Cargo) -> Re
         plan.demonstrations.len(),
         plan.setup.len()
     );
-    finish(args, report, &reasons, &summary, "replayed")
+    finish(args, report, &reasons, &summary, ("replayed", log))
 }
 
 /// Writes the report unless it goes to standard output only, prints it, and prints the verdict,
 /// `key` or `not key`, and its reasons to standard error. `key` also names the report's verdict
-/// field.
+/// field, and `log`, the build image's provisioning log, is named in the report as
+/// `provision_log`.
 fn finish(
     args: &Args,
     mut report: Value,
     reasons: &[String],
     summary: &str,
-    key: &str,
+    (key, log): (&str, Option<&Path>),
 ) -> Result<bool, String> {
+    if let Some(log) = log {
+        report["provision_log"] = json!(log);
+    }
     report[key] = json!(reasons.is_empty());
     report["reasons"] = json!(reasons);
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;

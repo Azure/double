@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::env;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -17,12 +18,26 @@ const LABEL: &str = "org.azure.double.run";
 /// A remote engine client can fail to connect when many clients start at once. That failure
 /// happens before any request is sent, so the command is tried again, up to five times.
 pub fn output(command: &mut Command) -> Result<String, String> {
+    logged(command, None)
+}
+
+/// Runs a command as [`output`] does, and when `log` is given, appends to it the command, its
+/// standard output and error, and its exit status on each attempt.
+pub fn logged(command: &mut Command, mut log: Option<&mut dyn Write>) -> Result<String, String> {
     let mut attempt = 1;
     loop {
         let out = command
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("{command:?}: {e}"))?;
+        if let Some(log) = log.as_mut() {
+            let written = writeln!(log, "$ {command:?}")
+                .and_then(|()| log.write_all(&out.stdout))
+                .and_then(|()| log.write_all(&out.stderr))
+                .and_then(|()| writeln!(log, "[{}]", out.status))
+                .and_then(|()| log.flush());
+            written.map_err(|e| format!("the provisioning log: {e}"))?;
+        }
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }

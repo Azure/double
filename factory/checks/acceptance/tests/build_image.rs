@@ -160,6 +160,10 @@ fn main() -> ExitCode {
             "a_missing_base_image_fails_with_its_name",
             a_missing_base_image_fails_with_its_name,
         ),
+        (
+            "the_provisioning_log_keeps_each_steps_output",
+            the_provisioning_log_keeps_each_steps_output,
+        ),
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -631,15 +635,29 @@ impl StandIns {
 
     /// Runs `command`, the check, with `--build-image`, the stand-ins first on `PATH`, a fresh
     /// stand-in engine, and the settings `vars`.
-    fn run(&self, mut command: Command, vars: &[(&str, &OsStr)]) -> Checked {
+    fn run(&self, command: Command, vars: &[(&str, &OsStr)]) -> Checked {
+        self.run_suite(command, vars, &self.suite, OsStr::new("-"))
+    }
+
+    /// Runs `command` as [`StandIns::run`] does, on the suite at `suite`, writing the report to
+    /// `report`.
+    fn run_suite(
+        &self,
+        mut command: Command,
+        vars: &[(&str, &OsStr)],
+        suite: &Path,
+        report: &OsStr,
+    ) -> Checked {
         let log = self.dir.join("commands.log");
         let _ = fs::remove_file(&log);
         let state = self.dir.join("engine");
         let _ = fs::remove_dir_all(&state);
         let output = command
             .args(["--image", "localhost/sample-product", "--suite"])
-            .arg(&self.suite)
-            .args(["--report", "-", "--build-image"])
+            .arg(suite)
+            .arg("--report")
+            .arg(report)
+            .arg("--build-image")
             .env("PATH", env::join_paths(&self.path).unwrap())
             .env(LOG, &log)
             .env(STATE, &state)
@@ -1152,7 +1170,8 @@ fn scripted(stand_ins: &StandIns) -> PathBuf {
     fs::create_dir_all(&stubs).unwrap();
     fs::create_dir_all(dir.join("home")).unwrap();
     let common = "#!/usr/bin/env bash\n\
-        record() { printf '%s\\t%s\\n' \"$STEP\" \"$1\" >> \"$SOURCES\"; }\n\
+        record() { printf '%s\\t%s\\n' \"$STEP\" \"$1\" >> \"$SOURCES\"; \
+        printf 'reached %s\\n' \"$1\" >&2; }\n\
         host() { local u=${1#*://}; printf '%s' \"${u%%/*}\"; }\n";
     for (tool, body) in TOOLS {
         let stub = stubs.join(tool);
@@ -1321,7 +1340,15 @@ fn redirected_run_storage_is_rejected(stand_ins: &StandIns) {
     );
     assert!(checked.commands.is_empty(), "{:?}", checked.commands);
     assert!(!elsewhere.join("hermetic").exists());
-    fs::remove_dir(repo.join("target")).unwrap();
+    unlink(&repo.join("target"));
+}
+
+/// Removes the link that [`link`] made, which is a file on Unix and a directory on Windows.
+fn unlink(link: &Path) {
+    #[cfg(unix)]
+    fs::remove_file(link).unwrap();
+    #[cfg(not(unix))]
+    fs::remove_dir(link).unwrap();
 }
 
 /// The check compares the toolchain image with the pins of the committed `HEAD` it provisions,
@@ -1445,6 +1472,61 @@ fn a_missing_base_image_fails_with_its_name(stand_ins: &StandIns) {
         "{}",
         checked.stderr
     );
+}
+
+/// A successful provisioning keeps a log, beside the report, of each provisioning step's command
+/// and output, which names every source the step reached, and the report names the log. The
+/// suite's one untraced scenario ends the check with a report before any client runs.
+fn the_provisioning_log_keeps_each_steps_output(stand_ins: &StandIns) {
+    let dir = scripted(stand_ins);
+    let pass = fs::read_to_string(&stand_ins.suite).unwrap();
+    let pack = stand_ins.suite.with_file_name("pass-pack.json");
+    let suite = stand_ins.dir.join("untraced.toml");
+    let text = pass
+        .replace(
+            "pack = \"pass-pack.json\"",
+            &format!("pack = '{}'", pack.display()),
+        )
+        .replace("required = [", "required = [\"untraced\", ");
+    fs::write(&suite, text).unwrap();
+    let kept = stand_ins.dir.join("kept");
+    let _ = fs::remove_dir_all(&kept);
+    fs::create_dir_all(&kept).unwrap();
+    let report = kept.join("report.json");
+    let settings = stand_ins.settings();
+    let bash = bash();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command.env(ENGINE, "remote").env(SERVICE, "");
+    let vars = [
+        (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+        (SCRIPTS, dir.as_os_str()),
+        (BASH, bash.as_os_str()),
+        ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+    ];
+    let checked = stand_ins.run_suite(command, &vars, &suite, report.as_os_str());
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+    let log = kept.join("provision.log");
+    assert_eq!(
+        Path::new(report["provision_log"].as_str().unwrap()),
+        log,
+        "{report}"
+    );
+    let text = fs::read_to_string(&log).unwrap();
+    let steps: Vec<&str> = text.split("\n$ ").collect();
+    for (step, source) in [
+        ("system", OS_REPOSITORY),
+        ("engine-client", OS_REPOSITORY),
+        ("crates", CONFIGURED),
+    ] {
+        let named = format!("provision.sh\" \"{step}\"");
+        assert!(
+            steps.iter().any(|section| section.contains(&named)
+                && section.contains(&format!("reached {source}"))),
+            "the log has no output of {step}:\n{text}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]

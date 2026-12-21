@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::engine::{output, podman};
+use crate::engine::{logged, output, podman};
 use crate::ownership;
 
 /// Where the engine's socket is mounted in the harness's containers.
@@ -79,12 +79,18 @@ pub struct Image {
 #[derive(Debug, Default)]
 pub struct Build {
     id: String,
+    log: Option<PathBuf>,
     resources: Vec<(&'static str, String)>,
     service: Option<Child>,
     scratch: Option<PathBuf>,
 }
 
 impl Build {
+    /// The provisioning log, which the check keeps after it returns.
+    pub fn log(&self) -> Option<&Path> {
+        self.log.as_deref()
+    }
+
     /// Records the `kind` resource `name` that the check just created, and fails unless it
     /// carries the run's label.
     fn created(&mut self, kind: &'static str, name: &str) -> Result<(), String> {
@@ -213,7 +219,7 @@ struct Worktree {
               socket path must stay short, so the engine service's socket lives in the system's \
               temporary directory, as the CI job's does"
 )]
-pub fn build_image() -> Result<(Cargo, Build), String> {
+pub fn build_image(kept: Option<&Path>) -> Result<(Cargo, Build), String> {
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let root = cwd.ancestors().find(|p| p.join(".git").exists());
     let root = root.ok_or("the current directory is not in a worktree")?;
@@ -249,7 +255,21 @@ pub fn build_image() -> Result<(Cargo, Build), String> {
     let scratch = env::temp_dir().join(format!("double-acceptance-{}", build.id));
     private_dir(&scratch)?;
     build.scratch = Some(scratch.clone());
-    let cargo = image(&worktree, &scratch, &toolchain, &sources, &mut build)?;
+    let log = match kept {
+        Some(dir) => dir.join("provision.log"),
+        None => canonical
+            .join("target/acceptance")
+            .join(&build.id)
+            .join("provision.log"),
+    };
+    let dir = log.parent().unwrap_or(Path::new(""));
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut file = File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let _ = writeln!(io::stderr(), "Provisioning log: {}", host(&log).display());
+    build.log = Some(host(&log));
+    let cargo = image(
+        &worktree, &scratch, &toolchain, &sources, &mut build, &mut file,
+    )?;
     Ok((cargo, build))
 }
 
@@ -285,6 +305,7 @@ fn image(
     toolchain: &str,
     sources: &Sources,
     build: &mut Build,
+    log: &mut File,
 ) -> Result<Cargo, String> {
     let mount = mount(&worktree.root)?;
     let mut workdir = mount.clone();
@@ -292,7 +313,7 @@ fn image(
         workdir.push('/');
         workdir.push_str(&part.as_os_str().to_string_lossy());
     }
-    let (tag, user) = provision(&worktree.root, scratch, toolchain, sources, build)?;
+    let (tag, user) = provision(&worktree.root, scratch, toolchain, sources, build, log)?;
     let label = format!("{LABEL}={}", build.id);
     let volume = ownership::resource_name(&build.id, "volume", "acceptance-target")?;
     podman(&["volume", "create", "--label", &label, &volume])?;
@@ -503,13 +524,15 @@ fn toolchain_image(
 /// returns its tag and the IDs of its `dev` user. The `crates` step downloads no tool, so the
 /// container reaches only the image's package repository and the configured crate source. The
 /// tag names the inputs, the toolchain image, the commit's tree, and the package source, and the
-/// run ID.
+/// run ID. Each engine command of the provisioning, with its output and exit status, is appended
+/// to `log`, so a successful provisioning leaves a record of what each step fetched and from where.
 fn provision(
     root: &Path,
     scratch: &Path,
     toolchain: &str,
     sources: &Sources,
     build: &mut Build,
+    log: &mut File,
 ) -> Result<(String, (String, String)), String> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
     let inputs = [
@@ -523,6 +546,7 @@ fn provision(
         io::stderr(),
         "Provisioning the build image {tag} at {commit}"
     );
+    let mut step = |args: &[&str]| logged(Command::new("podman").args(args), Some(&mut *log));
     let name = ownership::resource_name(&build.id, "container", "acceptance-provision")?;
     let label = format!("{LABEL}={}", build.id);
     let mut run = vec![
@@ -540,9 +564,9 @@ fn provision(
         run.extend(["--volume", volume]);
     }
     run.extend([toolchain, "sleep", "infinity"]);
-    podman(&run)?;
+    step(&run)?;
     build.created("container", &name)?;
-    podman(&["cp", &checkout.to_string_lossy(), &format!("{name}:/build")])?;
+    step(&["cp", &checkout.to_string_lossy(), &format!("{name}:/build")])?;
     let script = "/build/xtask/ci/provision.sh";
     let dev = [
         "--user",
@@ -559,18 +583,18 @@ fn provision(
     } else {
         "PORTAL=false"
     };
-    podman(&["exec", "--env", portal, &name, "bash", script, "system"])?;
+    step(&["exec", "--env", portal, &name, "bash", script, "system"])?;
     if let Some(config) = &sources.config {
         let settings = "/home/dev/.cargo/config.toml";
-        podman(&[
+        step(&[
             "cp",
             &config.to_string_lossy(),
             &format!("{name}:{settings}"),
         ])?;
-        podman(&["exec", &name, "chown", "dev:dev", settings])?;
+        step(&["exec", &name, "chown", "dev:dev", settings])?;
     }
-    podman(&["exec", &name, "bash", script, "engine-client"])?;
-    podman(
+    step(&["exec", &name, "bash", script, "engine-client"])?;
+    step(
         &[
             &["exec", "--env", "PORTAL=false"][..],
             &dev,
@@ -578,9 +602,9 @@ fn provision(
         ]
         .concat(),
     )?;
-    let uid = podman(&["exec", &name, "id", "-u", "dev"])?;
-    let gid = podman(&["exec", &name, "id", "-g", "dev"])?;
-    podman(&["commit", "--change", &format!("LABEL {label}"), &name, &tag])?;
+    let uid = step(&["exec", &name, "id", "-u", "dev"])?;
+    let gid = step(&["exec", &name, "id", "-g", "dev"])?;
+    step(&["commit", "--change", &format!("LABEL {label}"), &name, &tag])?;
     build.created("image", &tag)?;
     build.remove("container", &name)?;
     Ok((tag, (uid, gid)))
