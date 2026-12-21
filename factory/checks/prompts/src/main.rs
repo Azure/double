@@ -103,7 +103,9 @@
 //!   service with a `spec` pin and the write-service-docs check runs for a page with an operations
 //!   table, runs inside the same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, and
 //!   each finding's remedy names `prompts --xtask-coverage`, which runs the task there too. A run
-//!   on an earlier contract keeps the host's cargo and the task's own remedies.
+//!   on an earlier contract keeps the host's cargo and the task's own remedies, unless
+//!   `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts it in, which runs the task in the build image under any
+//!   contract, including a run with no `--contract`. Setting both variables is an error.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
@@ -133,6 +135,7 @@
 //! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage` in the
 //!   repository that holds the working directory, inside the pinned build image unless
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
+//!   Setting `DOUBLE_PROMPTS_BUILD_IMAGE=1` too is an error.
 //!   `--check` writes nothing and has no network; the write mode and `--refresh` may write only
 //!   `docs/services`, and only `--refresh`, which reads the pinned specifications, reaches the
 //!   network.
@@ -465,7 +468,7 @@ fn check_step(
                     &Registry::load(workflow)?,
                     &workflow::root(workflow),
                     shared,
-                    operations::place(contract),
+                    operations::place(contract)?,
                 ));
             }
             if contract >= 10 {
@@ -488,7 +491,7 @@ fn check_step(
             defects.extend(official::check(step, &output, workflow, contract, &input)?);
         }
         "write-service-docs" => {
-            let (registry, place) = (Registry::load(workflow)?, operations::place(contract));
+            let (registry, place) = (Registry::load(workflow)?, operations::place(contract)?);
             defects.extend(docs::check(&registry, &output, workflow, input, place));
             defects.extend(docs::setup(&output, workflow, contract));
         }

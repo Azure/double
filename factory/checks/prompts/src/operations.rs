@@ -5,6 +5,9 @@
 //! The task builds product crates, which never build on the host, so from contract
 //! [`BUILD_IMAGE`] the check runs it in the pinned build image, as the acceptance check runs its
 //! own cargo commands, unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out and keeps the host's cargo.
+//! `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts a run on an earlier contract in, so a run whose workflow
+//! froze its commands before the build image also keeps product crates off the host. Either
+//! variable changes only where the task runs, not what the check checks.
 //! `prompts --xtask-coverage` runs the task the same way for a build that has to write the table
 //! or refresh the snapshot.
 
@@ -25,6 +28,10 @@ pub(crate) const BUILD_IMAGE: u8 = 13;
 /// The variable that, set to `1`, keeps `cargo xtask coverage` on the host's cargo.
 const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";
 
+/// The variable that, set to `1`, runs `cargo xtask coverage` in the build image under any
+/// contract.
+const IMAGE_CARGO: &str = "DOUBLE_PROMPTS_BUILD_IMAGE";
+
 /// The folder, relative to the repository root, that the task's write modes change.
 const WRITES: &str = "docs/services";
 
@@ -37,13 +44,18 @@ pub(crate) enum Place {
     Image,
 }
 
-/// Where a check under `contract` runs the task: in the build image from [`BUILD_IMAGE`], unless
-/// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out.
-pub(crate) fn place(contract: u8) -> Place {
-    if contract >= BUILD_IMAGE && !host_opted() {
-        Place::Image
-    } else {
-        Place::Host
+/// Where a check under `contract` runs the task: in the build image from [`BUILD_IMAGE`], or
+/// under any contract when `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts in, unless
+/// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. Setting both is an error.
+pub(crate) fn place(contract: u8) -> Result<Place, String> {
+    match (opted(HOST_CARGO), opted(IMAGE_CARGO)) {
+        (true, true) => Err(format!(
+            "{HOST_CARGO}=1 and {IMAGE_CARGO}=1 are both set; set at most one: the first keeps \
+             `cargo xtask coverage` on the host's cargo, the second runs it in the build image"
+        )),
+        (false, true) => Ok(Place::Image),
+        (false, false) if contract >= BUILD_IMAGE => Ok(Place::Image),
+        (true | false, false) => Ok(Place::Host),
     }
 }
 
@@ -51,8 +63,8 @@ pub(crate) fn place(contract: u8) -> Place {
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment"
 )]
-fn host_opted() -> bool {
-    std::env::var_os(HOST_CARGO).is_some_and(|value| value == "1")
+fn opted(variable: &str) -> bool {
+    std::env::var_os(variable).is_some_and(|value| value == "1")
 }
 
 /// A defect for each finding of the check when the build-the-fake step builds a service with a
@@ -131,7 +143,13 @@ fn cargo(
     };
     command.current_dir(root).args(args);
     if let Some(build) = &build {
-        let line = format!("The coverage task runs: {command:?}");
+        // Built from the program and arguments, because a command's debug form on Unix starts
+        // with its working folder.
+        let words: Vec<String> = std::iter::once(command.get_program())
+            .chain(command.get_args())
+            .map(|word| format!("{:?}", word.to_string_lossy()))
+            .collect();
+        let line = format!("The coverage task runs: {}", words.join(" "));
         let _ = writeln!(io::stderr(), "{line}");
         build.note(&line);
     }
@@ -189,7 +207,8 @@ fn remedy(finding: &str) -> String {
 
 /// Runs `cargo xtask coverage` with `flag`, `--check`, `--refresh`, or none to write the tables,
 /// in the repository that holds the working directory, in the build image unless
-/// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. The write modes may change only `docs/services`, and
+/// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, which is an error alongside
+/// `DOUBLE_PROMPTS_BUILD_IMAGE=1`. The write modes may change only `docs/services`, and
 /// only `--refresh`, which reads the pinned specifications, reaches the network. Returns the
 /// task's exit status.
 pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
@@ -204,11 +223,7 @@ pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
             network: false,
         },
     };
-    let place = if host_opted() {
-        Place::Host
-    } else {
-        Place::Image
-    };
+    let place = place(BUILD_IMAGE)?;
     let mut args = vec!["--locked", "xtask", "coverage"];
     args.extend(flag);
     let (mut command, build) = cargo(Path::new("."), place, &access, &args)?;

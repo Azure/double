@@ -322,6 +322,7 @@ impl Tree {
             "DOUBLE_ACCEPTANCE_HOST_CARGO",
             "DOUBLE_ACCEPTANCE_BUILD_IMAGE",
             "DOUBLE_PROMPTS_HOST_CARGO",
+            "DOUBLE_PROMPTS_BUILD_IMAGE",
             "DOUBLE_INPUT_CACHE",
             "DOUBLE_CARGO_CONFIG",
             TOOLCHAIN,
@@ -391,6 +392,18 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
+        self.check_env(contract, step, output, inputs, &[])
+    }
+
+    /// Checks `output` as [`Tree::check_under`] does, with the environment variables `vars`.
+    pub(crate) fn check_env(
+        &self,
+        contract: Option<&str>,
+        step: &str,
+        output: &Value,
+        inputs: &[(&str, &Value)],
+        vars: &[(&str, &str)],
+    ) -> Checked {
         let output = self.write(step, output);
         let mut paths = Vec::new();
         for name in inputs_of(step) {
@@ -426,7 +439,7 @@ impl Tree {
         for (name, path) in &paths {
             args.extend(["--input", name, path.to_str().unwrap()]);
         }
-        self.prompts(&args)
+        self.prompts_env(&args, vars)
     }
 
     /// Checks `output` as `step`'s output with the step's fixture inputs.

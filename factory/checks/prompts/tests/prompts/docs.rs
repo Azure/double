@@ -1397,13 +1397,8 @@ pub(crate) fn coverage_matrix_needs_its_inputs() {
     assert_eq!(mixed.code, Some(2), "{}", mixed.stderr);
 }
 
-/// A page with an operations table passes only while `cargo xtask coverage --check` reports no
-/// finding about a page. A small workspace whose `xtask` prints given findings stands in for the
-/// task, and the check runs it in the build image, never with the host's cargo. The build-the-fake
-/// check reports the findings about routes and tests.
-pub(crate) fn operations_table_must_be_current() {
-    let tree = Tree::new("docs-operations");
-    tree.install_engine();
+/// Commits the copy and gives its fixture page an empty operations table.
+pub(crate) fn with_operations_table(tree: &Tree) {
     tree.commit_all();
     let work = tree.work();
     let page = fs::read_to_string(work.join(DOC)).unwrap();
@@ -1415,6 +1410,17 @@ pub(crate) fn operations_table_must_be_current() {
         ),
     )
     .unwrap();
+}
+
+/// A page with an operations table passes only while `cargo xtask coverage --check` reports no
+/// finding about a page. A small workspace whose `xtask` prints given findings stands in for the
+/// task, and the check runs it in the build image, never with the host's cargo. The build-the-fake
+/// check reports the findings about routes and tests.
+pub(crate) fn operations_table_must_be_current() {
+    let tree = Tree::new("docs-operations");
+    tree.install_engine();
+    with_operations_table(&tree);
+    let work = tree.work();
     tree.check_under(Some("13"), STEP, &fixture(STEP), &[])
         .passes(STEP);
 

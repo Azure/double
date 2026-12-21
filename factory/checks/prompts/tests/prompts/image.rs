@@ -170,6 +170,93 @@ pub(crate) fn earlier_contract_and_opt_out_keep_host_coverage() {
     on_the_host(&tree, &opted, 2);
 }
 
+/// The variable that opts a run on an earlier contract into the build image.
+const OPT_IN: (&str, &str) = ("DOUBLE_PROMPTS_BUILD_IMAGE", "1");
+
+/// A build-the-fake run on contract 10, whose frozen commands predate the build image, keeps the
+/// host's cargo, and `DOUBLE_PROMPTS_BUILD_IMAGE=1` moves its coverage task into the build image
+/// without changing what the check checks.
+pub(crate) fn opt_in_runs_an_earlier_contract_in_the_build_image() {
+    let tree = Tree::new("image-opt-in");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let earlier = check_under(&tree, &base, &own, "graph", "10", &[]);
+    on_the_host(&tree, &earlier, 1);
+
+    let tree = Tree::new("image-opt-in-set");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    check_under(&tree, &base, &own, "graph", "10", &[OPT_IN]).passes("build-the-fake");
+    checked_in_image(&tree, 1);
+    fs::write(
+        tree.work().join("findings"),
+        "graph: the route GET /me has no covering test.\n",
+    )
+    .unwrap();
+    let found = check_under(&tree, &base, &own, "graph", "10", &[OPT_IN]);
+    assert_eq!(found.code, Some(1), "{}", found.stderr);
+    assert!(
+        found.stderr.lines().any(|line| line
+            == "build-the-fake: operations-check: graph: the route GET /me has no covering test."),
+        "{}",
+        found.stderr
+    );
+    checked_in_image(&tree, 2);
+}
+
+/// A docs check with no `--contract`, as a frozen command runs it, counts as contract 1 and keeps
+/// the host's cargo, and `DOUBLE_PROMPTS_BUILD_IMAGE=1` runs its coverage task in the build image.
+pub(crate) fn opt_in_runs_a_run_without_a_contract_in_the_build_image() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let tree = Tree::new("image-opt-in-none");
+    tree.install_engine();
+    crate::docs::with_operations_table(&tree);
+    let host = tree.check_env(None, step, &docs, &[], &[]);
+    assert_eq!(host.code, Some(1), "{}", host.stderr);
+    assert_eq!(
+        host_cargo(&tree),
+        vec![CHECK.map(str::to_owned).to_vec()],
+        "{}",
+        host.stderr
+    );
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+
+    let tree = Tree::new("image-opt-in-none-set");
+    tree.install_engine();
+    crate::docs::with_operations_table(&tree);
+    tree.check_env(None, step, &docs, &[], &[OPT_IN])
+        .passes(step);
+    checked_in_image(&tree, 1);
+}
+
+/// Setting both `DOUBLE_PROMPTS_HOST_CARGO=1` and `DOUBLE_PROMPTS_BUILD_IMAGE=1` is an error that
+/// names both, for the step check under an earlier and the current contract and for
+/// `prompts --xtask-coverage`, and nothing runs cargo.
+pub(crate) fn opt_in_and_opt_out_together_fail() {
+    let tree = Tree::new("image-both");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let both = [("DOUBLE_PROMPTS_HOST_CARGO", "1"), OPT_IN];
+    let mut results: Vec<Checked> = ["10", "13"]
+        .into_iter()
+        .map(|contract| check_under(&tree, &base, &own, "graph", contract, &both))
+        .collect();
+    results.push(tree.prompts_env(&["--xtask-coverage", "--check"], &both));
+    for result in results {
+        assert_eq!(result.code, Some(2), "{}", result.stderr);
+        assert!(
+            result
+                .stderr
+                .contains("DOUBLE_PROMPTS_HOST_CARGO=1 and DOUBLE_PROMPTS_BUILD_IMAGE=1 are both set; set at most one"),
+            "{}",
+            result.stderr
+        );
+    }
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+}
+
 /// `prompts --xtask-coverage` runs each of the task's modes in the build image: `--check` with
 /// no network and nothing writable, the table writer with `docs/services` writable, and
 /// `--refresh` with `docs/services` writable and the network, never with the host's cargo.

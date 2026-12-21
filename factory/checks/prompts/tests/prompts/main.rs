@@ -61,6 +61,18 @@ const TESTS: &[harness::Test] = &[
         image::earlier_contract_and_opt_out_keep_host_coverage,
     ),
     (
+        "opt_in_runs_an_earlier_contract_in_the_build_image",
+        image::opt_in_runs_an_earlier_contract_in_the_build_image,
+    ),
+    (
+        "opt_in_runs_a_run_without_a_contract_in_the_build_image",
+        image::opt_in_runs_a_run_without_a_contract_in_the_build_image,
+    ),
+    (
+        "opt_in_and_opt_out_together_fail",
+        image::opt_in_and_opt_out_together_fail,
+    ),
+    (
         "xtask_coverage_runs_in_the_build_image",
         image::xtask_coverage_runs_in_the_build_image,
     ),
