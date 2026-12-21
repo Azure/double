@@ -10,7 +10,6 @@
 mod final_newline;
 mod layout;
 mod links;
-mod markdown;
 mod pins;
 mod scripts;
 mod wording;

@@ -1172,7 +1172,9 @@ fn service_page(registry: &Registry, path: &str) -> bool {
 /// The stack-top check of the service folders in `dir`, normally `docs/services`: the registry
 /// beside them names no service twice, each folder is a registered service's and holds its root
 /// page, no page lies outside a folder, and every relative link in each of the folder's pages
-/// resolves, to a file and, in a Markdown page, to the heading its fragment names.
+/// resolves, to a file and, in a Markdown page, to the heading its fragment names, by the anchor
+/// that `azure_double_markdown::anchors` finds, as the link rule of `cargo xtask lint-content`
+/// does.
 pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
     let registry = Registry::read(&dir.join("services.yaml"))?;
     let mut defects = registry.duplicates();
@@ -1211,7 +1213,7 @@ pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
             } else if !fragment.is_empty() && fragment != "top" && markdown(&file) {
                 let linked = fs::read_to_string(&file)
                     .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-                if !anchors(&linked).contains(fragment) {
+                if !azure_double_markdown::anchors(&linked).contains(fragment) {
                     defects.push(defect("heading-missing", format!("{page}: {target}")));
                 }
             }
@@ -1226,45 +1228,6 @@ fn markdown(path: &Path) -> bool {
         && path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-}
-
-/// The fragment GitHub gives each heading in `page`: the heading's text in lowercase, without
-/// code marks, a link's target, or punctuation other than `-` and `_`, with each space as `-`.
-/// A heading that repeats an earlier one gets `-1`, `-2`, and so on.
-fn anchors(page: &str) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-    let mut fenced = false;
-    for line in page.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-        }
-        let text = line.trim_start_matches('#');
-        if fenced || text.len() == line.len() || !text.starts_with(' ') {
-            continue;
-        }
-        let mut slug = String::new();
-        let mut rest = text.trim();
-        while let Some(c) = rest.chars().next() {
-            rest = &rest[c.len_utf8()..];
-            // A link keeps its text and drops its target.
-            if c == ']' && rest.starts_with('(') {
-                rest = rest.find(')').map_or("", |end| &rest[end + 1..]);
-            } else if c.is_alphanumeric() || c == '-' || c == '_' {
-                slug.extend(c.to_lowercase());
-            } else if c == ' ' {
-                slug.push('-');
-            }
-        }
-        let count = seen.entry(slug.clone()).or_default();
-        found.insert(if *count == 0 {
-            slug
-        } else {
-            format!("{slug}-{count}")
-        });
-        *count += 1;
-    }
-    found
 }
 
 /// The names in `dir` whose paths `keep` accepts, in order.

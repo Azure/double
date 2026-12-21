@@ -9,7 +9,9 @@
 
 use std::path::Path;
 
-use super::{Finding, markdown};
+use azure_double_markdown as markdown;
+
+use super::Finding;
 
 /// Words that tie a statement to the time it was written. The documentation
 /// describes the product as it is, in present tense, and leaves out temporary

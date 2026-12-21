@@ -1,10 +1,11 @@
-//! How the content rules read a Markdown file: which lines are outside a
-//! fenced code block, and what a line says outside its inline code.
+//! Which lines of a Markdown file are outside a code block, and what a line says
+//! outside its inline code.
 
 /// Returns each line outside a fenced code block, with its number, counted
 /// from 1, and without its indentation and list item markers. The lines that
 /// open and close a fence are left out too.
-pub(super) fn lines(text: &str) -> Vec<(usize, &str)> {
+#[must_use]
+pub fn lines(text: &str) -> Vec<(usize, &str)> {
     unfenced(text)
         .into_iter()
         .map(|(number, _, trimmed)| (number, trimmed))
@@ -12,11 +13,14 @@ pub(super) fn lines(text: &str) -> Vec<(usize, &str)> {
 }
 
 /// Returns the lines that `lines` returns, without the lines of an indented
-/// code block. Such a block starts at a line with four spaces or a tab before
+/// code block.
+///
+/// Such a block starts at a line with four spaces or a tab before
 /// it, after an empty line, and runs while the lines are indented or empty.
 /// Indentation continues a list item instead when the text before the empty
 /// line is a list item or is indented itself, so those lines stay.
-pub(super) fn outside_code(text: &str) -> Vec<(usize, &str)> {
+#[must_use]
+pub fn outside_code(text: &str) -> Vec<(usize, &str)> {
     let mut lines = Vec::new();
     let mut code = false;
     let mut after_empty = true;
@@ -107,11 +111,13 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
     (run >= 3 && !(character == '`' && info.contains('`'))).then_some((character, run))
 }
 
-/// Returns the line with each inline code span replaced by a space. As in
-/// `CommonMark`, a span opens with a run of backticks and closes at the next run
+/// Returns the line with each inline code span replaced by a space.
+///
+/// As in `CommonMark`, a span opens with a run of backticks and closes at the next run
 /// of the same length. A run that nothing closes stays text, and so does a
 /// backtick escaped with a backslash.
-pub(super) fn without_code(line: &str) -> String {
+#[must_use]
+pub fn without_code(line: &str) -> String {
     let mut prose = String::new();
     let mut rest = line;
     while let Some(start) = rest.find('`') {
@@ -138,7 +144,7 @@ pub(super) fn without_code(line: &str) -> String {
 }
 
 /// Returns where the first run of exactly `run` backticks starts in `text`.
-pub(super) fn closing(text: &str, run: usize) -> Option<usize> {
+pub(crate) fn closing(text: &str, run: usize) -> Option<usize> {
     let mut offset = 0;
     while let Some(start) = text[offset..].find('`') {
         let at = offset + start;

@@ -718,6 +718,51 @@ pub(crate) fn service_links_resolve() {
         repository.stderr
     );
 }
+/// `prompts --service-links DIR` finds a heading by the anchor GitHub gives it, as the link rule
+/// of `cargo xtask lint-content` does: from the text a reader sees, so emphasis marks, a
+/// character reference's letters, and a reference link's label aren't part of it. A heading
+/// above a line of `-` and an element's `id` are anchors too, and a fragment that names none of
+/// them still fails.
+pub(crate) fn service_links_follow_github_anchors() {
+    let tree = Tree::new("docs-service-anchors");
+    let dir = tree.root.join("files").join("services");
+    fs::create_dir_all(dir.join("entra")).unwrap();
+    fs::create_dir_all(dir.join("graph")).unwrap();
+    fs::write(
+        dir.join("services.yaml"),
+        "services:\n  - short: entra\n    name: Microsoft Entra ID\n    aliases: []\n  - short: graph\n    name: Microsoft Graph\n    aliases: []\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("graph").join("README.md"),
+        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n[entra]: ../entra/README.md\n",
+    )
+    .unwrap();
+    let graph = "../graph/README.md";
+    let fragments = [
+        "the-emphasized-users",
+        "users--groups",
+        "a-reference-link-heading",
+        "applications",
+        "pinned",
+        "gone",
+    ];
+    let links: Vec<String> = fragments
+        .iter()
+        .map(|fragment| format!("[{fragment}]({graph}#{fragment})"))
+        .collect();
+    fs::write(
+        dir.join("entra").join("README.md"),
+        format!("# Microsoft Entra ID\n\n{}\n", links.join(" ")),
+    )
+    .unwrap();
+
+    let checked = tree.prompts(&["--service-links", &dir.display().to_string()]);
+    checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#gone"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
 /// Every implemented scenario has a Supported row, and every unimplemented one shows the
 /// build's reason.
 pub(crate) fn matrix_covers_every_scenario() {
