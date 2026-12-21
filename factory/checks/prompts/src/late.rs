@@ -473,11 +473,11 @@ pub(crate) fn publish(
 }
 
 /// Whether `id` is a full commit ID, so it reaches Git as a revision and never as an option.
-fn commit_id(id: &str) -> bool {
+pub(crate) fn commit_id(id: &str) -> bool {
     id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -529,7 +529,7 @@ pub(crate) fn unlisted(build: &Value, root: &Path, defects: &[Defect]) -> Option
 
 /// The files the build's commit changed since the commit it started from, in the repository
 /// at `root`. Renames count as a removal and an addition, so both paths are checked.
-fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+pub(crate) fn changed(root: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
     let output = git(
         root,
         &[
@@ -577,7 +577,11 @@ fn text_at(root: &Path, commit: &str, path: &str) -> Result<Option<String>, Stri
 }
 
 /// Reads a manifest from the starting commit.
-fn manifest_at(root: &Path, base: &str, path: &str) -> Result<Option<toml::Table>, String> {
+pub(crate) fn manifest_at(
+    root: &Path,
+    base: &str,
+    path: &str,
+) -> Result<Option<toml::Table>, String> {
     text_at(root, base, path)?
         .map(|text| {
             text.parse()

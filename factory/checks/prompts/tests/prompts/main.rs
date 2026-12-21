@@ -522,6 +522,66 @@ const TESTS: &[harness::Test] = &[
         protocols::non_default_transport_needs_switch,
     ),
     (
+        "missing_protocol_crate_is_built",
+        protocols::missing_protocol_crate_is_built,
+    ),
+    (
+        "protocol_crate_report_matches_the_commit",
+        protocols::protocol_crate_report_matches_the_commit,
+    ),
+    (
+        "protocol_crate_meets_the_workspace_and_the_policy",
+        protocols::protocol_crate_meets_the_workspace_and_the_policy,
+    ),
+    (
+        "protocol_crate_enrolled_by_path_is_a_member",
+        protocols::protocol_crate_enrolled_by_path_is_a_member,
+    ),
+    (
+        "protocol_crate_keeps_the_workspace_manifest",
+        protocols::protocol_crate_keeps_the_workspace_manifest,
+    ),
+    (
+        "protocol_crate_keeps_the_workspace_members",
+        protocols::protocol_crate_keeps_the_workspace_members,
+    ),
+    (
+        "protocol_crate_is_checked_before_cargo_runs",
+        protocols::protocol_crate_is_checked_before_cargo_runs,
+    ),
+    (
+        "defective_protocol_crate_report_never_runs_cargo",
+        protocols::defective_protocol_crate_report_never_runs_cargo,
+    ),
+    (
+        "protocol_crate_is_inspected_in_isolation",
+        protocols::protocol_crate_is_inspected_in_isolation,
+    ),
+    (
+        "protocol_crate_scratch_stays_outside_checkouts",
+        protocols::protocol_crate_scratch_stays_outside_checkouts,
+    ),
+    (
+        "protocol_crate_scratch_is_never_a_planted_path",
+        protocols::protocol_crate_scratch_is_never_a_planted_path,
+    ),
+    (
+        "protocol_crate_is_declared_reused_and_needed",
+        protocols::protocol_crate_is_declared_reused_and_needed,
+    ),
+    (
+        "protocol_crate_is_the_only_member_for_its_protocol",
+        protocols::protocol_crate_is_the_only_member_for_its_protocol,
+    ),
+    (
+        "protocol_crate_reuse_counts_shared_crates_only",
+        protocols::protocol_crate_reuse_counts_shared_crates_only,
+    ),
+    (
+        "protocol_crate_reuses_the_workspace_member",
+        protocols::protocol_crate_reuses_the_workspace_member,
+    ),
+    (
         "route_in_the_name_joins_a_pinned_scope",
         coverage::route_in_the_name_joins_a_pinned_scope,
     ),
@@ -854,6 +914,10 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_publication_skips_the_inventory,
     ),
     (
+        "pinned_build_starts_from_the_target_base",
+        walk::pinned_build_starts_from_the_target_base,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),
@@ -1043,6 +1107,9 @@ const TESTS: &[harness::Test] = &[
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn main() -> ExitCode {
+    if stand_in::started_as_cargo() {
+        return stand_in::cargo();
+    }
     if let Some(code) = engine::stand_in() {
         return code;
     }

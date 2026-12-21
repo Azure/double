@@ -7,6 +7,10 @@
 //!   `--replay PLAN`, it answers with `<suite>.replay.json` if the test wrote one, or else the
 //!   replay fixture, with `product` set to `--image`, keeps the plan in `<suite>.plan.json` and its
 //!   arguments in `<suite>.replay-args`, and exits with 0.
+//! - Linked into a directory on `PATH` as `cargo`, this binary records each command, with the
+//!   directory it runs in, in `cargo.log` beside itself, and the `RUSTUP_TOOLCHAIN` it was given,
+//!   or `unset`, in `cargo.toolchain.log`, then runs it with the Cargo that built the tests, so
+//!   `cargo xtask deny` is the shipped task.
 //! - Started as `<this binary> dispatch <script> <order>`, it is the runner's dispatch program:
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
@@ -22,7 +26,8 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
-    process::ExitCode,
+    path::Path,
+    process::{Command, ExitCode},
 };
 
 /// Whether this process was started under the name `acceptance`.
@@ -31,6 +36,86 @@ pub(crate) fn started_as_acceptance() -> bool {
         .unwrap()
         .file_stem()
         .is_some_and(|stem| stem == "acceptance")
+}
+
+/// Whether this process was started under the name `cargo` from the directory
+/// [`install_cargo`] links it into, not as the stand-in engine's host cargo.
+pub(crate) fn started_as_cargo() -> bool {
+    let exe = env::current_exe().unwrap();
+    exe.file_stem().is_some_and(|stem| stem == "cargo")
+        && !exe
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|dir| dir.to_string_lossy().ends_with("-engine"))
+}
+
+/// Installs this binary as the tree's `cargo` stand-in.
+pub(crate) fn install_cargo(tree: &Tree) {
+    tree.install_tool(&env::current_exe().unwrap(), "cargo");
+}
+
+/// The commands the tree's `cargo` stand-in ran, one line each: the arguments, then the
+/// directory.
+pub(crate) fn cargo_calls(tree: &Tree) -> Vec<String> {
+    let log = tree.tool_dir().unwrap().join("cargo.log");
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The `RUSTUP_TOOLCHAIN` each command the tree's `cargo` stand-in ran was given, or `unset`, in
+/// the order of [`cargo_calls`].
+pub(crate) fn cargo_toolchains(tree: &Tree) -> Vec<String> {
+    let log = tree.tool_dir().unwrap().join("cargo.toolchain.log");
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Records the command in `cargo.log` beside this binary, and its toolchain in
+/// `cargo.toolchain.log`, and runs it with the Cargo that built the tests.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+pub(crate) fn cargo() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let log = env::current_exe().unwrap().with_file_name("cargo.log");
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .unwrap();
+    writeln!(
+        file,
+        "{} in {}",
+        args.join(" "),
+        env::current_dir().unwrap().display()
+    )
+    .unwrap();
+    drop(file);
+    let toolchain = env::var("RUSTUP_TOOLCHAIN").unwrap_or_else(|_| "unset".to_owned());
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(
+            env::current_exe()
+                .unwrap()
+                .with_file_name("cargo.toolchain.log"),
+        )
+        .unwrap();
+    writeln!(file, "{toolchain}").unwrap();
+    drop(file);
+    let status = Command::new(env!("CARGO"))
+        .args(&args)
+        .env("CARGO", env!("CARGO"))
+        .status()
+        .unwrap_or_else(|error| panic!("{args:?} doesn't start: {error}"));
+    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
 }
 
 /// Installs this binary as the tree's `acceptance` stand-in.
@@ -107,7 +192,7 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
 /// Copilot's part, under `copilot-dispatch`: replies to the work order with the script's entry.
 pub(crate) fn copilot(args: &[String], script: &str) -> ExitCode {
     let usage = flag(args, "--usage-output-file");
-    let order = std::path::Path::new(usage).with_file_name("order.json");
+    let order = Path::new(usage).with_file_name("order.json");
     let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
     let step = order["step"].as_str().unwrap().to_owned();
     let log = format!("{script}.log");

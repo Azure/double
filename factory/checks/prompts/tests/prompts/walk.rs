@@ -16,6 +16,7 @@ const AGENT_STEPS: &[&str] = &[
     "select-scope",
     "discover-behavior",
     "write-and-validate-scenarios",
+    "build-protocol-crates",
     "build-the-fake",
     "check-and-repair",
     "write-service-docs",
@@ -73,15 +74,15 @@ impl Walk {
     /// tree's copy is a Git repository, and each build starts from and returns its first commit.
     fn new(test: &str, references: &Value, answers: &[(&str, Vec<Value>)]) -> Self {
         let tree = Tree::new(test);
+        script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let base = commit_all(&tree.work(), "Base");
         let runner = build_runner();
-        script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let mut script = Map::new();
         for step in AGENT_STEPS {
             let given = answers.iter().find(|(name, _)| name == step);
             let mut outputs =
                 given.map_or_else(|| vec![fixture(step)], |(_, outputs)| outputs.clone());
-            if *step == "build-the-fake" {
+            if matches!(*step, "build-protocol-crates" | "build-the-fake") {
                 for output in outputs.iter_mut().filter(|output| output.is_object()) {
                     output["commit"] = json!(base);
                     output["base"] = json!(base);
@@ -124,6 +125,19 @@ impl Walk {
             .current_dir(self.tree.work())
             .stdin(Stdio::null());
         command
+    }
+
+    /// Makes the scripted crate and service builds start from and return `commit`.
+    fn start_builds_at(&self, commit: &str) {
+        let mut script: Value = serde_json::from_slice(&fs::read(&self.script).unwrap()).unwrap();
+        for step in ["build-protocol-crates", "build-the-fake"] {
+            let outputs = script[step].as_array_mut().unwrap();
+            for output in outputs.iter_mut().filter(|output| output.is_object()) {
+                output["commit"] = json!(commit);
+                output["base"] = json!(commit);
+            }
+        }
+        fs::write(&self.script, script.to_string()).unwrap();
     }
 
     fn state(&self) -> String {
@@ -253,6 +267,7 @@ pub(crate) fn production_run_completes_without_a_reference() {
     let mut template = fs::read_to_string(&scope).unwrap();
     template.push_str("\nCheck the result under contract {contract}.\n");
     fs::write(&scope, template).unwrap();
+    walk.start_builds_at(&commit_all(&work, "Name the contract"));
     let out = checked(&walk.run("rg-1"));
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert!(
@@ -449,6 +464,10 @@ pub(crate) fn pinned_publication_skips_the_inventory() {
     assert!(!publish.contains("discover-behavior"), "{publish}");
     let pinned = format!("{steps}{publish}");
     fs::write(&workflow, &pinned).unwrap();
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Pin the contract 14 workflow",
+    ));
     let out = checked(&walk.run("rg-6"));
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     let orders = walk.orders();
@@ -462,6 +481,44 @@ pub(crate) fn pinned_publication_skips_the_inventory() {
     assert!(!prompt.contains("Record in `transports`"), "{prompt}");
     assert!(prompt.contains("Leave out `transports`"), "{prompt}");
     assert!(prompt.contains("Copy the required count"), "{prompt}");
+}
+
+/// A run pinned to a workflow without the protocol crate step dispatches the newer build prompt
+/// with the instruction to start from the target base and record it, and without the
+/// instructions that need the protocol crates.
+pub(crate) fn pinned_build_starts_from_the_target_base() {
+    let walk = Walk::new("walk-build-6", &fixture("references"), &[]);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let start = current.find("  # 4. Build the shared crate").unwrap();
+    let end = current.find("  # 5. Build the fake").unwrap();
+    let pinned = format!("{}{}", &current[..start], &current[end..])
+        .replace("success: build-protocol-crates", "success: build-the-fake")
+        .replace(", build-protocol-crates, target-base]", ", target-base]")
+        .replace(
+            "--input, build-protocol-crates, \"{input:build-protocol-crates}\", ",
+            "",
+        );
+    assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
+    fs::write(&workflow, &pinned).unwrap();
+    let out = checked(&walk.run("rg-pinned-build"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let build = orders
+        .iter()
+        .find(|order| order["step"] == "build-the-fake")
+        .unwrap();
+    let prompt = fs::read_to_string(build["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{input:"), "{prompt}");
+    assert!(!prompt.contains("protocol-crates-dropped"), "{prompt}");
+    let target = build["inputs"]["target-base"].as_str().unwrap();
+    assert!(
+        prompt.contains(
+            "start from the first commit this list gives, and record its full SHA as `base`"
+        ),
+        "{prompt}"
+    );
+    assert!(prompt.contains(&format!("   - `{target}`.")), "{prompt}");
 }
 
 /// The workflow that writes the docs for a run that finished without the docs step.
@@ -483,14 +540,20 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let workflow = work.join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let start = current
-        .find("  # 7. Write the service's user documentation")
+        .find("  # 8. Write the service's user documentation")
         .unwrap();
-    let end = current.find("  # 9. Publish results").unwrap();
+    let end = current.find("  # 10. Publish results").unwrap();
     let pinned = format!("{}{}", &current[..start], &current[end..])
         .replace("success: write-service-docs", "success: publish-results")
         .replace(", write-service-docs, target-base", ", target-base");
     assert!(!pinned.contains("write-service-docs"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();
+    // The builds start from the branch's tip and leave the worktree clean, so the pinned
+    // workflow is committed and the builds return that commit.
+    walk.start_builds_at(&commit_all(
+        &work,
+        "Pin the workflow from before the docs step",
+    ));
     let out = checked(&walk.run("rg-old"));
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert!(!walk.steps().iter().any(|step| step == "write-service-docs"));
@@ -657,9 +720,12 @@ pub(crate) fn fake_dependencies_are_not_clients() {
     );
 
     let (scenarios, discovery) = app_configuration_inputs(&recorded, &waiting);
+    // The recorded build started from its own base, where no protocol crate was built.
+    let crates = json!({ "base": recorded["base"], "commit": recorded["base"], "crates": [] });
     let inputs = [
         ("write-and-validate-scenarios", &scenarios),
         ("discover-behavior", &discovery),
+        ("build-protocol-crates", &crates),
     ];
     walk.tree
         .check_with("build-the-fake", &recorded, &inputs)
@@ -761,6 +827,7 @@ pub(crate) fn declined_build_question_routes_back_and_builds() {
         "select-scope",
         "discover-behavior",
         "write-and-validate-scenarios",
+        "build-protocol-crates",
         "build-the-fake",
         "select-scope",
         "build-the-fake",
@@ -769,7 +836,7 @@ pub(crate) fn declined_build_question_routes_back_and_builds() {
     assert_eq!(walk.steps(), expected);
     let orders = walk.orders();
     let asked =
-        fs::read_to_string(orders[4]["inputs"]["build-the-fake"].as_str().unwrap()).unwrap();
+        fs::read_to_string(orders[5]["inputs"]["build-the-fake"].as_str().unwrap()).unwrap();
     let asked: Value = serde_json::from_str(&asked).unwrap();
     assert_eq!(
         asked["needs_evidence"]["select-scope"][0]["question"], question,
@@ -805,17 +872,18 @@ pub(crate) fn unanswered_build_question_fails_naming_it() {
     assert!(status.contains("recorded a gap"), "{status}");
     let steps = walk.steps();
     assert_eq!(
-        steps[..5],
+        steps[..6],
         [
             "select-scope",
             "discover-behavior",
             "write-and-validate-scenarios",
+            "build-protocol-crates",
             "build-the-fake",
             "select-scope"
         ]
     );
     assert!(
-        steps[5..].iter().all(|step| step == "build-the-fake"),
+        steps[6..].iter().all(|step| step == "build-the-fake"),
         "{steps:?}"
     );
 }
@@ -849,6 +917,7 @@ pub(crate) fn scenarios_question_routes_back_and_resumes() {
         "write-and-validate-scenarios",
         "discover-behavior",
         "write-and-validate-scenarios",
+        "build-protocol-crates",
         "build-the-fake",
     ];
     expected.extend(AFTER_BUILD);
@@ -903,7 +972,7 @@ pub(crate) fn rerun_after_a_question_keeps_the_coverage_check() {
     assert_eq!(order(&walk)["step"], STEP);
     let earlier = prior();
     submit(&walk, STEP, &earlier);
-    assert_eq!(order(&walk)["step"], "build-the-fake");
+    assert_eq!(order(&walk)["step"], "build-protocol-crates");
     walk.runner("rq", "settle", &[]);
 
     // A newer reference decision runs the scenarios again, and this time they ask a question.
@@ -1133,12 +1202,15 @@ pub(crate) fn escaped_route_back_pointer_reaches_its_owner() {
     },
     \"needs_evidence\": {",
     );
+    let base = commit_all(&walk.tree.work(), "Escaped pointers");
+    walk.start_builds_at(&base);
     let out = checked(&walk.run_copilot("rg-escaped"));
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
     let mut expected = vec![
         "select-scope",
         "discover-behavior",
         "write-and-validate-scenarios",
+        "build-protocol-crates",
         "build-the-fake",
         "select-scope",
         "build-the-fake",
@@ -1147,7 +1219,7 @@ pub(crate) fn escaped_route_back_pointer_reaches_its_owner() {
     assert_eq!(walk.steps(), expected);
     let orders = walk.orders();
     let asked =
-        fs::read_to_string(orders[4]["inputs"]["build-the-fake"].as_str().unwrap()).unwrap();
+        fs::read_to_string(orders[5]["inputs"]["build-the-fake"].as_str().unwrap()).unwrap();
     let asked: Value = serde_json::from_str(&asked).unwrap();
     assert_eq!(
         asked["questions"]["scope/use~case"][0]["question"], question,

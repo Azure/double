@@ -8,12 +8,17 @@ You are Rowan. You implement and repair. This step builds the service's request 
 - The behavior discovery recorded, with every location it read: `{input:discover-behavior}`
 - The selected scope, with each operation and the `source` it cites, and each requirement the use case states, quoted in `requirements`: `{input:select-scope}`
 - The branch this change builds on: `{input:target-base}`
+- The shared protocol crates built for this service, and the commit that holds them: `{input:build-protocol-crates}`
 
 ## What to do
 
 Do these steps unless this step is asked for the result of a commit an earlier attempt made, as [Asked for the result of a commit](#asked-for-the-result-of-a-commit) says.
 
-1. Start from `{input:target-base}` in the service worktree, and record the full SHA of the commit you start from as `base`.
+1. In the service worktree, start from the first commit this list gives, and record its full SHA as `base`:
+   - The `commit` in `{input:build-protocol-crates}`, which builds on `{input:target-base}`. Keep that commit in your history: the check fails `protocol-crates-dropped` when the commit you return doesn't contain it.
+   - `{input:target-base}`.
+
+   Serve each operation in a protocol other than HTTP through the shared crate `{input:build-protocol-crates}` lists for its protocol, and give the crate any service-specific behavior through its interface, not by copying it into the service.
 2. Change only the service's registered `paths`, its registered `provider_crate` if it meets the rule in the [service-build workflow guide](../../../docs/factory/workflows/service-build.md), the files the workflow explicitly allows with `--shared`, and, for step 7, the service's own `spec` pin in `docs/services/services.yaml` and its own entry in `docs/services/specs.json`. The check reports `path-not-owned` for changes outside those paths, and `pin-not-owned` for a change to another service's entry or to anything else in those two files. If the build needs such a change, stop and describe it in your output's `documentation` instead of making it.
 3. Before you write code, read the [building blocks](../../../docs/architecture.md#building-blocks) catalog. When the build needs a job that the catalog lists or that existing code already does, such as reading the service time, building an error body, or starting a test instance, use that home, and extend it when it lacks something. Don't add a second way to do the job. When the home is outside the paths you may change, describe the extension in your output's `documentation`, as step 2 says.
 4. Implement each locked scenario from the request data and the environment's state, including each one whose Azure validation is still open. A response that ignores the request or prior state is a defect even when one example passes. Implement only behavior that a locked scenario traces to the documentation, the published contract, or a released client's source. Don't add a format, field, or behavior that no locked scenario cites. Don't implement an operation that another service provides, such as acquiring a token from Microsoft Entra ID; that service's run builds it. A request discovery records under `dependencies`, such as fetching the authority's signing keys to validate a token, goes to the provider at an address the fake reads from its configuration, and the fake never answers it. When a test needs a token, the test stands up its own issuer that serves a `jwks_uri` with a key set the test generates, and doesn't depend on another service's fake.

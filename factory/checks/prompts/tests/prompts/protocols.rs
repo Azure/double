@@ -3,9 +3,16 @@
 //! protocol's published contract and the released client file that sends it.
 use crate::{
     external::CALLER,
-    support::{Checked, Tree, fixture},
+    owned::{commit, git},
+    stand_in,
+    support::{Checked, Tree, fixture, repo},
 };
 use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// One data-plane operation in a protocol other than HTTP, and the released client that sends it.
 struct Operation {
@@ -838,4 +845,1108 @@ pub(crate) fn non_default_transport_needs_switch() {
             "/clients/1/transports/1",
         );
     }
+}
+
+/// Writes `contents` to `path` in the tree's copy.
+fn write(tree: &Tree, path: &str, contents: &str) {
+    let file = tree.work().join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, contents).unwrap();
+}
+
+/// The AMQP crate the crate tests build.
+const AMQP_CRATE: &str = "crates/azure-double-amqp";
+
+/// The workspace manifest the crate tests start from.
+const MEMBERS: &str = "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n";
+
+/// Writes a library package named `name` in `directory`, with `dependencies`, one
+/// `[dependencies]` line each.
+fn package(tree: &Tree, directory: &str, name: &str, dependencies: &[&str]) {
+    let mut manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \
+         \"MIT\"\npublish = false\n"
+    );
+    if !dependencies.is_empty() {
+        manifest.push_str("\n[dependencies]\n");
+        for dependency in dependencies {
+            manifest.push_str(dependency);
+            manifest.push('\n');
+        }
+    }
+    write(tree, &format!("{directory}/Cargo.toml"), &manifest);
+    write(
+        tree,
+        &format!("{directory}/src/lib.rs"),
+        &format!("//! {name}\n"),
+    );
+}
+
+/// Writes the AMQP crate, whose manifest declares the protocol it serves, with `dependencies`.
+fn amqp(tree: &Tree, dependencies: &[&str]) {
+    package(tree, AMQP_CRATE, "azure-double-amqp", dependencies);
+    let manifest = tree.work().join(AMQP_CRATE).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[package.metadata.azure-double]\nprotocol = \"amqp\"\n");
+    fs::write(manifest, text).unwrap();
+}
+
+/// Resolves the copy's `Cargo.lock` offline with the Cargo that built the tests.
+fn lock(tree: &Tree) {
+    let out = Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline", "--quiet"])
+        .current_dir(tree.work())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Makes the copy a Git repository holding a Cargo workspace, with the tree's `cargo` stand-in,
+/// whose crates.io releases are `releases`, by name, version and the license each declares.
+/// Cargo serves them from `vendor` offline and still reports crates.io as their source, as it
+/// does for a real release. Returns the base commit.
+fn workspace(tree: &Tree, releases: &[(&str, &str, &str)]) -> String {
+    stand_in::install_cargo(tree);
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    write(tree, "Cargo.toml", MEMBERS);
+    write(
+        tree,
+        ".cargo/config.toml",
+        "[alias]\nxtask = \"run --quiet --manifest-path xtask/Cargo.toml --\"\n\n\
+         [source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = \
+         \"vendor\"\n",
+    );
+    package(tree, "crates/azure-double", "azure-double", &[]);
+    for (name, version, license) in releases {
+        let directory = format!("vendor/{name}-{version}");
+        write(
+            tree,
+            &format!("{directory}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \
+                 \"2024\"\nlicense = \"{license}\"\n"
+            ),
+        );
+        write(
+            tree,
+            &format!("{directory}/src/lib.rs"),
+            "//! Stands in for a crates.io release.\n",
+        );
+        write(
+            tree,
+            &format!("{directory}/.cargo-checksum.json"),
+            "{\"files\":{},\"package\":null}",
+        );
+    }
+    lock(tree);
+    commit(&work, "Base")
+}
+
+/// The report entry for the AMQP crate, with `dependencies`.
+fn amqp_entry(origin: &str, dependencies: &Value) -> Value {
+    json!({
+        "protocol": "amqp",
+        "crate": AMQP_CRATE,
+        "origin": origin,
+        "contract": OPERATIONS[0].contract,
+        "dependencies": dependencies
+    })
+}
+
+/// The report of the registry release `name` at `version` under `license`.
+fn dependency(name: &str, version: &str, license: &str) -> Value {
+    json!({
+        "name": name,
+        "version": version,
+        "license": license,
+        "maintainer": format!("minghuaw, who published {version} on 2026-10-21 and owns the repository."),
+        "sources": [format!("https://crates.io/crates/{name}/{version}")]
+    })
+}
+
+/// A run whose operations need a protocol crate that doesn't exist yet builds the crate in its
+/// own step instead of stopping: an output that lists no crate for the protocol sends the step
+/// back, and one that built the crate in its own directory passes. The service build then
+/// starts from that crate's commit and returns a commit that contains it.
+pub(crate) fn missing_protocol_crate_is_built() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate");
+    let base = workspace(&tree, &[("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0")]);
+    let work = tree.work();
+    for operation in &OPERATIONS {
+        let (_, discovery) = adding(operation);
+        let declined = json!({ "base": base, "commit": base, "crates": [] });
+        tree.check_with(step, &declined, &[("discover-behavior", &discovery)])
+            .names(&format!(
+                "{step}: protocol-crate-missing: {}",
+                operation.protocol
+            ));
+    }
+
+    amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let mut crates = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &reported)]
+    });
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    tree.check_with(step, &crates, &inputs).passes(step);
+    for (contract, valid) in [
+        ("unknown", true),
+        ("https://", false),
+        ("https://?q=placeholder", false),
+    ] {
+        let mut cited = crates.clone();
+        cited["crates"][0]["contract"] = json!(contract);
+        let checked = tree.check_with(step, &cited, &inputs);
+        if valid {
+            checked.passes(step);
+        } else {
+            checked.names(&format!("{step}: schema-invalid: /crates/0/contract"));
+        }
+    }
+
+    let mut existing = crates.clone();
+    existing["crates"][0]["origin"] = json!("existing");
+    tree.check_with(step, &existing, &inputs).names(&format!(
+        "{step}: protocol-crate-origin: {AMQP_CRATE} isn't a crate"
+    ));
+
+    let fake = fixture("build-the-fake");
+    let after = [("build-protocol-crates", &crates)];
+    tree.check_with("build-the-fake", &fake, &after)
+        .names("build-the-fake: base-mismatch: ");
+
+    let mut kept = fake.clone();
+    kept["base"] = json!(built);
+    kept["commit"] = json!(built);
+    // From contract 4 the build's commit is read from the repository.
+    tree.check_under(Some("4"), "build-the-fake", &kept, &after)
+        .passes("build-the-fake");
+    git(
+        &work,
+        &["checkout", "--quiet", "-b", "without-the-crate", &base],
+    );
+    write(
+        &tree,
+        "crates/azure-double/src/lib.rs",
+        "//! The service.\n",
+    );
+    let dropped = commit(&work, "Build the service without the AMQP crate");
+    git(&work, &["checkout", "--quiet", "main"]);
+    let mut without = kept.clone();
+    without["commit"] = json!(dropped);
+    tree.check_under(Some("4"), "build-the-fake", &without, &after)
+        .names(&format!(
+            "build-the-fake: protocol-crates-dropped: {dropped} doesn't contain the protocol \
+             crates' commit {built}"
+        ));
+
+    write(
+        &tree,
+        "crates/azure-double/src/lib.rs",
+        "//! The service.\n",
+    );
+    crates["commit"] = json!(commit(&work, "Also change the service"));
+    tree.check_with(step, &crates, &inputs).names(&format!(
+        "{step}: path-not-owned: crates/azure-double/src/lib.rs"
+    ));
+}
+
+/// The step's report holds against the repository, not only against itself: a registry package
+/// the lockfile adds without a report, a start other than the target base, a crate for a
+/// protocol no discovered operation uses, and a listed crate that's gone at the returned commit
+/// each fail.
+pub(crate) fn protocol_crate_report_matches_the_commit() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-report");
+    let base = workspace(
+        &tree,
+        &[
+            ("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0"),
+            ("serde_amqp", "0.13.1", "MIT OR Apache-2.0"),
+        ],
+    );
+    let work = tree.work();
+    amqp(
+        &tree,
+        &["fe2o3-amqp = \"0.18.4\"", "serde_amqp = \"0.13.1\""],
+    );
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let from_base = json!(base);
+    let inputs = [
+        ("discover-behavior", &discovery),
+        ("target-base", &from_base),
+    ];
+    let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let unreported = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &reported)]
+    });
+    let checked = tree.check_with(step, &unreported, &inputs);
+    checked.names(&format!(
+        "{step}: dependency-unreported: serde_amqp 0.13.1: Cargo.lock adds it at {built}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+
+    let (_, mut http) = adding(&OPERATIONS[0]);
+    http["contract"]["operations"].as_array_mut().unwrap().pop();
+    let http_inputs = [("discover-behavior", &http), ("target-base", &from_base)];
+    let elsewhere = json!({ "base": built, "commit": built, "crates": [] });
+    let checked = tree.check_with(step, &elsewhere, &http_inputs);
+    checked.names(&format!(
+        "{step}: base-mismatch: the step reports {built} as its start, but the target base is \
+         {base}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+
+    let extra = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    let checked = tree.check_with(step, &extra, &http_inputs);
+    checked.names(&format!(
+        "{step}: protocol-crate-unneeded: amqp: no discovered operation uses it"
+    ));
+    checked.names(&format!("{step}: path-not-owned: {AMQP_CRATE}/Cargo.toml"));
+
+    fs::remove_dir_all(work.join(AMQP_CRATE)).unwrap();
+    lock(&tree);
+    let deleted = commit(&work, "Delete the AMQP crate");
+    let from_built = json!(built);
+    let gone = json!({
+        "base": built,
+        "commit": deleted,
+        "crates": [amqp_entry("existing", &json!([]))]
+    });
+    let checked = tree.check_with(
+        step,
+        &gone,
+        &[
+            ("discover-behavior", &discovery),
+            ("target-base", &from_built),
+        ],
+    );
+    checked.names(&format!(
+        "{step}: protocol-crate-unbuilt: {AMQP_CRATE} has no package manifest at {deleted}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// The step lists one crate for each protocol, every crate it lists is a member of the
+/// workspace, as Cargo reports it, at the returned commit, and the repository's dependency
+/// policy, run by cargo-deny against the resolved lockfile, passes there: the license a
+/// resolved package declares decides, not the one the report gives.
+pub(crate) fn protocol_crate_meets_the_workspace_and_the_policy() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-policy");
+    let base = workspace(
+        &tree,
+        &[
+            ("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0"),
+            ("copyleft-amqp", "0.1.0", "GPL-3.0-only"),
+        ],
+    );
+    let work = tree.work();
+    amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let allowed = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let crates = json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &allowed)] });
+    tree.check_with(step, &crates, &inputs).passes(step);
+
+    let mut twice = crates.clone();
+    let mut other = amqp_entry("existing", &json!([]));
+    other["crate"] = json!("crates/azure-double-amqp-lite");
+    twice["crates"].as_array_mut().unwrap().push(other);
+    tree.check_with(step, &twice, &inputs).names(&format!(
+        "{step}: protocol-crate-duplicate: amqp: 2 entries"
+    ));
+
+    amqp(&tree, &["copyleft-amqp = \"0.1.0\""]);
+    lock(&tree);
+    let copyleft = commit(&work, "Use a copyleft dependency");
+    let claimed = json!([dependency("copyleft-amqp", "0.1.0", "MIT")]);
+    let disallowed = json!({
+        "base": base,
+        "commit": copyleft,
+        "crates": [amqp_entry("new", &claimed)]
+    });
+    let checked = tree.check_with(step, &disallowed, &inputs);
+    checked.names(&format!(
+        "{step}: dependency-policy: `cargo xtask deny` fails at {copyleft}: error[rejected]: \
+         failed to satisfy license requirements"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+
+    // Leaving the crate out by changing the manifest fails before Cargo runs.
+    git(&work, &["checkout", "--quiet", &built]);
+    write(
+        &tree,
+        "Cargo.toml",
+        &format!("{MEMBERS}exclude = [\"{AMQP_CRATE}\"]\n"),
+    );
+    lock(&tree);
+    let excluded = commit(&work, "Leave the AMQP crate out of the workspace");
+    // Cargo doesn't resolve an excluded crate's dependencies, so the report lists none.
+    let outside = json!({
+        "base": base,
+        "commit": excluded,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    let checked = tree.check_with(step, &outside, &inputs);
+    checked.names(&format!(
+        "{step}: workspace-manifest-changed: Cargo.toml at {excluded}: `exclude` adds {AMQP_CRATE}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+
+    // A workspace that names its members leaves a crate the step doesn't enroll outside.
+    git(&work, &["checkout", "--quiet", "--detach", &base]);
+    let named = "[workspace]\nresolver = \"3\"\nmembers = [\"crates/azure-double\"]\n";
+    write(&tree, "Cargo.toml", named);
+    lock(&tree);
+    let listed = commit(&work, "Name the workspace's members");
+    amqp(&tree, &[]);
+    let unenrolled = commit(&work, "Build the AMQP crate outside the workspace");
+    let target = json!(listed);
+    let outside = json!({
+        "base": listed,
+        "commit": unenrolled,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    let checked = tree.check_with(
+        step,
+        &outside,
+        &[("discover-behavior", &discovery), ("target-base", &target)],
+    );
+    checked.names(&format!(
+        "{step}: protocol-crate-outside-workspace: {AMQP_CRATE} isn't a workspace member at \
+         {unenrolled}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// A crate Cargo enrolls in the workspace because a member depends on it by path is a member,
+/// though no `members` pattern names it.
+pub(crate) fn protocol_crate_enrolled_by_path_is_a_member() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-implicit");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(
+        &tree,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/azure-double\"]\n",
+    );
+    amqp(&tree, &[]);
+    package(
+        &tree,
+        "crates/azure-double",
+        "azure-double",
+        &["azure-double-amqp = { path = \"../azure-double-amqp\" }"],
+    );
+    lock(&tree);
+    let start = commit(&work, "Serve AMQP from a path dependency");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(start);
+    let crates = json!({
+        "base": start,
+        "commit": start,
+        "crates": [amqp_entry("existing", &json!([]))]
+    });
+    tree.check_with(
+        step,
+        &crates,
+        &[("discover-behavior", &discovery), ("target-base", &target)],
+    )
+    .passes(step);
+}
+
+/// A protocol crate step changes the workspace manifest only to enroll the crates it lists: it
+/// may add a listed crate to `members`, but dropping an unrelated member, such as `xtask`, or
+/// changing any other workspace setting fails before Cargo runs.
+pub(crate) fn protocol_crate_keeps_the_workspace_manifest() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-manifest");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    package(&tree, "xtask", "xtask", &[]);
+    let kept = "[workspace]\nresolver = \"3\"\nmembers = [\"crates/azure-double\", \"xtask\"]\n";
+    write(&tree, "Cargo.toml", kept);
+    lock(&tree);
+    let base = commit(&work, "Add xtask");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let built = |manifest: &str, message: &str| {
+        git(&work, &["checkout", "--quiet", "--detach", &base]);
+        amqp(&tree, &[]);
+        write(&tree, "Cargo.toml", manifest);
+        lock(&tree);
+        json!({
+            "base": base,
+            "commit": commit(&work, message),
+            "crates": [amqp_entry("new", &json!([]))]
+        })
+    };
+
+    let enrolled = built(
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/azure-double\", \"xtask\", \
+         \"crates/azure-double-amqp\"]\n",
+        "Enroll the AMQP crate",
+    );
+    tree.check_with(step, &enrolled, &inputs).passes(step);
+
+    for (manifest, message) in [
+        (
+            "[workspace]\nresolver = \"3\"\nmembers = [\"crates/azure-double\", \
+             \"crates/azure-double-amqp\"]\n",
+            "Drop xtask",
+        ),
+        (
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/azure-double\", \"xtask\", \
+             \"crates/azure-double-amqp\"]\n",
+            "Change the resolver",
+        ),
+    ] {
+        let changed = built(manifest, message);
+        let checked = tree.check_with(step, &changed, &inputs);
+        checked.names(&format!("{step}: workspace-manifest-changed: "));
+        assert!(!checked.stderr.contains("cargo"), "{}", checked.stderr);
+    }
+}
+
+/// A protocol crate step keeps every package Cargo counts as a workspace member at the base,
+/// not just every entry of the root manifest: dropping the only path dependency that enrolls a
+/// package takes it out of the workspace, though the root manifest and the package stay.
+pub(crate) fn protocol_crate_keeps_the_workspace_members() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-members");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(
+        &tree,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/azure-double\", \
+         \"crates/azure-double-amqp\"]\n",
+    );
+    package(&tree, "support/frames", "frames", &[]);
+    amqp(&tree, &["frames = { path = \"../../support/frames\" }"]);
+    lock(&tree);
+    let base = commit(&work, "Serve AMQP with a path dependency");
+    amqp(&tree, &[]);
+    lock(&tree);
+    let dropped = commit(&work, "Drop the path dependency");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let crates = json!({
+        "base": base,
+        "commit": dropped,
+        "crates": [amqp_entry("existing", &json!([]))]
+    });
+    let checked = tree.check_with(
+        step,
+        &crates,
+        &[("discover-behavior", &discovery), ("target-base", &target)],
+    );
+    checked.names(&format!(
+        "{step}: workspace-member-dropped: support/frames is a workspace member at {base} but \
+         not at {dropped}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// Cargo runs only for a commit the check has already found in scope and checked out with
+/// nothing uncommitted, from the verified target base: a commit that also changes a file outside
+/// the listed crates, or a report that starts elsewhere, never reaches `cargo`. A changed or untracked file in the worktree fails on every path, the
+/// all-HTTP one included, and a listed crate must declare the protocol it's listed for.
+pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-order");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    let target = json!(base);
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let (_, mut http) = adding(&OPERATIONS[0]);
+    http["contract"]["operations"].as_array_mut().unwrap().pop();
+    let http_inputs = [("discover-behavior", &http), ("target-base", &target)];
+    let unchanged = json!({ "base": base, "commit": base, "crates": [] });
+
+    write(&tree, "crates/azure-double/src/lib.rs", "//! Changed.\n");
+    tree.check_with(step, &unchanged, &http_inputs)
+        .names(&format!("{step}: worktree-unchecked: "));
+    git(&work, &["checkout", "--quiet", "--", "."]);
+    write(&tree, "notes.txt", "Left behind.\n");
+    tree.check_with(step, &unchanged, &http_inputs)
+        .names(&format!("{step}: worktree-unchecked: "));
+    fs::remove_file(work.join("notes.txt")).unwrap();
+    tree.check_with(step, &unchanged, &http_inputs).passes(step);
+
+    amqp(&tree, &[]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let crates = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    write(&tree, &format!("{AMQP_CRATE}/notes.txt"), "Left behind.\n");
+    tree.check_with(step, &crates, &inputs)
+        .names(&format!("{step}: worktree-unchecked: "));
+    fs::remove_file(work.join(AMQP_CRATE).join("notes.txt")).unwrap();
+
+    write(&tree, "crates/azure-double/build.rs", "fn main() {}\n");
+    let reached = commit(&work, "Also add a build script to the service");
+    let calls = stand_in::cargo_calls(&tree).len();
+    let mut outside = crates.clone();
+    outside["commit"] = json!(reached);
+    let checked = tree.check_with(step, &outside, &inputs);
+    checked.names(&format!(
+        "{step}: path-not-owned: crates/azure-double/build.rs"
+    ));
+    assert_eq!(
+        stand_in::cargo_calls(&tree)[calls..],
+        [] as [String; 0],
+        "{}",
+        checked.stderr
+    );
+
+    git(&work, &["checkout", "--quiet", &base]);
+    let unrelated = json!({
+        "base": base,
+        "commit": base,
+        "crates": [{
+            "protocol": "amqp",
+            "crate": "crates/azure-double",
+            "origin": "existing",
+            "contract": OPERATIONS[0].contract,
+            "dependencies": []
+        }]
+    });
+    tree.check_with(step, &unrelated, &inputs).names(&format!(
+        "{step}: protocol-crate-unrelated: crates/azure-double doesn't declare `protocol = \
+         \"amqp\"`"
+    ));
+
+    // A report that starts somewhere other than the target base never reaches Cargo, even when
+    // the start it reports holds a crate for the protocol that reuse would read.
+    amqp(&tree, &[]);
+    lock(&tree);
+    let served = commit(&work, "Build the AMQP crate");
+    let second = "crates/azure-double-amqp-lite";
+    package(&tree, second, "azure-double-amqp-lite", &[]);
+    lock(&tree);
+    let again = commit(&work, "Build a second crate");
+    let mut entry = amqp_entry("new", &json!([]));
+    entry["crate"] = json!(second);
+    let moved = json!({ "base": served, "commit": again, "crates": [entry] });
+    let calls = stand_in::cargo_calls(&tree).len();
+    let checked = tree.check_with(step, &moved, &inputs);
+    checked.names(&format!(
+        "{step}: base-mismatch: the step reports {served} as its start, but the target base is \
+         {base}"
+    ));
+    assert_eq!(
+        stand_in::cargo_calls(&tree)[calls..],
+        [] as [String; 0],
+        "{}",
+        checked.stderr
+    );
+}
+
+/// A report that is otherwise in order never reaches Cargo with a protocol listed twice, nor
+/// when the schema rejects it.
+pub(crate) fn defective_protocol_crate_report_never_runs_cargo() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-defective");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    let target = json!(base);
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    amqp(&tree, &[]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let crates = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    tree.check_with(step, &crates, &inputs).passes(step);
+    let mut twice = crates.clone();
+    twice["crates"]
+        .as_array_mut()
+        .unwrap()
+        .push(amqp_entry("new", &json!([])));
+    let mut invalid = crates.clone();
+    invalid["crates"][0]["contract"] = json!("https://");
+    for (report, expected) in [
+        (&twice, "protocol-crate-duplicate: amqp: 2 entries"),
+        (&invalid, "schema-invalid: /crates/0/contract"),
+    ] {
+        let calls = stand_in::cargo_calls(&tree).len();
+        let checked = tree.check_with(step, report, &inputs);
+        checked.names(&format!("{step}: {expected}"));
+        assert_eq!(
+            stand_in::cargo_calls(&tree)[calls..],
+            [] as [String; 0],
+            "{}",
+            checked.stderr
+        );
+    }
+}
+
+/// `path` made absolute, with every link resolved and without the verbatim prefix Windows adds,
+/// as a process sees its working directory.
+fn plain(path: &Path) -> PathBuf {
+    let path = fs::canonicalize(path).unwrap();
+    PathBuf::from(
+        path.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_owned(),
+    )
+}
+
+/// The toolchain the repository pins in `rust-toolchain.toml`.
+fn pinned_toolchain() -> String {
+    let pin: toml::Table = fs::read_to_string(repo().join("rust-toolchain.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    pin["toolchain"]["channel"].as_str().unwrap().to_owned()
+}
+
+/// Cargo inspects a copy of the returned commit, never the service worktree, and reads `.cargo`
+/// configuration from every folder above the one it runs in, so it runs in no folder of the
+/// service worktree or of the checkout the checker was built from, and a configuration that
+/// breaks every Cargo command, ignored by Git in the worktree, changes nothing. Outside the
+/// checkout, rustup would pick its default toolchain, so every Cargo command runs on the
+/// toolchain the checkout pins, whatever toolchain the environment selects.
+pub(crate) fn protocol_crate_is_inspected_in_isolation() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-isolated");
+    let base = workspace(&tree, &[("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0")]);
+    let work = tree.work();
+    amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let crates = json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &reported)] });
+    fs::write(work.join(".git/info/exclude"), ".cargo/config\n").unwrap();
+    write(&tree, ".cargo/config", "this isn't TOML\n");
+    let pinned = pinned_toolchain();
+    tree.set_env("RUSTUP_TOOLCHAIN", format!("{pinned}-unpinned"));
+    let calls = stand_in::cargo_calls(&tree).len();
+    tree.check_with(step, &crates, &inputs).passes(step);
+    let checkouts = [plain(&repo()), plain(&work)];
+    let ran = stand_in::cargo_calls(&tree)[calls..].to_vec();
+    assert_ne!(ran, [] as [String; 0]);
+    for call in &ran {
+        let (_, directory) = call.rsplit_once(" in ").unwrap();
+        assert!(
+            !checkouts
+                .iter()
+                .any(|checkout| Path::new(directory).starts_with(checkout)),
+            "{call}"
+        );
+    }
+    let toolchains = stand_in::cargo_toolchains(&tree)[calls..].to_vec();
+    assert_eq!(toolchains, vec![pinned; ran.len()], "{ran:?}");
+}
+
+/// The copies Cargo inspects go under the system's temporary directory, so a temporary directory
+/// inside the service worktree, named directly or through a link, or inside the checkout the
+/// checker was built from, would have Cargo read that checkout's `.cargo` configuration. The
+/// check refuses it before Cargo runs and says how to move it.
+pub(crate) fn protocol_crate_scratch_stays_outside_checkouts() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-scratch");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    amqp(&tree, &[]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let crates =
+        json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &json!([]))] });
+    fs::write(work.join(".git/info/exclude"), "tmp/\n").unwrap();
+    let inside = work.join("tmp");
+    fs::create_dir_all(&inside).unwrap();
+    let link = linked(&tree.root.join("linked-tmp"), &inside)
+        .into_iter()
+        .map(|link| (link, work.clone()));
+    let temporaries = [(inside.clone(), work.clone()), (repo(), repo())]
+        .into_iter()
+        .chain(link);
+    for (temporary, checkout) in temporaries {
+        for name in ["TMPDIR", "TMP", "TEMP"] {
+            tree.set_env(name, &temporary);
+        }
+        let calls = stand_in::cargo_calls(&tree).len();
+        let checked = tree.check_with(step, &crates, &inputs);
+        checked.names(&format!(
+            "{step}: scratch-inside-checkout: the temporary directory {} is inside the checkout \
+             {}",
+            plain(&temporary).display(),
+            plain(&checkout).display()
+        ));
+        assert_eq!(
+            stand_in::cargo_calls(&tree)[calls..],
+            [] as [String; 0],
+            "{}",
+            checked.stderr
+        );
+    }
+}
+
+/// The check creates a new directory of its own for the copies under the temporary directory,
+/// so a path already there under the name it might use, linked into the service worktree, is
+/// never used: Cargo runs inside neither checkout, nothing lands in the linked folder, and the
+/// check removes what it created.
+pub(crate) fn protocol_crate_scratch_is_never_a_planted_path() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-planted");
+    let base = workspace(&tree, &[("fe2o3-amqp", "0.18.4", "MIT OR Apache-2.0")]);
+    let work = tree.work();
+    amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
+    let crates = json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &reported)] });
+    fs::write(work.join(".git/info/exclude"), "planted/\n").unwrap();
+    let planted = work.join("planted");
+    fs::create_dir_all(&planted).unwrap();
+    let temporary = tree.root.join("tmp");
+    fs::create_dir_all(&temporary).unwrap();
+    let links = linked(&temporary.join("factory-protocol-crates"), &planted);
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        tree.set_env(name, &temporary);
+    }
+    let calls = stand_in::cargo_calls(&tree).len();
+    tree.check_with(step, &crates, &inputs).passes(step);
+    let checkouts = [plain(&repo()), plain(&work)];
+    let ran = stand_in::cargo_calls(&tree)[calls..].to_vec();
+    assert_ne!(ran, [] as [String; 0]);
+    for call in &ran {
+        let (_, directory) = call.rsplit_once(" in ").unwrap();
+        assert!(
+            !checkouts
+                .iter()
+                .any(|checkout| Path::new(directory).starts_with(checkout)),
+            "{call}"
+        );
+    }
+    assert_eq!(fs::read_dir(&planted).unwrap().count(), 0);
+    let mut left: Vec<PathBuf> = fs::read_dir(&temporary)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    left.sort();
+    assert_eq!(left, links);
+}
+
+/// Cargo never runs for a listed crate that doesn't declare its protocol at the returned
+/// commit or has no manifest there, a run that builds a second crate for a protocol the
+/// workspace already serves is sent back to reuse it, and a run whose operations all use HTTP
+/// returns the base unchanged.
+pub(crate) fn protocol_crate_is_declared_reused_and_needed() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-declared");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    let target = json!(base);
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+
+    package(&tree, AMQP_CRATE, "azure-double-amqp", &[]);
+    lock(&tree);
+    let undeclared = commit(&work, "Build a crate that doesn't declare its protocol");
+    let calls = stand_in::cargo_calls(&tree).len();
+    let crates = json!({
+        "base": base,
+        "commit": undeclared,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    let checked = tree.check_with(step, &crates, &inputs);
+    checked.names(&format!(
+        "{step}: protocol-crate-unrelated: {AMQP_CRATE} doesn't declare `protocol = \"amqp\"`"
+    ));
+    assert_eq!(
+        stand_in::cargo_calls(&tree)[calls..],
+        [] as [String; 0],
+        "{}",
+        checked.stderr
+    );
+
+    git(&work, &["checkout", "--quiet", &base]);
+    write(
+        &tree,
+        &format!("{AMQP_CRATE}/README.md"),
+        "Not built yet.\n",
+    );
+    let unbuilt = commit(&work, "Start the AMQP crate without a manifest");
+    let calls = stand_in::cargo_calls(&tree).len();
+    let mut empty = crates.clone();
+    empty["commit"] = json!(unbuilt);
+    let checked = tree.check_with(step, &empty, &inputs);
+    checked.names(&format!(
+        "{step}: protocol-crate-unbuilt: {AMQP_CRATE} has no package manifest at {unbuilt}"
+    ));
+    assert_eq!(
+        stand_in::cargo_calls(&tree)[calls..],
+        [] as [String; 0],
+        "{}",
+        checked.stderr
+    );
+
+    git(&work, &["checkout", "--quiet", &base]);
+    amqp(&tree, &[]);
+    lock(&tree);
+    let served = commit(&work, "Build the AMQP crate");
+    let second = "crates/azure-double-amqp-lite";
+    package(&tree, second, "azure-double-amqp-lite", &[]);
+    let manifest = work.join(second).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[package.metadata.azure-double]\nprotocol = \"amqp\"\n");
+    fs::write(manifest, text).unwrap();
+    lock(&tree);
+    let again = commit(&work, "Build a second AMQP crate");
+    let mut entry = amqp_entry("new", &json!([]));
+    entry["crate"] = json!(second);
+    let from_served = json!(served);
+    let duplicate = json!({ "base": served, "commit": again, "crates": [entry] });
+    tree.check_with(
+        step,
+        &duplicate,
+        &[
+            ("discover-behavior", &discovery),
+            ("target-base", &from_served),
+        ],
+    )
+    .names(&format!(
+        "{step}: protocol-crate-reuse: amqp: {AMQP_CRATE} already serves it at {served}; list \
+         it as `existing` instead of building {second}"
+    ));
+
+    git(&work, &["checkout", "--quiet", &base]);
+    write(
+        &tree,
+        "Cargo.toml",
+        &format!("{MEMBERS}# Only the manifest changes.\n"),
+    );
+    let touched = commit(&work, "Change only the workspace manifest");
+    let (_, mut http) = adding(&OPERATIONS[0]);
+    http["contract"]["operations"].as_array_mut().unwrap().pop();
+    let changed = json!({ "base": base, "commit": touched, "crates": [] });
+    let checked = tree.check_with(
+        step,
+        &changed,
+        &[("discover-behavior", &http), ("target-base", &target)],
+    );
+    checked.names(&format!(
+        "{step}: commit-changed: every discovered operation uses HTTP, so return the base \
+         {base} as `commit`, not {touched}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// The returned workspace holds exactly one crate for each needed protocol: a second crate for
+/// the same protocol that Cargo enrolls as a path dependency of the listed one fails, though
+/// its files sit inside the listed crate's directory and the report names only one crate.
+pub(crate) fn protocol_crate_is_the_only_member_for_its_protocol() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-unique");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    let nested = format!("{AMQP_CRATE}/inner");
+    package(&tree, &nested, "azure-double-amqp-inner", &[]);
+    let manifest = work.join(&nested).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[package.metadata.azure-double]\nprotocol = \"amqp\"\n");
+    fs::write(manifest, text).unwrap();
+    amqp(&tree, &["azure-double-amqp-inner = { path = \"inner\" }"]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate with a second one inside it");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let crates = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    let checked = tree.check_with(
+        step,
+        &crates,
+        &[("discover-behavior", &discovery), ("target-base", &target)],
+    );
+    checked.names(&format!(
+        "{step}: protocol-crate-duplicate-member: amqp: {AMQP_CRATE}, {nested} serve it at \
+         {built}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// Only a shared crate of the workspace makes a run reuse it: a standalone example outside
+/// `crates/` that declares the protocol doesn't stop a new shared crate, while a workspace
+/// member under `crates/` that serves it still does.
+pub(crate) fn protocol_crate_reuse_counts_shared_crates_only() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-eligible");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    let example = "examples/amqp-demo";
+    package(&tree, example, "amqp-demo", &[]);
+    let manifest = work.join(example).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[package.metadata.azure-double]\nprotocol = \"amqp\"\n\n[workspace]\n");
+    fs::write(manifest, text).unwrap();
+    let base = commit(&work, "Add a standalone AMQP example");
+    amqp(&tree, &[]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let crates = json!({
+        "base": base,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    tree.check_with(
+        step,
+        &crates,
+        &[("discover-behavior", &discovery), ("target-base", &target)],
+    )
+    .passes(step);
+
+    let second = "crates/azure-double-amqp-lite";
+    package(&tree, second, "azure-double-amqp-lite", &[]);
+    let manifest = work.join(second).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[package.metadata.azure-double]\nprotocol = \"amqp\"\n");
+    fs::write(manifest, text).unwrap();
+    lock(&tree);
+    let again = commit(&work, "Build a second AMQP crate");
+    let mut entry = amqp_entry("new", &json!([]));
+    entry["crate"] = json!(second);
+    let from_built = json!(built);
+    tree.check_with(
+        step,
+        &json!({ "base": built, "commit": again, "crates": [entry] }),
+        &[
+            ("discover-behavior", &discovery),
+            ("target-base", &from_built),
+        ],
+    )
+    .names(&format!(
+        "{step}: protocol-crate-reuse: amqp: {AMQP_CRATE} already serves it at {built}"
+    ));
+}
+
+/// The workspace's own crate for a protocol is the one to reuse: a report can't list a package
+/// the base workspace excludes that declares the same protocol, and swap the workspace's
+/// `exclude` so that package becomes the member, while listing the member itself passes.
+pub(crate) fn protocol_crate_reuses_the_workspace_member() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-member");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    amqp(&tree, &[]);
+    let outside = "crates/amqp-old";
+    package(&tree, outside, "amqp-old", &[]);
+    let manifest = work.join(outside).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("\n[package.metadata.azure-double]\nprotocol = \"amqp\"\n");
+    fs::write(manifest, text).unwrap();
+    write(
+        &tree,
+        "Cargo.toml",
+        &format!("{MEMBERS}exclude = [\"{outside}\"]\n"),
+    );
+    lock(&tree);
+    let base = commit(&work, "Build the AMQP crate beside an excluded one");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+
+    let member = json!({
+        "base": base,
+        "commit": base,
+        "crates": [amqp_entry("existing", &json!([]))]
+    });
+    tree.check_with(step, &member, &inputs).passes(step);
+
+    write(
+        &tree,
+        "Cargo.toml",
+        &format!("{MEMBERS}exclude = [\"{AMQP_CRATE}\"]\n"),
+    );
+    lock(&tree);
+    let swapped = commit(&work, "Swap the workspace's AMQP crate");
+    let mut entry = amqp_entry("existing", &json!([]));
+    entry["crate"] = json!(outside);
+    let checked = tree.check_with(
+        step,
+        &json!({ "base": base, "commit": swapped, "crates": [entry.clone()] }),
+        &inputs,
+    );
+    checked.names(&format!(
+        "{step}: workspace-manifest-changed: Cargo.toml at {swapped}: `exclude` adds \
+         {AMQP_CRATE};"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+
+    // Listing the excluded package without touching the manifest is sent back to reuse the
+    // member.
+    git(&work, &["checkout", "--quiet", "--detach", &base]);
+    let checked = tree.check_with(
+        step,
+        &json!({ "base": base, "commit": base, "crates": [entry] }),
+        &inputs,
+    );
+    checked.names(&format!(
+        "{step}: protocol-crate-reuse: amqp: {AMQP_CRATE} already serves it at {base}; list it \
+         as `existing` instead of listing {outside}"
+    ));
+    assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+}
+
+/// Links `link` to `target` where the platform has symbolic links, so a check sees `target`
+/// only through the link, and returns the links it made.
+#[cfg(unix)]
+fn linked(link: &Path, target: &Path) -> Vec<PathBuf> {
+    std::os::unix::fs::symlink(target, link).unwrap();
+    vec![link.to_path_buf()]
+}
+
+/// Links `link` to `target` where the platform has symbolic links, so a check sees `target`
+/// only through the link, and returns the links it made.
+#[cfg(not(unix))]
+fn linked(_link: &Path, _target: &Path) -> Vec<PathBuf> {
+    Vec::new()
 }

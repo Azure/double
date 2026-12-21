@@ -15,7 +15,7 @@ use std::{
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment"
 )]
-fn on_path(program: &str) -> Command {
+pub(crate) fn on_path(program: &str) -> Command {
     let mut command = Command::new(program);
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The shared protocol crates the service's operations need, built before the service",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["base", "commit", "crates"],
+  "properties": {
+    "base": {
+      "description": "The commit this step started from: the commit the target base names.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "commit": {
+      "description": "The commit that holds every crate this step built or extended, or `base` when it changed nothing. The service build starts from it.",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "crates": {
+      "description": "One entry for each protocol other than HTTP that a discovered operation uses. Every service that speaks the protocol reuses its crate.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["protocol", "crate", "origin", "contract", "dependencies"],
+        "properties": {
+          "protocol": { "$ref": "common.schema.json#/$defs/protocol" },
+          "crate": {
+            "description": "The crate's directory, relative to the repository root. Its `Cargo.toml` declares the protocol it serves as `protocol` under `[package.metadata.azure-double]`.",
+            "type": "string",
+            "pattern": "^crates/[a-z0-9][a-z0-9-]*$"
+          },
+          "origin": {
+            "description": "`existing` when the crate is a crate at `base`, which this step may extend; `new` when this step built it.",
+            "enum": ["existing", "new"]
+          },
+          "contract": {
+            "description": "The protocol's published contract the crate follows, or \"unknown\" when none exists.",
+            "anyOf": [{ "$ref": "common.schema.json#/$defs/https_url" }, { "const": "unknown" }]
+          },
+          "dependencies": {
+            "description": "Each registry package this step's change adds to Cargo.lock for the crate, with its license and maintainer checked.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "version", "license", "maintainer", "sources"],
+              "properties": {
+                "name": { "$ref": "common.schema.json#/$defs/text" },
+                "version": { "$ref": "common.schema.json#/$defs/text" },
+                "license": {
+                  "description": "The SPDX license expression the dependency's manifest declares.",
+                  "$ref": "common.schema.json#/$defs/text"
+                },
+                "maintainer": {
+                  "description": "Who maintains the dependency, and whether it is still maintained: its latest release and its owners.",
+                  "$ref": "common.schema.json#/$defs/text"
+                },
+                "sources": {
+                  "description": "The registry page and repository that show the license and the maintainer.",
+                  "$ref": "common.schema.json#/$defs/cited"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@ use crate::engine::{
 };
 use serde_json::Value;
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     env,
     ffi::OsString,
     fs,
@@ -26,6 +26,7 @@ const FILES: &[&str] = &[
     "docs/design/principles.md",
     "docs/services/services.yaml",
     "factory/plugin.json",
+    "deny.toml",
 ];
 
 /// Directories copied whole, relative to the repository root.
@@ -57,10 +58,12 @@ pub(crate) fn inputs_of(step: &str) -> &'static [&'static str] {
         "select-scope" => &["use-case"],
         "discover-behavior" => &["select-scope"],
         "write-and-validate-scenarios" => &["references", "discover-behavior", "select-scope"],
+        "build-protocol-crates" => &["discover-behavior"],
         "build-the-fake" => &[
             "write-and-validate-scenarios",
             "discover-behavior",
             "select-scope",
+            "build-protocol-crates",
         ],
         "check-and-repair" => &["write-and-validate-scenarios"],
         "run-acceptance" => &[
@@ -119,6 +122,8 @@ pub(crate) struct Tree {
     acceptance_bin: OnceCell<PathBuf>,
     /// The folder of the stand-in engine and host cargo, and the settings that reach them.
     engine: OnceCell<(PathBuf, Vec<(&'static str, OsString)>)>,
+    /// The environment variables [`Tree::set_env`] sets for every later `prompts` run.
+    extra_env: RefCell<Vec<(String, OsString)>>,
 }
 
 impl Drop for Tree {
@@ -147,6 +152,7 @@ impl Tree {
             root,
             acceptance_bin: OnceCell::new(),
             engine: OnceCell::new(),
+            extra_env: RefCell::new(Vec::new()),
         };
         for file in FILES {
             let to = tree.work().join(file);
@@ -198,16 +204,25 @@ impl Tree {
     }
 
     pub(crate) fn install_acceptance(&self, executable: &Path) {
-        assert!(
-            self.acceptance_bin.get().is_none(),
-            "acceptance already installed"
-        );
+        self.install_tool(executable, "acceptance");
+    }
+
+    /// The directory on the tree's `PATH` that holds its installed tools, once one is installed.
+    pub(crate) fn tool_dir(&self) -> Option<&Path> {
+        self.acceptance_bin.get().map(PathBuf::as_path)
+    }
+
+    /// Puts `executable` on the tree's `PATH` as `name`.
+    pub(crate) fn install_tool(&self, executable: &Path, name: &str) {
         // The temp tree can be on another filesystem. Link beside the built executable
         // so a concurrent test cannot inherit a write handle to a copy.
-        let bin = executable.with_file_name(self.root.file_name().unwrap());
-        fs::create_dir(&bin).unwrap();
-        self.acceptance_bin.set(bin.clone()).unwrap();
-        let name = format!("acceptance{}", env::consts::EXE_SUFFIX);
+        let bin = self.acceptance_bin.get_or_init(|| {
+            let bin = executable.with_file_name(self.root.file_name().unwrap());
+            fs::create_dir(&bin).unwrap();
+            bin
+        });
+        let name = format!("{name}{}", env::consts::EXE_SUFFIX);
+        assert!(!bin.join(&name).exists(), "{name} already installed");
         fs::hard_link(executable, bin.join(name)).unwrap();
     }
 
@@ -342,6 +357,14 @@ impl Tree {
             }
         }
         command.env("PATH", self.path());
+        command.envs(self.extra_env.borrow().iter().cloned());
+    }
+
+    /// Sets the environment variable `name` to `value` for every later `prompts` run.
+    pub(crate) fn set_env(&self, name: &str, value: impl Into<OsString>) {
+        self.extra_env
+            .borrow_mut()
+            .push((name.to_owned(), value.into()));
     }
 
     /// Runs `prompts` in the copy with `args`.
@@ -455,7 +478,12 @@ impl Tree {
         // questions to scope or discovery, is passed only when the test gives it.
         for (name, value) in inputs {
             if !inputs_of(step).contains(name) {
-                paths.push((*name, self.write(&format!("input-{name}"), value)));
+                let file = format!("input-{name}");
+                let path = match value {
+                    Value::String(text) => self.write_text(&file, text),
+                    _ => self.write(&file, value),
+                };
+                paths.push((*name, path));
             }
         }
         let mut args = vec![
