@@ -409,6 +409,10 @@ const TESTS: &[harness::Test] = &[
         owned::build_within_its_service_files_passes,
     ),
     (
+        "build_may_change_the_management_reference",
+        owned::build_may_change_the_management_reference,
+    ),
+    (
         "build_may_change_only_its_own_spec_pin",
         owned::build_may_change_only_its_own_spec_pin,
     ),

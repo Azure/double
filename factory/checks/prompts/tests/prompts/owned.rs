@@ -116,7 +116,9 @@ fn history(tree: &Tree, paths: &[&str]) -> (String, String) {
     }
     let base = commit(&work, "Base");
     for path in paths {
-        fs::write(work.join(path), "after\n").unwrap();
+        let file = work.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "after\n").unwrap();
     }
     (base, commit(&work, "Build"))
 }
@@ -207,6 +209,25 @@ pub(crate) fn build_within_its_service_files_passes() {
         .filter(|path| !NOT_OWNED.contains(path))
         .collect();
     let (base, head) = history(&tree, &within);
+    let mut build = recorded();
+    build["commit"] = json!(head);
+    build["base"] = json!(base);
+    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+}
+
+/// A provider that declares a management operation changes the routes `azure-double management`
+/// lists, so its build updates the route list the management test asserts and the reference page
+/// generated from it, and the workflow's check accepts both.
+pub(crate) fn build_may_change_the_management_reference() {
+    let tree = Tree::new("owned-management");
+    let (base, head) = history(
+        &tree,
+        &[
+            "crates/azure-double/src/graph.rs",
+            "crates/azure-double/tests/management.rs",
+            "docs/management-reference.md",
+        ],
+    );
     let mut build = recorded();
     build["commit"] = json!(head);
     build["base"] = json!(base);

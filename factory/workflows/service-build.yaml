@@ -81,7 +81,7 @@ steps:
     agent: Rowan
     inputs: [write-and-validate-scenarios, discover-behavior, select-scope, target-base]
     output_schema: schemas/build.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "8", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "8", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock, --shared, crates/azure-double/tests/management.rs, --shared, docs/management-reference.md]
     transitions:
       success: check-and-repair
       failure: build-the-fake
