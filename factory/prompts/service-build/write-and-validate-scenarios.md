@@ -30,7 +30,7 @@ A case's `api_version` records every API version its request sends. From contrac
 - List each version the request sends, separated by commas, such as `2026-04-01, 7.4`. Every entry is a version: an empty entry, as in `7.4,` or `,`, fails as `api-version-malformed`.
 - Write `omitted` when the request sends no version. `omitted` is the whole value, never an entry in a list, or the check fails it as `api-version-malformed`.
 - Each version a case sends is one that `{input:select-scope}` lists in the `api_version` of each operation this service answers that the scenario covers, or the check fails it as `api-version-undeclared`. When the operations a flow covers take different versions, write one scenario for each.
-- A negative case that shows the service refuses a version it doesn't serve sends that version and names it in the scenario's `refused_api_version`; don't add it to the scope. Only a `negative` case that sends the version may name it, never `none` or `omitted`, and never a version the scope lists for an operation the scenario covers, or the check fails it as `api-version-refusal-invalid`.
+- A negative case that shows the service refuses a version it doesn't serve sends that version and names it in the scenario's `refused_api_version`; don't add it to the scope. The scenarios schema refuses `none` and `omitted` there, since neither is a version the service refuses. Only a `negative` case that sends the version may name it, and never a version the scope lists for an operation the scenario covers, or the check fails it as `api-version-refusal-invalid`.
 
 ## Cover the whole scope
 
@@ -59,7 +59,7 @@ A form on an operation with no scenario that sends it and no `unsupported` entry
 
 ## Keep the coverage of the set you replace
 
-When `{input:write-and-validate-scenarios}` isn't `none`, this run replaces those scenarios, and the new set keeps their coverage. For each required scenario there, the new set's required scenarios still cover, at the same API version, every operation, experience, and requirement it lists in `covers`, and every operation and requirement it lists together. Keep the scenario, or move its coverage into others. A rerun that leaves a required scenario out fails `scenario-dropped`, and one that keeps its ID but drops an operation, requirement, or API version from it fails `scenario-narrowed`, each naming the coverage lost.
+When `{input:write-and-validate-scenarios}` isn't `none`, this run replaces those scenarios, and the new set keeps their coverage. For each required scenario there, the new set's required scenarios still cover, at each API version it sends, every operation, experience, and requirement it lists in `covers`, and every operation and requirement it lists together. Keep the scenario, or move its coverage into others. A rerun that leaves a required scenario out fails `scenario-dropped`, and one that keeps its ID but drops an operation, requirement, or API version from it fails `scenario-narrowed`, each naming the coverage lost. From contract 12 the check compares each version a case lists on its own, so reordering a case's versions, or splitting them across scenarios, keeps the coverage; a run on contract 11 or earlier compares a case's whole `api_version` as one version.
 
 When the coverage should go, say why:
 

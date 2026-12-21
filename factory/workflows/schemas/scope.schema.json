@@ -29,7 +29,7 @@
           },
           "plane": { "enum": ["control", "data", "identity"] },
           "api_version": {
-            "description": "The API version the pinned clients send the operation at, or, when released clients send it at more than one, each of those versions once. A scenario that covers the operation sends one of them.",
+            "description": "The API version the pinned clients send the operation at, or, when released clients send it at more than one, each of those versions once. How a scenario's versions must match them is in the API versions section of factory/prompts/service-build/write-and-validate-scenarios.md.",
             "oneOf": [
               { "$ref": "common.schema.json#/$defs/api_version" },
               { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/api_version" } }

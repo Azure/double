@@ -63,7 +63,9 @@
 //!   version instead names it in `refused_api_version`, and fails `api-version-refusal-invalid`
 //!   when it isn't negative, doesn't send it, or covers an operation the scope lists at it. A run
 //!   that started under contract 11 or earlier accepts any version, as its scope could list only
-//!   one.
+//!   one. A rerun compares a prior case's coverage at each version it lists, so reordering the
+//!   list or splitting it across scenarios keeps the coverage; a run that started under
+//!   contract 11 or earlier compares the whole `api_version` as one version.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
 //!   the repository's `HEAD`, whose package passed, and whose only other defects are the
@@ -512,6 +514,7 @@ fn write_scenarios<'v>(
                 output,
                 input("write-and-validate-scenarios"),
                 scope,
+                contract >= 12,
             ));
         }
     }

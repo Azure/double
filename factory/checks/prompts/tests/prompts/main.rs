@@ -471,6 +471,10 @@ const TESTS: &[harness::Test] = &[
         rerun::rerun_that_narrows_a_scenario_fails,
     ),
     (
+        "rerun_compares_each_api_version",
+        rerun::rerun_compares_each_api_version,
+    ),
+    (
         "first_run_has_nothing_to_keep",
         rerun::first_run_has_nothing_to_keep,
     ),

@@ -19,24 +19,29 @@ fn declared(operation: &Value) -> Vec<&str> {
     }
 }
 
+/// The entries of a case's comma-separated `api_version`, each trimmed, empty ones kept.
+fn entries(case: &Value) -> impl Iterator<Item = &str> {
+    text(case, "api_version").split(',').map(str::trim)
+}
+
+/// The versions a case's `api_version` lists, in order: each nonempty entry, `omitted` kept.
+/// Coverage and the rerun comparison both read a case's versions through it.
+pub(crate) fn listed(case: &Value) -> impl Iterator<Item = &str> {
+    entries(case).filter(|version| !version.is_empty())
+}
+
 /// The API versions a scenario's case sends: one, or a comma-separated list. A case that sends
 /// none says `omitted`, which no operation declares and the check doesn't compare. `malformed`
 /// refuses a list with an empty entry or `omitted` in it.
 fn sent(case: &Value) -> impl Iterator<Item = &str> {
-    text(case, "api_version")
-        .split(',')
-        .map(str::trim)
-        .filter(|version| !version.is_empty() && *version != "omitted")
+    listed(case).filter(|version| *version != "omitted")
 }
 
 /// Why a case's `api_version` doesn't name the versions its request sends: a comma-separated
 /// entry is empty, as in `,` or `7.4,`, or `omitted` appears in a list rather than alone. The
 /// pack schema accepts both as nonblank text, and `sent` would read them as fewer versions.
 fn malformed(case: &Value) -> Option<&'static str> {
-    let entries: Vec<&str> = text(case, "api_version")
-        .split(',')
-        .map(str::trim)
-        .collect();
+    let entries: Vec<&str> = entries(case).collect();
     if entries.iter().any(|entry| entry.is_empty()) {
         Some("an entry is empty; list each version the request sends, separated by commas")
     } else if entries.len() > 1 && entries.contains(&"omitted") {
