@@ -1,7 +1,7 @@
 //! Where a factory check's own cargo commands run: the acceptance check's run harness,
 //! `cargo xtask run`, and pack validator, `cargo run -p factory-schemas`, and the `prompts`
-//! check's `cargo xtask coverage`. Every one of them builds product crates, which never build on
-//! the host, so a check runs them here in the pinned build image.
+//! check's `cargo xtask coverage` and `cargo xtask lint-content`. Every one of them builds product
+//! crates, so a check runs them here in the pinned build image rather than with the host's cargo.
 //!
 //! They run in a build image, as the CI job that drives the engine from a container does. The
 //! check provisions the image for this run with `xtask/ci/provision.sh`, the script the isolated
@@ -150,7 +150,10 @@ pub struct Image {
     label: String,
     userns: String,
     workdir: String,
+    /// The worktree's read-only mount and the harness's run storage.
     volumes: Vec<String>,
+    /// The build cache volume.
+    target: String,
     socket: String,
     /// The run ID, which names each cargo container.
     run: String,
@@ -170,7 +173,15 @@ pub struct Access {
     pub writes: Vec<String>,
     /// Whether the command reaches the network.
     pub network: bool,
+    /// Whether the command runs in the image's own clone of the worktree's committed `HEAD`,
+    /// [`CLONE`], with no part of the worktree mounted, so it sees only what is committed and
+    /// can't write the worktree. `writes` must then be empty.
+    pub committed: bool,
 }
+
+/// Where a container of the provisioned image holds its clone of the worktree's committed
+/// `HEAD`, owned by `dev`, which provisioning copied in.
+pub const CLONE: &str = "/build";
 
 /// The engine resources, engine service, and scratch directory the check created for its build
 /// image, each removed when dropped.
@@ -398,11 +409,22 @@ impl Image {
         }
         command
             .args(["--user", "dev", "--userns", &self.userns])
-            .args(["--workdir", &self.workdir])
+            .args([
+                "--workdir",
+                if access.committed {
+                    CLONE
+                } else {
+                    &self.workdir
+                },
+            ])
             .args(dropped());
-        for volume in &self.volumes {
-            command.args(["--volume", volume]);
+        if !access.committed {
+            for volume in &self.volumes {
+                command.args(["--volume", volume]);
+            }
         }
+        command.args(["--volume", &self.target]);
+        debug_assert!(!access.committed || access.writes.is_empty());
         for folder in &access.writes {
             let folder = folder.trim_matches('/');
             let host = folder
@@ -593,8 +615,8 @@ fn image(
         volumes: vec![
             format!("{}:{mount}:ro", worktree.root.display()),
             format!("{}:{mount}/target/hermetic", worktree.hermetic.display()),
-            format!("{volume}:{TARGET}"),
         ],
+        target: format!("{volume}:{TARGET}"),
         socket,
         run: build.id.clone(),
         issued: Arc::clone(&build.cargo),
@@ -961,7 +983,11 @@ fn provision(
     build.track("container", &name);
     build.step(&run)?;
     build.created("container", &name)?;
-    build.step(&["cp", &checkout.to_string_lossy(), &format!("{name}:/build")])?;
+    build.step(&[
+        "cp",
+        &checkout.to_string_lossy(),
+        &format!("{name}:{CLONE}"),
+    ])?;
     let script = "/build/xtask/ci/provision.sh";
     let dev = [
         "--user",
@@ -969,7 +995,7 @@ fn provision(
         "--env",
         "HOME=/home/dev",
         "--workdir",
-        "/build",
+        CLONE,
     ];
     // `cargo xtask input-cache` keys the cached system packages by the full list, Node.js
     // included, so the system step installs that list from a cache.

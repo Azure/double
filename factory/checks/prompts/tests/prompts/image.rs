@@ -36,11 +36,35 @@ fn channel() -> String {
         .to_owned()
 }
 
+/// The content lint, as the container and the host's cargo receive it.
+const LINT: [&str; 4] = ["--quiet", "--locked", "xtask", "lint-content"];
+
 /// Each `cargo` container the engine ran, as its arguments.
-fn containers(tree: &Tree) -> Vec<Vec<String>> {
+fn cargo_containers(tree: &Tree) -> Vec<Vec<String>> {
     tree.engine_commands()
         .into_iter()
         .filter(|args| args.get(..2) == Some(&["run".to_owned(), "--rm".to_owned()][..]))
+        .collect()
+}
+
+/// Whether the cargo container `args` runs the content lint.
+fn lints(args: &[String]) -> bool {
+    args.ends_with(&LINT.map(str::to_owned))
+}
+
+/// Each `cargo xtask coverage` container the engine ran, as its arguments.
+fn containers(tree: &Tree) -> Vec<Vec<String>> {
+    cargo_containers(tree)
+        .into_iter()
+        .filter(|args| !lints(args))
+        .collect()
+}
+
+/// Each content lint container the engine ran, as its arguments.
+fn lint_containers(tree: &Tree) -> Vec<Vec<String>> {
+    cargo_containers(tree)
+        .into_iter()
+        .filter(|args| lints(args))
         .collect()
 }
 
@@ -279,6 +303,78 @@ pub(crate) fn opt_in_runs_a_run_without_a_contract_in_the_build_image() {
     tree.check_env(None, step, &docs, &[], &[OPT_IN])
         .passes(step);
     checked_in_image(&tree, 1);
+}
+
+/// From contract 14 the docs check runs `cargo xtask lint-content` in the build image, in the
+/// image's clone of the committed `HEAD` with no part of the worktree mounted and no network,
+/// and never with the host's cargo. It checks only what is committed, and a lint failure fails
+/// the step with `content-lint` and what the lint printed. Contract 13 runs no lint, and
+/// `DOUBLE_PROMPTS_HOST_CARGO=1` runs it with the host's cargo.
+pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let tree = Tree::new("image-lint");
+    tree.install_engine();
+    tree.commit_all();
+    tree.check_env(Some("14"), step, &docs, &[], &[])
+        .passes(step);
+    let runs = lint_containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let args = &runs[0];
+    let at = args.iter().position(|arg| arg == "cargo").unwrap();
+    assert_eq!(args[at - 1], PROVISIONED, "{args:?}");
+    assert_eq!(&args[at + 1..], LINT, "{args:?}");
+    assert_eq!(options(args, "--workdir"), ["/build"], "{args:?}");
+    assert_eq!(options(args, "--network"), ["none"], "{args:?}");
+    let root = root(&tree).display().to_string();
+    let volumes = options(args, "--volume");
+    assert!(
+        !volumes.iter().any(|volume| volume.starts_with(&root)),
+        "the lint container mounts the worktree: {args:?}"
+    );
+    assert!(
+        options(args, "--env").contains(&format!("RUSTUP_TOOLCHAIN={}", channel())),
+        "{args:?}"
+    );
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let findings = tree.work().join("lint-findings");
+    fs::write(
+        &findings,
+        "docs/services/graph/README.md:3: a broken link\n",
+    )
+    .unwrap();
+    tree.check_env(Some("14"), step, &docs, &[], &[])
+        .passes(step);
+    tree.commit_all();
+    tree.check_env(Some("14"), step, &docs, &[], &[])
+        .names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    assert_eq!(lint_containers(&tree).len(), 3);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let earlier = tree.check_env(Some("13"), step, &docs, &[], &[]);
+    earlier.passes(step);
+    assert_eq!(lint_containers(&tree).len(), 3);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let opted = tree.check_env(
+        Some("14"),
+        step,
+        &docs,
+        &[],
+        &[("DOUBLE_PROMPTS_HOST_CARGO", "1")],
+    );
+    assert_eq!(opted.code, Some(1), "{}", opted.stderr);
+    assert!(
+        opted
+            .stderr
+            .contains("write-service-docs: content-lint: `cargo xtask lint-content` failed with"),
+        "{}",
+        opted.stderr
+    );
+    assert_eq!(host_cargo(&tree), [LINT.map(str::to_owned).to_vec()]);
+    assert_eq!(lint_containers(&tree).len(), 3);
 }
 
 /// Setting both `DOUBLE_PROMPTS_HOST_CARGO=1` and `DOUBLE_PROMPTS_BUILD_IMAGE=1` is an error that
@@ -711,6 +807,8 @@ pub(crate) fn no_prompt_runs_a_build_image_command() {
         "prompts --replay-demonstrations",
         "--build-image",
         "run `cargo xtask coverage",
+        "run `cargo xtask lint-content",
+        "check its text with [cargo xtask lint-content",
     ];
     let named: Vec<String> = prompts
         .iter()

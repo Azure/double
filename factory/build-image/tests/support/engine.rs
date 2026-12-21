@@ -145,6 +145,11 @@ fn record(args: &[String]) {
 fn podman(args: &[String]) -> ExitCode {
     record(args);
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["cp", source, target] = words.as_slice()
+        && target.ends_with(":/build")
+    {
+        fs::write(state("record", "build"), source).unwrap();
+    }
     match words.as_slice() {
         ["info", ..] => {
             let engine = env::var(ENGINE).unwrap();
@@ -176,10 +181,12 @@ fn podman(args: &[String]) -> ExitCode {
                 say(&mut io::stderr(), REFUSED);
                 return ExitCode::from(1);
             }
-            let status = Command::new(env!("CARGO"))
-                .args(&words[at + 1..])
-                .status()
-                .unwrap();
+            let mut cargo = Command::new(env!("CARGO"));
+            // A container in the image's clone runs in the clone the check copied in.
+            if options(args, "--workdir") == ["/build"] {
+                cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());
+            }
+            let status = cargo.args(&words[at + 1..]).status().unwrap();
             ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
         }
         ["container" | "image" | "volume", "exists", name] => {

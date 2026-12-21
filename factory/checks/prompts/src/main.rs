@@ -108,6 +108,11 @@
 //!   `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts it in, which runs the task in the build image under any
 //!   contract, including a run with no `--contract`. Setting both variables is an error.
 //!
+//!   From contract 14 the write-service-docs check also runs `cargo xtask lint-content`, in the
+//!   same build image and in its clone of the committed `HEAD`, and fails with `content-lint`
+//!   when the committed tree breaks a content rule, so the docs agent never runs it itself.
+//!   `DOUBLE_PROMPTS_HOST_CARGO=1` runs it with the host's cargo in the worktree instead.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -493,7 +498,10 @@ fn check_step(
         }
         "write-service-docs" => {
             let (registry, place) = (Registry::load(workflow)?, operations::place(contract)?);
-            defects.extend(docs::check(&registry, &output, workflow, input, place));
+            let lint = contract >= operations::BUILD_IMAGE;
+            defects.extend(docs::check(
+                &registry, &output, workflow, input, place, lint,
+            ));
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(late::publish(

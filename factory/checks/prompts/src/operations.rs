@@ -2,9 +2,12 @@
 //! operations table on its page against its pinned REST specification, and writes the table and
 //! the specification snapshot.
 //!
-//! The task builds product crates, which never build on the host, so from contract
-//! [`BUILD_IMAGE`] the check runs it in the pinned build image, as the acceptance check runs its
-//! own cargo commands, unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out and keeps the host's cargo.
+//! From the same contract the docs check also runs `cargo xtask lint-content`, the repository's
+//! content rules, on the committed tree.
+//!
+//! Both tasks build product crates, so from contract [`BUILD_IMAGE`] the check runs them in the
+//! pinned build image rather than with the host's cargo, as the acceptance check runs its own
+//! cargo commands, unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out and keeps the host's cargo.
 //! `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts a run on an earlier contract in, so a run whose workflow
 //! froze its commands before the build image also keeps product crates off the host. Either
 //! variable changes only where the task runs, not what the check checks.
@@ -86,19 +89,37 @@ pub(crate) fn build(root: &Path, place: Place) -> Vec<Defect> {
     }
 }
 
-/// A defect for each finding about a service page when `page` holds an operations table: a stale
-/// table, a missing page or markers, or a table without a pin. The build-the-fake check already
-/// reports the findings about routes and tests. When the task fails and no line names a file, such
-/// as when it can't read the registry or doesn't build, its output is the defect, since the task
-/// stopped before it checked any page. In the build image, the check writes a stale table itself.
-pub(crate) fn page(root: &Path, page: &str, place: Place) -> Vec<Defect> {
-    if !page.contains(START) {
+/// The docs check's defects from the repository's own tasks, run with one build image: with
+/// `lint`, a `content-lint` defect when `cargo xtask lint-content` fails on the committed tree,
+/// and, when `page` holds an operations table, a defect for each finding about a service page: a
+/// stale table, a missing page or markers, or a table without a pin. The build-the-fake check
+/// already reports the findings about routes and tests. When the coverage task fails and no line
+/// names a file, such as when it can't read the registry or doesn't build, its output is the
+/// defect, since the task stopped before it checked any page. In the build image, the check
+/// writes a stale table itself.
+pub(crate) fn page(root: &Path, page: &str, place: Place, lint: bool) -> Vec<Defect> {
+    let table = page.contains(START);
+    if !table && !lint {
         return Vec::new();
     }
     let task = match Task::new(root, place) {
         Ok(task) => task,
-        Err(error) => return vec![defect("operations-check", error)],
+        Err(error) if table => return vec![defect("operations-check", error)],
+        Err(error) => return vec![defect("content-lint", error)],
     };
+    let mut defects = if table {
+        page_findings(&task)
+    } else {
+        Vec::new()
+    };
+    if lint {
+        defects.extend(task.lint());
+    }
+    defects
+}
+
+/// The coverage task's findings about a service page, as [`page`] describes them.
+fn page_findings(task: &Task<'_>) -> Vec<Defect> {
     let found = match task.findings() {
         Ok(found) if !found.is_empty() && !found.iter().any(|line| names_a_file(line)) => {
             return vec![defect("operations-check", found.join("\n"))];
@@ -147,10 +168,12 @@ fn access(flag: Option<&str>) -> Access {
         Some("--refresh") => Access {
             writes: vec![WRITES.to_owned()],
             network: true,
+            committed: false,
         },
         _ => Access {
             writes: vec![WRITES.to_owned()],
             network: false,
+            committed: false,
         },
     }
 }
@@ -174,9 +197,8 @@ impl<'a> Task<'a> {
         Ok(Self { root, image })
     }
 
-    /// A `cargo` command for the task with `flag`, with the access that mode has in the image,
-    /// which the image's provisioning log and standard error record.
-    fn command(&self, quiet: bool, flag: Option<&str>) -> Command {
+    /// A `cargo` command in the repository, with the host's cargo or in the image with `access`.
+    fn cargo(&self, access: &Access) -> Command {
         let mut command = match &self.image {
             None => {
                 let mut command = Cargo::Host.command();
@@ -187,13 +209,15 @@ impl<'a> Task<'a> {
                 command.env_remove("CARGO_TARGET_DIR");
                 command
             }
-            Some((cargo, _)) => cargo.with(&access(flag)),
+            Some((cargo, _)) => cargo.with(access),
         };
         command.current_dir(self.root);
-        if quiet {
-            command.arg("--quiet");
-        }
-        command.args(["--locked", "xtask", "coverage"]).args(flag);
+        command
+    }
+
+    /// Records `command` as what `task` runs, in the image's provisioning log and on standard
+    /// error, when it runs in the image.
+    fn show(&self, task: &str, command: &Command) {
         if let Some((_, build)) = &self.image {
             // Built from the program and arguments, because a command's debug form on Unix
             // starts with its working folder.
@@ -201,11 +225,59 @@ impl<'a> Task<'a> {
                 .chain(command.get_args())
                 .map(|word| format!("{:?}", word.to_string_lossy()))
                 .collect();
-            let line = format!("The coverage task runs: {}", words.join(" "));
+            let line = format!("{task} runs: {}", words.join(" "));
             let _ = writeln!(io::stderr(), "{line}");
             build.note(&line);
         }
+    }
+
+    /// A `cargo` command for the task with `flag`, with the access that mode has in the image,
+    /// which the image's provisioning log and standard error record.
+    fn command(&self, quiet: bool, flag: Option<&str>) -> Command {
+        let mut command = self.cargo(&access(flag));
+        if quiet {
+            command.arg("--quiet");
+        }
+        command.args(["--locked", "xtask", "coverage"]).args(flag);
+        self.show("The coverage task", &command);
         command
+    }
+
+    /// A `content-lint` defect with what `cargo xtask lint-content` printed when it fails. In
+    /// the build image it runs in the image's clone of the committed `HEAD`, with no part of the
+    /// worktree mounted, so it checks what the build committed; with the host's cargo it runs in
+    /// the worktree.
+    fn lint(&self) -> Option<Defect> {
+        let mut command = self.cargo(&Access {
+            committed: true,
+            ..Access::default()
+        });
+        command.args(["--quiet", "--locked", "xtask", "lint-content"]);
+        self.show("The content lint", &command);
+        let output = match command.stdin(Stdio::null()).output() {
+            Ok(output) => output,
+            Err(error) => {
+                return Some(defect(
+                    "content-lint",
+                    format!("cannot run `cargo xtask lint-content`: {error}"),
+                ));
+            }
+        };
+        if output.status.success() {
+            return None;
+        }
+        let text = printed(&output.stdout, &output.stderr);
+        Some(defect(
+            "content-lint",
+            if text.is_empty() {
+                format!(
+                    "`cargo xtask lint-content` failed with {} and printed nothing",
+                    output.status
+                )
+            } else {
+                text
+            },
+        ))
     }
 
     /// The findings that `cargo xtask coverage --check` prints, one per line, or why it couldn't

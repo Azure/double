@@ -496,9 +496,18 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
 
 /// The stand-in for `cargo xtask coverage`. With `--check` it prints the text of a `findings`
 /// file to standard error, or of a `findings-on-stdout` file to standard output, and then fails.
-/// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`.
+/// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`. As
+/// `cargo xtask lint-content`, it prints the text of a `lint-findings` file and fails, and passes
+/// without one.
 const COVERAGE_STAND_IN: &str = r#"fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["lint-content"] {
+        if let Ok(text) = std::fs::read_to_string("lint-findings") {
+            eprint!("{text}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args != ["coverage", "--check"] {
         assert!(args == ["coverage"] || args == ["coverage", "--refresh"], "{args:?}");
         std::fs::write("docs/services/specs.json", format!("{args:?}\n")).unwrap();
