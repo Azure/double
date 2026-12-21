@@ -32,32 +32,21 @@ git bundle create - HEAD | podman run --rm -i "$@" --env version="$version" --en
 '
 ```
 
-**Check offline.** After preparation exits with status 0, Podman removes the first container. From the same host shell, start a new container with `podman run --network none`. `"$@"` reuses the two volumes and working directory. The verifier uses the [workspace Rust toolchain](../rust-toolchain.toml) and a fresh target directory so Cargo cannot reuse a previous result.
+**Check offline.** After preparation exits with status 0, Podman removes the first container. From the same host shell, start a new container with `podman run --network none`. `"$@"` reuses the two volumes and working directory. Set `VERUS_Z3_PATH` to the full path of the bundled solver. The task runs `verus` and `cargo-verus` from the same directory and checks the [workspace Rust toolchain](../rust-toolchain.toml).
 
 ```bash
 podman run --rm --network none --env CARGO_NET_OFFLINE=true "$@" "$image" bash -euc '
   git rev-parse HEAD
-  export PATH="$HOME/verus-x86-linux:$PATH" VERUS_Z3_PATH="$HOME/verus-x86-linux/z3"
-  rustc --version
-  verus --version
-  "$VERUS_Z3_PATH" -version
-  cargo xtask deny --manifest-path crates/azure-double-state/verus/Cargo.toml
-  target=$(mktemp -d)
-  time cargo verus verify --manifest-path crates/azure-double-state/verus/Cargo.toml --locked --offline --check-toolchain --target-dir "$target" --fwd-verus-args-to roots -- --no-cheating --output-json --time
+  export VERUS_Z3_PATH="$HOME/verus-x86-linux/z3"
+  cargo xtask verus
 '
 ```
 
-Check that both containers print the same commit, all three versions match the pins and `cargo xtask deny` reports that all four checks pass. A failed command stops the container.
+Check that both containers print the same commit. On success the second container reports four passing dependency checks, prints the [proof summary](xtask.md#cargo-xtask-verus) and exits with status 0. If the dependency check fails, follow [Fix a failing check](dependency-policy.md#fix-a-failing-check) for the proof manifest. If a tool version differs, repeat the preparation with the pinned release.
 
 [`--fwd-verus-args-to roots`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/cargo_verus.md) applies [`--no-cheating`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/tcb.md#no-cheating-mode) to the proof package. Verus rejects that flag when building `vstd` itself. The proof relies on the verifier, the solver and the library's specifications of Rust operations.
 
-Require exit status 0 and read the JSON after the separate `vstd` summary. Under `verification-results`, check for `success: true`, a positive `verified` count and zero `errors`. In the solver's `function-breakdown`, look for `azure_double_state::Precondition::check` with `success: true`. A count alone can include generated methods even when the decision is missing.
-
-To check a deliberate error, invert the version comparison in the disposable checkout, then repeat the offline block. The proof must fail at the success clause. The host checkout stays unchanged.
-
-```bash
-podman run --rm --network none "$@" "$image" sed -i 's/found\.0 == version\.0/found.0 != version.0/' crates/azure-double-state/src/lib.rs
-```
+**Test the checker.** Repeat the offline block with `cargo test --locked --offline -p xtask --features verus-tests --test verus_inputs --test verus` in place of `cargo xtask verus`. The tests run the built task in disposable copies of the local commit. The default suite includes `verus_inputs`, which checks the opt-in and library paths without Verus. The `verus` target requires the `verus-tests` feature and the pinned tools. The valid proof must pass. The checker must reject an `admit()` that skips an obligation, a reversed version comparison and a result that covers the generated methods alone.
 
 After the check, even if it fails, remove only this run's volumes and image tag from the host shell:
 

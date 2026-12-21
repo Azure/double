@@ -194,8 +194,7 @@ fn cleanup(run: &Manifest) -> Result<()> {
     Ok(())
 }
 
-/// A run that another task drives from its own process with Podman. It records each container
-/// before the task creates it, and its cleanup removes exactly the containers it recorded.
+/// A run that isolates a task's directories and containers.
 pub(crate) struct Run {
     root: PathBuf,
     /// The run's ID, which each recorded container carries in its `LABEL`.
@@ -205,9 +204,20 @@ pub(crate) struct Run {
 impl Run {
     /// Starts a run for this worktree.
     pub(crate) fn start() -> Result<Self> {
-        let root = crate::workspace_root().canonicalize()?;
+        Self::at(crate::workspace_root())
+    }
+
+    pub(crate) fn at(root: &Path) -> Result<Self> {
+        let root = root.canonicalize()?;
         let id = Manifest::start(&root, Runtime::Podman)?.id;
         Ok(Self { root, id })
+    }
+
+    /// Creates a fresh directory without starting the container engine.
+    pub(crate) fn directory(&self, role: &str) -> Result<PathBuf> {
+        let r = create(&self.root, Runtime::Podman, &self.id, Kind::Directory, role)?;
+        let run = Manifest::load(&self.root, &self.id, Runtime::Podman)?;
+        Ok(run.dir.join(r.name))
     }
 
     /// Records a container for `role` and returns its name. Create the container with that name
@@ -218,7 +228,7 @@ impl Run {
         Ok(r.name)
     }
 
-    /// Removes the containers the run recorded and created.
+    /// Removes the resources the run recorded and created.
     pub(crate) fn cleanup(&self) -> Result<()> {
         cleanup(&Manifest::load(&self.root, &self.id, Runtime::Podman)?)
     }

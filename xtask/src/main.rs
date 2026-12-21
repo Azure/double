@@ -28,6 +28,7 @@ mod run;
 mod rust_files;
 mod sample;
 mod version;
+mod verus;
 mod workspace_lints;
 
 use std::env;
@@ -133,7 +134,9 @@ Tasks:
                  samples/<name> names the sample, and the Samples workflow
                  runs each one
   version        Print the version that a build of this checkout reports and
-                 that names its release files; docs/releases.md has the rule";
+                 that names its release files; docs/releases.md has the rule
+  verus          Verify the state store's write precondition offline.
+                 See docs/local-checks.md for the pinned tools and setup";
 
 #[expect(
     clippy::disallowed_methods,
@@ -187,6 +190,7 @@ fn main() -> ExitCode {
             .and_then(|args| run::command(&args)),
         Some("sample") => sample::run(args),
         Some("version") => version::run(args),
+        Some("verus") => verus::run(args),
         _ => Err(USAGE.into()),
     };
     match result {
