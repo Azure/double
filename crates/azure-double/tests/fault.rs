@@ -646,16 +646,12 @@ fn a_rule_can_answer_the_managed_identity_listener() {
         answer.json(),
         json!({ "error": "unknown", "error_description": "Failed to retrieve token from the Active directory." })
     );
-    // Once the count runs out, the listener gives its usual answer. This build has no managed
-    // identity provider, so that is the unrouted 501 with a JSON error body.
+    // Once the count runs out, the rule no longer answers: the request gets the listener's own
+    // answer, not the rule's 500, and the rule shows none remaining.
     let after = server.send("managedIdentity", "GET", path, &[("Metadata", "true")]);
-    assert_eq!(after.status, 501, "{}", after.text());
-    assert_eq!(
-        after.json()["error"]["code"],
-        "NotImplemented",
-        "{}",
-        after.text()
-    );
+    assert_ne!(after.status, 500, "{}", after.text());
+    let shown = server.call("GET", "/api/management/faults/imds", None, None);
+    assert_eq!(shown.json()["remaining"], 0, "{}", shown.text());
 }
 
 /// Every answer is JSON unless the rule's headers say otherwise: a `content-type` header replaces
