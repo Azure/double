@@ -4,7 +4,8 @@
 //! endpoint) hand out access tokens that Microsoft Entra ID issues to the identity's service
 //! principal. Microsoft documents no public API between those endpoints and Entra ID, so this
 //! module is the contract between providers: a provider asks the authority for an app-only token
-//! through [`AppTokenIssuer`], and resource providers validate it against the authority's
+//! through [`AppTokenIssuer`], which the authority offers to other providers as
+//! [`crate::APP_TOKEN_ISSUER`], and resource providers validate it against the authority's
 //! published signing keys like any other Entra ID token.
 //!
 //! Clients treat access tokens as opaque. Only resource providers read these claims.
