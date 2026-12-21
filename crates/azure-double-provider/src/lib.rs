@@ -453,10 +453,13 @@ impl Origins {
     }
 }
 
-/// The scheme, host name and port of an origin such as
-/// `https://*.vault.azure-double.localhost:7404/`. The port is the scheme's default, 80 for `http`
-/// or 443 for `https`, when the origin leaves it out.
-fn origin_parts(origin: &str) -> (&str, &str, u16) {
+/// The scheme, host name and port of an origin.
+///
+/// For example, `https://*.vault.azure-double.localhost:7404/`. The port is the scheme's
+/// default, 80 for `http` or 443 for `https`, when the origin leaves it out. An IPv6 host keeps
+/// its brackets, as in `[::1]`.
+#[must_use]
+pub fn origin_parts(origin: &str) -> (&str, &str, u16) {
     let (scheme, rest) = origin.split_once("://").unwrap_or(("http", origin));
     let authority = rest.split('/').next().unwrap_or_default();
     let default = if scheme == "https" { 443 } else { 80 };
