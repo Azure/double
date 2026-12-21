@@ -374,9 +374,9 @@ fn https_listeners_serve_operator_certificates_by_server_name() {
     assert_eq!(body, host.as_bytes());
 }
 
-/// An operator's certificate for the wildcard `*.vault.azure-double.localhost` covers every name under the
-/// wildcard Key Vault origin, in place of the installation root's leaf, which also lists that
-/// wildcard.
+/// An operator's certificate for the wildcard `*.vault.azure-double.localhost` covers every name
+/// under the wildcard Key Vault origin, in place of the installation root's leaf, which also lists
+/// that wildcard.
 #[test]
 fn a_wildcard_host_certificate_serves_each_vault_under_a_wildcard_origin() {
     let state = Scratch::new("wildcard-host-certificate");

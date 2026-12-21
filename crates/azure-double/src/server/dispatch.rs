@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use azure_double_ambient::ServiceClock;
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Ask, Authorizer, Bytes, Call, Decision, Host, Plane, Principal, Provider, Reason, Refusal,
@@ -231,6 +232,7 @@ fn start_with(providers: Vec<Arc<dyn Provider>>, authorizer: Arc<dyn Authorizer>
                 authorizer,
             },
             None,
+            CloudProfile::public(),
             ready,
         )
     });

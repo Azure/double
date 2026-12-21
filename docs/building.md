@@ -167,14 +167,14 @@ To run a published build in a container, follow [Installation](../README.md#inst
    Azure Double is running on this machine. It never stands in for Azure in production.
 
      Portal             http://127.0.0.1:7400/
-     Resource Manager   http://localhost:7401/
-     Sign-in authority  http://localhost:7402/
-     Microsoft Graph    http://localhost:7403/
+     Resource Manager   https://localhost:7401/
+     Sign-in authority  https://localhost:7402/
+     Microsoft Graph    https://localhost:7403/
      Key Vault          http://localhost:7404/
 
    To use the Azure CLI with Azure Double, register it as a cloud and select it:
 
-     az cloud register --name AzureDouble --endpoint-resource-manager http://localhost:7401/ --endpoint-active-directory http://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id http://localhost:7403/ --skip-endpoint-discovery
+     az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
      az cloud set --name AzureDouble
 
    Press Ctrl+C to stop.
@@ -196,6 +196,12 @@ To run a published build in a container, follow [Installation](../README.md#inst
 
    ```console output
    {"status":"ready","version":"0.1.0-dev+[..]","portal":{"status":"running","address":"http://127.0.0.1:7400/"},"capabilities":["directory check"],[..]}
+   ```
+
+3. Trust Azure Double's certificate in this terminal. The portal speaks plain HTTP, but Resource Manager, the sign-in authority, and Microsoft Graph speak HTTPS with a certificate from a root that Azure Double created on this computer when it started. `azure-double certificate env` prints the variables that make curl and other clients trust that root, and `eval` sets them in this terminal only. It changes no trust store, and prints nothing:
+
+   ```bash runnable
+   eval "$(azure-double certificate env)"
    ```
 
 ## Try it: check a group membership
@@ -332,7 +338,7 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
 4. Get an access token for Membership Checker. An *access token* is a signed statement of who's calling, and Microsoft Graph accepts a request only with one. Membership Checker asks the sign-in authority listener for a token with its ID, the `appId` in `seed.json`, and its client secret. `scope=https://graph.microsoft.com/.default` asks for a token for Microsoft Graph that carries every permission assigned to the application. `-o token.json` saves the answer in a file, so the command prints only the HTTP status, `200`, which means that the authority issued the token:
 
    ```bash runnable
-   curl -sS -o token.json -w '%{http_code}\n' http://localhost:7402/975b7a10-c962-476d-89ce-5bbafa8c8941/oauth2/v2.0/token -d grant_type=client_credentials -d client_id=f89f4970-a34c-4772-b37d-6d3a55269bdc -d client_secret=not-a-real-secret -d scope=https://graph.microsoft.com/.default
+   curl -sS -o token.json -w '%{http_code}\n' https://localhost:7402/975b7a10-c962-476d-89ce-5bbafa8c8941/oauth2/v2.0/token -d grant_type=client_credentials -d client_id=f89f4970-a34c-4772-b37d-6d3a55269bdc -d client_secret=not-a-real-secret -d scope=https://graph.microsoft.com/.default
    ```
 
    ```console output
@@ -360,11 +366,11 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
 7. Send the group check for Avery to the Microsoft Graph listener. `-H "Authorization: Bearer $token"` sends the access token, and `--data '@body.json'` sends the file as the request body. `-w '\n'` ends the output with a line break, which the answer doesn't have. The answer lists Testers, because Avery is a member:
 
    ```bash runnable
-   curl -sS -w '\n' -X POST http://localhost:7403/v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups -H 'Content-Type: application/json' -H "Authorization: Bearer $token" --data '@body.json'
+   curl -sS -w '\n' -X POST https://localhost:7403/v1.0/users/6c59d957-25f0-4222-b959-c738fcc2598e/checkMemberGroups -H 'Content-Type: application/json' -H "Authorization: Bearer $token" --data '@body.json'
    ```
 
    ```console output
-   {"@odata.context":"http://localhost:7403/v1.0/$metadata#Collection(Edm.String)","value":["902b6599-9375-4980-b410-a52ae1d34de9"]}
+   {"@odata.context":"https://localhost:7403/v1.0/$metadata#Collection(Edm.String)","value":["902b6599-9375-4980-b410-a52ae1d34de9"]}
    ```
 
 8. List the requests that reached the Microsoft Graph listener. The *request log* shows each request that Azure Double answered, and what answered it: here, the group-check route, `route:user-check`, with `200`. `[..]` stands for the time and the duration:
@@ -381,7 +387,7 @@ A *tenant* is one [Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/f
 9. Get a token for Azure Resource Manager the way the Azure CLI does when it signs in. The scope is `https://management.core.windows.net/`, one of the `servicePrincipalNames` of Resource Manager's service principal in `seed.json`, followed by `/.default`. Without that service principal, the sign-in authority answers `400` with `invalid_scope`:
 
    ```bash runnable
-   curl -sS -o token.json -w '%{http_code}\n' http://localhost:7402/975b7a10-c962-476d-89ce-5bbafa8c8941/oauth2/v2.0/token -d grant_type=client_credentials -d client_id=f89f4970-a34c-4772-b37d-6d3a55269bdc -d client_secret=not-a-real-secret -d scope=https://management.core.windows.net//.default
+   curl -sS -o token.json -w '%{http_code}\n' https://localhost:7402/975b7a10-c962-476d-89ce-5bbafa8c8941/oauth2/v2.0/token -d grant_type=client_credentials -d client_id=f89f4970-a34c-4772-b37d-6d3a55269bdc -d client_secret=not-a-real-secret -d scope=https://management.core.windows.net//.default
    ```
 
    ```console output

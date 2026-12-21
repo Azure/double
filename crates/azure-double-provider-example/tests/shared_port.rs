@@ -191,7 +191,8 @@ fn local_discovery_shape_reaches_the_authority_not_graph() {
     };
     let path = discovery_path();
 
-    // The client trusts only the operator's root, which certifies `authority.azure-double.localhost`.
+    // The client trusts only the operator's root, which certifies
+    // `authority.azure-double.localhost`.
     let (status, head, body) =
         https_request(&operator, port, LOGIN, LOGIN, &path).expect("the authority answers");
     assert_eq!(status, 200, "{head}");

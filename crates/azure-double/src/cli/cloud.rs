@@ -36,7 +36,9 @@ Usage: azure-double cloud register [--portal <url>] [--client azure-cli|azure-po
 
 Registers the cloud a running Azure Double serves in the clients on this machine that keep a
 list of clouds, or removes it. Register reads the cloud's name and endpoints from the running
-instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble.
+instance, so they are the addresses and ports it serves at. The cloud is named AzureDouble
+under the default addressing, and after the name suffix, such as azure-double.localhost, under
+--addressing named.
 Before each change, the command states the change, what it affects, and the command that undoes
 it. It changes nothing else.
 
@@ -589,11 +591,7 @@ impl Session<'_> {
         );
         let change = match existing {
             Some(listed) if !same_azure_cli_cloud(listed, registration) => {
-                return Err(format!(
-                    "The Azure CLI already has a cloud named {cloud} with other endpoints, so \
-                     azure-double cloud register changed nothing in it. Run 'azure-double cloud \
-                     unregister --client azure-cli' to remove that cloud, then run register again."
-                ));
+                return Err(azure_cli_other_endpoints(cloud, active == cloud));
             }
             Some(_) if active == cloud => {
                 return Ok(Some(
@@ -798,9 +796,8 @@ impl Session<'_> {
             }
             return Err(format!(
                 "Azure PowerShell already has an environment named {cloud} with other endpoints, \
-                 so azure-double cloud register changed nothing in it. Run 'azure-double cloud \
-                 unregister --client azure-powershell' to remove that environment, then run \
-                 register again."
+                 so azure-double cloud register changed nothing in it. To remove that \
+                 environment, run 'Remove-AzEnvironment -Name {cloud}', then run register again."
             ));
         }
         let previous = match recorded {
@@ -1203,6 +1200,26 @@ fn same_endpoint(listed: &Value, expected: &str) -> bool {
         .is_some_and(|listed| listed.trim_end_matches('/') == expected.trim_end_matches('/'))
 }
 
+/// The refusal when the Azure CLI has a cloud named `cloud` with other endpoints. Register didn't
+/// add that cloud, so `cloud unregister` wouldn't remove it: the message names the Azure CLI's own
+/// commands, which refuse to unregister the selected cloud.
+fn azure_cli_other_endpoints(cloud: &str, selected: bool) -> String {
+    if selected {
+        format!(
+            "The Azure CLI already has a cloud named {cloud} with other endpoints, and has \
+             it selected, so azure-double cloud register changed nothing in it. To remove that \
+             cloud, run 'az cloud set --name {AZURE_CLI_DEFAULT_CLOUD}', then 'az cloud \
+             unregister --name {cloud}', then run register again."
+        )
+    } else {
+        format!(
+            "The Azure CLI already has a cloud named {cloud} with other endpoints, so \
+             azure-double cloud register changed nothing in it. To remove that cloud, run 'az \
+             cloud unregister --name {cloud}', then run register again."
+        )
+    }
+}
+
 /// Whether a cloud `az cloud list` lists has this registration's endpoints.
 fn same_azure_cli_cloud(cloud: &Value, registration: &Registration) -> bool {
     let endpoints = &cloud["endpoints"];
@@ -1455,6 +1472,58 @@ mod tests {
             Registration::from_json(&registration.to_json()),
             Some(registration)
         );
+    }
+
+    /// Under Azure Double's own cloud, the registration adds the Key Vault DNS suffix, and gives
+    /// Azure PowerShell the resource a vault under it challenges for: the suffix, such as
+    /// `vault.<name-suffix>` with the vault's port, after `https://`. Azure PowerShell asks for
+    /// Key Vault tokens for that resource, so any other value fails its sign-in to the vault.
+    #[test]
+    fn named_registration_adds_the_key_vault_suffix() {
+        for (label, resource) in [
+            ("vault", "https://vault.team.localhost:17404"),
+            ("keys", "https://keys.team.localhost:17404"),
+        ] {
+            let origins = Origins::new(vec![
+                (
+                    Host::ResourceManager,
+                    "https://management.team.localhost:17401/".to_owned(),
+                ),
+                (
+                    Host::Authority,
+                    "https://login.team.localhost:17402/".to_owned(),
+                ),
+                (
+                    Host::Graph,
+                    "https://graph.team.localhost:17403/".to_owned(),
+                ),
+                (
+                    Host::KeyVault,
+                    format!("https://*.{label}.team.localhost:17404/"),
+                ),
+            ])
+            .with_cloud(CloudProfile::azure_double("team.localhost").expect("a valid suffix"));
+            let registration = Registration::of(&origins).expect("the cloud's hosts run");
+            assert_eq!(
+                registration.azure_cli_arguments().join(" "),
+                format!(
+                    "cloud register --name team.localhost --endpoint-resource-manager \
+                     https://management.team.localhost:17401/ --endpoint-active-directory \
+                     https://login.team.localhost:17402 --endpoint-active-directory-resource-id \
+                     https://management.team.localhost/ --endpoint-microsoft-graph-resource-id \
+                     https://graph.team.localhost:17403/ --suffix-keyvault-dns \
+                     .{label}.team.localhost:17404 --skip-endpoint-discovery"
+                )
+            );
+            assert!(
+                registration.add_az_environment().ends_with(&format!(
+                    " -AzureKeyVaultDnsSuffix '{label}.team.localhost:17404' \
+                     -AzureKeyVaultServiceEndpointResourceId '{resource}'"
+                )),
+                "{}",
+                registration.add_az_environment()
+            );
+        }
     }
 
     #[test]

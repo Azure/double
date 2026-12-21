@@ -751,6 +751,92 @@ fn unregister_leaves_a_cloud_and_an_environment_that_were_there_before_register(
     );
 }
 
+/// The commands a message names in single quotes, in order.
+fn quoted_commands(message: &str) -> Vec<String> {
+    message
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn register_names_the_client_commands_that_remove_a_cloud_it_did_not_add() {
+    let homes = Homes::new(&directory("cloud-register-other-endpoints"));
+    let instance = homes.start();
+    // The person registered a cloud with the same name but other endpoints, by hand, and
+    // selected it in the Azure CLI, which refuses to unregister the selected cloud.
+    homes.checked(
+        "az",
+        &[
+            "cloud",
+            "register",
+            "--name",
+            "AzureDouble",
+            "--endpoint-resource-manager",
+            "https://localhost:1/",
+            "--endpoint-active-directory",
+            "https://localhost:2",
+            "--endpoint-active-directory-resource-id",
+            "https://localhost:1/",
+            "--skip-endpoint-discovery",
+        ],
+        &[],
+    );
+    homes.checked("az", &["cloud", "set", "--name", "AzureDouble"], &[]);
+    homes.pwsh(
+        "Add-AzEnvironment -Name AzureDouble -ResourceManagerEndpoint 'https://localhost:1/' \
+         -ActiveDirectoryEndpoint 'https://localhost:2/' \
+         -ActiveDirectoryServiceEndpointResourceId 'https://localhost:1/' | Out-Null",
+        &[],
+    );
+    let clouds_before = homes.azure_cli_clouds();
+    let environments_before = homes.azure_powershell_environments();
+
+    let refused = homes.run(BIN, &register(instance.endpoint("portal")), &[]);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stdout));
+    // The exact refusal, one line for each client. A loader that warns about the C library
+    // can add a line of its own to standard error, so the test looks for the refusal in it.
+    let refusal = "The Azure CLI already has a cloud named AzureDouble with other endpoints, and has \
+         it selected, so azure-double cloud register changed nothing in it. To remove that cloud, \
+         run 'az cloud set --name AzureCloud', then 'az cloud unregister --name AzureDouble', \
+         then run register again.\n\
+         Azure PowerShell already has an environment named AzureDouble with other endpoints, so \
+         azure-double cloud register changed nothing in it. To remove that environment, run \
+         'Remove-AzEnvironment -Name AzureDouble', then run register again.\n";
+    let message = text(&refused.stderr);
+    assert!(message.contains(refusal), "{message}");
+    assert_eq!(homes.azure_cli_clouds(), clouds_before);
+    assert_eq!(homes.azure_powershell_environments(), environments_before);
+    assert!(
+        !homes.record().exists(),
+        "a refused register records nothing"
+    );
+
+    // The commands, run as printed, clear the way for register.
+    for command in quoted_commands(refusal) {
+        if command.starts_with("az ") {
+            homes.checked("sh", &["-c", &command], &[]);
+        } else {
+            homes.pwsh(&command, &[]);
+        }
+    }
+    let registered = homes.azure_double(&register(instance.endpoint("portal")));
+    let clouds = homes.azure_cli_clouds();
+    assert!(
+        clouds.contains("AzureDouble\tTrue"),
+        "{registered}\n{clouds}"
+    );
+    assert!(
+        homes
+            .azure_powershell_environments()
+            .split(',')
+            .any(|name| name == "AzureDouble"),
+        "{registered}"
+    );
+}
+
 /// The entries `--output json` lists, one for each client.
 fn client_entries(document: &str) -> Vec<Value> {
     let document: Value =

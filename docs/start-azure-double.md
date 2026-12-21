@@ -1,6 +1,6 @@
 # Start Azure Double
 
-`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`; by default the services speak plain HTTP and advertise `localhost`. A service speaks HTTPS only when given an [origin option](#serve-a-listener-over-https). Before any listener starts, the command imports each tenant document given with [`--seed` or `AZURE_DOUBLE_SEED`](#load-tenants-at-start). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
+`azure-double start` runs the portal and each emulated Azure service in the foreground, each on its own TCP port unless HTTPS services [share a port](#share-a-port-among-https-services). By default, the portal and service listeners bind `127.0.0.1`; see the address options below. The portal speaks plain HTTP and advertises `127.0.0.1`. By default, Resource Manager, the sign-in authority, and Microsoft Graph speak HTTPS at `localhost`, with a certificate from the [installation root](manage-installation-root.md), and Key Vault and Azure DevOps speak plain HTTP at `localhost`. [`--addressing named`](#choose-the-addressing) serves Azure Double's own cloud instead, and an [origin option](#serve-a-listener-over-https) gives one service an HTTPS origin of its own. Before any listener starts, the command imports each tenant document given with [`--seed` or `AZURE_DOUBLE_SEED`](#load-tenants-at-start). When every listener accepts connections, the command prints each address and the Azure CLI cloud registration, then waits. Press Ctrl+C, or send SIGINT or SIGTERM, to stop every listener; the command then exits with status `0`.
 
 ## Default ports
 
@@ -28,14 +28,14 @@ $ timeout --preserve-status -s INT 2 ./target/debug/azure-double start
 Azure Double is running on this machine. It never stands in for Azure in production.
 
   Portal             http://127.0.0.1:7400/
-  Resource Manager   http://localhost:7401/
-  Sign-in authority  http://localhost:7402/
-  Microsoft Graph    http://localhost:7403/
+  Resource Manager   https://localhost:7401/
+  Sign-in authority  https://localhost:7402/
+  Microsoft Graph    https://localhost:7403/
   Key Vault          http://localhost:7404/
 
 To use the Azure CLI with Azure Double, register it as a cloud and select it:
 
-  az cloud register --name AzureDouble --endpoint-resource-manager http://localhost:7401/ --endpoint-active-directory http://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id http://localhost:7403/ --skip-endpoint-discovery
+  az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
   az cloud set --name AzureDouble
 
 Press Ctrl+C to stop.
@@ -43,14 +43,14 @@ $ echo "exit $?"
 exit 0
 ```
 
-For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. When `start` imports [seeds](#load-tenants-at-start), `tenants` lists them. Port `0` chooses a different port on each run.
+For scripts, `--output json` writes one JSON object when every listener is ready, instead of the banner. `endpoints` gives the URLs to pass to clients. Each `hosts` entry gives the service, scheme, advertised host, port, and `bind` array of socket addresses. When `start` imports [seeds](#load-tenants-at-start), `tenants` lists them. Port `0` chooses a different port on each run. A port option serves its listener over plain HTTP at `localhost`, so every service in this run speaks plain HTTP.
 
 ```console
 $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --authority-port 0 --graph-port 0 --key-vault-port 0 --output json
 {"endpoints":{"authority":"http://localhost:62785/","graph":"http://localhost:62786/","keyVault":"http://localhost:62787/","portal":"http://127.0.0.1:62783/","resourceManager":"http://localhost:62784/"},"hosts":[{"bind":["127.0.0.1"],"host":"127.0.0.1","port":62783,"scheme":"http","service":"portal"},{"bind":["127.0.0.1"],"host":"localhost","port":62784,"scheme":"http","service":"resourceManager"},{"bind":["127.0.0.1"],"host":"localhost","port":62785,"scheme":"http","service":"authority"},{"bind":["127.0.0.1"],"host":"localhost","port":62786,"scheme":"http","service":"graph"},{"bind":["127.0.0.1"],"host":"localhost","port":62787,"scheme":"http","service":"keyVault"}],"ready":true}
 ```
 
-Selecting the Azure DevOps listener adds `endpoints.devOps`. In default plain-HTTP mode, it advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
+Selecting the Azure DevOps listener adds `endpoints.devOps`. With `--devops-port`, it speaks plain HTTP and advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
 
 Selecting the Blob Storage listener with `--blob-port` or `--blob-origin` adds `endpoints.blob`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) name it by the host name `blob`.
 
@@ -82,16 +82,16 @@ $ ./target/debug/azure-double start --seed crates/azure-double-directory/tests/s
 Azure Double is running on this machine. It never stands in for Azure in production.
 
   Portal             http://127.0.0.1:7400/
-  Resource Manager   http://localhost:7401/
-  Sign-in authority  http://localhost:7402/
-  Microsoft Graph    http://localhost:7403/
+  Resource Manager   https://localhost:7401/
+  Sign-in authority  https://localhost:7402/
+  Microsoft Graph    https://localhost:7403/
   Key Vault          http://localhost:7404/
 
 Seeded tenants and the users who can sign in to them:
 
   Contoso Harness
     Tenant     96105bea-7666-4165-8e4e-220407addb9b
-    Authority  http://localhost:7402/96105bea-7666-4165-8e4e-220407addb9b
+    Authority  https://localhost:7402/96105bea-7666-4165-8e4e-220407addb9b
     Users      alex.admin@contoso.example
                gina.guest_fabrikam.example#EXT#@contoso.example
                nora.nested@contoso.example
@@ -250,6 +250,68 @@ The listener validates requests. Token issuance requires a provider route, which
 | The status and body of an App Service token request with a missing or wrong `X-IDENTITY-HEADER` | Unresolved: App Service documents no error response. The listener answers `401` with `invalid_request`, the VM page's [HTTP response reference](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token#http-response-reference) | None for App Service | Azure.Identity 1.21.0 with MSAL.NET 4.93.0, which reads `error` and `error_description` from [`ManagedIdentityErrorResponse.cs`](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ManagedIdentityErrorResponse.cs) |
 | IMDS requests sent to the address in `AZURE_POD_IDENTITY_AUTHORITY_HOST` | Loopback listener implemented; the [client probes](client-endpoints.md) tested the override against a stand-in. Microsoft Learn doesn't document the variable. | [MSAL.NET 4.93.0](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet/blob/4.93.0/src/client/Microsoft.Identity.Client/ManagedIdentity/ImdsManagedIdentitySource.cs), [MSAL Python 1.40.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/v1.40.0/msal/managed_identity.py) | MSAL.NET 4.93.0, Azure.Identity 1.21.0, MSAL Python 1.40.0, and azure-identity 1.27.1 in the stand-in probes |
 
+## Choose the addressing
+
+`--addressing` chooses how `start` names the services that have neither a port option nor an origin option. Both setups serve Resource Manager, the sign-in authority, and Microsoft Graph over HTTPS, and Azure Double's own cloud serves Key Vault over HTTPS too, with a certificate that `start` issues from the [installation root](manage-installation-root.md) and keeps in Azure Double's own state.
+
+| Setup | Option | Resource Manager | Sign-in authority | Microsoft Graph | Key Vault | Identities |
+|---|---|---|---|---|---|---|
+| The default | `--addressing localhost` | `https://localhost:7401/` | `https://localhost:7402/` | `https://localhost:7403/` | `http://localhost:7404/` | The public cloud's, such as the Resource Manager audience `https://management.core.windows.net/`; the cloud is named `AzureDouble` |
+| Azure Double's own cloud | `--addressing named` | `https://management.<suffix>:7401/` | `https://login.<suffix>:7402/` | `https://graph.<suffix>:7403/` | `https://<vault>.vault.<suffix>:7404/` | Derived from the suffix, such as the Resource Manager audience `https://management.<suffix>/`; the cloud is named after the suffix |
+
+`--name-suffix <suffix>` chooses the suffix of Azure Double's own cloud. It defaults to `azure-double.localhost` and must end in `.localhost`. Each suffix names its own cloud, so two instances with different suffixes register as different clouds. The suffix also bounds the [origin options](#serve-a-listener-over-https): every origin uses `localhost`, `127.0.0.1`, or a name under the suffix.
+
+`--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage and App Configuration are named per resource, such as `<account>.blob.core.windows.net` and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
+
+Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, or a trust store; a client without native `*.localhost` resolution uses the default.
+
+In this run, `start --addressing named` serves Azure Double's own cloud under `azure-double.localhost`, and `GET /metadata/endpoints` publishes its name, audience, and Key Vault suffix:
+
+```console
+$ azure-double start --addressing named
+Azure Double is running on this machine. It never stands in for Azure in production.
+
+  Portal             http://127.0.0.1:7400/
+  Resource Manager   https://management.azure-double.localhost:7401/
+  Sign-in authority  https://login.azure-double.localhost:7402/
+  Microsoft Graph    https://graph.azure-double.localhost:7403/
+  Key Vault          https://*.vault.azure-double.localhost:7404/
+
+To use the Azure CLI with Azure Double, register it as a cloud and select it:
+
+  az cloud register --name azure-double.localhost --endpoint-resource-manager https://management.azure-double.localhost:7401/ --endpoint-active-directory https://login.azure-double.localhost:7402 --endpoint-active-directory-resource-id https://management.azure-double.localhost/ --endpoint-microsoft-graph-resource-id https://graph.azure-double.localhost:7403/ --suffix-keyvault-dns .vault.azure-double.localhost:7404 --skip-endpoint-discovery
+  az cloud set --name azure-double.localhost
+
+Press Ctrl+C to stop.
+```
+
+```console
+$ eval "$(azure-double certificate env)"
+$ curl -sS "https://management.azure-double.localhost:7401/metadata/endpoints?api-version=2022-09-01"; echo
+{"authentication":{"audiences":["https://management.azure-double.localhost/"],"loginEndpoint":"https://login.azure-double.localhost:7402/"},"microsoftGraphResourceId":"https://graph.azure-double.localhost:7403/","name":"azure-double.localhost","resourceManager":"https://management.azure-double.localhost:7401/","suffixes":{"keyVaultDns":"vault.azure-double.localhost:7404"}}
+```
+
+`azure-double certificate names` prints the names the certificate of a start with that addressing covers, and changes nothing. It takes the same `--addressing` and `--name-suffix` options, and `--output json` prints a JSON array:
+
+```console
+$ azure-double certificate names
+localhost
+127.0.0.1
+::1
+$ azure-double certificate names --addressing named
+localhost
+127.0.0.1
+::1
+management.azure-double.localhost
+login.azure-double.localhost
+graph.azure-double.localhost
+*.vault.azure-double.localhost
+$ azure-double certificate names --addressing named --name-suffix other.localhost --output json
+["localhost","127.0.0.1","::1","management.other.localhost","login.other.localhost","graph.other.localhost","*.vault.other.localhost"]
+```
+
+A client trusts the root that issues the certificate with [`azure-double certificate env`, `export`, or `trust`](cli.md#manage-the-installation-root); until it does, it refuses the HTTPS listeners, as curl does with exit status `60`.
+
 ## Serve a listener over HTTPS
 
 Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
@@ -265,13 +327,13 @@ Give a service one of the following options in place of its port option. The [ma
 | Blob Storage | `--blob-origin <origin>` |
 | App Configuration | `--app-configuration-origin <origin>` |
 
-An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, a concrete name under `.localhost`, or `127.0.0.1`, where the listener binds. The Key Vault origin can also be a wildcard, one leading `*.` label before a concrete name under `.localhost`, such as `https://*.vault.azure-double.localhost`. The instance serves one vault: the Key Vault configuration's `vaultName` chooses its name under the wildcard, such as `contoso` for `contoso.vault.azure-double.localhost`, as [Configure the Key Vault listener](services/key-vault/configure.md) describes. The listener returns `421 Misdirected Request` if the connection cannot serve the requested host. For requests routed to Key Vault, an unsupported method gets `405 Method Not Allowed` and an unknown path gets `501 Not Implemented` before Key Vault checks the configured vault name. A supported Key Vault route at any other name under the wildcard then gets `421 Misdirected Request` from the vault and reads and changes nothing. Returned identifiers and links use the name in the request.
+An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, `127.0.0.1`, or a concrete name under the [name suffix](#choose-the-addressing), `azure-double.localhost` by default, where the listener binds. The Key Vault origin can also be a wildcard, one leading `*.` label before a concrete name under the name suffix, such as `https://*.vault.azure-double.localhost`. A wildcard directly under the suffix, such as `https://*.azure-double.localhost`, is refused, since its certificate would also cover the other services' names. The instance serves one vault: the Key Vault configuration's `vaultName` chooses its name under the wildcard, such as `contoso` for `contoso.vault.azure-double.localhost`, as [Configure the Key Vault listener](services/key-vault/configure.md) describes. The listener returns `421 Misdirected Request` if the connection cannot serve the requested host. For requests routed to Key Vault, an unsupported method gets `405 Method Not Allowed` and an unknown path gets `501 Not Implemented` before Key Vault checks the configured vault name. A supported Key Vault route at any other name under the wildcard then gets `421 Misdirected Request` from the vault and reads and changes nothing. Returned identifiers and links use the name in the request.
 
-Azure Double refuses public names, including public wildcards such as `*.vault.azure.net`, even if they resolve locally. It refuses `*.localhost`, a `*` anywhere but the whole first label, and a wildcard for any other listener. It does not look up the name or read or change the hosts file. The port defaults to 443, which may require privileges. Port `0` lets the operating system choose a free port; the banner and `--output json` report that port and the HTTPS origin.
+Azure Double refuses public names, including public wildcards such as `*.vault.azure.net`, even if they resolve locally. It refuses a `.localhost` name outside the name suffix, such as `graph.localhost`, and `*.localhost`, a Key Vault wildcard directly under the name suffix, a `*` anywhere but the whole first label, and a wildcard for any other listener. When a refused `.localhost` name has a counterpart under the name suffix, the message names it: `https://*.vault.localhost:0` gets `Use https://*.vault.azure-double.localhost:0 instead.` It does not look up the name or read or change the hosts file. The port defaults to 443, which may require privileges. Port `0` lets the operating system choose a free port; the banner and `--output json` report that port and the HTTPS origin.
 
-During the TLS handshake, the listener presents the operator's certificate for the requested local DNS name, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys, including an explicit certificate for `localhost`. The name follows the same rules as an origin's host, so it can be a local wildcard such as `*.vault.azure-double.localhost`, whose certificate must list that wildcard. A wildcard origin needs a certificate for the same wildcard; a certificate for one vault doesn't serve them all. Each HTTPS listener selects only certificates for the services it serves. See the [host certificate checks](design/certificates.md#host-certificates).
+During the TLS handshake, the listener presents the operator's certificate for the requested local DNS name, when supplied. Repeat `--host-certificate <name>=<certificate>,<key>` to supply PEM certificates and keys, including an explicit certificate for `localhost`. The name follows the same rules as an origin's host, so it can be a wildcard under the name suffix such as `*.vault.azure-double.localhost`, whose certificate must list that wildcard. A wildcard origin needs a certificate for the same wildcard; a certificate for one vault doesn't serve them all. Each HTTPS listener selects only certificates for the services it serves. See the [host certificate checks](design/certificates.md#host-certificates).
 
-Otherwise, the listener presents a fresh leaf from the installation root for `localhost`, `*.vault.azure-double.localhost`, and `127.0.0.1`, so it serves the wildcard Key Vault origin `https://*.vault.azure-double.localhost` with no certificate option. Other `.localhost` names need an explicit certificate from an issuer the client trusts. HTTPS startup creates the installation root if needed; HTTP-only startup does not. Trust the root for the client process with [`certificate env` or `certificate export`](cli.md#manage-the-installation-root).
+Otherwise, the listener presents a leaf that `start` issues from the installation root for `localhost`, `127.0.0.1`, `::1`, and each name that listener serves, including each of its origins' hosts and, on the Key Vault listener, `*.vault.<suffix>` for the vaults created through Resource Manager, so every origin under the name suffix, such as the wildcard Key Vault origin `https://*.vault.azure-double.localhost`, needs no certificate option. `start` keeps the leaf in Azure Double's own state and changes no trust store and no name resolution. [`azure-double certificate names`](#choose-the-addressing) prints the names the leaves cover for an addressing. HTTPS startup, which includes a plain `start`, creates the installation root if needed; a start whose every service has a port option serves only plain HTTP and does not. Trust the root for the client process with [`certificate env`, `certificate export`, or `certificate trust`](cli.md#manage-the-installation-root).
 
 This curl example validates the certificate with the exported installation root, without changing the system trust store. Run the commands in the same network namespace as Azure Double, and run curl from another shell while `start` is running. A successful handshake still gets HTTP `501` for an unrouted path.
 
@@ -281,17 +343,17 @@ $ curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' --cacert root.pem --re
 501
 ```
 
-A nonlocal or malformed origin, a port and origin for the same listener, or a local name without a suitable certificate is a usage error (exit `2`). IPv6 origins are not supported by this IPv4 listener. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
+A malformed origin, an origin outside `localhost`, `127.0.0.1`, and the name suffix, or a port and origin for the same listener is a usage error (exit `2`). IPv6 origins are not supported by this IPv4 listener. If the root or a certificate cannot be loaded, startup fails before binding any listener (exit `1`).
 
 ## Share a port among HTTPS services
 
 HTTPS origins with different concrete local names and the same nonzero port share a listener. Each listener presents only the configured certificates for its services, with the installation leaf as fallback. A shared listener routes by the request authority and the TLS server name. Unserved or mismatched targets receive `421 Misdirected Request`, including before the request body when the client waits for `100 Continue`. The request log records that answer as `misdirected`. The [startup JSON](#read-startup-output) lists each service separately even when they share a socket.
 
-Use `localhost`, `127.0.0.1`, or a concrete `.localhost` name with a certificate for that name, or for Key Vault a local wildcard such as `*.vault.azure-double.localhost`. An exact name takes precedence over a wildcard. Public DNS names, public wildcards, and automatic alternate host names are not accepted. No hosts-file or machine trust change is needed for a client that can supply the local URL and a process-scoped CA file.
+Use `localhost`, `127.0.0.1`, or a concrete name under the name suffix, or for Key Vault a wildcard under it such as `*.vault.azure-double.localhost`. An exact name takes precedence over a wildcard. Public DNS names, public wildcards, and automatic alternate host names are not accepted. No hosts-file or machine trust change is needed for a client that can supply the local URL and a process-scoped CA file.
 
 ## Choose the addresses that listeners bind
 
-By default, every listener binds `127.0.0.1`. An HTTPS listener also binds `::1` when available if any of its origins uses `localhost`, a valid, concrete DNS name under `.localhost`, or a local wildcard such as `*.vault.azure-double.localhost`. An origin that names `127.0.0.1` alone does not add `::1`. Only programs on the same machine can reach these default bindings. `--bind <address>` makes every listener except the portal's and the managed identity listener bind the IP address it names, in place of the defaults. Repeat it to bind more than one address. `0.0.0.0` stands for every IPv4 address on the machine, and `::` for every IPv6 address. A listener binds the same port on each address, and its IPv6 sockets accept only IPv6 connections, so `0.0.0.0` and `::` can share a port. To keep loopback as well, name it too, as in `--bind 127.0.0.1 --bind <address>`.
+By default, every listener binds `127.0.0.1`. An HTTPS listener also binds `::1` when available if any of its origins uses `localhost`, a concrete name under the name suffix, or a wildcard under it such as `*.vault.azure-double.localhost`. An origin that names `127.0.0.1` alone does not add `::1`. Only programs on the same machine can reach these default bindings. `--bind <address>` makes every listener except the portal's and the managed identity listener bind the IP address it names, in place of the defaults. Repeat it to bind more than one address. `0.0.0.0` stands for every IPv4 address on the machine, and `::` for every IPv6 address. A listener binds the same port on each address, and its IPv6 sockets accept only IPv6 connections, so `0.0.0.0` and `::` can share a port. To keep loopback as well, name it too, as in `--bind 127.0.0.1 --bind <address>`.
 
 The portal's listener binds `127.0.0.1` whatever `--bind` names, because it serves the [management API](management.md), which has no authentication. Any program that reaches the management API can change the tenant data and the fault rules of the running Azure Double ([CWE-306: Missing Authentication for Critical Functionality](https://cwe.mitre.org/data/definitions/306.html)).
 
@@ -353,7 +415,7 @@ To [discover the local endpoints](services/arm/README.md), give the Azure CLI on
 |---|---|---|
 | `--endpoint-resource-manager` | The Resource Manager listener | Every request to Azure Resource Manager |
 | `--endpoint-active-directory` | The sign-in authority listener, without a trailing slash, as the Azure CLI writes the public cloud's authority | `az login` and every token request |
-| `--endpoint-active-directory-resource-id` | `https://management.core.windows.net/`, the first Resource Manager audience of the cloud profile, which `GET /metadata/endpoints` publishes first too and Resource Manager accepts | The audience of the tokens that the Azure CLI [requests](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py#L141) for Resource Manager |
+| `--endpoint-active-directory-resource-id` | The first Resource Manager audience of the cloud profile: `https://management.core.windows.net/` by default, and `https://management.<suffix>/` for Azure Double's own cloud, which `GET /metadata/endpoints` publishes first too and Resource Manager accepts | The audience of the tokens that the Azure CLI [requests](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/_profile.py#L141) for Resource Manager |
 | `--endpoint-microsoft-graph-resource-id` | The Microsoft Graph listener | Both the address and the token audience of the requests that [`az ad` and `az role`](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/_msgrpah/_graph_client.py#L36-L44) send to Microsoft Graph |
 | `--suffix-keyvault-dns` | Only for a wildcard Key Vault origin such as `https://*.vault.azure-double.localhost:7404`: the part after `*`, such as `.vault.azure-double.localhost:7404`, the suffix that `GET /metadata/endpoints` publishes. Any other Key Vault origin leaves it out | The address of a vault that a Key Vault data-plane command names with `--vault-name`, the name followed by the suffix |
 
@@ -365,11 +427,11 @@ When you skip discovery, `az cloud register` [requires](https://github.com/Azure
   az cloud update --name AzureDouble --skip-endpoint-discovery --cloud-config "@mhsm.json"
   ```
 
-  Here `mhsm.json` contains `{"suffixes": {"mhsmDns": ".managedhsm.invalid"}}`.
+  Here `mhsm.json` contains `{"suffixes": {"mhsmDns": ".managedhsm.invalid"}}`. Under `--addressing named`, the cloud is named after the name suffix, so use it in place of `AzureDouble`, such as `--name azure-double.localhost`.
 - When the cloud names no extension mirror, the Azure CLI reads extension information from its public defaults, as it does with public Azure. A command that installs or updates an extension, such as `az extension add` or the first run of `az interactive`, reads the [extension index](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/extension/_index.py#L11-L36). A command that the Azure CLI doesn't recognize, such as a misspelled one, reads the [extension command list](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/extension/dynamic_install.py#L17-L33) to find an extension that provides it, downloading the list again when its cached copy is missing or more than ten days old.
 
 With a wildcard Key Vault origin such as `https://*.vault.azure-double.localhost:7404`, the printed registration adds `--suffix-keyvault-dns .vault.azure-double.localhost:7404`, the suffix that `GET /metadata/endpoints` publishes, so a vault named `contoso` is `contoso.vault.azure-double.localhost:7404`. Any other Key Vault origin is one address, not a suffix for vault names, so the registration leaves `--suffix-keyvault-dns` out. Key Vault data-plane commands also need the client to trust the installation root. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).
 
-`az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` doesn't sign in against the plain-HTTP sign-in authority listener. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach Azure Double over TLS.
+`az login` needs HTTPS as well. The Azure CLI [passes](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli-core/azure/cli/core/auth/identity.py#L80-L110) the `--endpoint-active-directory` value, followed by a tenant, to MSAL for Python as its authority. MSAL for Python 1.39.0, the version that Azure CLI 2.94.1 installs, [raises an error](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/authority.py#L260-L281) for an authority whose scheme isn't `https`, so `az login` doesn't sign in against a plain-HTTP sign-in authority listener, such as one given `--authority-port`. [Clients that refuse HTTP](design/values.md#clients-that-refuse-http) describes how released clients reach Azure Double over TLS.
 
 A managed identity isn't part of a cloud's configuration, so the printed command doesn't register one. `az login --identity` gets its token through the managed identity client of MSAL for Python. In [version 1.39.0](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L427-L472), that client first looks for the settings of Service Fabric (`IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, and `IDENTITY_SERVER_THUMBPRINT`), App Service (`IDENTITY_ENDPOINT` and `IDENTITY_HEADER`), Azure Machine Learning (`MSI_ENDPOINT` and `MSI_SECRET`), and [Azure Arc](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L385-L395) (`IDENTITY_ENDPOINT` and `IMDS_ENDPOINT`, or an installed Arc agent), and asks the endpoint the first one it finds names. Only when none is present does it [ask the Azure Instance Metadata Service](https://github.com/AzureAD/microsoft-authentication-library-for-python/blob/20fd4d9f541bcdf21f5d371648004b1548b15e63/msal/managed_identity.py#L482-L493) at `http://169.254.169.254`, or the origin that the `AZURE_POD_IDENTITY_AUTHORITY_HOST` environment variable names.

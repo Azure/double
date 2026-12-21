@@ -3,6 +3,7 @@
 //! that root.
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::TcpStream;
@@ -78,18 +79,59 @@ pub fn client(root: &CertificateDer<'static>) -> Arc<ClientConfig> {
 
 /// Sends `GET path` over TLS to `localhost` on `port`, and returns the status code and the body.
 pub fn get(client: &Arc<ClientConfig>, port: u16, path: &str) -> (u16, Vec<u8>) {
-    let name = ServerName::try_from("localhost").expect("a server name");
-    let connection = ClientConnection::new(Arc::clone(client), name).expect("a client connection");
+    get_at(client, "localhost", port, path)
+}
+
+/// Sends `GET path` over TLS to `name` on `port`, connecting to 127.0.0.1, as a client that
+/// resolves `name` to loopback does, and returns the status code and the body.
+pub fn get_at(client: &Arc<ClientConfig>, name: &str, port: u16, path: &str) -> (u16, Vec<u8>) {
+    let (status, _, body) = exchange_at(client, name, port, path);
+    (status, body)
+}
+
+/// Sends `GET path` as [`get_at`] does, and returns the status code, the header block and the
+/// body.
+pub fn exchange_at(
+    client: &Arc<ClientConfig>,
+    name: &str,
+    port: u16,
+    path: &str,
+) -> (u16, String, Vec<u8>) {
+    request_at(client, name, port, "GET", path, &[], &[])
+}
+
+/// Sends `method path` with `headers` and `body` over TLS to `name` on `port`, connecting to
+/// 127.0.0.1, as a client that resolves `name` to loopback does, and returns the status code, the
+/// header block and the body.
+pub fn request_at(
+    client: &Arc<ClientConfig>,
+    name: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> (u16, String, Vec<u8>) {
+    let server_name = ServerName::try_from(name.to_owned()).expect("a server name");
+    let connection =
+        ClientConnection::new(Arc::clone(client), server_name).expect("a client connection");
     let socket = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
     socket
         .set_read_timeout(Some(HANG_LIMIT))
         .expect("the timeout is valid");
     let mut stream = StreamOwned::new(connection, socket);
-    write!(
-        stream,
-        "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap_or_else(|error| panic!("{path}: the TLS request is sent: {error}"));
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {name}:{port}\r\n");
+    for (header, value) in headers {
+        write!(head, "{header}: {value}\r\n").expect("a String takes any text");
+    }
+    if !body.is_empty() {
+        write!(head, "Content-Length: {}\r\n", body.len()).expect("a String takes any text");
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(body))
+        .unwrap_or_else(|error| panic!("{path}: the TLS request is sent: {error}"));
     let mut response = Vec::new();
     match stream.read_to_end(&mut response) {
         // A server may close the connection without a TLS close_notify once it has answered.
@@ -101,10 +143,11 @@ pub fn get(client: &Arc<ClientConfig>, port: u16, path: &str) -> (u16, Vec<u8>) 
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
         .unwrap_or_else(|| panic!("{path}: a header block"));
-    let status = String::from_utf8_lossy(&response[..end])
+    let head = String::from_utf8_lossy(&response[..end]).into_owned();
+    let status = head
         .split(' ')
         .nth(1)
         .and_then(|code| code.parse().ok())
         .unwrap_or_else(|| panic!("{path}: a status code"));
-    (status, response[end + 4..].to_vec())
+    (status, head, response[end + 4..].to_vec())
 }

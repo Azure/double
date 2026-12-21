@@ -21,10 +21,12 @@ pub enum HostCertificateError {
         /// The name as given.
         name: String,
     },
-    /// The name is not a local DNS name.
+    /// The name is not one Azure Double serves under the name suffix.
     NonLocalName {
         /// The name as given.
         name: String,
+        /// The name suffix of the run.
+        suffix: String,
     },
     /// A file could not be read or does not hold valid PEM.
     Unreadable {
@@ -100,9 +102,9 @@ impl fmt::Display for HostCertificateError {
                 f,
                 "host certificate for {name}: only the installation root certifies local names"
             ),
-            Self::NonLocalName { name } => write!(
+            Self::NonLocalName { name, suffix } => write!(
                 f,
-                "host certificate for {name}: the name must use localhost or a .localhost subdomain"
+                "host certificate for {name}: the name must be localhost or a name under {suffix}, the name suffix"
             ),
             Self::Unreadable { name, path, source } => write!(
                 f,

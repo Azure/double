@@ -54,11 +54,11 @@ fn is_vault_name(name: &str) -> bool {
 }
 
 /// Whether a configuration's `vaultName` fits the Key Vault listener's `origin`. Under a wildcard
-/// origin such as `https://*.vault.azure-double.localhost:7404/` the name is required, because it chooses the
-/// one name under the wildcard that the instance serves, and follows Azure's vault naming rules.
-/// Under a concrete origin the origin's host names the vault, so a name is optional and, when
-/// given, equals the host's first label in any case, whatever Azure's rules say of that label.
-/// Without an origin there is no host to match, so a name follows Azure's rules.
+/// origin such as `https://*.vault.azure-double.localhost:7404/` the name is required, because it
+/// chooses the one name under the wildcard that the instance serves, and follows Azure's vault
+/// naming rules. Under a concrete origin the origin's host names the vault, so a name is optional
+/// and, when given, equals the host's first label in any case, whatever Azure's rules say of that
+/// label. Without an origin there is no host to match, so a name follows Azure's rules.
 pub(crate) fn accepts_vault_name(origin: Option<&str>, name: Option<&serde_json::Value>) -> bool {
     let parts = origin.and_then(Parts::of);
     let wildcard = parts
@@ -116,22 +116,25 @@ pub(crate) fn served_host(origin: &str, vault_name: Option<&str>) -> Option<Stri
     }
 }
 
-/// The resource every vault name under a wildcard `origin` shares: the origin without its `*.` label,
-/// such as `https://vault.azure-double.localhost:7404` for `https://*.vault.azure-double.localhost:7404/`, as every
-/// public-cloud vault shares `https://vault.azure.net`. Released clients accept a challenge only
-/// when the vault's host is under the challenge resource's host, so the vault can't name its own
-/// host there. `None` for a concrete origin.
+/// The resource every vault name under a wildcard `origin` shares: the origin without its `*.`
+/// label, such as `https://vault.azure-double.localhost:7404` for
+/// `https://*.vault.azure-double.localhost:7404/`, as every public-cloud vault shares
+/// `https://vault.azure.net`. Released clients accept a challenge only when the vault's host is
+/// under the challenge resource's host, so the vault can't name its own host there. `None` for a
+/// concrete origin.
 pub(crate) fn wildcard_resource(origin: &str) -> Option<String> {
     let Parts { scheme, host, tail } = Parts::of(origin)?;
     let suffix = host.strip_prefix("*.")?;
     let port = tail.split('/').next().unwrap_or_default();
     Some(format!("{scheme}://{}{port}", suffix.to_ascii_lowercase()))
 }
+
 /// The origin of the vault that `call` reaches, given the Key Vault listener's `origin`. Under a
-/// wildcard origin such as `https://*.vault.azure-double.localhost:7404/` the vault's name from the request's
-/// target takes the place of the `*`, in lowercase, so identifiers and links name the vault the
-/// client reached, as the public cloud serves each vault at `<vault-name>.vault.azure.net`. Any
-/// other origin, or a target that the wildcard doesn't match, leaves the origin as it is.
+/// wildcard origin such as `https://*.vault.azure-double.localhost:7404/` the vault's name from the
+/// request's target takes the place of the `*`, in lowercase, so identifiers and links name the
+/// vault the client reached, as the public cloud serves each vault at
+/// `<vault-name>.vault.azure.net`. Any other origin, or a target that the wildcard doesn't match,
+/// leaves the origin as it is.
 pub(crate) fn vault_origin<'a>(origin: &'a str, call: &Call<'_>) -> Cow<'a, str> {
     with_vault(origin, call.request)
 }

@@ -26,6 +26,7 @@ mod vault_origin;
 mod vaults;
 
 pub use declaration::declaration;
+pub use vaults::vault_host;
 
 const DOCUMENT: Field = Field {
     name: "document",
@@ -260,15 +261,23 @@ impl KeyVault {
         format!("{}secrets/{name}", self.origin(call))
     }
 
-    /// The scheme and host (no port, no trailing slash) this vault's own listener answers requests
-    /// on, derived from `call.origins` rather than any fixed string, so the bearer challenge's
-    /// `resource`/`scope` and the token audience the vault accepts match whatever loopback host the
-    /// client actually used (`localhost`, `127.0.0.1`, or any other host the product binds). A vault
-    /// under `DEFAULT_SUFFIX`, such as one created through the Resource Manager, challenges for the
-    /// suffix's origin instead, because a released client accepts a challenge only for a parent of
-    /// the name it called. Under a wildcard origin every vault shares the parent resource that
+    /// The scheme and host, with the origin's port when it has one, that this vault's bearer
+    /// challenge names as its `resource` and that the vault accepts as a token audience. It
+    /// derives from `call.origins` rather than any fixed string, so it matches whatever loopback
+    /// host the client used (`localhost`, `127.0.0.1`, or any other host the product binds).
+    ///
+    /// Under a wildcard origin every vault shares the parent resource that
     /// [`vault_origin::wildcard_resource`] gives, as public-cloud vaults share
-    /// `https://vault.azure.net`, so a released client's default challenge verification accepts it.
+    /// `https://vault.azure.net`. Any other vault under the cloud profile's suffix
+    /// (`DEFAULT_SUFFIX` under the public profile) challenges for its own name without its first
+    /// label the same way, so a vault at `<vault>.vault.<suffix>` challenges for `vault.<suffix>`,
+    /// as a public vault at `<vault>.vault.azure.net` does for `vault.azure.net`; a vault created
+    /// through the Resource Manager is one of them. That is the DNS suffix a client registers for
+    /// the wildcard origin, and Azure PowerShell asks for Key Vault tokens for it. Released clients
+    /// accept a challenge resource only when the vault's host ends with a dot followed by the
+    /// resource's host. Python compares the two with their ports
+    /// ([`_validate_challenge_resource`](https://github.com/Azure/azure-sdk-for-python/blob/3ccd4b2c0c59326bd139347a9c969b53614c2420/sdk/keyvault/azure-keyvault-secrets/azure/keyvault/secrets/_shared/challenge_auth_policy.py#L155-L167)),
+    /// so the resource keeps the origin's port.
     pub(crate) fn audience(&self, call: &Call<'_>) -> String {
         if let Some(resource) = call
             .origins
@@ -282,20 +291,26 @@ impl KeyVault {
             .parse()
             .expect("the vault's own configured/bound origin is a valid URI");
         let host = origin.host().unwrap_or("localhost");
-        let suffix = azure_double_provider::cloud::DEFAULT_SUFFIX;
-        if host
+        let suffix = call
+            .origins
+            .cloud()
+            .suffix
+            .as_deref()
+            .unwrap_or(azure_double_provider::cloud::DEFAULT_SUFFIX);
+        let under_suffix = host
             .strip_suffix(suffix)
-            .is_some_and(|name| name.ends_with('.'))
-        {
-            return format!(
-                "{}://{suffix}{}",
-                origin.scheme_str().unwrap_or("https"),
+            .and_then(|name| name.strip_suffix('.'))
+            .is_some_and(|name| !name.is_empty());
+        let scheme = origin.scheme_str().unwrap_or("https");
+        match host.split_once('.') {
+            Some((_, parent)) if under_suffix => format!(
+                "{scheme}://{parent}{}",
                 origin
                     .port_u16()
                     .map_or_else(String::new, |port| format!(":{port}")),
-            );
+            ),
+            _ => format!("{scheme}://{host}"),
         }
-        format!("{}://{}", origin.scheme_str().unwrap_or("https"), host)
     }
 
     fn input(&self, call: &Call<'_>) -> Result<Value, Response> {
@@ -497,7 +512,7 @@ impl Provider for KeyVault {
             // A created vault keeps its endpoint, so the configured vault can't take its host.
             if let Some(served) = call.origins.get(Host::KeyVault).and_then(|origin| {
                 vault_origin::served_host(origin, document.get("vaultName").and_then(Value::as_str))
-            }) && vaults::holds_host(self, &served)
+            }) && vaults::holds_host(self, call.origins, &served)
             {
                 return Err(ManagementError::invalid_input(format!(
                     "The vault name is already in use: a vault created through the Resource Manager serves {served}. Choose another vaultName, or delete that vault first."

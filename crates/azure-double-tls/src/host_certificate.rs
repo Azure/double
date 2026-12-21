@@ -11,7 +11,7 @@ use rustls::sign::CertifiedKey;
 use rustls::{Error as TlsError, InconsistentKeys};
 use webpki::EndEntityCert;
 
-use crate::local_names::{covers_dns_name, is_local_dns_name, is_local_wildcard_name};
+use crate::local_names::{covers_dns_name, is_local_wildcard_name, is_served_name};
 
 mod error;
 
@@ -67,9 +67,11 @@ impl HostCertificate {
         Self::load_dns(name, dns, wildcard, certificate, key)
     }
 
-    /// Loads an explicit certificate for `localhost`, a concrete name below `.localhost`, or one
-    /// leading `*.` label before such a name, such as `*.vault.azure-double.localhost` for every vault. A
-    /// wildcard name needs a certificate that lists the same wildcard.
+    /// Loads an explicit certificate for a name Azure Double serves under the name suffix
+    /// `suffix`, as [`crate::is_served_name`] decides: `localhost`, a concrete name below
+    /// `.<suffix>`, or one leading `*.` label before such a name, such as
+    /// `*.vault.azure-double.localhost` for every vault. A wildcard name needs a certificate that
+    /// lists the same wildcard.
     ///
     /// # Errors
     ///
@@ -77,15 +79,17 @@ impl HostCertificate {
     /// in [`Self::load`].
     pub fn load_local(
         name: &str,
+        suffix: &str,
         certificate: &Path,
         key: &Path,
     ) -> Result<Self, HostCertificateError> {
-        let wildcard = is_local_wildcard_name(name);
-        if !wildcard && !is_local_dns_name(name) {
+        if !is_served_name(name, suffix) {
             return Err(HostCertificateError::NonLocalName {
                 name: name.to_owned(),
+                suffix: suffix.to_owned(),
             });
         }
+        let wildcard = is_local_wildcard_name(name);
         let dns = Self::dns_name(name.strip_prefix("*.").unwrap_or(name))?;
         Self::load_dns(name.to_ascii_lowercase(), dns, wildcard, certificate, key)
     }
@@ -221,6 +225,7 @@ mod tests {
 
     const GRAPH: &str = "graph.microsoft.com";
     const VAULTS: &str = "*.vault.azure.net";
+    const SUFFIX: &str = "azure-double.localhost";
 
     fn load(
         directory: &ScratchDirectory,
@@ -408,26 +413,35 @@ mod tests {
         let wildcard = OperatorAuthority::new().issue(&["*.vault.azure-double.localhost"]);
         let certificate = directory.write("certificate.pem", &wildcard.certificate);
         let key = directory.write("key.pem", &wildcard.key);
-        let host =
-            HostCertificate::load_local("*.Vault.azure-double.localhost", &certificate, &key)
-                .unwrap();
+        let host = HostCertificate::load_local(
+            "*.Vault.azure-double.localhost",
+            SUFFIX,
+            &certificate,
+            &key,
+        )
+        .unwrap();
         assert_eq!(host.name(), "*.vault.azure-double.localhost");
 
         let one = OperatorAuthority::new().issue(&["contoso.vault.azure-double.localhost"]);
         let certificate = directory.write("one.pem", &one.certificate);
         let key = directory.write("one-key.pem", &one.key);
-        let refused =
-            HostCertificate::load_local("*.vault.azure-double.localhost", &certificate, &key);
+        let refused = HostCertificate::load_local(
+            "*.vault.azure-double.localhost",
+            SUFFIX,
+            &certificate,
+            &key,
+        );
         assert!(
             matches!(refused, Err(HostCertificateError::NameNotCovered { .. })),
             "{refused:?}"
         );
         for name in [
             "*.localhost",
+            "*.vault.localhost",
             "*.vault.azure.net",
             "*.*.vault.azure-double.localhost",
         ] {
-            let refused = HostCertificate::load_local(name, &certificate, &key);
+            let refused = HostCertificate::load_local(name, SUFFIX, &certificate, &key);
             assert!(
                 matches!(refused, Err(HostCertificateError::NonLocalName { .. })),
                 "{name}: {refused:?}"

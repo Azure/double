@@ -2,7 +2,7 @@
 
 You can create a vault through Azure Double's local Resource Manager, the same way you'd create one in Azure. Each vault you create gets its own local endpoint in `properties.vaultUri`, such as `https://sample-vault.vault.azure-double.localhost:7404/`. Hand that address to a released `SecretClient` and it works with the vault's secrets on your machine. When you delete the vault, its endpoint stops serving it.
 
-Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key Vault listener's scheme and port. [RFC 6761, section 6.3](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves names under `localhost` for the loopback address, so a client never reaches a real Azure host and you don't edit a hosts file. Your resolver has to apply that rule, though. On Linux, glibc's `myhostname` module does it when `/etc/nsswitch.conf` lists it, as in `hosts: files myhostname`. A minimal container image may not have that file at all. If a client reports that it can't resolve the vault's name, check this setting first.
+Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key Vault listener's scheme and port. Under [Azure Double's own cloud](../../start-azure-double.md#choose-the-addressing), it's a name under `vault.<suffix>` instead, such as `https://sample-vault.vault.team.localhost:7404/` with `--name-suffix team.localhost`. [RFC 6761, section 6.3](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) reserves names under `localhost` for the loopback address, so a client never reaches a real Azure host and you don't edit a hosts file. Your resolver has to apply that rule, though. On Linux, glibc's `myhostname` module does it when `/etc/nsswitch.conf` lists it, as in `hosts: files myhostname`. A minimal container image may not have that file at all. If a client reports that it can't resolve the vault's name, check this setting first.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
      --authority-origin https://localhost:7402 --key-vault-origin https://localhost:7404
    ```
 
-   Vault endpoints use the listener's port whatever host its origin names. The listener must answer names under `vault.azure-double.localhost`: an origin of its own, as above, or a wildcard origin such as `https://*.vault.azure-double.localhost:7404`. A create on a listener that shares its port with another host under concrete names, or whose wildcard origin is for another suffix such as `https://*.keys.localhost:7404`, answers `400 BadRequest` and creates no vault, because the listener couldn't serve the vault's endpoint.
+   Vault endpoints use the listener's port whatever host its origin names. The listener must answer names under `vault.azure-double.localhost`, or `vault.<suffix>` under Azure Double's own cloud: an origin of its own, as above, or a wildcard origin such as `https://*.vault.azure-double.localhost:7404`. A create on a listener that shares its port with another host under concrete names, or whose wildcard origin is for another suffix such as `https://*.keys.localhost:7404`, answers `400 BadRequest` and creates no vault, because the listener couldn't serve the vault's endpoint.
 
 2. Trust Azure Double's installation root in the shell that runs your client, so the client accepts the HTTPS listeners' certificates with its normal checks. In Bash, run `eval "$(azure-double certificate env)"`. See [Trust the root in one shell](../../manage-installation-root.md#trust-the-root-in-one-shell).
 
@@ -28,14 +28,14 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
      "servicePrincipals": [
        {"id": "33333333-3333-4333-8333-333333333333", "appId": "22222222-2222-4222-8222-222222222222"},
        {"id": "55555555-5555-4555-8555-555555555555", "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
-        "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://azure-double.localhost:7404"]},
+        "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://vault.azure-double.localhost:7404"]},
        {"id": "77777777-7777-4777-8777-777777777777", "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013",
         "servicePrincipalNames": ["797f4846-ba00-4fd7-ba43-dac1f8f63013", "https://localhost:7401", "https://localhost:7401/"]}
      ]
    }
    ```
 
-   The Resource Manager service principal is required: without it, the authority can't issue the Resource Manager token of step 4. Its `servicePrincipalNames` list the local Resource Manager address, with and without its final slash, as [Read a subscription](../arm/README.md#read-a-subscription) describes. The Key Vault service principal lists `https://azure-double.localhost:7404`, the Key Vault listener's scheme and port on the parent name `azure-double.localhost`, so the authority issues tokens for the vault endpoints. The application's service principal, `33333333-3333-4333-8333-333333333333`, is the object the access policy below names.
+   The Resource Manager service principal is required: without it, the authority can't issue the Resource Manager token of step 4. Its `servicePrincipalNames` list the local Resource Manager address, with and without its final slash, as [Read a subscription](../arm/README.md#read-a-subscription) describes. The Key Vault service principal lists `https://vault.azure-double.localhost:7404`, the Key Vault listener's scheme and port on `vault.azure-double.localhost`, the parent of every vault name, so the authority issues tokens for the vault endpoints. Under Azure Double's own cloud, list `vault.<suffix>` instead, such as `https://vault.team.localhost:7404`. The application's service principal, `33333333-3333-4333-8333-333333333333`, is the object the access policy below names.
 
 4. Get a Resource Manager token from the local authority, with the scope `797f4846-ba00-4fd7-ba43-dac1f8f63013/.default` or the Resource Manager origin followed by `/.default`:
 
@@ -46,7 +46,7 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
      sed -E 's/.*"access_token":"([^"]+)".*/\1/')
    ```
 
-   A token for the secrets uses the scope `https://azure-double.localhost:7404/.default` the same way.
+   A token for the secrets uses the scope `https://vault.azure-double.localhost:7404/.default` the same way.
 
 ## Create a vault
 
@@ -134,10 +134,10 @@ Pass `properties.vaultUri` to the client as the vault URL. The first request wit
 
 ```http
 HTTP/1.1 401 Unauthorized
-WWW-Authenticate: Bearer authorization="https://localhost:7402/11111111-1111-4111-8111-111111111111", resource="https://azure-double.localhost:7404", scope="https://azure-double.localhost:7404/.default"
+WWW-Authenticate: Bearer authorization="https://localhost:7402/11111111-1111-4111-8111-111111111111", resource="https://vault.azure-double.localhost:7404", scope="https://vault.azure-double.localhost:7404/.default"
 ```
 
-The client then gets a token for `https://azure-double.localhost:7404/.default` and repeats the request. Secret operations work as they do on the [configured vault](README.md#what-it-emulates), including the `400 BadParameter` answer to an authorized request at a data-plane api-version the vault doesn't serve, or without one, before the request runs. Each identifier starts with the vault's own address, for example `https://sample-vault.vault.azure-double.localhost:7404/secrets/sample-secret/99d5ce0269034a1d8b22e2d06180d4dc`.
+The client then gets a token for `https://vault.azure-double.localhost:7404/.default` and repeats the request. Secret operations work as they do on the [configured vault](README.md#what-it-emulates), including the `400 BadParameter` answer to an authorized request at a data-plane api-version the vault doesn't serve, or without one, before the request runs. Each identifier starts with the vault's own address, for example `https://sample-vault.vault.azure-double.localhost:7404/secrets/sample-secret/99d5ce0269034a1d8b22e2d06180d4dc`.
 
 Requests to the listener's own origin, such as `https://localhost:7404/`, still reach the configured vault. They don't reach a created vault. A name under `vault.azure-double.localhost` that no created vault holds answers `421 Misdirected Request` with a plain-text body that names the host, before any token check, because no vault on the listener serves it ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)). Under a wildcard origin such as `https://*.vault.azure-double.localhost:7404`, a created vault's name reaches the created vault. A vault's host never moves to another vault: creating a vault with the configured vault's [`vaultName`](configure.md) answers `409 VaultAlreadyExists`, and configuring `vaultName` as the name of a created vault answers `400 InvalidInput`, so each keeps serving its own secrets under its own access. Any other name the wildcard matches is answered as the configured vault answers it: the configured `vaultName` reaches the configured vault, and every other name answers `421`. If that origin is itself a name under `vault.azure-double.localhost`, such as `https://contoso.vault.azure-double.localhost:7404`, you can't create a vault named `contoso`: its endpoint would be the listener's own host.
 

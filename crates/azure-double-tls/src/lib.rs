@@ -3,8 +3,8 @@
 //! - [`InstallationRoot`] is a certificate authority unique to one installation. Its X.509 name
 //!   constraints limit it to `localhost` and the loopback addresses, and its key comes from the
 //!   operating system's random source.
-//! - [`InstallationRoot::issue_authority_leaf`] issues the server certificate for the authority
-//!   host.
+//! - [`InstallationRoot::issue_leaf`] issues the server certificate a listener presents for
+//!   `localhost`, the loopback addresses, and the names it serves.
 //! - [`HostCertificate`] loads a certificate an operator supplies. Service startup uses its
 //!   local DNS loader.
 //! - [`HostResolver`] picks the certificate for each handshake from the server name, and
@@ -49,7 +49,7 @@ mod trust_root;
 
 pub use host_certificate::{HostCertificate, HostCertificateError};
 pub use host_name::{host_matches, preferred_for};
-pub use local_names::{authority_leaf_covers, is_local_dns_name, is_local_wildcard_name};
+pub use local_names::{is_local_dns_name, is_local_wildcard_name, is_served_name, leaf_names};
 pub use powershell::powershell_string;
 #[cfg(any(unix, windows))]
 pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, PublishedCertificate};

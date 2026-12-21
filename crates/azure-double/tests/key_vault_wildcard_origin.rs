@@ -1,8 +1,8 @@
-//! Runs `azure-double start` with the wildcard Key Vault origin `https://*.vault.azure-double.localhost`, as
-//! the public cloud serves each vault at `<vault-name>.vault.azure.net`, and checks that a client
-//! that trusts only the installation root sets and gets a secret through the configured vault's
-//! name, and that every other name under the wildcard gets `421`. Tokens come from the product's
-//! own authority.
+//! Runs `azure-double start` with the wildcard Key Vault origin
+//! `https://*.vault.azure-double.localhost`, as the public cloud serves each vault at
+//! `<vault-name>.vault.azure.net`, and checks that a client that trusts only the installation root
+//! sets and gets a secret through the configured vault's name, and that every other name under the
+//! wildcard gets `421`. Tokens come from the product's own authority.
 
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]

@@ -12,6 +12,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::{Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
@@ -100,16 +101,17 @@ pub(crate) enum Transport {
     /// Plain HTTP for one host, whose origin is `http://<address>:<port>/` for the listener's
     /// first address, as [`advertised_http_name`] writes it.
     Http(Host),
-    /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve
-    /// to one of the listener's addresses. A host can be listed with more than one name; its
-    /// origin is `https://<name>:<port>/` for the first. A name may be a wildcard, such as
-    /// `*.keys.azure-double.localhost`, for every name one label under it. A listener whose hosts are all one
-    /// host answers every request with it. A listener with more chooses by the name each request
-    /// targets. `tls` presents an operator's certificate only for the names in `hosts`. `roots`
-    /// holds the DER of the installation root that the listener's own certificates chain to, and of
-    /// each root an operator named with `--trust-root`, which every provider trusts when it calls a
-    /// host with [`Origins::fetch`] or its own client. `certificates` holds each
-    /// operator's certificate, DER encoded, with its name, which a provider trusts for that name.
+    /// HTTPS for each host in `hosts`, which clients reach at the name given with it and resolve to
+    /// one of the listener's addresses. A host can be listed with more than one name; its origin is
+    /// `https://<name>:<port>/` for the first. A name may be a wildcard, such as
+    /// `*.keys.azure-double.localhost`, for every name one label under it. A listener whose hosts
+    /// are all one host answers every request with it. A listener with more chooses by the name
+    /// each request targets. `tls` presents an operator's certificate only for the names in
+    /// `hosts`. `roots` holds the DER of the installation root that the listener's own certificates
+    /// chain to, and of each root an operator named with `--trust-root`, which every provider
+    /// trusts when it calls a host with [`Origins::fetch`] or its own client. `certificates` holds
+    /// each operator's certificate, DER encoded, with its name, which a provider trusts for that
+    /// name.
     Https {
         hosts: Vec<(Host, String)>,
         tls: TlsAcceptor,
@@ -150,7 +152,8 @@ impl From<io::Error> for Failure {
 /// the operating system pick a free port. Before any provider's route is tried, each provider's
 /// [`Provider::intercept`] gets a chance to answer the request, such as a fault rule that
 /// answers with `429 Too Many Requests`. `services` supplies the request log and the authorizer
-/// used by each provider call. `identity_header` is the App Service secret, if enabled.
+/// used by each provider call. `identity_header` is the App Service secret, if enabled. `cloud`
+/// is the cloud profile every provider call reads, such as the audiences a token must name.
 ///
 /// Every listener is bound before anything else happens, so when one can't be, nothing has been
 /// reported ready. `ready` then receives the origin of each host and, for each listener in the
@@ -163,6 +166,7 @@ pub(crate) fn run(
     catalog: Catalog,
     services: Services,
     identity_header: Option<String>,
+    cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let runtime = runtime::Builder::new_current_thread()
@@ -175,6 +179,7 @@ pub(crate) fn run(
         catalog,
         services,
         identity_header,
+        cloud,
         ready,
     ));
     // Provider calls run on the blocking pool, and dropping the runtime would wait for each one
@@ -249,6 +254,7 @@ async fn serve(
     catalog: Catalog,
     services: Services,
     identity_header: Option<String>,
+    cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
     let roots = roots(&listeners);
@@ -300,6 +306,7 @@ async fn serve(
         Routes::new(providers),
         catalog,
         origins(served)
+            .with_cloud(cloud)
             .with_roots(roots)
             .with_certificates(certificates),
         providers.to_vec(),

@@ -6,11 +6,11 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use azure_double_provider::cloud::{CloudProfile, DEFAULT_SUFFIX};
 use azure_double_provider::{Host, usage_error};
-use azure_double_tls::{
-    authority_leaf_covers, host_matches, is_local_dns_name, is_local_wildcard_name,
-};
+use azure_double_tls::is_served_name;
 
+use super::super::addressing::{default_host, name_suffix};
 use super::managed_identity::{self, HttpOrigin};
 use super::origin::{HostCertificateFiles, HttpsOrigin};
 use super::{Arguments, HELP_COMMAND, SERVICES, usage_problem};
@@ -52,6 +52,8 @@ pub(super) struct Plan {
     pub(super) services: Vec<String>,
     /// The tenant documents `--seed` names, in order.
     pub(super) seeds: Vec<PathBuf>,
+    /// The cloud profile `--addressing` and `--name-suffix` choose.
+    pub(super) cloud: CloudProfile,
 }
 
 /// Checks the arguments and plans the listeners, as [`plan_services`] does, then adds the managed
@@ -90,10 +92,11 @@ pub(super) fn plan(mut arguments: Arguments) -> Result<Plan, io::Result<ExitCode
     Ok(plan)
 }
 
-/// Checks that the arguments name one port for each service, a certificate for each HTTPS host,
-/// and addresses that don't overlap, then puts each service on its own listener, except that HTTPS
-/// services with the same port and different hosts share one. The plan it returns has no managed
-/// identity listener.
+/// Checks that the arguments name one port for each service, names Azure Double serves, and
+/// addresses that don't overlap, then puts each service on its own listener, except that HTTPS
+/// services with the same port and different hosts share one. A service with neither a port nor
+/// an origin option gets the origin its addressing gives it, if any. The plan it returns has no
+/// managed identity listener.
 fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
     let Arguments {
         ports,
@@ -105,18 +108,36 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         binds,
         seeds,
         portal_bind,
+        addressing,
         ..
     } = arguments;
-    let (origin_options, origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) = origins
-        .into_iter()
-        .map(|origin| {
-            origin.map_or((None, None), |(option, origin)| {
-                (Some(option), Some(origin))
+    let cloud = addressing
+        .profile()
+        .map_err(|problem| usage_problem(&problem))?;
+    let (origin_options, mut origins): (Vec<Option<&'static str>>, Vec<Option<HttpsOrigin>>) =
+        origins
+            .into_iter()
+            .map(|origin| {
+                origin.map_or((None, None), |(option, origin)| {
+                    (Some(option), Some(origin))
+                })
             })
-        })
-        .unzip();
-    if let Some(problem) = origin_problem(&ports, &origin_options, &origins, &host_certificates) {
+            .unzip();
+    if let Some(problem) = origin_problem(
+        &ports,
+        &origin_options,
+        &origins,
+        &host_certificates,
+        name_suffix(&cloud),
+    ) {
         return Err(usage_problem(&problem));
+    }
+    for (index, service) in SERVICES.iter().enumerate() {
+        if ports[index].is_some() || origins[index].is_some() {
+            continue;
+        }
+        origins[index] = default_host(&cloud, service.host)
+            .and_then(|host| HttpsOrigin::parse(&format!("https://{host}:{}", service.port)));
     }
     if !trust_roots.is_empty() && origins.iter().all(Option::is_none) {
         return Err(usage_problem(
@@ -129,9 +150,43 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         .zip(&origin_options)
         .map(|(service, option)| option.unwrap_or(service.option))
         .collect();
+    let (listeners, listener_of) = assign_listeners(&ports, &origins, &chosen_by)?;
+    if let Some(problem) = overlap(&binds) {
+        return Err(usage_problem(&problem));
+    }
+    Ok(Plan {
+        listeners,
+        origins,
+        listener_of,
+        chosen_by,
+        host_certificates,
+        trust_roots,
+        managed_identity: None,
+        identity_header: None,
+        json,
+        request_log,
+        binds,
+        portal_bind,
+        services: Vec::new(),
+        seeds,
+        cloud,
+    })
+}
+
+/// The listeners, and the index of each service's listener in them.
+type Assigned = (Vec<ListenerPlan>, Vec<Option<usize>>);
+
+/// The listeners the services need, and the listener of each service: each service gets its own,
+/// except that HTTPS services with the same port and different hosts share one. Azure DevOps,
+/// which runs only when asked for, has none without a port or an origin.
+fn assign_listeners(
+    ports: &[Option<u16>],
+    origins: &[Option<HttpsOrigin>],
+    chosen_by: &[&'static str],
+) -> Result<Assigned, io::Result<ExitCode>> {
     let mut listeners: Vec<ListenerPlan> = Vec::new();
     let mut listener_of = Vec::with_capacity(SERVICES.len());
-    for (index, (service, port)) in SERVICES.iter().zip(ports).enumerate() {
+    for (index, (service, &port)) in SERVICES.iter().zip(ports).enumerate() {
         let origin = origins[index].as_ref();
         if service.opt_in && port.is_none() && origin.is_none() {
             listener_of.push(None);
@@ -173,31 +228,15 @@ fn plan_services(arguments: Arguments) -> Result<Plan, io::Result<ExitCode>> {
         listeners[at].services.push(index);
         listener_of.push(Some(at));
     }
-    if let Some(problem) = overlap(&binds) {
-        return Err(usage_problem(&problem));
-    }
-    Ok(Plan {
-        listeners,
-        origins,
-        listener_of,
-        chosen_by,
-        host_certificates,
-        trust_roots,
-        managed_identity: None,
-        identity_header: None,
-        json,
-        request_log,
-        binds,
-        portal_bind,
-        services: Vec::new(),
-        seeds,
-    })
+    Ok((listeners, listener_of))
 }
 
 /// Why the origin options can't serve their services, if they can't: an origin option and a port
 /// option both set one listener, a host certificate has no HTTPS listener to serve it on, or an
-/// origin names a host that no certificate covers. Only the Key Vault origin may be a wildcard,
-/// such as `https://*.vault.azure-double.localhost`, under which the vault answers at the name its
+/// origin or a host certificate names a host Azure Double doesn't serve. Azure Double serves
+/// `localhost`, `127.0.0.1` as an origin, and names under the name suffix `suffix`, and the
+/// installation root certifies each of them. Only the Key Vault origin may be a wildcard, such as
+/// `https://*.vault.azure-double.localhost`, under which the vault answers at the name its
 /// configuration gives it, as each vault has its own name under `vault.azure.net` in the public
 /// cloud.
 fn origin_problem(
@@ -205,6 +244,7 @@ fn origin_problem(
     origin_options: &[Option<&'static str>],
     origins: &[Option<HttpsOrigin>],
     host_certificates: &[HostCertificateFiles],
+    suffix: &str,
 ) -> Option<String> {
     for (service, (port, option)) in SERVICES.iter().zip(ports.iter().zip(origin_options)) {
         if let (Some(_), Some(option)) = (port, option) {
@@ -223,32 +263,74 @@ fn origin_problem(
     }
     for (service, origin) in SERVICES.iter().zip(origins) {
         let Some(origin) = origin else { continue };
-        let wildcard = service.host == Host::KeyVault && is_local_wildcard_name(&origin.host);
-        if origin.host != "127.0.0.1" && !is_local_dns_name(&origin.host) && !wildcard {
+        let wildcard = origin.host.starts_with("*.");
+        if service.host == Host::KeyVault
+            && origin
+                .host
+                .strip_prefix("*.")
+                .is_some_and(|rest| rest.eq_ignore_ascii_case(suffix))
+        {
+            let port = if origin.port == 443 {
+                String::new()
+            } else {
+                format!(":{}", origin.port)
+            };
             return Some(format!(
-                "The {} origin {} must use localhost, a concrete .localhost subdomain, or 127.0.0.1.",
+                "The {} origin {} would cover every name under {suffix}, the name suffix, \
+                 including the other services' names. Use https://*.vault.{suffix}{port} instead.",
                 service.listener, origin.given
             ));
         }
-        if !certified(&origin.host, host_certificates) {
+        let served = origin.host == "127.0.0.1" || is_served_name(&origin.host, suffix);
+        if !served || (wildcard && service.host != Host::KeyVault) {
+            let instead = if wildcard && service.host != Host::KeyVault {
+                None
+            } else {
+                name_under_suffix(&origin.host, suffix)
+            };
+            let instead = instead.map_or_else(String::new, |host| {
+                let port = if origin.port == 443 {
+                    String::new()
+                } else {
+                    format!(":{}", origin.port)
+                };
+                format!(" Use https://{host}{port} instead.")
+            });
             return Some(format!(
-                "The {} origin {} names a host Azure Double has no certificate for. Give its \
-                 certificate with --host-certificate {}=<certificate>,<key>, or use localhost or \
-                 127.0.0.1.",
-                service.listener, origin.given, origin.host
+                "The {} origin {} must use localhost, 127.0.0.1, or a name under {suffix}, the \
+                 name suffix.{instead}",
+                service.listener, origin.given
             ));
         }
     }
     if let Some(files) = host_certificates
         .iter()
-        .find(|files| !is_local_dns_name(&files.name) && !is_local_wildcard_name(&files.name))
+        .find(|files| !is_served_name(&files.name, suffix))
     {
+        let instead = name_under_suffix(&files.name, suffix)
+            .map_or_else(String::new, |name| format!(" Use {name} instead."));
         return Some(format!(
-            "--host-certificate name {} must use localhost or a concrete .localhost subdomain.",
+            "--host-certificate name {} must be localhost or a name under {suffix}, the name \
+             suffix.{instead}",
             files.name
         ));
     }
     None
+}
+
+/// The name under the name suffix `suffix` that takes the place of `name`, a name under
+/// `.localhost` that Azure Double doesn't serve, if one does: its labels before `.localhost`, or
+/// before the default suffix, then `suffix`. For `*.vault.localhost` it's
+/// `*.vault.azure-double.localhost` under the default suffix.
+fn name_under_suffix(name: &str, suffix: &str) -> Option<String> {
+    let name = name.to_ascii_lowercase();
+    let labels = name
+        .strip_suffix(DEFAULT_SUFFIX)
+        .and_then(|labels| labels.strip_suffix('.'))
+        .or_else(|| name.strip_suffix(".localhost"))
+        .filter(|labels| !labels.is_empty() && *labels != "*" && name != suffix)?;
+    let instead = format!("{labels}.{suffix}");
+    is_served_name(&instead, suffix).then_some(instead)
 }
 
 /// Why two of the addresses `--bind` names can't both be bound, if any two can't. A listener binds
@@ -279,60 +361,11 @@ fn overlap(binds: &[IpAddr]) -> Option<String> {
     None
 }
 
-/// Whether Azure Double has a certificate for an origin's host. The installation root's leaf
-/// covers `localhost`, `127.0.0.1`, each vault name under `vault.azure-double.localhost`, and the wildcard
-/// `*.vault.azure-double.localhost` itself. Other names need a certificate for that host, or for a wildcard
-/// that matches it. A wildcard origin needs a certificate for the same wildcard, since a
-/// certificate for one vault doesn't serve every vault.
-fn certified(host: &str, host_certificates: &[HostCertificateFiles]) -> bool {
-    authority_leaf_covers(host)
-        || host_certificates
-            .iter()
-            .any(|files| host_matches(&files.name, host))
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::IpAddr;
-    use std::path::PathBuf;
 
-    use super::{HostCertificateFiles, certified, overlap};
-
-    fn certificate(name: &str) -> HostCertificateFiles {
-        HostCertificateFiles {
-            name: name.to_owned(),
-            certificate: PathBuf::from("host.pem"),
-            key: PathBuf::from("host.key"),
-        }
-    }
-
-    #[test]
-    fn the_installation_root_certifies_localhost_and_its_address() {
-        assert!(certified("localhost", &[]));
-        assert!(certified("127.0.0.1", &[]));
-        assert!(!certified("graph.microsoft.com", &[]));
-    }
-
-    #[test]
-    fn an_explicit_local_certificate_matches_its_concrete_name() {
-        let certificates = [certificate("graph.azure-double.localhost")];
-        assert!(certified("graph.azure-double.localhost", &certificates));
-        assert!(!certified("other.azure-double.localhost", &certificates));
-    }
-
-    #[test]
-    fn a_wildcard_origin_needs_the_same_wildcard_in_the_leaf_or_a_certificate() {
-        assert!(certified("*.vault.azure-double.localhost", &[]));
-        assert!(!certified("*.keys.azure-double.localhost", &[]));
-        assert!(!certified(
-            "*.keys.azure-double.localhost",
-            &[certificate("contoso.keys.azure-double.localhost")]
-        ));
-        let wildcard = [certificate("*.keys.azure-double.localhost")];
-        assert!(certified("*.keys.azure-double.localhost", &wildcard));
-        assert!(certified("contoso.keys.azure-double.localhost", &wildcard));
-        assert!(!certified("a.b.keys.azure-double.localhost", &wildcard));
-    }
+    use super::overlap;
 
     fn addresses(list: &[&str]) -> Vec<IpAddr> {
         list.iter()

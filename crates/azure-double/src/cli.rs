@@ -10,6 +10,7 @@ use crate::banner;
 use crate::environment::{Environment, Variable};
 use crate::management::Catalog;
 
+mod addressing;
 mod certificate;
 mod change;
 mod client;

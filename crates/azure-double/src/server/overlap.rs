@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::Method;
 use azure_double_provider::{Bytes, Call, Host, Provider, Response, Route, Standard};
 
@@ -88,6 +89,7 @@ fn start() -> SocketAddr {
                 authorizer: Arc::new(Standard),
             },
             None,
+            CloudProfile::public(),
             ready,
         )
     });

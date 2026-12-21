@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
 use azure_double_keyvault::KeyVault;
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::header::WWW_AUTHENTICATE;
 use azure_double_provider::{
     Ask, Authorizer, Bytes, Call, Decision, Gate, Host, Manage, Origins, Provider, Reason, Record,
@@ -261,6 +262,28 @@ fn a_response_reports_the_recovery_level_it_was_authorized_with() {
     );
 }
 
+/// A vault that a tenant and an authority are configured for, named `contoso`, the one name it
+/// answers under a wildcard origin.
+fn contoso() -> KeyVault {
+    let directory = Arc::new(Directory::new());
+    let tenant = json!({"organization": {"id": TENANT}});
+    directory
+        .import(tenant.as_object().expect("an object"), None)
+        .expect("the tenant imports");
+    let vault = KeyVault::with_clock(directory, ServiceClock::new());
+    configure(
+        &vault,
+        json!({
+            "tenant": TENANT,
+            "authority": "http://127.0.0.1:7499/",
+            "vaultName": "contoso",
+            "grants": {},
+        }),
+        None,
+    );
+    vault
+}
+
 /// With the standard gate a request that carries no token gets the vault's own `401` and its
 /// challenge, and nothing is stored.
 #[test]
@@ -296,6 +319,92 @@ fn the_standard_gate_gives_a_request_without_a_token_the_vaults_own_challenge() 
         read.status(),
         http::StatusCode::NOT_FOUND,
         "nothing was set"
+    );
+}
+
+/// Under Azure Double's own cloud with a suffix other than the default, a vault reached at
+/// `<vault>.vault.<suffix>` challenges for `vault.<suffix>` with the vault's port, as a public
+/// vault at `<vault>.vault.azure.net` challenges for `vault.azure.net`.
+#[test]
+fn a_vault_under_another_suffix_challenges_for_that_suffix() {
+    let vault = contoso();
+    let gate = Gate::standard();
+    let origins = Origins::new(vec![(
+        Host::KeyVault,
+        "https://*.vault.other.localhost:7404/".to_owned(),
+    )])
+    .with_cloud(CloudProfile::azure_double("other.localhost").expect("a valid suffix"));
+    let request = http::Request::builder()
+        .method(http::Method::GET)
+        .uri("/secrets/s1?api-version=7.5")
+        .header("host", "contoso.vault.other.localhost:7404")
+        .body(Bytes::new())
+        .expect("a valid request");
+
+    let response = vault.handle(&Call::new(
+        "get-secret",
+        &[("name", "s1".to_owned())],
+        &request,
+        &origins,
+        &gate,
+    ));
+
+    assert_eq!(response.status(), http::StatusCode::UNAUTHORIZED);
+    let challenge = response
+        .headers()
+        .get(WWW_AUTHENTICATE)
+        .expect("a challenge")
+        .to_str()
+        .expect("text");
+    assert!(
+        challenge.contains(
+            r#"resource="https://vault.other.localhost:7404", scope="https://vault.other.localhost:7404/.default""#
+        ),
+        "{challenge}"
+    );
+}
+
+/// A vault under the suffix challenges for its own name without the vault's label, the DNS
+/// suffix a client registers for the wildcard origin, whatever label the wildcard sits under.
+#[test]
+fn a_vault_challenges_for_the_dns_suffix_its_wildcard_registers() {
+    let vault = contoso();
+    let gate = Gate::standard();
+    let origins = Origins::new(vec![(
+        Host::KeyVault,
+        "https://*.keys.other.localhost:7404/".to_owned(),
+    )])
+    .with_cloud(CloudProfile::azure_double("other.localhost").expect("a valid suffix"));
+    let request = http::Request::builder()
+        .method(http::Method::GET)
+        .uri("/secrets/s1?api-version=7.5")
+        .header("host", "contoso.keys.other.localhost:7404")
+        .body(Bytes::new())
+        .expect("a valid request");
+
+    let response = vault.handle(&Call::new(
+        "get-secret",
+        &[("name", "s1".to_owned())],
+        &request,
+        &origins,
+        &gate,
+    ));
+
+    assert_eq!(response.status(), http::StatusCode::UNAUTHORIZED);
+    let challenge = response
+        .headers()
+        .get(WWW_AUTHENTICATE)
+        .expect("a challenge")
+        .to_str()
+        .expect("text");
+    assert!(
+        challenge.contains(&format!(
+            r#"resource="https://{0}", scope="https://{0}/.default""#,
+            origins
+                .key_vault_dns_suffix()
+                .expect("a wildcard origin has a DNS suffix")
+        )),
+        "{challenge}"
     );
 }
 

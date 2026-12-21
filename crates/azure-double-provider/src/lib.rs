@@ -311,12 +311,12 @@ impl Host {
 
 /// The origin at which each running host is reached, such as `http://127.0.0.1:7401/`.
 ///
-/// Azure services put their own and each other's addresses in responses: a sign-in authority
-/// names its token endpoint in its discovery document, and a list response links to its next
-/// page. A provider builds those addresses from these origins, which are the addresses the
-/// listeners actually bound, rather than from a request's `Host` header. A wildcard origin keeps
-/// its wildcard, such as `https://*.keys.azure-double.localhost/`, and a provider puts a name such as the
-/// vault's in place of the `*`.
+/// Azure services put their own and each other's addresses in responses: a sign-in authority names
+/// its token endpoint in its discovery document, and a list response links to its next page. A
+/// provider builds those addresses from these origins, which are the addresses the listeners
+/// actually bound, rather than from a request's `Host` header. A wildcard origin keeps its
+/// wildcard, such as `https://*.keys.azure-double.localhost/`, and a provider puts a name such as
+/// the vault's in place of the `*`.
 ///
 /// The origins also carry the root certificates that Azure Double trusts, and the certificates an
 /// operator gave for host names, so that a provider can call another host with [`Origins::fetch`],
@@ -345,6 +345,15 @@ impl Origins {
             certificates: Vec::new(),
             cloud: CloudProfile::default(),
         }
+    }
+
+    /// Records the cloud whose identities the running hosts serve: the audiences they accept and
+    /// the values the cloud metadata publishes. Without it, the hosts serve
+    /// [`CloudProfile::public`].
+    #[must_use]
+    pub fn with_cloud(mut self, cloud: CloudProfile) -> Self {
+        self.cloud = cloud;
+        self
     }
 
     /// The cloud whose identities the running hosts serve.
