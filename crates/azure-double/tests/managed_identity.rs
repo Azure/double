@@ -17,6 +17,7 @@ use crate::support::instance;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
+use std::thread;
 
 use serde_json::{Value, json};
 
@@ -115,8 +116,61 @@ fn the_listener_listens_on_the_address_its_origin_names() {
     let (status, head, _) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
     assert_eq!(status, 501, "{head}");
     assert!(
-        TcpStream::connect(("127.0.0.1", port)).is_err(),
-        "nothing listens on 127.0.0.1:{port}"
+        !answers_at(&ready, "127.0.0.1", port),
+        "the listener doesn't answer at 127.0.0.1:{port}"
+    );
+}
+
+/// Another program can listen on 127.0.0.1 at the port number the listener has on 127.0.0.2, as
+/// another test's server can while the tests run in parallel. A connection there then succeeds,
+/// and the answer can match this listener's byte for byte, so only the instance's own request log
+/// tells the two apart.
+#[test]
+fn another_listener_at_the_same_port_on_another_address_isnt_this_one() {
+    let other = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+    let port = other.local_addr().expect("a bound address").port();
+    let origin = format!("http://127.0.0.2:{port}/");
+    let mut server = start_server(&["--managed-identity-origin", &origin]);
+    let ready = server.ready();
+    assert_eq!(endpoint(&ready), origin, "{ready}");
+
+    let (status, head, body) = request("127.0.0.2", port, IMDS_TOKEN, &[("Metadata", "true")]);
+    assert_eq!(status, 501, "{head}");
+    let mut answer = format!("{head}\r\n\r\n").into_bytes();
+    answer.extend(&body);
+    // Three connections: the bare connection, the IMDS request, and the probe.
+    let imitator = thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut stream, _) = other.accept().expect("the other listener accepts");
+            stream
+                .set_read_timeout(Some(HANG_LIMIT))
+                .expect("the timeout is valid");
+            let mut received = Vec::<u8>::new();
+            let mut chunk = [0; 1024];
+            while !received.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => received.extend(&chunk[..read]),
+                }
+            }
+            // The bare connection is closed before this answer arrives.
+            let _ = stream.write_all(&answer);
+        }
+    });
+
+    // A bare connection succeeds here, so it can't say what listens.
+    TcpStream::connect(("127.0.0.1", port)).expect("the other listener accepts");
+    let (other_status, _, other_body) =
+        request("127.0.0.1", port, IMDS_TOKEN, &[("Metadata", "true")]);
+    assert_eq!((other_status, other_body), (status, body));
+    assert!(
+        !answers_at(&ready, "127.0.0.1", port),
+        "the listener doesn't answer at 127.0.0.1:{port}"
+    );
+    imitator.join().expect("the other listener answers");
+    assert!(
+        answers_at(&ready, "127.0.0.2", port),
+        "the listener answers at 127.0.0.2:{port}"
     );
 }
 
@@ -618,6 +672,48 @@ fn port_of(address: &str, endpoint: &str) -> u16 {
         .and_then(|rest| rest.strip_suffix('/'))
         .and_then(|port| port.parse().ok())
         .unwrap_or_else(|| panic!("{endpoint} is http://{address}:<port>/"))
+}
+
+/// Whether the instance that reported `ready` answers on its managed identity listener at
+/// `address:port`. A connection alone doesn't say: the tests run in parallel, and another
+/// listener can hold the same port number at another address. So this sends a request whose path
+/// names `address` and looks for that path in the instance's request log. The instance records a
+/// request before it answers, so once the connection ends the log holds the request if the
+/// instance received it.
+fn answers_at(ready: &Value, address: &str, port: u16) -> bool {
+    let probe = format!("/listener-probe/{address}");
+    let Ok(mut stream) = TcpStream::connect((address, port)) else {
+        return false;
+    };
+    stream
+        .set_read_timeout(Some(HANG_LIMIT))
+        .expect("the timeout is valid");
+    let text = format!(
+        "GET {probe} HTTP/1.1\r\nHost: {address}:{port}\r\nContent-Length: 0\r\nConnection: \
+         close\r\n\r\n"
+    );
+    // Another listener can refuse the request or never answer; only the log decides.
+    if stream.write_all(text.as_bytes()).is_ok() {
+        let _ = stream.read_to_end(&mut Vec::new());
+    }
+    drop(stream);
+
+    let portal = ready["endpoints"]["portal"]
+        .as_str()
+        .expect("a portal endpoint");
+    let (status, head, body) = request(
+        "127.0.0.1",
+        port_of("127.0.0.1", portal),
+        "/api/management/requests?host=managedIdentity",
+        &[],
+    );
+    assert_eq!(status, 200, "{head}");
+    let entries: Value = serde_json::from_slice(&body).expect("the log is JSON");
+    entries
+        .as_array()
+        .expect("the log is a list")
+        .iter()
+        .any(|entry| entry["path"] == probe)
 }
 
 /// The `401` for an App Service token request without the secret: the documented managed identity
