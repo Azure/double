@@ -1,53 +1,61 @@
-//! The fragment that a link can name in a Markdown file, as GitHub gives it.
+//! The fragment that a link can name in a Markdown file.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::lines::{closing, outside_code};
+use pulldown_cmark::{Event, Tag, TagEnd};
+
+use crate::parser;
 
 /// Returns each fragment that a link can name in a Markdown file.
 ///
-/// A fragment is the one GitHub gives each heading, or an `id` of an HTML
-/// element or a `name` of an `<a>` element. A heading is a line that starts with one to six `#`, or a
-/// line of text above a line of `=` or `-`, and it can be in a block quote.
-/// Lines in a code block are no heading.
+/// A fragment is the slug of a heading, or an `id` of an HTML element or a
+/// `name` of an `<a>` element. The page is read as `CommonMark`, so a heading
+/// is an ATX heading (`#` to `######`) or a setext heading (text above `=` or
+/// `-`) wherever `CommonMark` finds one, including in a list item or a block
+/// quote, and a line in a code block or an HTML block is no heading.
 #[must_use]
 pub fn anchors(text: &str) -> HashSet<String> {
     let mut found = HashSet::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
-    let lines = outside_code(text);
-    // A label that the page defines makes `[text][label]` a link, whose label
-    // a reader doesn't see. Labels match in any case.
-    let labels: HashSet<String> = lines
-        .iter()
-        .filter(|(_, line)| definition(line).is_some())
-        .filter_map(|(_, line)| line.strip_prefix('[')?.split_once("]:"))
-        .map(|(label, _)| label.trim().to_lowercase())
-        .collect();
-    for (index, (_, line)) in lines.iter().enumerate() {
-        found.extend(explicit(line));
-        let line = unquoted(line);
-        let title = line.trim_start_matches('#');
-        let level = line.len() - title.len();
-        let title =
-            if (1..=6).contains(&level) && (title.is_empty() || title.starts_with([' ', '\t'])) {
-                title.trim().trim_end_matches('#').trim_end()
-            } else if !line.is_empty()
-                && lines
-                    .get(index + 1)
-                    .is_some_and(|(_, next)| underline(unquoted(next)))
-            {
-                line.trim_end()
-            } else {
-                continue;
-            };
-        let slug = slug(title, &labels);
-        let count = seen.entry(slug.clone()).or_default();
-        found.insert(if *count == 0 {
-            slug
-        } else {
-            format!("{slug}-{count}")
-        });
-        *count += 1;
+    let mut heading: Option<String> = None;
+    let mut images = 0_usize;
+    let mut comment = false;
+    for event in parser(text) {
+        match event {
+            Event::Start(Tag::Heading { .. }) => heading = Some(String::new()),
+            Event::End(TagEnd::Heading(_)) => {
+                let Some(title) = heading.take() else {
+                    continue;
+                };
+                let slug = slug(&title);
+                let count = seen.entry(slug.clone()).or_default();
+                found.insert(if *count == 0 {
+                    slug
+                } else {
+                    format!("{slug}-{count}")
+                });
+                *count += 1;
+            }
+            // An image shows no text, so its description is no part of a slug.
+            Event::Start(Tag::Image { .. }) => images += 1,
+            Event::End(TagEnd::Image) => images -= 1,
+            Event::Text(text) | Event::Code(text) if images == 0 => {
+                if let Some(title) = heading.as_mut() {
+                    title.push_str(&text);
+                }
+            }
+            // An HTML comment shows nothing, so an `id` in it names nothing. A comment
+            // that opens an HTML block runs to the end of the block.
+            Event::Html(html) => {
+                comment = comment || html.trim_start().starts_with("<!--");
+                if !comment {
+                    found.extend(explicit(&html));
+                }
+            }
+            Event::End(TagEnd::HtmlBlock) => comment = false,
+            Event::InlineHtml(html) if !html.starts_with("<!--") => found.extend(explicit(&html)),
+            _ => {}
+        }
     }
     found
 }
@@ -82,319 +90,26 @@ pub fn definition(line: &str) -> Option<String> {
     (titled && !target.is_empty()).then(|| target.to_owned())
 }
 
-/// Returns the line without the `>` markers of a block quote.
-fn unquoted(line: &str) -> &str {
-    line.trim_start_matches(['>', ' '])
-}
-
-/// Whether the line makes the text above it a heading: `=` or `-` alone,
-/// once or more.
-fn underline(line: &str) -> bool {
-    let line = line.trim_end();
-    !line.is_empty() && (line.chars().all(|c| c == '=') || line.chars().all(|c| c == '-'))
-}
-
-/// Returns the fragment GitHub gives a heading: its text as a reader sees it,
-/// in lowercase, with each space as `-`, and without any character other than
-/// a letter, a digit, `-`, or `_`.
+/// Returns the slug of a heading whose text a reader sees as `title`: in
+/// lowercase, with each space as `-`, and without any character other than a
+/// letter, a digit, `-`, or `_`.
 ///
-/// A link's target, the label of a reference link, which is one of `labels`,
-/// an HTML tag or comment, and the `_` that marks emphasis aren't text a reader
-/// sees. Whether an `_` marks emphasis follows `CommonMark`'s flanking rules,
-/// so the `_` in `snake_case` and both in `foo__bar` stay. A backslash before
-/// punctuation makes it text. A character reference, such as `&amp;`, is the
-/// character it names, and an autolink, such as `<https://example.com>`, is
-/// its address. Inside a code span, every character is text. A heading that
-/// repeats an earlier one gets `-1`, `-2`, and so on, which `anchors` adds.
-fn slug(heading: &str, labels: &HashSet<String>) -> String {
-    fn push(slug: &mut String, character: char) {
+/// `title` holds the text of the heading's text and code spans, so markup
+/// that a reader doesn't see is already gone: emphasis marks, a link's target,
+/// the label of a reference link, HTML tags, and backslash escapes, while a
+/// character reference is the character it names. A heading that repeats an
+/// earlier slug gets `-1`, `-2`, and so on, which `anchors` adds.
+fn slug(title: &str) -> String {
+    let mut slug = String::new();
+    for character in title.chars() {
         if character.is_alphanumeric() || matches!(character, '-' | '_') {
             slug.extend(character.to_lowercase());
         } else if character == ' ' {
             slug.push('-');
         }
     }
-    let mut slug = String::new();
-    for piece in emphasized(visible(heading, labels)) {
-        match piece {
-            Piece::Text(character) => push(&mut slug, character),
-            Piece::Run(run) => (0..run.left).for_each(|_| slug.push('_')),
-        }
-    }
     slug
 }
-
-/// A part of a heading as a reader sees it: a character of text, or a run of
-/// `_` that can mark emphasis.
-#[derive(Clone, Copy)]
-enum Piece {
-    Text(char),
-    Run(Run),
-}
-
-/// A run of `_` outside code.
-#[derive(Clone, Copy)]
-struct Run {
-    /// How many `_` the run has.
-    length: usize,
-    /// How many of them no emphasis has used yet; these are text.
-    left: usize,
-    /// Whether the run can open emphasis.
-    open: bool,
-    /// Whether the run can close emphasis.
-    close: bool,
-}
-
-/// Returns the pieces of the heading that a reader can see, with each run of
-/// `_` outside code kept whole for `emphasized` to read.
-fn visible(heading: &str, labels: &HashSet<String>) -> Vec<Piece> {
-    let mut pieces = Vec::new();
-    let mut rest = heading;
-    while let Some(character) = rest.chars().next() {
-        let before = heading[..heading.len() - rest.len()].chars().next_back();
-        if character == '`' {
-            let run = rest.len() - rest.trim_start_matches('`').len();
-            let body = &rest[run..];
-            if let Some(end) = closing(body, run) {
-                let code = &body[..end];
-                // One space inside each end of a code span isn't shown.
-                let code = code
-                    .strip_prefix(' ')
-                    .and_then(|code| code.strip_suffix(' '))
-                    .filter(|code| !code.trim().is_empty())
-                    .unwrap_or(code);
-                pieces.extend(code.chars().map(Piece::Text));
-                rest = &body[end + run..];
-                continue;
-            }
-            pieces.extend(rest[..run].chars().map(Piece::Text));
-            rest = body;
-            continue;
-        }
-        if character == '_' {
-            let length = rest.len() - rest.trim_start_matches('_').len();
-            let after = rest[length..].chars().next();
-            let (open, close) = flanking(before, after);
-            pieces.push(Piece::Run(Run {
-                length,
-                left: length,
-                open,
-                close,
-            }));
-            rest = &rest[length..];
-            continue;
-        }
-        rest = &rest[character.len_utf8()..];
-        if character == '\\'
-            && let Some(escaped) = rest.chars().next().filter(char::is_ascii_punctuation)
-        {
-            pieces.push(Piece::Text(escaped));
-            rest = &rest[escaped.len_utf8()..];
-        } else if character == ']' && rest.starts_with('(') {
-            rest = rest.find(')').map_or("", |end| &rest[end + 1..]);
-        } else if character == ']'
-            && let Some(label) = rest.strip_prefix('[')
-            && let Some(end) = label.find(']')
-            && labels.contains(&label[..end].trim().to_lowercase())
-        {
-            rest = &label[end + 1..];
-        } else if character == '&'
-            && let Some((named, length)) = character_reference(rest)
-        {
-            pieces.push(Piece::Text(named));
-            rest = &rest[length..];
-        } else if character == '<'
-            && let Some(length) = autolink(rest)
-        {
-            pieces.extend(rest[..length].chars().map(Piece::Text));
-            rest = &rest[length + 1..];
-        } else if character == '<'
-            && let Some(length) = html(rest)
-        {
-            rest = &rest[length..];
-        } else {
-            pieces.push(Piece::Text(character));
-        }
-    }
-    pieces
-}
-
-/// Returns whether a run of `_` between the characters `before` and `after`
-/// can open and can close emphasis, by `CommonMark`'s flanking rules. The
-/// start and the end of the heading count as whitespace.
-fn flanking(before: Option<char>, after: Option<char>) -> (bool, bool) {
-    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
-    let punctuation = |c: Option<char>| {
-        c.is_some_and(|c| {
-            c.is_ascii_punctuation()
-                || !(c.is_alphanumeric() || c.is_whitespace() || c.is_control())
-        })
-    };
-    let left = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
-    let right = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
-    (
-        left && (!right || punctuation(before)),
-        right && (!left || punctuation(after)),
-    )
-}
-
-/// Matches the runs of `_` that close emphasis with the nearest runs before
-/// them that open it, as `CommonMark` does, and leaves in each run only the
-/// `_` that no emphasis uses.
-fn emphasized(mut pieces: Vec<Piece>) -> Vec<Piece> {
-    for closer in 0..pieces.len() {
-        while let Piece::Run(close) = pieces[closer] {
-            if !close.close || close.left == 0 {
-                break;
-            }
-            // A run that can both open and close matches no run whose length
-            // makes the sum a multiple of 3, unless both lengths are.
-            let opener = (0..closer).rev().find(|&index| {
-                matches!(pieces[index], Piece::Run(open) if open.open
-                    && open.left > 0
-                    && !((open.close || close.open)
-                        && (open.length + close.length) % 3 == 0
-                        && !(open.length % 3 == 0 && close.length % 3 == 0)))
-            });
-            let Some(opener) = opener else {
-                break;
-            };
-            let Piece::Run(open) = pieces[opener] else {
-                break;
-            };
-            let used = if open.left >= 2 && close.left >= 2 {
-                2
-            } else {
-                1
-            };
-            if let Piece::Run(run) = &mut pieces[opener] {
-                run.left -= used;
-            }
-            if let Piece::Run(run) = &mut pieces[closer] {
-                run.left -= used;
-            }
-            // Runs inside the emphasis can no longer open one that ends later.
-            for piece in &mut pieces[opener + 1..closer] {
-                if let Piece::Run(run) = piece {
-                    run.open = false;
-                }
-            }
-        }
-    }
-    pieces
-}
-
-/// Returns the length of the address of the autolink whose `<` comes just
-/// before `text`, as in `<https://example.com>` or `<dev@example.com>`, or
-/// `None` when `text` starts no autolink.
-fn autolink(text: &str) -> Option<usize> {
-    let end = text.find('>')?;
-    let address = &text[..end];
-    if address.is_empty() || address.contains(|c: char| c.is_whitespace() || c == '<') {
-        return None;
-    }
-    let uri = address.split_once(':').is_some_and(|(scheme, _)| {
-        (2..=32).contains(&scheme.len())
-            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    });
-    let email = address.split_once('@').is_some_and(|(local, domain)| {
-        !local.is_empty()
-            && !domain.is_empty()
-            && !address.contains('\\')
-            && domain.split('.').all(|label| {
-                !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            })
-    });
-    (uri || email).then_some(end)
-}
-
-/// Returns the length, with its `>`, of the HTML tag or comment whose `<`
-/// comes just before `text`, or `None` when `text` starts neither. A tag has a
-/// name of letters, digits, and `-`, and an opening tag can have attributes,
-/// with or without values, and end with `/`. Other text after a `<` is text.
-fn html(text: &str) -> Option<usize> {
-    if let Some(comment) = text.strip_prefix("!--") {
-        return comment.find("-->").map(|end| 3 + end + 3);
-    }
-    let (closing, body) = match text.strip_prefix('/') {
-        Some(body) => (true, body),
-        None => (false, text),
-    };
-    if !body.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        return None;
-    }
-    let name = body
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .unwrap_or(body.len());
-    let mut rest = &body[name..];
-    if !closing {
-        loop {
-            let trimmed = rest.trim_start();
-            let spaced = trimmed.len() < rest.len();
-            let attribute = trimmed
-                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-')))
-                .unwrap_or(trimmed.len());
-            if !spaced
-                || attribute == 0
-                || !trimmed.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | ':'))
-            {
-                break;
-            }
-            rest = &trimmed[attribute..];
-            if let Some(value) = rest.trim_start().strip_prefix('=') {
-                let value = value.trim_start();
-                rest = if let Some(quote @ ('"' | '\'')) = value.chars().next() {
-                    let end = value[1..].find(quote)?;
-                    &value[end + 2..]
-                } else {
-                    let end = value
-                        .find(|c: char| {
-                            c.is_whitespace() || matches!(c, '"' | '\'' | '=' | '<' | '>' | '`')
-                        })
-                        .unwrap_or(value.len());
-                    if end == 0 {
-                        return None;
-                    }
-                    &value[end..]
-                };
-            }
-        }
-    }
-    let rest = rest.trim_start();
-    let rest = if closing {
-        rest
-    } else {
-        rest.strip_prefix('/').unwrap_or(rest)
-    };
-    rest.starts_with('>').then(|| text.len() - rest.len() + 1)
-}
-/// Returns the character that the reference starting `text`, after its `&`,
-/// names, and the reference's length in `text` with its `;`. It reads a
-/// decimal or hexadecimal number and the names that Markdown pages use.
-fn character_reference(text: &str) -> Option<(char, usize)> {
-    let (name, _) = text.split_once(';')?;
-    let number = name
-        .strip_prefix('#')
-        .map(|digits| match digits.strip_prefix(['x', 'X']) {
-            Some(digits) => u32::from_str_radix(digits, 16),
-            None => digits.parse(),
-        });
-    let named = match (number, name) {
-        (Some(number), _) => char::from_u32(number.ok()?)?,
-        (None, "amp") => '&',
-        (None, "lt") => '<',
-        (None, "gt") => '>',
-        (None, "quot") => '"',
-        (None, "apos") => '\'',
-        (None, "nbsp") => '\u{a0}',
-        (None, _) => return None,
-    };
-    Some((named, name.len() + 1))
-}
-
 /// Returns the `id` of each HTML element on the line, and the `name` of each
 /// `<a>` element, with or without quotes.
 fn explicit(line: &str) -> Vec<String> {
@@ -421,6 +136,14 @@ fn explicit(line: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Returns the one anchor of a page whose heading is `heading`, where the
+    /// labels `r` and `collapsed` name link targets.
+    fn slug_of(heading: &str) -> String {
+        let found = anchors(&format!("# {heading}\n\n[r]: a.md\n[collapsed]: b.md\n"));
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.into_iter().next().unwrap_or_default()
+    }
+
     #[test]
     fn an_underscore_that_is_no_emphasis_stays_in_the_fragment() {
         for (heading, fragment) in [
@@ -440,7 +163,7 @@ mod tests {
             ),
             ("Use `__x__` and __y__", "use-__x__-and-y"),
         ] {
-            assert_eq!(slug(heading, &HashSet::new()), fragment, "{heading}");
+            assert_eq!(slug_of(heading), fragment, "{heading}");
         }
     }
 
@@ -455,6 +178,103 @@ mod tests {
         for anchor in ["ghost", "deep", "listed"] {
             assert!(!found.contains(anchor), "{anchor}: {found:?}");
         }
+    }
+
+    /// Asserts that `page` has each anchor in `present` and none in `absent`.
+    fn check(page: &str, present: &[&str], absent: &[&str]) {
+        let found = anchors(page);
+        for anchor in present {
+            assert!(found.contains(*anchor), "{anchor} in {page:?}: {found:?}");
+        }
+        for anchor in absent {
+            assert!(
+                !found.contains(*anchor),
+                "no {anchor} in {page:?}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fence_ends_with_the_list_item_or_quote_that_holds_it() {
+        check("- Item\n\n  ~~~\n  code\n# After\n", &["after"], &[]);
+        check(
+            "1. Item\n\n   ```\n   # In code\n   ```\n\n   ```\n   code\n## After ordered\n",
+            &["after-ordered"],
+            &["in-code"],
+        );
+        check(
+            "- a\n  - b\n\n    ~~~\n    # Nested code\n  # Outer item heading\n",
+            &["outer-item-heading"],
+            &["nested-code"],
+        );
+        check(
+            "> - Item\n>\n>   ~~~\n>   # Code in quoted item\n> # After in quote\n",
+            &["after-in-quote"],
+            &["code-in-quoted-item"],
+        );
+        check(
+            "- Item\n\n  > ~~~\n  > # Quoted code in item\n  > ~~~\n  > ## Quoted in item\n",
+            &["quoted-in-item"],
+            &["quoted-code-in-item"],
+        );
+        check(
+            "> ~~~\n> # Never closed\n\n## Outside the quote\n",
+            &["outside-the-quote"],
+            &["never-closed"],
+        );
+        check(
+            "- ~~~\n  # Unclosed in item\n\nText\n\n## After the item\n",
+            &["after-the-item"],
+            &["unclosed-in-item"],
+        );
+        check(
+            "~~~\n# Unclosed\n\n# Still code\n",
+            &[],
+            &["unclosed", "still-code"],
+        );
+    }
+
+    #[test]
+    fn a_setext_underline_follows_its_text_in_the_same_container() {
+        check("Intro\n> ~~~\n> code\n> ~~~\n---\n", &[], &["intro"]);
+        check("- Item\nlazy\n---\n", &[], &["item-lazy", "lazy", "item"]);
+        check("- Title\n  -----\n", &["title"], &[]);
+        check("- Title\n-----\n", &[], &["title"]);
+        check("> Quoted title\n---\n", &[], &["quoted-title"]);
+        check("> Quoted title\n> ---\n", &["quoted-title"], &[]);
+    }
+
+    #[test]
+    fn an_indented_code_block_hides_heading_and_fence_lines() {
+        check(
+            "Text\n\n    # Not a heading\n    ~~~\n\n# Real\n",
+            &["real"],
+            &["not-a-heading"],
+        );
+        check(
+            "- Item\n\n      # Code in item\n\n- Next\n",
+            &[],
+            &["code-in-item"],
+        );
+    }
+
+    #[test]
+    fn a_heading_in_a_list_item_or_quote_counts_and_one_in_an_html_block_does_not() {
+        check(
+            "- # Listed\n1. ## Numbered\n> ### Quoted\n- > #### Quoted in item\n",
+            &["listed", "numbered", "quoted", "quoted-in-item"],
+            &[],
+        );
+        check("<div>\n# Not in html\n</div>\n", &[], &["not-in-html"]);
+        check(
+            "<details>\n<summary>More</summary>\n\n## Inside details\n\n</details>\n",
+            &["inside-details"],
+            &[],
+        );
+        check("<!--\n# Commented out\n-->\n", &[], &["commented-out"]);
+        check("<!--\n<a id=\"hidden\"></a>\n-->\n", &[], &["hidden"]);
+        check("# Same\n## Same\n", &["same", "same-1"], &[]);
+        check("<div id=\"box\">\n</div>\n", &["box"], &[]);
     }
 
     #[test]
@@ -485,9 +305,10 @@ mod tests {
                 "a-ref-link-and-a-collapsed-one",
             ),
             ("An item[0][none] index", "an-item0none-index"),
+            ("An ![icon](i.png) heading", "an--heading"),
+            ("A [direct](https://x.y) link", "a-direct-link"),
         ] {
-            let labels = HashSet::from(["r".to_owned(), "collapsed".to_owned()]);
-            assert_eq!(slug(heading, &labels), fragment, "{heading}");
+            assert_eq!(slug_of(heading), fragment, "{heading}");
         }
     }
 }

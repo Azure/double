@@ -1,10 +1,35 @@
-//! Reads Markdown the way GitHub shows it, for the checks that follow links between pages.
+//! Reads a Markdown page for the checks that follow links between pages.
 //!
-//! [`anchors`] is the one place that finds the fragment GitHub gives each heading of a page, and
-//! [`decoded`] reads the `%` escapes of a link's fragment, so the checks that compare a
-//! link's fragment with a page's headings find the same anchors and read a fragment the same way.
+//! The page is read as `CommonMark` as `pulldown-cmark` implements it, with GitHub's tables and
+//! footnotes turned on and heading attributes off; a heading's anchor then follows GitHub's slug
+//! rule. Block structure comes from the parser; the crate's own code is the slug rule, reading
+//! HTML `id`s and link reference definitions, and decoding a fragment. [`anchors`] is the one
+//! place that finds the anchors of a page's headings and HTML `id`s, and [`decoded`] reads the
+//! `%` escapes of a link's fragment, so the checks that compare a fragment with a page's anchors
+//! find the same anchors and read a fragment the same way.
 //! [`outside_code`], [`lines`], and [`without_code`] say which text of a page is prose rather
 //! than code, and [`definition`] reads the target of a link reference definition.
+//!
+//! The crate's tests establish which anchors a page has in these cases, and the crate claims
+//! nothing beyond them; GitHub's own renderer can read unusual Markdown differently:
+//!
+//! - A heading's anchor is its text as a reader sees it, in lowercase, with each space as `-`,
+//!   and without any character other than a letter, a digit, `-`, or `_`. Emphasis marks, a
+//!   link's target, a reference link's label, HTML tags, and an image aren't part of that text.
+//!   An `_` that marks no emphasis, as in `foo__bar`, stays. A character reference is the
+//!   character it names, and a code span's text counts as written. A repeated anchor gets `-1`,
+//!   `-2`, and so on.
+//! - ATX and setext headings count, in a list item or a block quote too. A line of `-` underlines
+//!   only the text right above it in the same container; after a block quote or a lazy list line
+//!   it is a thematic break.
+//! - A `#` line in a fenced code block, an indented code block, an HTML block, or an HTML comment
+//!   is no heading. A fence in a list item or a block quote, nested or not, ends with its
+//!   container, an unclosed fence runs to the end of its container, and a fence line inside an
+//!   indented code block opens no fence.
+//! - The `id` of an HTML element and the `name` of an `<a>` element are anchors, unless they are
+//!   in an HTML comment.
+//!
+//! It doesn't handle an `id` in a tag that spans lines, or a footnote reference in a heading.
 //!
 //! ```
 //! let page = "# The _Guide_\n\nTools &amp; tips\n---\n\n```\n# Not a heading\n```\n";
@@ -22,3 +47,10 @@ mod percent;
 pub use anchors::{anchors, definition};
 pub use lines::{lines, outside_code, without_code};
 pub use percent::decoded;
+
+/// Returns the events of `text` read as `CommonMark` with GitHub's tables and
+/// footnotes, as the evidence check reads a description.
+fn parser(text: &str) -> pulldown_cmark::Parser<'_> {
+    use pulldown_cmark::Options;
+    pulldown_cmark::Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES)
+}

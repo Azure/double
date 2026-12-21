@@ -719,13 +719,14 @@ pub(crate) fn service_links_resolve() {
         repository.stderr
     );
 }
-/// `prompts --service-links DIR` finds a heading by the anchor GitHub gives it, as the link rule
+/// `prompts --service-links DIR` finds a heading by its anchor, as the link rule
 /// of `cargo xtask lint-content` does: from the text a reader sees, so emphasis marks, a
 /// character reference's letters, and a reference link's label aren't part of it, while
 /// underscores that mark no emphasis stay. A heading above a line of `-`, an element's `id`, and
 /// a heading in a block quote are anchors too, and a fragment's `%` escapes are decoded before
-/// it is compared. A `#` line inside a fence in a block quote is code, not a heading, and a
-/// fragment that names no anchor still fails.
+/// it is compared. A `#` line inside a fence in a block quote is code, not a heading, a fence
+/// in a list item ends with the item, a line of `-` after a block quote is no underline for the
+/// text above the quote, and a fragment that names no anchor still fails.
 pub(crate) fn service_links_follow_github_anchors() {
     let tree = Tree::new("docs-service-anchors");
     let dir = tree.root.join("files").join("services");
@@ -738,7 +739,7 @@ pub(crate) fn service_links_follow_github_anchors() {
     .unwrap();
     fs::write(
         dir.join("graph").join("README.md"),
-        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n[entra]: ../entra/README.md\n",
+        "# Microsoft Graph\n\n## The _emphasized_ users\n\n## Users &amp; groups\n\n## A [reference link][entra] heading\n\nApplications\n------------\n\n<a id=\"pinned\"></a>\n\n## foo__bar\n\n## Caf\u{e9}\n\n> ## Quoted heading\n>\n> ```markdown\n> # Ghost\n> ```\n\n- Item\n\n  ~~~\n  code\n# After a list fence\n\nIntro\n> ~~~\n> code\n> ~~~\n---\n\n[entra]: ../entra/README.md\n",
     )
     .unwrap();
     let graph = "../graph/README.md";
@@ -752,6 +753,8 @@ pub(crate) fn service_links_follow_github_anchors() {
         "caf%C3%A9",
         "quoted-heading",
         "ghost",
+        "after-a-list-fence",
+        "intro",
         "gone",
     ];
     let links: Vec<String> = fragments
@@ -769,9 +772,12 @@ pub(crate) fn service_links_follow_github_anchors() {
         "service-links: heading-missing: entra/README.md: {graph}#ghost"
     ));
     checked.names(&format!(
+        "service-links: heading-missing: entra/README.md: {graph}#intro"
+    ));
+    checked.names(&format!(
         "service-links: heading-missing: entra/README.md: {graph}#gone"
     ));
-    assert_eq!(checked.stderr.lines().count(), 2, "{}", checked.stderr);
+    assert_eq!(checked.stderr.lines().count(), 3, "{}", checked.stderr);
 }
 /// `prompts --service-links DIR` reads a link's path as written: a `%` escape in it names those
 /// characters in a file name beside the page, so a path whose escapes spell an absolute path, or
