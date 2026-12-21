@@ -378,25 +378,37 @@ impl Origins {
     }
 
     /// The name every vault created through Resource Manager is a label under, with the Key Vault
-    /// listener's port when it isn't the scheme's default.
+    /// listener's port when it isn't the scheme's default, such as
+    /// `vault.azure-double.localhost:7404` under the default.
     ///
-    /// For a wildcard origin, it's [`Origins::key_vault_dns_suffix`]. For any other Key Vault
-    /// origin, it's the cloud's [`CloudProfile::vault_parent`], where the Key Vault provider
-    /// serves each created vault, such as `vault.azure-double.localhost:7404` under the default.
-    /// Without a Key Vault origin, there's none.
+    /// It's the cloud's [`CloudProfile::vault_parent`], where the Key Vault provider serves each
+    /// created vault, and only when the Key Vault listener routes names under it to Key Vault, as
+    /// [`Origins::key_vault_routes`] decides. A listener that shares its port under concrete names,
+    /// or a wildcard origin under another name, such as `https://*.keys.localhost:7404/`, serves
+    /// only the configured vault, so the provider refuses to create vaults and there's none. It
+    /// can differ from [`Origins::key_vault_dns_suffix`], the suffix a client registers, which is
+    /// where the configured vault is.
     #[must_use]
     pub fn vault_host_suffix(&self) -> Option<String> {
-        if let Some(suffix) = self.key_vault_dns_suffix() {
-            return Some(suffix);
-        }
         let (scheme, _, port) = origin_parts(self.get(Host::KeyVault)?);
         let parent = self.cloud().vault_parent();
+        if !self.key_vault_routes(&format!("vault-name.{parent}")) {
+            return None;
+        }
         let default = if scheme == "https" { 443 } else { 80 };
         Some(if port == default {
             parent.to_owned()
         } else {
             format!("{parent}:{port}")
         })
+    }
+
+    /// Whether the Key Vault listener answers a request for `host`, a lowercase host name sent as
+    /// both the TLS server name and the request target, with the Key Vault host.
+    #[must_use]
+    pub fn key_vault_routes(&self, host: &str) -> bool {
+        authority::listener_host(&self.listener_names(Host::KeyVault), Some(host), Some(host))
+            == Some(Host::KeyVault)
     }
 
     /// Records the other origins at which a running host's listener serves it, such as
@@ -632,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn the_vault_host_suffix_is_the_wildcard_suffix_or_else_the_cloud_vault_parent() {
+    fn the_vault_host_suffix_is_the_cloud_vault_parent_when_the_listener_routes_it() {
         use super::{Origins, cloud::CloudProfile};
         let origins = |origin: &str, cloud: CloudProfile| {
             Origins::new(vec![(Host::KeyVault, origin.to_owned())]).with_cloud(cloud)
@@ -662,5 +674,21 @@ mod tests {
             Some("vault.team.localhost")
         );
         assert_eq!(Origins::new(Vec::new()).vault_host_suffix(), None);
+        let other = origins("https://*.keys.localhost:7404/", CloudProfile::public());
+        assert_eq!(
+            other.key_vault_dns_suffix().as_deref(),
+            Some("keys.localhost:7404"),
+            "a client registers the configured vault's suffix"
+        );
+        assert_eq!(
+            other.vault_host_suffix(),
+            None,
+            "the listener routes no created vault's name"
+        );
+        let shared = Origins::new(vec![
+            (Host::KeyVault, "https://keys.localhost:7404/".to_owned()),
+            (Host::Graph, "https://graph.localhost:7404/".to_owned()),
+        ]);
+        assert_eq!(shared.vault_host_suffix(), None);
     }
 }

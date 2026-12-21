@@ -20,7 +20,7 @@ pub(in crate::cli) struct Portal {
     /// The loopback addresses to connect to, in order. `localhost` is never looked up, so
     /// reaching the portal sends no lookup off the machine.
     addresses: Vec<IpAddr>,
-    port: u16,
+    pub(in crate::cli) port: u16,
 }
 
 impl Portal {

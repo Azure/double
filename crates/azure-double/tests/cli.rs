@@ -673,3 +673,49 @@ mod terminal {
         );
     }
 }
+
+/// When no instance answers at a portal on a port other than the default, the command status
+/// names starts one that answers there, so following it makes the instance check ready.
+#[cfg(unix)]
+#[test]
+fn the_start_command_status_names_starts_an_instance_where_status_looks() {
+    use crate::support::child::Child as Running;
+
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-start-remedy");
+    let _ = std::fs::remove_dir_all(&root);
+    let (state, bin) = (root.join("state"), root.join("bin"));
+    for directory in [&state, &bin] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_azure-double"), bin.join("azure-double"))
+        .expect("a link to azure-double");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port();
+    assert_ne!(port, 7400);
+    let portal = format!("http://127.0.0.1:{port}/");
+    let (code, report) = status_with_state(&portal, &state);
+    assert_eq!(code, Some(1), "{report}");
+    let instance = &report["checks"][0];
+    assert_eq!(instance["name"], "instance", "{report}");
+    assert_eq!(instance["state"], "gap", "{report}");
+    let command = instance["command"].as_str().expect("a command");
+    // The other listeners take any free port, so the test needs none of their defaults.
+    let mut started = Running::spawn(
+        Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!(
+                "exec {command} --resource-manager-port 0 --authority-port 0 --graph-port 0 \
+                 --key-vault-port 0 --output json"
+            ))
+            .env("PATH", &bin)
+            .env("XDG_STATE_HOME", &state)
+            .env_remove("AZURE_DOUBLE_SEED")
+            .env_remove("AZURE_DOUBLE_SERVICES"),
+    );
+    started.ready();
+    let (_, report) = status_with_state(&portal, &state);
+    assert_eq!(report["checks"][0]["name"], "instance", "{report}");
+    assert_eq!(report["checks"][0]["state"], "ready", "{command}: {report}");
+}

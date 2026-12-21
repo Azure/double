@@ -239,6 +239,7 @@ fn json_settings_name_only_the_running_instance_and_public_identities() {
     assert_azure_cli(&settings, name, resource_manager, authority);
     assert_azure_powershell(&settings, name, resource_manager);
     assert_sdks(&settings, resource_manager);
+    assert_command_shapes(&settings);
 
     let mut found = Vec::new();
     strings(&settings, &mut found);
@@ -331,11 +332,48 @@ fn assert_azure_powershell(settings: &Value, name: &str, resource_manager: &str)
     }
 }
 
+/// Each command has the shape `azure-double cloud --help` states: the root trust command and each
+/// Azure CLI command an argument array of strings, and each Azure PowerShell command one
+/// PowerShell line.
+fn assert_command_shapes(settings: &Value) {
+    let help = azure_double(&["cloud", "--help"], &directory("cloud-settings-help"));
+    let help = text(&help.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        help.contains(
+            "the root trust command and the Azure CLI commands as argument arrays, and the \
+             Azure PowerShell commands as PowerShell lines"
+        ),
+        "{help}"
+    );
+    let argument_array = |command: &Value| {
+        command
+            .as_array()
+            .is_some_and(|words| !words.is_empty() && words.iter().all(Value::is_string))
+    };
+    assert!(
+        argument_array(&settings["rootTrust"]["command"]),
+        "{settings}"
+    );
+    let azure_cli = settings["clients"]["azureCli"]["commands"]
+        .as_array()
+        .expect("Azure CLI commands");
+    assert_ne!(azure_cli.len(), 0, "{settings}");
+    assert!(azure_cli.iter().all(argument_array), "{settings}");
+    let powershell = settings["clients"]["azurePowerShell"]["commands"]
+        .as_array()
+        .expect("Azure PowerShell commands");
+    assert_ne!(powershell.len(), 0, "{settings}");
+    assert!(powershell.iter().all(Value::is_string), "{settings}");
+}
+
 /// Each SDK snippet names the instance and the public audience, and states the instance-discovery
 /// gap.
 fn assert_sdks(settings: &Value, resource_manager: &str) {
     let scope = "https://management.core.windows.net/.default";
-    for sdk in ["dotnet", "python", "javascript", "go"] {
+    for sdk in ["dotnet", "python", "javascript"] {
         let entry = &settings["clients"][sdk];
         let snippet = entry["snippet"].as_str().expect("a snippet");
         assert!(snippet.contains(resource_manager), "{sdk}: {snippet}");
@@ -377,7 +415,10 @@ fn text_settings_print_the_shell_line_and_each_client() {
         set("AZURE_CORE_INSTANCE_DISCOVERY", "false"),
         register,
         "az cloud set --name AzureDouble".to_owned(),
-        "azure-double cloud register".to_owned(),
+        format!(
+            "azure-double cloud register --portal {}",
+            instance.endpoint("portal")
+        ),
     ] {
         assert!(
             lines.contains(&expected.as_str()),
@@ -399,7 +440,6 @@ fn text_settings_print_the_shell_line_and_each_client() {
         ".NET",
         "Python",
         "JavaScript",
-        "Go",
     ] {
         assert!(
             lines.iter().any(|line| line.starts_with(heading)),
@@ -541,7 +581,6 @@ fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_wi
             "azureCli",
             "azurePowerShell",
             "dotnet",
-            "go",
             "javascript",
             "python"
         ],
@@ -614,4 +653,57 @@ fn the_printed_variables_reach_a_program_the_shell_starts_exactly() {
             "a program the shell starts sees {line:?}, from the lines {script:?}:\n{seen}"
         );
     }
+}
+
+/// The printed one-command shortcut, run as given in a POSIX shell, registers the cloud of the
+/// instance whose settings were read, even on a portal that isn't the default.
+#[cfg(unix)]
+#[test]
+fn the_printed_register_shortcut_registers_the_instance_the_settings_came_from() {
+    let root = directory("cloud-settings-shortcut");
+    let state = root.join("state");
+    let bin = root.join("bin");
+    for directory in [&state, &bin, &root.join("home"), &root.join("azure")] {
+        fs::create_dir_all(directory).expect("a directory");
+    }
+    std::os::unix::fs::symlink(BIN, bin.join("azure-double")).expect("a link to azure-double");
+    let instance = Instance::start_with(BIN, &[], &[("XDG_STATE_HOME", state.as_os_str())]);
+    let portal = instance.endpoint("portal");
+    assert_ne!(
+        instance.port("portal"),
+        7400,
+        "the portal isn't the default"
+    );
+    let cloud = instance.call("GET", "/api/status", None, None).json()["cloud"]["name"].clone();
+    let output = text(&printed(&instance, &state, false).stdout);
+    let azure_cli = section(&output, "Azure CLI:");
+    let shortcut = azure_cli
+        .iter()
+        .skip_while(|line| !line.starts_with("Or register and select the cloud"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("a shortcut after the lead-in:\n{output}"));
+    // Only azure-double is on the path, so no installed client changes, and register reads the
+    // instance before it skips each one.
+    let run = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("{shortcut} --output json"))
+        .env("PATH", &bin)
+        .env("XDG_STATE_HOME", &state)
+        .env("HOME", root.join("home"))
+        .env("AZURE_CONFIG_DIR", root.join("azure"))
+        .env_remove("AZURE_DOUBLE_SEED")
+        .env_remove("AZURE_DOUBLE_SERVICES")
+        .output()
+        .expect("sh runs");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{shortcut}: {}{}",
+        text(&run.stdout),
+        text(&run.stderr)
+    );
+    let registered: Value = serde_json::from_slice(&run.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", text(&run.stdout)));
+    assert_eq!(registered["portal"], portal, "{registered}");
+    assert_eq!(registered["cloud"], cloud, "{registered}");
 }

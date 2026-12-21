@@ -80,7 +80,7 @@ Commands:
               there before register stays.
   settings    Print the settings each client needs to use the running instance: the root
               trust command for one shell, environment variables, the Azure CLI and Azure
-              PowerShell commands, and a snippet for each of .NET, Python, JavaScript and Go,
+              PowerShell commands, and a snippet for each of .NET, Python and JavaScript,
               with the gap each has. On Windows, every line is for PowerShell.
               Changes nothing.
 
@@ -95,7 +95,9 @@ Options:
   --output json
            Print one JSON document instead of text. For register and unregister, it lists
            each client's outcome, with the change, what it affects, and its undo. For
-           settings, it holds each setting, with each command as an argument array.
+           settings, it holds each setting: the root trust command and the Azure CLI
+           commands as argument arrays, and the Azure PowerShell commands as PowerShell
+           lines.
   --help   Show this help.
 ";
 
@@ -344,6 +346,21 @@ impl Outcome {
         self.entry.insert(key.to_owned(), value.into());
         self
     }
+}
+
+/// `azure-double cloud register`, for `client` alone when one is given, with `--portal` when
+/// `portal` isn't the default, as `platform`'s shell reads it, so it registers the cloud of the
+/// instance whose portal is at `portal`.
+fn register_command(platform: Platform, portal: &str, client: Option<Client>) -> String {
+    let mut command = vec!["azure-double", "cloud", "register"];
+    if let Some(client) = client {
+        command.extend(["--client", client.name()]);
+    }
+    if portal.trim_end_matches('/') != DEFAULT_PORTAL.trim_end_matches('/') {
+        command.extend(["--portal", portal]);
+    }
+    let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
+    settings::shell_command(platform, &command)
 }
 
 /// Runs `azure-double cloud` with the arguments after it.
@@ -672,12 +689,7 @@ impl Session<'_> {
     /// The command that registers again what `unregister` removes, from the instance whose
     /// portal `register` read.
     fn register_undo(client: Client, portal: &str) -> String {
-        let command = format!("azure-double cloud register --client {}", client.name());
-        if portal.trim_end_matches('/') == DEFAULT_PORTAL.trim_end_matches('/') {
-            command
-        } else {
-            format!("{command} --portal {portal}")
-        }
+        register_command(Platform::current(), portal, Some(client))
     }
 
     /// The command that removes what `register` adds.
@@ -1552,12 +1564,42 @@ mod tests {
     use azure_double_provider::{Host, Origins};
 
     use super::{
-        AzureCliEntry, AzurePowerShellEntry, Client, Command, Found, Record, Registration, Request,
-        Usage, first_with_az_accounts, parse,
+        AzureCliEntry, AzurePowerShellEntry, Client, Command, Found, Platform, Record,
+        Registration, Request, Usage, first_with_az_accounts, parse, register_command,
     };
 
     fn parsed(args: &[&str]) -> Result<Option<Request>, Usage> {
         parse(None, args.iter().map(OsString::from))
+    }
+
+    /// The register command names the portal it was read from unless it's the default, quoted
+    /// for each shell, so the shell passes it to `azure-double` unchanged.
+    #[test]
+    fn the_register_command_keeps_a_portal_that_is_not_the_default() {
+        for platform in [Platform::Linux, Platform::MacOs, Platform::Windows] {
+            for portal in ["http://127.0.0.1:7400/", "http://127.0.0.1:7400"] {
+                assert_eq!(
+                    register_command(platform, portal, None),
+                    "azure-double cloud register"
+                );
+            }
+        }
+        assert_eq!(
+            register_command(
+                Platform::Linux,
+                "http://127.0.0.1:17400/",
+                Some(Client::AzureCli)
+            ),
+            "azure-double cloud register --client azure-cli --portal http://127.0.0.1:17400/"
+        );
+        assert_eq!(
+            register_command(Platform::MacOs, "http://[::1]:17400/", None),
+            "azure-double cloud register --portal 'http://[::1]:17400/'"
+        );
+        assert_eq!(
+            register_command(Platform::Windows, "http://[::1]:17400/", None),
+            "azure-double cloud register --portal 'http://[::1]:17400/'"
+        );
     }
 
     #[test]

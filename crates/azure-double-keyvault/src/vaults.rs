@@ -17,7 +17,7 @@ use std::sync::{Arc, Weak};
 
 use azure_double_ambient::Randomness;
 use azure_double_directory::Collection;
-use azure_double_provider::authority::{listener_host, target_name};
+use azure_double_provider::authority::target_name;
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict,
@@ -307,12 +307,7 @@ fn checked<'a>(
         )));
     }
     let vault_uri = domain.vault_uri(&key);
-    if listener_host(
-        &origins.listener_names(Host::KeyVault),
-        Some(&host),
-        Some(&host),
-    ) != Some(Host::KeyVault)
-    {
+    if !origins.key_vault_routes(&host) {
         return Err(Answer::error(
             StatusCode::BAD_REQUEST,
             "BadRequest",

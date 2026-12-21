@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use super::super::certificate::{export_line, posix_word, powershell_line, state_directory};
 use super::super::client::azure_cli_environment;
 use super::super::management::DEFAULT_PORTAL;
-use super::{Platform, Registration, Request, cloud_profile, running_cloud};
+use super::{Platform, Registration, Request, cloud_profile, register_command, running_cloud};
 use crate::environment::Environment;
 
 /// The command that prints the root trust settings for one shell.
@@ -39,6 +39,12 @@ const AZURE_CLI_NOTE: &str = "AZURE_CORE_INSTANCE_DISCOVERY=false lets the Azure
 const AZURE_POWERSHELL_NOTE: &str = "Az.Accounts 5.5.4 needs no other switch: Resource Manager \
      serves the tenant and subscription lists it reads at sign-in, so the sign-in fills the \
      context and Get-AzSubscription lists the subscriptions.";
+
+/// The service-address line when Key Vault runs but its listener can't route a created vault's
+/// name, so the provider refuses to create vaults.
+const NO_CREATED_VAULTS: &str = "Vault host suffix: none. The Key Vault listener serves only the \
+     configured vault under this layout, so creating a vault through Resource Manager isn't \
+     available. Give Key Vault a port of its own, or the wildcard origin *.vault.<suffix>.";
 
 const SDK_GAP: &str = "Gap: the Azure Identity credential reads the authority from \
      AZURE_AUTHORITY_HOST, and before it signs in at an authority it doesn't know, it asks \
@@ -98,17 +104,20 @@ pub(super) fn run(
     Ok(ExitCode::SUCCESS)
 }
 
-/// The name each vault's host is a label under in the instance whose status is `status`, as the
-/// provider's [`Origins::vault_host_suffix`] derives it from the Key Vault origin and the cloud.
-/// It's the status's `cloud.keyVaultDnsSuffix` when that's set, which is only for a wildcard Key
-/// Vault origin, the one suffix `cloud register` passes; under any other origin it's where the
-/// Key Vault provider serves each vault created through Resource Manager.
+/// The name each vault created through Resource Manager is a label under in the instance whose
+/// status is `status`, as the provider's [`Origins::vault_host_suffix`] derives it from the
+/// running hosts' origins and the cloud, or `None` when the Key Vault listener can't route those
+/// names, so the provider creates no vault. It's separate from the status's
+/// `cloud.keyVaultDnsSuffix`, the suffix `cloud register` passes, which is where the configured
+/// vault is.
 fn vault_host_suffix(status: &Value) -> Option<String> {
     let cloud = cloud_profile(status)?;
-    let origin = status["endpoints"]["keyVault"].as_str()?;
-    Origins::new(vec![(Host::KeyVault, origin.to_owned())])
-        .with_cloud(cloud)
-        .vault_host_suffix()
+    let origins = status["endpoints"]
+        .as_object()?
+        .iter()
+        .filter_map(|(name, origin)| Some((Host::from_name(name)?, origin.as_str()?.to_owned())))
+        .collect();
+    Origins::new(origins).with_cloud(cloud).vault_host_suffix()
 }
 
 /// What the running instance serves, and where the installation root's certificate is.
@@ -119,8 +128,9 @@ struct Settings<'a> {
     cloud: Value,
     endpoints: Map<String, Value>,
     registration: &'a Registration,
-    /// The name every vault's host is a label under, with the Key Vault listener's port when it
-    /// isn't the scheme's default.
+    /// The name every vault created through Resource Manager is a label under, with the Key Vault
+    /// listener's port when it isn't the scheme's default, or `None` when the provider creates no
+    /// vault.
     vault_host_suffix: Option<String>,
     /// The file `certificate env` publishes the root certificate in, when Azure Double has a
     /// state directory.
@@ -159,13 +169,10 @@ impl Settings<'_> {
     /// Each SDK's snippet, with the option names its released management library reads:
     /// `ArmEnvironment(Uri, string)` and `ArmClientOptions.Environment` in Azure.ResourceManager
     /// 1.14.0; `base_url` and `credential_scopes` in azure-mgmt-resource-subscriptions 1.0.0;
-    /// `endpoint` and `credentialScopes` in @azure/arm-resources-subscriptions 2.1.1; and
-    /// `cloud.Configuration`, `ServiceConfiguration{Audience, Endpoint}` and the `Cloud` field of
-    /// the `policy.ClientOptions` that `arm.ClientOptions` embeds in azcore 1.18.0.
-    fn snippets(&self) -> [Snippet; 4] {
+    /// and `endpoint` and `credentialScopes` in @azure/arm-resources-subscriptions 2.1.1.
+    fn snippets(&self) -> [Snippet; 3] {
         let resource_manager = &self.registration.resource_manager;
         let audience = &self.registration.audience;
-        let authority = &self.registration.authority;
         let scope = format!("{}/.default", audience.trim_end_matches('/'));
         [
             Snippet {
@@ -194,19 +201,6 @@ impl Settings<'_> {
                     "const client = new SubscriptionClient(new DefaultAzureCredential(), {{\n  \
                      endpoint: \"{resource_manager}\",\n  \
                      credentialScopes: [\"{scope}\"],\n}});"
-                ),
-            },
-            Snippet {
-                key: "go",
-                heading: "Go (azcore)",
-                code: format!(
-                    "configuration := cloud.Configuration{{\n\t\
-                     ActiveDirectoryAuthorityHost: \"{authority}/\",\n\t\
-                     Services: map[cloud.ServiceName]cloud.ServiceConfiguration{{\n\t\t\
-                     cloud.ResourceManager: {{Endpoint: \"{resource_manager}\", \
-                     Audience: \"{audience}\"}},\n\t}},\n}}\n\
-                     options := &arm.ClientOptions{{ClientOptions: \
-                     azcore.ClientOptions{{Cloud: configuration}}}}"
                 ),
             },
         ]
@@ -285,8 +279,12 @@ impl Settings<'_> {
             .iter()
             .map(|(service, origin)| format!("{service}: {}", origin.as_str().unwrap_or_default()))
             .collect();
-        if let Some(suffix) = &self.vault_host_suffix {
-            services.push(format!("Vault host suffix: {suffix}"));
+        match &self.vault_host_suffix {
+            Some(suffix) => services.push(format!("Vault host suffix: {suffix}")),
+            None if self.endpoints.contains_key(Host::KeyVault.name()) => {
+                services.push(NO_CREATED_VAULTS.to_owned());
+            }
+            None => {}
         }
         section("Service addresses:", &services);
         let mut azure_cli = assignments(self.platform, self.azure_cli_environment());
@@ -298,7 +296,7 @@ impl Settings<'_> {
         azure_cli.push(
             "Or register and select the cloud in one command that records its undo:".to_owned(),
         );
-        azure_cli.push("azure-double cloud register".to_owned());
+        azure_cli.push(register_command(self.platform, self.portal, None));
         azure_cli.push(AZURE_CLI_NOTE.to_owned());
         section("Azure CLI:", &azure_cli);
         let mut azure_powershell = self.azure_powershell_commands();
@@ -333,7 +331,7 @@ fn assignments(platform: Platform, variables: Vec<(&str, String)>) -> Vec<String
 
 /// `command` as `platform`'s shell runs it, with each argument that holds a character the shell
 /// reads specially in single quotes: PowerShell's on Windows, and a POSIX shell's elsewhere.
-fn shell_command(platform: Platform, command: &[String]) -> String {
+pub(super) fn shell_command(platform: Platform, command: &[String]) -> String {
     command
         .iter()
         .map(|argument| match platform {
