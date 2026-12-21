@@ -41,10 +41,9 @@ const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
-    /// The routes, providers, origins, authorization point and resource index that each provider
-    /// call uses, which a dispatched call shares.
+    /// The routes, providers, catalog, origins, authorization point and resource index that each
+    /// provider call uses, which a dispatched call shares.
     dispatcher: Arc<Dispatcher>,
-    catalog: Catalog,
     requests: Arc<Requests>,
     /// The reader of the host's clocks, which dates and times each request for the log.
     clock: SystemClock,
@@ -66,11 +65,11 @@ impl Served {
             dispatcher: Arc::new(Dispatcher {
                 routes,
                 providers,
+                catalog,
                 origins: Arc::new(origins),
                 authorizer: services.authorizer,
                 resources: services.resources,
             }),
-            catalog,
             requests: services.requests,
             clock: SystemClock::new(),
             service_clock: services.service_clock,
@@ -150,17 +149,16 @@ impl Served {
         request: Request<Incoming>,
     ) -> (Response<Full<Bytes>>, Answerer) {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
-            let response = manage::respond(&self.catalog, &self.dispatcher.origins, request).await;
+            let response =
+                manage::respond(&self.dispatcher.catalog, &self.dispatcher.origins, request).await;
             return (response, Answerer::Management);
         }
-        let intercepted = self.dispatcher.providers.iter().find_map(|provider| {
-            provider.intercept(
-                host,
-                request.method(),
-                request.uri().path(),
-                request.headers(),
-            )
-        });
+        let intercepted = self.dispatcher.intercept(
+            host,
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        );
         if let Some(mut intercepted) = intercepted {
             // Reading the body keeps the connection open for the client's retry.
             discard(request.into_body()).await;
@@ -207,10 +205,11 @@ impl Served {
                     return (answer_unread(request, response).await, by);
                 }
                 Found::Nothing => {
-                    let response = match self.catalog.roster().not_started_on(host) {
-                        Some(service) => service_not_started(&service.message()),
-                        None => full(not_implemented(request.method(), request.uri().path())),
-                    };
+                    let response = full(self.dispatcher.unrouted(
+                        host,
+                        request.method(),
+                        request.uri().path(),
+                    ));
                     let response = answer_unread(request, response).await;
                     return (response, Answerer::Unrouted);
                 }
@@ -229,10 +228,10 @@ impl Served {
                 return (too_large(), by);
             }
             Err(_) => {
-                let response = text(
+                let response = full(text(
                     StatusCode::BAD_REQUEST,
                     "The request body could not be read.\n",
-                );
+                ));
                 return (response, by);
             }
         };
@@ -246,7 +245,10 @@ impl Served {
         let response = match handled {
             Ok(response) => response.map(Full::new),
             Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-            Err(_) => text(StatusCode::SERVICE_UNAVAILABLE, "The server is stopping.\n"),
+            Err(_) => full(text(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The server is stopping.\n",
+            )),
         };
         (response, by)
     }
@@ -256,14 +258,20 @@ impl Served {
     fn portal(&self, method: &Method, path: &str) -> (Response<Full<Bytes>>, Answerer) {
         // Hyper sends HEAD with the response headers and no body.
         if method != Method::GET && method != Method::HEAD {
-            let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
+            let mut response = full(text(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method not allowed.\n",
+            ));
             response
                 .headers_mut()
                 .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
             return (response, Answerer::Portal);
         }
         if path == "/api/status" {
-            let response = status(&self.dispatcher.origins, &self.catalog.roster().report());
+            let response = status(
+                &self.dispatcher.origins,
+                &self.dispatcher.catalog.roster().report(),
+            );
             return (response, Answerer::Portal);
         }
         let Some(asset) = assets::find(path) else {
@@ -318,12 +326,7 @@ pub(super) fn method_not_allowed(methods: &[&Method]) -> Response<Bytes> {
         .map(|method| method.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let mut response = Response::new(Bytes::from_static(b"Method not allowed.\n"));
-    *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
-    response.headers_mut().insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("text/plain; charset=utf-8"),
-    );
+    let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed.\n");
     response.headers_mut().insert(
         ALLOW,
         HeaderValue::from_str(&allow).expect("method names are valid header text"),
@@ -425,11 +428,14 @@ fn json_error(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {
 }
 
 fn too_large() -> Response<Full<Bytes>> {
-    text(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.\n")
+    full(text(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "Request body too large.\n",
+    ))
 }
 
 fn not_found() -> Response<Full<Bytes>> {
-    text(StatusCode::NOT_FOUND, "Not found.\n")
+    full(text(StatusCode::NOT_FOUND, "Not found.\n"))
 }
 
 /// Answers a request on a service listener that no route serves: `501` with an error in the
@@ -449,15 +455,16 @@ pub(super) fn not_implemented(method: &Method, path: &str) -> Response<Bytes> {
 
 /// Answers 503 for a request to the listener of a service that isn't running, naming the service
 /// and the option that starts it.
-fn service_not_started(message: &str) -> Response<Full<Bytes>> {
+pub(super) fn service_not_started(message: &str) -> Response<Bytes> {
     let body = serde_json::json!({
         "error": { "code": "ServiceNotStarted", "message": message }
     });
-    azure_double_provider::response::json(StatusCode::SERVICE_UNAVAILABLE, &body).map(Full::new)
+    azure_double_provider::response::json(StatusCode::SERVICE_UNAVAILABLE, &body)
 }
 
-fn text(status: StatusCode, body: &'static str) -> Response<Full<Bytes>> {
-    let mut response = Response::new(Full::new(Bytes::from_static(body.as_bytes())));
+/// A plain-text answer with `status` and `body`, which a listener sends through [`full`].
+fn text(status: StatusCode, body: &'static str) -> Response<Bytes> {
+    let mut response = Response::new(Bytes::from_static(body.as_bytes()));
     *response.status_mut() = status;
     response.headers_mut().insert(
         CONTENT_TYPE,

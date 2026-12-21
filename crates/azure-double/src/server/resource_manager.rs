@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use azure_double_provider::http::header::IF_MATCH;
-use azure_double_provider::http::{Method, Request, StatusCode};
+use azure_double_provider::http::{HeaderMap, Method, Request, StatusCode};
 use azure_double_provider::resources::Resources;
 use azure_double_provider::response::json;
 use azure_double_provider::serde_json::json as value;
@@ -16,12 +16,16 @@ use azure_double_provider::{
 use super::respond;
 use super::routes::{Found, Routes};
 use crate::faults::FaultName;
+use crate::management::Catalog;
 
 /// What a provider call needs, shared by every listener and every dispatched call.
 pub(super) struct Dispatcher {
     pub(super) routes: Routes,
     /// Every provider, in the order their interceptors are asked.
     pub(super) providers: Vec<Arc<dyn Provider>>,
+    /// The management operations and the roster of services, which says whether a service that
+    /// isn't running declares a host.
+    pub(super) catalog: Catalog,
     pub(super) origins: Arc<Origins>,
     /// The one authorization point, which each provider call reaches through its gate.
     pub(super) authorizer: Arc<dyn Authorizer>,
@@ -49,6 +53,30 @@ impl Dispatcher {
         let call = Call::new(id, params, request, &self.origins, &gate).with_resource_manager(self);
         provider.handle(&call)
     }
+
+    /// The answer of the first provider, in order, that intercepts a request for `host`, such as
+    /// a fault rule, for a request from a listener and a dispatched one alike.
+    pub(super) fn intercept(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Option<Response> {
+        self.providers
+            .iter()
+            .find_map(|provider| provider.intercept(host, method, path, headers))
+    }
+
+    /// The answer to a request for `host` that no route serves, for a request from a listener and
+    /// a dispatched one alike: `503 ServiceNotStarted` when no running service serves `host` and
+    /// one that isn't running declares it, and otherwise `501 NotImplemented`.
+    pub(super) fn unrouted(&self, host: Host, method: &Method, path: &str) -> Response {
+        match self.catalog.roster().not_started_on(host) {
+            Some(service) => respond::service_not_started(&service.message()),
+            None => respond::not_implemented(method, path),
+        }
+    }
 }
 
 impl ResourceManager for Dispatcher {
@@ -63,14 +91,12 @@ impl ResourceManager for Dispatcher {
             return invalid(&dispatch.method, dispatch.path_and_query);
         };
         let path = request.uri().path();
-        let intercepted = self.providers.iter().find_map(|provider| {
-            provider.intercept(
-                Host::ResourceManager,
-                request.method(),
-                path,
-                request.headers(),
-            )
-        });
+        let intercepted = self.intercept(
+            Host::ResourceManager,
+            request.method(),
+            path,
+            request.headers(),
+        );
         if let Some(mut intercepted) = intercepted {
             // The fault's name marks the answer for the request log, which records only requests
             // that arrive on a listener.
@@ -87,7 +113,7 @@ impl ResourceManager for Dispatcher {
                 params,
             } => self.call(&*provider, id, &params, &request),
             Found::OtherMethods(methods) => respond::method_not_allowed(&methods),
-            Found::Nothing => respond::not_implemented(request.method(), path),
+            Found::Nothing => self.unrouted(Host::ResourceManager, request.method(), path),
         }
     }
 }

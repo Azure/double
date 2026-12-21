@@ -52,3 +52,38 @@ impl ResourceManager for Unreachable {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::Dispatch;
+    use crate::http::{Method, StatusCode};
+    use crate::{Bytes, Call, Gate, Origins, Request, Standard};
+
+    /// A call built without the server reaches no route: each dispatch through its Resource
+    /// Manager answers `501 NotImplemented`, naming the method and the path.
+    #[test]
+    fn a_call_built_without_the_server_answers_a_dispatch_with_501() {
+        let request = Request::new(Bytes::new());
+        let origins = Origins::default();
+        let gate = Gate::new(Arc::new(Standard));
+        let call = Call::new("a-route", &[], &request, &origins, &gate);
+
+        let answer = call.resource_manager.dispatch(Dispatch {
+            method: Method::PUT,
+            path_and_query: "/subscriptions/s/resourceGroups/g?api-version=2025-04-01",
+            body: Bytes::new(),
+            if_match: None,
+        });
+
+        assert_eq!(answer.status(), StatusCode::NOT_IMPLEMENTED);
+        let body: serde_json::Value = serde_json::from_slice(answer.body()).expect("a JSON body");
+        assert_eq!(body["error"]["code"], "NotImplemented");
+        assert_eq!(
+            body["error"]["message"],
+            "No Resource Manager serves this call, so PUT \
+             /subscriptions/s/resourceGroups/g?api-version=2025-04-01 isn't dispatched."
+        );
+    }
+}
