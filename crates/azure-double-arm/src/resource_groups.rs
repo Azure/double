@@ -35,20 +35,28 @@
 //! The specification's delete removes the group's resources, which this provider can't ask
 //! another to do, so a group that holds a resource any provider reports isn't deleted: the delete
 //! is Azure Double's `501` when it starts, and its poll is the same `501` when a resource
-//! committed while it ran is still there at its end. The first request that sees the end records
-//! how the delete finished, and every later request reads that record.
+//! confirmed while it ran is still there at its end.
 //!
-//! A delete finishes at its end on the service clock and waits for no other request. A provider
-//! publishes a resource in a group through [`Resources::commit`], which asks the group before the
-//! publish and again after it. Before it, a group whose delete has started refuses the write as
-//! the gate does, and a group a delete deleted refuses it with the gateway's
-//! `404 ResourceGroupNotFound` that a Key Vault `PUT` into a missing group gets in an
-//! [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240).
-//! After it, a group that a delete deleted meanwhile refuses it with the same `404`, and the
-//! provider takes the resource back; until then [`Resources::reachable`] hides it. The question
-//! after the publish reads the group's entry as its delete's end leaves it, recorded with a
-//! compare-and-swap, so either the delete's check at its end sees the published resource and
-//! keeps the group, or the write sees the group gone and takes the resource back.
+//! A delete finishes at its end on the service clock and waits for no other request. The group's
+//! record is the one source of truth: the first request that reads the group at or after the end,
+//! whether a poll, a read, or a write's check, settles the delete with one rule and one
+//! compare-and-swap on the record, and the operation copies the outcome from it. The rule: the
+//! delete keeps the group when a provider holds a confirmed resource of the group's incarnation
+//! under it at that moment, and deletes it otherwise.
+//!
+//! A provider publishes a resource in a group through [`Resources::commit`]. Before the publish,
+//! a group whose delete has started refuses the write as the gate does, and a group a delete
+//! deleted refuses it with the gateway's `404 ResourceGroupNotFound` that a Key Vault `PUT` into
+//! a missing group gets in an
+//! [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/7681758b0a36f14c54aea2d38cab813304b04923/src/KeyVault/KeyVault.Test/SessionRecords/Microsoft.Azure.Commands.KeyVault.Test.ScenarioTests.KeyVaultManagementTests/TestCreateNewVault.json#L2170-L2240);
+//! a group that admits it names its incarnation, which the resource keeps. Each create of a
+//! group that doesn't exist takes a new incarnation, never reused. After the publish the write
+//! asks the group again, marks the resource confirmed, and asks once more. When the incarnation
+//! that admitted it is gone by either question, the write is refused with the same `404` and the
+//! provider takes back exactly what it wrote. [`Resources::reachable`] shows a resource only
+//! when its write confirmed it and its incarnation lives, so a resource a write admitted under a
+//! group that has since been deleted is never readable, even if a group with the same name
+//! exists now.
 //!
 //! A request that no published Azure response covers gets Azure Double's own `501
 //! NotImplemented`, naming the operation and the case, instead of an imitation of an Azure error.
@@ -57,7 +65,7 @@ use azure_double_ambient::{Progress, Randomness, ServiceClock};
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, Directory};
 use azure_double_provider::http::{self, Method, StatusCode};
-use azure_double_provider::resources::{Resources, Scopes, decode, group_of};
+use azure_double_provider::resources::{Admission, Resources, Scopes, decode, group_of};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
 };
@@ -150,6 +158,9 @@ pub(crate) struct Groups {
     seed: u64,
     /// The position of the next operation ID in the seed's sequence.
     started: AtomicU64,
+    /// The next incarnation of a group: each create of a group that doesn't exist, or is gone,
+    /// takes one, so a group deleted and created again with the same name is another incarnation.
+    incarnations: AtomicU64,
 }
 
 impl Default for Groups {
@@ -158,12 +169,22 @@ impl Default for Groups {
     }
 }
 
-/// A stored group and where its delete stands.
+/// A stored group and where its delete stands. This record is the one source of truth for the
+/// delete: one compare-and-swap moves it from [`Deletion::Pending`] to its end, and the
+/// operation's outcome is copied from it afterwards.
 #[derive(Clone, Debug)]
 struct Group {
     /// The group as the provider answers it.
     document: Map<String, Value>,
     deletion: Deletion,
+    /// Which incarnation of the group this is. A write ties the resource it publishes to the
+    /// incarnation that admitted it, and the resource is readable only while that incarnation
+    /// lives.
+    incarnation: u64,
+    /// How the last delete finished, with the key of its operation record, until a later write
+    /// to the group replaces the record. Every request that reads the group copies it into the
+    /// operation first, so the operation never lacks an outcome the group has.
+    finished: Option<(String, Outcome)>,
 }
 
 /// Where a group's delete stands.
@@ -226,14 +247,13 @@ impl Group {
     }
 }
 
-/// One delete operation: its `Location` link, when the delete finishes, the key and scope of its
-/// group, and how it finished, once it has.
+/// One delete operation: its `Location` link, when the delete finishes, the key of its group,
+/// and how it finished, once its group records that.
 #[derive(Clone, Debug)]
 struct Operation {
     location: http::HeaderValue,
     due: Due,
     group: String,
-    scope: String,
     outcome: Option<Outcome>,
 }
 
@@ -248,69 +268,90 @@ struct Ledger<'a> {
 }
 
 impl Ledger<'_> {
-    /// The group stored under `key`, after recording how its delete finished if service time has
-    /// reached the delete's end, as `at` reads it. The first request that sees the end records
-    /// it, whichever request that is; every later one reads the record.
+    /// The group stored under `key`, after settling its delete if service time has reached the
+    /// delete's end, as `at` reads it. Every request that reads a group applies this one rule,
+    /// a poll of the delete or a write's check alike, so whichever sees the end first decides
+    /// the same way: the delete keeps the group when a provider holds a confirmed resource of
+    /// the group's incarnation under it at that moment, and deletes it otherwise. One
+    /// compare-and-swap on the group's record records the end, and the operation's outcome is
+    /// copied from it.
     fn settled(&self, key: &str, at: &Progress, resources: &Resources) -> Option<Versioned<Group>> {
         loop {
             let current = self.store.get(key)?;
+            self.record(&current.value);
             let Deletion::Pending { due, operation } = &current.value.deletion else {
                 return Some(current);
             };
             if !due.reached(at) {
                 return Some(current);
             }
-            let deletion = match self.finish(operation, resources) {
-                Outcome::Deleted => Deletion::Done,
-                Outcome::Kept => Deletion::None,
+            let outcome = if held(&current.value, resources, true) {
+                Outcome::Kept
+            } else {
+                Outcome::Deleted
             };
             let next = Group {
                 document: Map::clone(&current.value.document),
-                deletion,
+                deletion: match outcome {
+                    Outcome::Deleted => Deletion::Done,
+                    Outcome::Kept => Deletion::None,
+                },
+                incarnation: current.value.incarnation,
+                finished: Some((operation.clone(), outcome)),
             };
             // The write names the version it read, so a concurrent request that recorded the
-            // same end first makes it fail, and the next pass reads that record.
+            // end first makes it fail, and the next pass reads and copies that record.
             let _ = self
                 .store
                 .put(key, next, Precondition::Matches(current.version));
         }
     }
 
-    /// How the delete of operation `key` finished, recorded in the operation the first time:
-    /// [`Outcome::Kept`] when a provider holds a resource under the group at that moment, so a
-    /// resource that a create committed while the delete ran keeps the group, and
-    /// [`Outcome::Deleted`] otherwise. The record comes before the group's, so the group is never
-    /// gone without its operation saying so.
-    fn finish(&self, key: &str, resources: &Resources) -> Outcome {
-        loop {
-            let Some(current) = self.operations.get(key) else {
-                return Outcome::Deleted;
-            };
-            if let Some(outcome) = current.value.outcome {
-                return outcome;
+    /// Copies the outcome `group` records for its last delete into that delete's operation, if
+    /// the operation has none.
+    fn record(&self, group: &Group) {
+        let Some((key, outcome)) = &group.finished else {
+            return;
+        };
+        while let Some(current) = self.operations.get(key) {
+            if current.value.outcome.is_some() {
+                return;
             }
-            let outcome = if resources.any_under(&current.value.scope) {
-                Outcome::Kept
-            } else {
-                Outcome::Deleted
-            };
             let mut next = Operation::clone(&current.value);
-            next.outcome = Some(outcome);
+            next.outcome = Some(*outcome);
             if self
                 .operations
                 .put(key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                return outcome;
+                return;
             }
         }
     }
 }
 
+/// Whether a provider holds a resource under `group` that belongs to its incarnation: one a
+/// write admitted under this incarnation, or under no incarnation. With `confirmed`, only a
+/// resource whose write confirmed it counts, as at a delete's end; without, a resource that a
+/// write has published and not confirmed counts too, as when a delete starts.
+fn held(group: &Group, resources: &Resources, confirmed: bool) -> bool {
+    let scope = group
+        .document
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    resources.under(scope).iter().any(|admission| {
+        admission
+            .incarnation
+            .is_none_or(|incarnation| incarnation == group.incarnation)
+            && (admission.confirmed || !confirmed)
+    })
+}
+
 /// The groups' answer about a write to a resource in a group: to the gate, before the write
-/// publishes and after it. A group whose delete is in progress refuses it before it publishes,
-/// and a group a delete deleted refuses it before or after. It holds the stores weakly, so the index it registers with
-/// doesn't keep them alive.
+/// publishes and after it, and about reading the resource. A group whose delete is in progress
+/// refuses a write before it publishes, and an incarnation that is gone refuses it before or
+/// after. It holds the stores weakly, so the index it registers with doesn't keep them alive.
 struct Deleting {
     store: Weak<Store<Group>>,
     operations: Weak<Store<Operation>>,
@@ -341,49 +382,81 @@ impl Scopes for Deleting {
     ///
     /// A path that isn't a resource under a resource group, or a group Resource Manager never
     /// created, refuses nothing.
-    fn enter(&self, path: &str, resources: &Resources) -> Result<(), Response> {
+    ///
+    /// A group that admits the write returns its incarnation, which the write's resource keeps.
+    fn enter(&self, path: &str, resources: &Resources) -> Result<Option<u64>, Response> {
         let Some((subscription, name)) = group_of(path) else {
-            return Ok(());
+            return Ok(None);
         };
         match self.settled(&subscription, &name, resources) {
             Some(stored) if stored.value.gone() => Err(not_found(&name)),
             Some(stored) if stored.value.being_deleted() => Err(being_deleted(&name)),
-            _ => Ok(()),
+            Some(stored) => Ok(Some(stored.value.incarnation)),
+            None => Ok(None),
         }
     }
 
-    /// Asks the group of the resource at `path` after a write published it. The read records
-    /// how the group's delete finished first, if service time has reached its end, so the
-    /// delete's check for resources runs before the answer, with the published resource in
-    /// place. A group the delete deleted refuses the write with the same `404` as
-    /// [`Deleting::enter`], and the write takes the resource back. A group whose delete is still
-    /// in progress keeps the resource: its delete started after the write's first question, and
-    /// its check at the end sees the resource and keeps the group.
-    fn confirm(&self, path: &str, resources: &Resources) -> Result<(), Response> {
+    /// Asks the group of the resource at `path` after a write published it under `admission`,
+    /// and again after the write confirmed it. The read settles the group's delete first, with
+    /// the rule every request applies, if service time has reached its end: a write that asks
+    /// unconfirmed at or after the end doesn't count, so the delete deletes the group without it,
+    /// as a poll at that moment would. The write is refused with the same `404` as
+    /// [`Deleting::enter`], and takes the resource back, when the incarnation that admitted it
+    /// is gone: its delete finished, or the group was created again since. A group whose delete
+    /// hasn't reached its end keeps the write; a confirmed resource then counts at the end and
+    /// keeps the group.
+    fn confirm(
+        &self,
+        path: &str,
+        admission: &Admission,
+        resources: &Resources,
+    ) -> Result<(), Response> {
         let Some((subscription, name)) = group_of(path) else {
             return Ok(());
         };
-        match self.settled(&subscription, &name, resources) {
-            Some(stored) if stored.value.gone() => Err(not_found(&name)),
-            _ => Ok(()),
+        if self.lives(&subscription, &name, admission, resources) {
+            Ok(())
+        } else {
+            Err(not_found(&name))
         }
     }
 
-    /// Whether the group of the resource with ID `id` isn't recorded as gone. Only reads: a
-    /// group whose delete hasn't recorded its end keeps the resource reachable, because that end
-    /// will see the resource and keep the group. A resource outside a group Resource Manager
-    /// keeps is reachable.
-    fn reachable(&self, id: &str) -> bool {
-        let (Some((subscription, name)), Some(store)) = (group_of(id), self.store.upgrade()) else {
-            return true;
-        };
-        store
-            .get(&key(&subscription, &name))
-            .is_none_or(|stored| !stored.value.gone())
+    /// Whether the resource with ID `id`, published under `admission`, may be read: its write
+    /// confirmed it, and the incarnation of its group that admitted it lives, after settling the
+    /// group's delete if service time has reached its end. A resource outside a group Resource
+    /// Manager keeps only needs its write to have confirmed it.
+    fn reachable(&self, id: &str, admission: &Admission, resources: &Resources) -> bool {
+        if !admission.confirmed {
+            return false;
+        }
+        group_of(id).is_none_or(|(subscription, name)| {
+            self.lives(&subscription, &name, admission, resources)
+        })
     }
 }
 
 impl Deleting {
+    /// Whether the incarnation of group `name` in `subscription` that admitted `admission`
+    /// lives, after settling the group's delete: the group isn't gone and is the same
+    /// incarnation. An admission under no incarnation lives unless the group is gone.
+    fn lives(
+        &self,
+        subscription: &str,
+        name: &str,
+        admission: &Admission,
+        resources: &Resources,
+    ) -> bool {
+        match self.settled(subscription, name, resources) {
+            Some(stored) => {
+                !stored.value.gone()
+                    && admission
+                        .incarnation
+                        .is_none_or(|incarnation| incarnation == stored.value.incarnation)
+            }
+            None => admission.incarnation.is_none(),
+        }
+    }
+
     /// The group `name` in `subscription`, after recording how its delete finished if service
     /// time has reached its end.
     fn settled(
@@ -409,6 +482,7 @@ impl Groups {
             operations: Arc::default(),
             seed,
             started: AtomicU64::new(0),
+            incarnations: AtomicU64::new(1),
         }
     }
 
@@ -584,6 +658,11 @@ impl Groups {
             let entry = Group {
                 document: group.clone(),
                 deletion: Deletion::None,
+                incarnation: existing.map_or_else(
+                    || self.incarnations.fetch_add(1, Ordering::Relaxed),
+                    |stored| stored.value.incarnation,
+                ),
+                finished: None,
             };
             if self.store.put(&key, entry, precondition).is_ok() {
                 return json_response(status, &Value::Object(group));
@@ -820,13 +899,17 @@ impl Groups {
         {
             return not_emulated(call, "with forceDeletionTypes");
         }
-        // A resource of any provider under the group, in any letter case, blocks the delete
-        // before it uses an operation ID or marks the group.
-        let scope = format!("/subscriptions/{subscription}/resourceGroups/{name}");
-        if resources.any_under(&scope) {
+        // A resource of any provider under the group's incarnation, in any letter case,
+        // published or confirmed, blocks the delete before it uses an operation ID or marks the
+        // group.
+        let group = key(subscription, name);
+        if self
+            .ledger()
+            .settled(&group, at, resources)
+            .is_some_and(|stored| !stored.value.gone() && held(&stored.value, resources, false))
+        {
             return not_emulated(call, HOLDS);
         }
-        let group = key(subscription, name);
         let position = self.started.fetch_add(1, Ordering::Relaxed);
         let operation = Randomness::guid_at(self.seed, position).to_string();
         let origin = call.origins.get(Host::ResourceManager).unwrap_or_default();
@@ -847,7 +930,6 @@ impl Groups {
             location: location.clone(),
             due,
             group: group.clone(),
-            scope,
             outcome: None,
         };
         let _ = self.operations.put(&record, entry, Precondition::Absent);
@@ -872,6 +954,8 @@ impl Groups {
                     due,
                     operation: record.clone(),
                 },
+                incarnation: current.value.incarnation,
+                finished: None,
             };
             // The mark names the version it read, so a concurrent write makes it fail and the
             // next pass reads the result.
@@ -910,13 +994,25 @@ impl Groups {
         let Some(stored) = self.operations.get(&record) else {
             return not_emulated(call, "for an operation this subscription didn't start");
         };
-        if stored.value.outcome.is_some() || stored.value.due.reached(at) {
-            // The group's read records how the delete finished, in the operation and then in the
-            // group, so the group changes before the poll answers. The delete waits for no write
-            // in the group: a write that publishes later asks the group again and takes its
-            // resource back.
-            let _ = self.ledger().settled(&stored.value.group, at, resources);
-            return match self.ledger().finish(&record, resources) {
+        let outcome = match stored.value.outcome {
+            Some(outcome) => Some(outcome),
+            None if stored.value.due.reached(at) => {
+                // The group's read settles the delete with the rule every request applies, in
+                // the group's record and then in the operation, so the group changes before the
+                // poll answers. The delete waits for no write in the group: a write that
+                // publishes later asks the group again and takes its resource back.
+                let _ = self.ledger().settled(&stored.value.group, at, resources);
+                Some(
+                    self.operations
+                        .get(&record)
+                        .and_then(|read| read.value.outcome)
+                        .unwrap_or(Outcome::Deleted),
+                )
+            }
+            None => None,
+        };
+        if let Some(outcome) = outcome {
+            return match outcome {
                 Outcome::Deleted => empty(StatusCode::OK),
                 Outcome::Kept => not_emulated(call, HOLDS),
             };
@@ -1368,7 +1464,7 @@ mod tests {
     use azure_double_directory::Directory;
     use azure_double_provider::http::header::LOCATION;
     use azure_double_provider::http::{Method, StatusCode};
-    use azure_double_provider::resources::{self, Holdings, Resources};
+    use azure_double_provider::resources::{self, Admission, Holdings, Resources};
     use azure_double_provider::{
         Ask, Authorizer, Call, Decision, Gate, Host, Origins, Plane, Principal, Reason, Refusal,
         Request, Response, Standard, Verdict,
@@ -2036,8 +2132,14 @@ mod tests {
     struct Holding(&'static str);
 
     impl Holdings for Holding {
-        fn any_under(&self, scope: &str) -> bool {
+        fn under(&self, scope: &str) -> Vec<Admission> {
             resources::is_under(self.0, scope)
+                .then_some(Admission {
+                    incarnation: None,
+                    confirmed: true,
+                })
+                .into_iter()
+                .collect()
         }
     }
 

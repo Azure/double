@@ -1181,7 +1181,7 @@ mod publish {
     use azure_double_directory::Directory;
     use azure_double_keyvault::KeyVault;
     use azure_double_provider::http::{Method, StatusCode, header::LOCATION};
-    use azure_double_provider::resources::{Resources, Scopes};
+    use azure_double_provider::resources::{Admission, Resources, Scopes};
     use azure_double_provider::{
         Ask, Authorizer, Call, Decision, Gate, Host, Origins, Principal, Provider, Reason, Request,
         Response,
@@ -1453,9 +1453,9 @@ mod publish {
             None
         }
 
-        fn enter(&self, _path: &str, _resources: &Resources) -> Result<(), Response> {
+        fn enter(&self, _path: &str, _resources: &Resources) -> Result<Option<u64>, Response> {
             pause();
-            Ok(())
+            Ok(None)
         }
     }
 
@@ -1468,7 +1468,12 @@ mod publish {
             None
         }
 
-        fn confirm(&self, _path: &str, _resources: &Resources) -> Result<(), Response> {
+        fn confirm(
+            &self,
+            _path: &str,
+            _admission: &Admission,
+            _resources: &Resources,
+        ) -> Result<(), Response> {
             pause();
             Ok(())
         }
@@ -1599,9 +1604,11 @@ mod publish {
 
     /// A vault `PUT` is let publish before the group's delete starts, and the delete starts and
     /// reaches its end while the write is paused, so it finishes and deletes the group. The write
-    /// then publishes and pauses again before the resource groups confirm it. The vault isn't
-    /// readable in that window, because its group is gone, and the confirmation refuses the write
-    /// with the gateway's `404`, which takes the vault back. The delete's poll stays `200`.
+    /// then publishes and pauses again before the resource groups confirm it, and meanwhile a
+    /// group of the same name is created again. The vault was admitted under the deleted group,
+    /// so it is never readable: not in the window, and not after. The confirmation refuses the
+    /// write with the gateway's `404`, which takes the vault back, even though a group named `g`
+    /// exists now. The delete's poll stays `200`, and the new group is empty, so it deletes.
     #[test]
     fn a_vault_published_after_its_group_was_deleted_is_never_readable() {
         let instance = Instance::new();
@@ -1622,42 +1629,138 @@ mod publish {
             let (after, again) = (Arc::clone(&during), link.clone());
             // The next pause is the write's, after it publishes.
             arm(move || {
+                let before = after.vault("vault-get", Method::GET).status();
+                let created = after.group("group-create", Method::PUT).status();
                 let read = after.vault("vault-get", Method::GET).status();
                 let poll = after.poll(&again).status();
-                record.set(Some((again, read, poll)));
+                record.set(Some((again, before, created, read, poll)));
             });
         });
 
         let put = instance.vault("vault-create-or-update", Method::PUT);
-        let (link, read, poll) = seen.take().expect("the write paused after it published");
+        let (link, before, created, read, poll) =
+            seen.take().expect("the write paused after it published");
+        assert_eq!(
+            before,
+            StatusCode::NOT_FOUND,
+            "a vault in a deleted group isn't readable"
+        );
+        assert_eq!(created, StatusCode::CREATED, "the group was created again");
         assert_eq!(
             read,
             StatusCode::NOT_FOUND,
-            "a vault in a deleted group isn't readable"
+            "a vault admitted under the deleted group isn't readable in the new one"
         );
         assert_eq!(poll, StatusCode::OK);
         assert_group_not_found(&put);
         assert_eq!(
             instance.vault("vault-get", Method::GET).status(),
-            StatusCode::NOT_FOUND
-        );
-        assert_eq!(instance.poll(&link).status(), StatusCode::OK);
-        // Nothing of the vault is left: a new group of the same name doesn't show it, and is
-        // empty, so it deletes.
-        assert_eq!(
-            instance.group("group-create", Method::PUT).status(),
-            StatusCode::CREATED
-        );
-        assert_eq!(
-            instance.vault("vault-get", Method::GET).status(),
             StatusCode::NOT_FOUND,
             "the write took its vault back"
         );
+        assert_eq!(instance.poll(&link).status(), StatusCode::OK);
+        assert_eq!(
+            instance.group("group-get", Method::GET).status(),
+            StatusCode::OK,
+            "the new group stays"
+        );
+        // The new group holds nothing, so it deletes.
         let again = location(&instance.group("group-delete", Method::DELETE));
         instance
             .clock
             .set(instance.start + std::time::Duration::from_secs(20), None)
             .expect("the clock is set");
         assert_eq!(instance.poll(&again).status(), StatusCode::OK);
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    /// A vault `PUT` is let publish before the group's delete starts, and the delete starts while
+    /// it pauses. Service time then reaches the delete's end, and the write goes on before any
+    /// poll. The write's check after it publishes is the first request to see the end, and it
+    /// settles the delete with the rule a poll applies: the write hasn't confirmed its vault, so
+    /// the vault doesn't count, and the group is deleted. The `PUT` is the gateway's `404`, the
+    /// poll that follows is `200`, and the vault isn't readable: the same results as when the
+    /// poll comes first.
+    #[test]
+    fn a_write_that_reaches_the_delete_end_before_any_poll_settles_it_as_a_poll_would() {
+        let instance = Instance::new();
+        assert_eq!(
+            instance.group("group-create", Method::PUT).status(),
+            StatusCode::CREATED
+        );
+        instance.resources.govern("zz-pause", Arc::new(Publishing));
+        let started = Rc::new(Cell::new(None));
+        let (during, seen) = (Arc::clone(&instance), Rc::clone(&started));
+        arm(move || {
+            let deleted = during.group("group-delete", Method::DELETE);
+            assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+            during.past_the_delete();
+            seen.set(Some(location(&deleted)));
+        });
+
+        let put = instance.vault("vault-create-or-update", Method::PUT);
+        let link = started
+            .take()
+            .expect("the delete started while the write paused");
+        assert_group_not_found(&put);
+        assert_eq!(instance.poll(&link).status(), StatusCode::OK);
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::NOT_FOUND,
+            "no vault outlives the delete"
+        );
+        assert_eq!(
+            instance.group("group-get", Method::GET).status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    /// Writer A's vault `PUT` is admitted under group `g`, which is then deleted and created
+    /// again. A publishes and pauses before it confirms, and writer B writes the same vault
+    /// under the new group. When A goes on, its incarnation is gone, so it is refused with the
+    /// gateway's `404` and takes back what it wrote: only the version it wrote, so B's newer
+    /// vault survives and stays readable.
+    #[test]
+    fn a_refused_write_takes_back_only_its_own_version() {
+        let instance = Instance::new();
+        assert_eq!(
+            instance.group("group-create", Method::PUT).status(),
+            StatusCode::CREATED
+        );
+        instance.resources.govern("zz-pause", Arc::new(Publishing));
+        instance.resources.govern("aa-pause", Arc::new(Published));
+        let seen = Rc::new(Cell::new(None));
+        let (during, record) = (Arc::clone(&instance), Rc::clone(&seen));
+        arm(move || {
+            let deleted = during.group("group-delete", Method::DELETE);
+            assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+            during.past_the_delete();
+            assert_eq!(during.poll(&location(&deleted)).status(), StatusCode::OK);
+            assert_eq!(
+                during.group("group-create", Method::PUT).status(),
+                StatusCode::CREATED
+            );
+            let after = Arc::clone(&during);
+            // The next pause is A's, after it publishes: B writes the same vault then.
+            arm(move || {
+                let b = after.vault("vault-create-or-update", Method::PUT);
+                let read = after.vault("vault-get", Method::GET).status();
+                record.set(Some((b.status(), read)));
+            });
+        });
+
+        let a = instance.vault("vault-create-or-update", Method::PUT);
+        let (b, read) = seen.take().expect("B wrote while A paused");
+        assert!(b.is_success(), "B's write succeeds: {b}");
+        assert_eq!(read, StatusCode::OK, "B's vault is readable");
+        assert_group_not_found(&a);
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::OK,
+            "A's take-back left B's newer vault"
+        );
     }
 }

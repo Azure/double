@@ -18,7 +18,7 @@ use std::sync::{Arc, Weak};
 use azure_double_ambient::Randomness;
 use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
-use azure_double_provider::resources::{self, Holdings, Resources};
+use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
     Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
     Verdict,
@@ -50,7 +50,7 @@ const RETENTION_DAYS: u64 = 90;
 const MAX_ACCESS_POLICIES: usize = 1024;
 
 /// One vault created through the Resource Manager.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Vault {
     /// The vault's resource, as `Vaults_Get` returns it.
     resource: Value,
@@ -58,6 +58,9 @@ pub(crate) struct Vault {
     settings: Value,
     /// The vault that serves the vault's secrets at its `vaultUri`.
     child: Arc<KeyVault>,
+    /// The incarnation of the group that admitted the write that published the vault, and
+    /// whether the write confirmed it.
+    admission: Admission,
 }
 
 /// Where a vault created through the Resource Manager finds its endpoint and its settings.
@@ -89,13 +92,18 @@ impl Home {
 struct Held(Weak<Store<Vault>>);
 
 impl Holdings for Held {
-    fn any_under(&self, scope: &str) -> bool {
-        self.0.upgrade().is_some_and(|registry| {
-            registry.snapshot().iter().any(|(_, entry)| {
-                entry.value.resource["id"]
-                    .as_str()
-                    .is_some_and(|id| resources::is_under(id, scope))
-            })
+    fn under(&self, scope: &str) -> Vec<Admission> {
+        self.0.upgrade().map_or_else(Vec::new, |registry| {
+            registry
+                .snapshot()
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.value.resource["id"]
+                        .as_str()
+                        .is_some_and(|id| resources::is_under(id, scope))
+                })
+                .map(|(_, entry)| entry.value.admission)
+                .collect()
         })
     }
 }
@@ -285,9 +293,10 @@ struct Request<'a> {
 ///
 /// The write publishes through the instance's resource index, so the group that holds the vault
 /// agrees with it: a group whose delete is in progress or has finished refuses the write with its
-/// answer, which this returns as the error, and nothing is published. A group whose delete
-/// finished while the write published refuses it after the publish, and the write takes back
-/// exactly the entry it wrote, so the vault isn't left readable.
+/// answer, which this returns as the error, and nothing is published. When the group that
+/// admitted the write is gone by the time the write asks again, after the publish or after it
+/// marks the vault confirmed, the write takes back exactly the entry it wrote, so the vault is
+/// never readable.
 fn put(
     parent: &KeyVault,
     origins: &Origins,
@@ -302,12 +311,21 @@ fn put(
     };
     let published = parent.resources.commit(
         id,
-        || loop {
-            if let Some(written) =
-                attempt(parent, &request, parent.vaults.get(&request.key).as_ref())
-            {
+        |admission| loop {
+            if let Some(written) = attempt(
+                parent,
+                &request,
+                parent.vaults.get(&request.key).as_ref(),
+                admission,
+            ) {
                 return written;
             }
+        },
+        |(answer, version)| {
+            (
+                answer.clone(),
+                version.and_then(|version| seal(parent, &request.key, version)),
+            )
         },
         |(_, version)| {
             if let Some(version) = version {
@@ -399,13 +417,30 @@ fn taken(message: &str) -> Answer {
     Answer::error(StatusCode::CONFLICT, "VaultAlreadyExists", message)
 }
 
-/// Writes `request` over `current`, the registry entry it read, and returns the answer with the
-/// version it wrote, or no version when it wrote nothing. It returns `None` when another write
-/// changed the entry first, and the caller reads the entry again and retries.
+/// Marks the vault entry `key` confirmed if it is still the one written at `version`, and returns
+/// the version of the mark, or `None` when a newer write replaced the entry, which then isn't
+/// this write's to take back.
+fn seal(parent: &KeyVault, key: &str, version: Version) -> Option<Version> {
+    let current = parent
+        .vaults
+        .get(key)
+        .filter(|entry| entry.version == version)?;
+    let mut sealed = Vault::clone(&current.value);
+    sealed.admission.confirmed = true;
+    parent
+        .vaults
+        .put(key, sealed, Precondition::Matches(version))
+        .ok()
+}
+
+/// Writes `request` over `current`, the registry entry it read, under `admission`, and returns
+/// the answer with the version it wrote, or no version when it wrote nothing. It returns `None`
+/// when another write changed the entry first, and the caller reads the entry again and retries.
 fn attempt(
     parent: &KeyVault,
     request: &Request<'_>,
     current: Option<&Versioned<Vault>>,
+    admission: Admission,
 ) -> Option<(Answer, Option<Version>)> {
     if let Some(entry) = current
         && !same_id(&entry.value.resource, request.id)
@@ -453,6 +488,7 @@ fn attempt(
         resource: resource.clone(),
         settings,
         child,
+        admission: admission.replacing(current.map(|entry| &entry.value.admission)),
     };
     parent
         .vaults
@@ -499,13 +535,16 @@ fn delete(parent: &KeyVault, id: &str, name: &str) -> Answer {
     }
 }
 
-/// The vault `name` at resource ID `id`, unless the group that holds it is gone and a write is
-/// taking it back.
+/// The vault `name` at resource ID `id`, unless its write hasn't confirmed it or the group
+/// incarnation that admitted it is gone.
 fn find(parent: &KeyVault, id: &str, name: &str) -> Option<Versioned<Vault>> {
     parent
         .vaults
         .get(&name.to_ascii_lowercase())
-        .filter(|entry| same_id(&entry.value.resource, id) && parent.resources.reachable(id))
+        .filter(|entry| {
+            same_id(&entry.value.resource, id)
+                && parent.resources.reachable(id, &entry.value.admission)
+        })
 }
 
 fn same_id(resource: &Value, id: &str) -> bool {
@@ -869,7 +908,7 @@ pub(crate) fn created(parent: &KeyVault, call: &Call<'_>) -> Option<Arc<KeyVault
     let entry = parent.vaults.get(&name)?;
     let reachable = entry.value.resource["id"]
         .as_str()
-        .is_some_and(|id| parent.resources.reachable(id));
+        .is_some_and(|id| parent.resources.reachable(id, &entry.value.admission));
     reachable.then(|| Arc::clone(&entry.value.child))
 }
 
@@ -1033,12 +1072,13 @@ mod tests {
         assert_eq!(b.status, 200, "{b:?}");
 
         // A's write fails, and leaves B's resource and settings published together.
-        assert!(attempt(&vault, &a, read_by_a.as_ref()).is_none());
+        assert!(attempt(&vault, &a, read_by_a.as_ref(), super::Admission::default()).is_none());
         assert_eq!(granted(&vault), (json!("b"), json!({"b": ["get"]})));
 
         // A retries over B, and its resource and settings land together.
         let read_again = vault.vaults.get("sample-vault");
-        let (retried, _) = attempt(&vault, &a, read_again.as_ref()).expect("the retry lands");
+        let (retried, _) = attempt(&vault, &a, read_again.as_ref(), super::Admission::default())
+            .expect("the retry lands");
         assert_eq!(retried.status, 200, "{retried:?}");
         assert_eq!(granted(&vault), (json!("a"), json!({"a": ["get"]})));
 

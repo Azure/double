@@ -12,9 +12,12 @@
 //! progress, refuses them for every provider in one place.
 //!
 //! A write that the gate admitted can publish later, after a delete has started or finished. So a
-//! provider publishes each resource in a scope through [`Resources::commit`], which asks the
-//! scope before the publish and again after it, and takes the resource back when the scope is
-//! gone by then. A scope's delete doesn't wait for writes in it.
+//! provider publishes each resource in a scope through [`Resources::commit`], which ties the
+//! resource to the incarnation of the scope that admitted it (an [`Admission`]), asks the scope
+//! again after the publish, marks the resource confirmed, and asks once more. A scope whose
+//! incarnation is gone by then refuses the write, and the provider takes the resource back. Only
+//! a confirmed resource is readable, and only while the incarnation that admitted it lives. A
+//! scope's delete doesn't wait for writes in it.
 //!
 //! [`group_of`] and [`is_under`] read a group's identity from a path or a resource ID in one way
 //! for every check: each segment percent-decoded, and compared without regard to ASCII case, as
@@ -31,11 +34,41 @@ use crate::registry::Handle;
 /// The instance's one index of resource holders, which the platform supplies.
 pub const RESOURCES: Handle<Resources> = Handle::new("platform.resources");
 
-/// What one provider holds: whether any of its resources has a resource ID under a scope.
+/// Which incarnation of its scope admitted a write, and whether the write has confirmed it.
+///
+/// A provider stores it with the resource it publishes through [`Resources::commit`], and passes it
+/// back in [`Holdings::under`] and [`Resources::reachable`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Admission {
+    /// The incarnation of the scope that admitted the write, as [`Scopes::enter`] returned it,
+    /// or `None` when no registered scope keeps one for the resource. An incarnation is never
+    /// reused: a scope deleted and created again with the same name is another incarnation.
+    pub incarnation: Option<u64>,
+    /// Whether the write asked its scope again after it published, and the scope kept it.
+    pub confirmed: bool,
+}
+
+impl Admission {
+    /// This admission for a write that replaces `previous`, the admission of the resource it
+    /// overwrites, if any. A write that updates a confirmed resource of the same incarnation is
+    /// confirmed from the start: the resource already counted as held, and stays readable while
+    /// the update publishes.
+    #[must_use]
+    pub fn replacing(self, previous: Option<&Self>) -> Self {
+        Self {
+            confirmed: previous.is_some_and(|previous| {
+                previous.confirmed && previous.incarnation == self.incarnation
+            }),
+            ..self
+        }
+    }
+}
+
+/// What one provider holds under a scope.
 pub trait Holdings: Send + Sync {
-    /// Whether a resource this provider holds, published or not yet confirmed, has a resource ID
-    /// under `scope`, as [`is_under`] compares them.
-    fn any_under(&self, scope: &str) -> bool;
+    /// The admission of each resource this provider holds, published or confirmed, whose
+    /// resource ID is under `scope`, as [`is_under`] compares them.
+    fn under(&self, scope: &str) -> Vec<Admission>;
 }
 
 /// What one provider that keeps scopes says about a write to a resource in one of them.
@@ -45,39 +78,46 @@ pub trait Scopes: Send + Sync {
     /// is the instance's index, for a scope whose state depends on what it holds.
     fn refuse_write(&self, path: &str, resources: &Resources) -> Option<Response>;
 
-    /// The answer to a write that is about to publish the resource at the request path `path`,
-    /// when the scope that holds it refuses the write now, such as a scope that is being deleted
-    /// or is gone. Nothing is published then.
+    /// The incarnation of the scope that holds the resource at the request path `path`, for a
+    /// write that is about to publish it, or the answer to the write when the scope refuses it
+    /// now, such as a scope that is being deleted or is gone. Nothing is published then. `None`
+    /// is a scope this provider keeps no incarnation for.
     ///
     /// # Errors
     ///
     /// Returns the answer to the write when the scope refuses it.
     ///
-    /// The default refuses nothing, for a provider whose scopes don't depend on the writes in
-    /// them.
-    fn enter(&self, path: &str, resources: &Resources) -> Result<(), Response> {
+    /// The default refuses nothing and keeps no incarnation, for a provider whose scopes don't
+    /// depend on the writes in them.
+    fn enter(&self, path: &str, resources: &Resources) -> Result<Option<u64>, Response> {
         let _ = (path, resources);
-        Ok(())
+        Ok(None)
     }
 
-    /// The answer to a write that has just published the resource at the request path `path`,
-    /// when the scope that holds it is gone by now, so the write must take the resource back.
+    /// The answer to a write that has published the resource at the request path `path` under
+    /// `admission`, when the incarnation that admitted it is gone by now, so the write must take
+    /// the resource back. [`Resources::commit`] asks this before and after it marks the resource
+    /// confirmed.
     ///
     /// # Errors
     ///
-    /// Returns the answer to the write when the scope is gone.
+    /// Returns the answer to the write when the incarnation is gone.
     ///
     /// The default refuses nothing.
-    fn confirm(&self, path: &str, resources: &Resources) -> Result<(), Response> {
-        let _ = (path, resources);
+    fn confirm(
+        &self,
+        path: &str,
+        admission: &Admission,
+        resources: &Resources,
+    ) -> Result<(), Response> {
+        let _ = (path, admission, resources);
         Ok(())
     }
 
-    /// Whether the scope that holds the resource with ID `id` still exists, so the resource may
-    /// be read. A resource that a write published into a scope that was gone by then isn't
-    /// readable while the write takes it back. The default is `true`.
-    fn reachable(&self, id: &str) -> bool {
-        let _ = id;
+    /// Whether the resource with ID `id`, published under `admission`, may be read: the
+    /// incarnation that admitted it still lives. The default is `true`.
+    fn reachable(&self, id: &str, admission: &Admission, resources: &Resources) -> bool {
+        let _ = (id, admission, resources);
         true
     }
 }
@@ -90,13 +130,16 @@ pub trait Scopes: Send + Sync {
 /// ```
 /// use std::sync::Arc;
 ///
-/// use azure_double_provider::resources::{Holdings, Resources};
+/// use azure_double_provider::resources::{Admission, Holdings, Resources};
 ///
 /// struct One(&'static str);
 ///
 /// impl Holdings for One {
-///     fn any_under(&self, scope: &str) -> bool {
+///     fn under(&self, scope: &str) -> Vec<Admission> {
 ///         azure_double_provider::resources::is_under(self.0, scope)
+///             .then(Admission::default)
+///             .into_iter()
+///             .collect()
 ///     }
 /// }
 ///
@@ -142,10 +185,17 @@ impl Resources {
     /// Whether any registered provider holds a resource under `scope`.
     #[must_use]
     pub fn any_under(&self, scope: &str) -> bool {
+        !self.under(scope).is_empty()
+    }
+
+    /// The admission of every resource any registered provider holds under `scope`.
+    #[must_use]
+    pub fn under(&self, scope: &str) -> Vec<Admission> {
         self.holders
             .snapshot()
             .iter()
-            .any(|(_, holdings)| holdings.value.any_under(scope))
+            .flat_map(|(_, holdings)| holdings.value.under(scope))
+            .collect()
     }
 
     /// Registers `scopes` under `name`, replacing what `name` registered before.
@@ -164,49 +214,70 @@ impl Resources {
             .find_map(|(_, scopes)| scopes.value.refuse_write(path, self))
     }
 
-    /// Runs `publish`, the one store write that makes the resource at the request path `path`
-    /// reachable, between two questions to every registered [`Scopes`], and returns what
-    /// `publish` returns.
+    /// Publishes the resource at the request path `path` through the provider's three store
+    /// writes, so the scopes and the write agree without a lock, and returns what the last one
+    /// returned:
     ///
-    /// A provider calls this around the write that publishes a resource in a scope, so the scope
-    /// and the write agree without a lock. Before the publish, a scope that is being deleted or is
-    /// gone refuses the write, and nothing is published. After it, a scope that is gone by then,
-    /// because its delete finished while the write ran, refuses it too: `commit` calls `retract`
-    /// with what `publish` returned, to take the resource back, and returns the refusal. Until
-    /// then [`Resources::reachable`] hides the resource. A delete that finishes after the
-    /// publish sees the resource through the provider's [`Holdings`], so it keeps its group.
+    /// 1. Every registered [`Scopes`] is asked with [`Scopes::enter`]. A scope that is being
+    ///    deleted or is gone refuses the write, and nothing is published. The incarnation it
+    ///    returns is the write's [`Admission`].
+    /// 2. `publish` writes the resource with that admission, unconfirmed unless
+    ///    [`Admission::replacing`] carries the confirmation of the resource it updates. Nobody
+    ///    reads an unconfirmed resource, and a scope's delete doesn't count it when it finishes.
+    /// 3. Every scope is asked with [`Scopes::confirm`]. A scope whose admitting incarnation is
+    ///    gone by now refuses the write: `retract` takes back what `publish` wrote, and the
+    ///    refusal is returned. A delete that reached its end before this ask finished without the
+    ///    resource, and this ask records that.
+    /// 4. `seal` marks the resource confirmed, on exactly the version `publish` wrote, and
+    ///    returns what it wrote. From here a delete that finishes counts the resource.
+    /// 5. Every scope is asked again. A delete that finished between 3 and 4 without the
+    ///    resource refuses it here, and `retract` takes back what `seal` wrote.
     ///
     /// # Errors
     ///
-    /// Returns the answer of the first scope that refuses the write, before or after the publish.
+    /// Returns the answer of the first scope that refuses the write.
     pub fn commit<T>(
         &self,
         path: &str,
-        publish: impl FnOnce() -> T,
-        retract: impl FnOnce(&T),
+        publish: impl FnOnce(Admission) -> T,
+        seal: impl FnOnce(&T) -> T,
+        retract: impl Fn(&T),
     ) -> Result<T, Response> {
         let scopes = self.scopes.snapshot();
+        let mut admission = Admission::default();
         for (_, scope) in scopes.iter() {
-            scope.value.enter(path, self)?;
-        }
-        let published = publish();
-        for (_, scope) in scopes.iter() {
-            if let Err(refused) = scope.value.confirm(path, self) {
-                retract(&published);
-                return Err(refused);
+            if let Some(incarnation) = scope.value.enter(path, self)? {
+                admission.incarnation = Some(incarnation);
             }
         }
-        Ok(published)
+        let ask = |admission: &Admission| {
+            scopes
+                .iter()
+                .try_for_each(|(_, scope)| scope.value.confirm(path, admission, self))
+        };
+        let published = publish(admission);
+        if let Err(refused) = ask(&admission) {
+            retract(&published);
+            return Err(refused);
+        }
+        let sealed = seal(&published);
+        admission.confirmed = true;
+        if let Err(refused) = ask(&admission) {
+            retract(&sealed);
+            return Err(refused);
+        }
+        Ok(sealed)
     }
 
-    /// Whether every registered [`Scopes`] still holds the scope of the resource with ID `id`, so
-    /// a provider may answer a read of it.
+    /// Whether every registered [`Scopes`] lets the resource with ID `id`, published under
+    /// `admission`, be read. Call it after reading the resource, so the scopes answer as of a
+    /// moment no earlier than the read.
     #[must_use]
-    pub fn reachable(&self, id: &str) -> bool {
+    pub fn reachable(&self, id: &str, admission: &Admission) -> bool {
         self.scopes
             .snapshot()
             .iter()
-            .all(|(_, scope)| scope.value.reachable(id))
+            .all(|(_, scope)| scope.value.reachable(id, admission, self))
     }
 }
 
