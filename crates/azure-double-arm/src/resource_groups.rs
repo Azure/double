@@ -245,8 +245,8 @@ impl Groups {
     }
 
     /// `ResourceGroups_List`: `200` with `value`, the subscription's groups sorted by name. The
-    /// order is Azure Double's own: the specification defines none. `$top`, a positive integer,
-    /// sets the page size, as the specification's `$top` parameter describes and the
+    /// order is Azure Double's own: the specification defines none. `$top`, one integer from 1 to
+    /// 2147483647, sets the page size, as the specification's `$top` parameter describes and the
     /// [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/fd43b8ff67354faf9173ea31576d249e9a40403a/sdk/resources/azure-mgmt-resource/tests/recordings/test_mgmt_resource.test_resource_groups.yaml#L224-L227)
     /// shows, and a page with more groups after it has a `nextLink`, which the specification's
     /// `x-ms-pageable` names. The link keeps the request's query and adds Azure Double's own
@@ -260,10 +260,12 @@ impl Groups {
     /// [tag documentation](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources#limitations)
     /// describes tags.
     ///
-    /// No published response shows Azure's answer to another `$filter`, an empty or repeated one,
-    /// a percent-encoded field name, a `$top` that isn't one positive integer, Azure's
-    /// `$skiptoken`, or a `continuation` that isn't one cursor Azure Double issued, so those get
-    /// Azure Double's `501`.
+    /// The pinned specification defines `$top` as `int32`, so a page size is one integer from 1
+    /// to 2147483647 on every build. A `continuation` is honored whoever made it, if it is one
+    /// lowercase hexadecimal spelling of a valid group name in UTF-8; the page starts after that
+    /// name. No published response shows Azure's answer to another `$filter`, an empty or
+    /// repeated one, a percent-encoded field name, another `$top`, Azure's `$skiptoken`, or
+    /// another or repeated `continuation`, so those get Azure Double's `501`.
     fn list(&self, call: &Call<'_>, subscription: &str) -> Response {
         let query = call.request.uri().query().unwrap_or_default();
         let known = ["$filter", "$top", "$skiptoken", CURSOR];
@@ -279,9 +281,18 @@ impl Groups {
         }
         let top = match fields(query, "$top").as_slice() {
             [] => usize::MAX,
-            [top] => match top.parse::<usize>() {
-                Ok(top) if top > 0 => top,
-                _ => return not_emulated(call, "with a $top that isn't a positive integer"),
+            [top] => match top
+                .parse::<i32>()
+                .ok()
+                .and_then(|top| usize::try_from(top).ok())
+            {
+                Some(top) if top > 0 => top,
+                _ => {
+                    return not_emulated(
+                        call,
+                        "with a $top that isn't one integer from 1 to 2147483647",
+                    );
+                }
             },
             _ => return not_emulated(call, "with more than one $top"),
         };
@@ -292,7 +303,8 @@ impl Groups {
                 _ => {
                     return not_emulated(
                         call,
-                        "with a continuation that Azure Double didn't issue",
+                        "with a continuation that isn't lowercase hexadecimal spelling a valid \
+                         group name",
                     );
                 }
             },
