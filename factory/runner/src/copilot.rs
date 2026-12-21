@@ -5,7 +5,10 @@
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
 //! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
-//! can spend, and then the AI credits the call used as the step's spending. When Copilot's logs
+//! can spend, then `{"spending": UNITS}` each time Copilot's record of the session shows more
+//! spent while it works, and then the AI credits the call used as the step's spending. The
+//! call starts a new session with an ID of its own, unless its Copilot arguments pick one, so
+//! it knows where that record is. When Copilot's logs
 //! say it dropped events from the stream it prints the reply from, the printed reply can be
 //! missing parts, so Copilot's own record of the session decides: a record that shows the
 //! printed reply whole leaves it, a record that holds the session's last assistant message
@@ -35,7 +38,10 @@ mod model;
 mod reply;
 #[path = "copilot/stream.rs"]
 mod stream;
+#[path = "copilot/tally.rs"]
+mod tally;
 
+use azure_double_ambient::Randomness;
 use model::{model, without_model};
 use reply::{RouteBack, keep};
 use serde_json::{Value, json};
@@ -44,10 +50,13 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Stdio},
+    process::{Child, Command, ExitCode, ExitStatus, Stdio},
+    thread,
+    time::Duration,
 };
+use tally::Tally;
 
 const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir <directory>] \
                      [--credits-per-unit <credits>] [--model-for <agent>=<model>]... \
@@ -64,6 +73,12 @@ const INLINE: usize = 12_000;
 
 /// Copilot reports AI credits in billionths.
 const NANO: u64 = 1_000_000_000;
+
+/// How often the call reads Copilot's record of the session while Copilot works.
+const TICK: Duration = Duration::from_millis(500);
+
+/// The Copilot options that pick the session to run, so the call doesn't start one of its own.
+const PICKS: [&str; 4] = ["--session-id", "--resume", "-r", "--continue"];
 
 /// The exit code for a work order this program refuses before calling Copilot.
 const REFUSED: u8 = 2;
@@ -102,6 +117,8 @@ struct Call {
     prompt: Option<PathBuf>,
     /// The step's route backs, where a question its agent asks goes.
     routes: Vec<RouteBack>,
+    /// Copilot's record of the call's session, when the call picked the session.
+    record: Option<PathBuf>,
 }
 
 #[expect(
@@ -133,7 +150,7 @@ fn main() -> ExitCode {
     };
     // Copilot can spend from here on, so the runner counts this attempt whatever follows.
     report(&json!({ "started": true }));
-    let called = match started.wait_with_output() {
+    let (status, stdout) = match watch(started, call.record.map(Tally::new), options.per_unit) {
         Ok(called) => called,
         Err(error) => {
             warn(&format!(
@@ -145,18 +162,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut reply = String::from_utf8_lossy(&called.stdout).into_owned();
+    let mut reply = String::from_utf8_lossy(&stdout).into_owned();
     // A reply printed after Copilot dropped events from its stream can parse without being
-    // whole, so it gives the step nothing unless Copilot's record of the session, kept under
-    // the `COPILOT_HOME` Copilot inherits or `.copilot` in the user's home, shows it whole or
-    // holds the whole reply in its place.
-    let home = env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| {
-        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(|home| PathBuf::from(home).join(".copilot"))
-    });
+    // whole, so it gives the step nothing unless Copilot's record of the session shows it whole
+    // or holds the whole reply in its place.
     let mut failure = None;
-    if called.status.success() {
-        match logs.reply(&reply, home.as_deref()) {
+    if status.success() {
+        match logs.reply(&reply, home().as_deref()) {
             Ok(None) => {}
             Ok(Some(recorded)) => {
                 warn(&recorded.note);
@@ -172,7 +184,7 @@ fn main() -> ExitCode {
             call.reply.display()
         ));
     }
-    if called.status.success() && failure.is_none() {
+    if status.success() && failure.is_none() {
         failure = keep(&reply, &call.output, &call.routes).err();
     }
     let spent = spent(&call.usage, options.per_unit).unwrap_or_else(|| {
@@ -194,8 +206,7 @@ fn main() -> ExitCode {
         ));
         return ExitCode::FAILURE;
     }
-    called
-        .status
+    status
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .map_or(ExitCode::FAILURE, ExitCode::from)
@@ -340,9 +351,9 @@ fn call(options: &Options) -> Result<Call, String> {
         .and_then(Path::parent)
         .map(Path::to_path_buf);
     for added in reachable(&order).into_iter().chain(file_dir) {
-        args.push("--add-dir".into());
-        args.push(added.into());
+        args.extend(["--add-dir".into(), added.into()]);
     }
+    let record = session(&options.extra, home().as_deref(), &mut args);
     match model(options, &order, step, agent) {
         Some(model) => {
             args.push("--model".into());
@@ -360,6 +371,20 @@ fn call(options: &Options) -> Result<Call, String> {
         reserved,
         prompt: file,
         routes: routes(&order),
+        record,
+    })
+}
+
+/// Where Copilot keeps its records of sessions: the `COPILOT_HOME` Copilot inherits, or
+/// `.copilot` in the user's home.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn home() -> Option<PathBuf> {
+    env::var_os("COPILOT_HOME").map(PathBuf::from).or_else(|| {
+        env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(|home| PathBuf::from(home).join(".copilot"))
     })
 }
 
@@ -418,8 +443,84 @@ fn reachable(order: &Value) -> BTreeSet<PathBuf> {
 /// The call's AI credits in the runner's units, rounded up, from Copilot's usage file.
 fn spent(usage: &Path, per_unit: u64) -> Option<u64> {
     let usage: Value = serde_json::from_slice(&fs::read(usage).ok()?).ok()?;
-    let nano = usage.get("totalNanoAiu")?.as_u64()?;
+    units(usage.get("totalNanoAiu")?.as_u64()?, per_unit)
+}
+
+/// AI credits in billionths, in the runner's units, rounded up.
+fn units(nano: u64, per_unit: u64) -> Option<u64> {
     Some(nano.div_ceil(NANO.checked_mul(per_unit)?))
+}
+
+/// Starts the call as a new session of its own: adds `--session-id` with a new ID to `args`, and
+/// returns the path of Copilot's record of that session under `home`. Adds nothing when the
+/// arguments passed to Copilot already pick a session or no home locates the records. An ID
+/// already in use would resume that session, so the ID has no record yet.
+fn session(extra: &[String], home: Option<&Path>, args: &mut Vec<OsString>) -> Option<PathBuf> {
+    let picks = |arg: &String| {
+        PICKS
+            .iter()
+            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
+    };
+    if extra.iter().any(picks) {
+        return None;
+    }
+    let sessions = home?.join("session-state");
+    let mut randomness = Randomness::new();
+    let id = (0..8)
+        .map(|_| randomness.next_guid().to_string())
+        .find(|id| !sessions.join(id).exists())?;
+    let record = sessions.join(&id).join("events.jsonl");
+    args.extend(["--session-id".into(), id.into()]);
+    Some(record)
+}
+
+/// Waits for Copilot to exit and returns its exit status and reply. While it works, reports
+/// `{"spending": UNITS}` each time Copilot's record of the session shows more units spent, so
+/// a call stopped before Copilot writes its usage report still says what it spent.
+fn watch(
+    mut copilot: Child,
+    mut tally: Option<Tally>,
+    per_unit: u64,
+) -> io::Result<(ExitStatus, Vec<u8>)> {
+    let stdout = copilot.stdout.take();
+    // Copilot can print more than a pipe holds before it exits, so a thread reads the reply.
+    let reader = thread::spawn(move || {
+        let mut reply = Vec::new();
+        if let Some(mut stdout) = stdout {
+            stdout.read_to_end(&mut reply)?;
+        }
+        Ok::<_, io::Error>(reply)
+    });
+    let mut reported = 0;
+    let status = loop {
+        if let Some(status) = copilot.try_wait()? {
+            break status;
+        }
+        match tally.as_mut().map(Tally::nano) {
+            Some(Some(nano)) => {
+                if let Some(spending) = units(nano, per_unit)
+                    && spending > reported
+                {
+                    reported = spending;
+                    report(&json!({ "spending": spending }));
+                }
+            }
+            // The record was rewritten, so what it said is withdrawn and the call is charged
+            // as if it had reported no spending.
+            Some(None) => {
+                if reported > 0 {
+                    report(&json!({ "spending": null }));
+                }
+                tally = None;
+            }
+            None => {}
+        }
+        thread::sleep(TICK);
+    };
+    let reply = reader
+        .join()
+        .map_err(|_panic| io::Error::other("the thread that read the reply failed"))??;
+    Ok((status, reply))
 }
 
 /// Writes one line of the report the runner reads on standard output.

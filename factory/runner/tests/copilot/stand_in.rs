@@ -6,6 +6,13 @@
 //!   holds another object, as an agent's working notes might, and puts the result in a fenced
 //!   block. Without `output`, the reply is `done.` without a line ending.
 //! - `reply`, when present, is the whole reply, in place of the one `output` makes.
+//! - `record`, when present, is the record of the session's events that Copilot keeps as it
+//!   works, written to `session-state/ID/events.jsonl` under `COPILOT_HOME` for the ID given
+//!   with `--session-id`, before anything else the stand-in does.
+//! - `shrink`, when present, is how many milliseconds after writing its `record` the stand-in
+//!   empties it, as something rewriting the record would.
+//! - `hold`, when present, is how many milliseconds the stand-in works, after it writes its
+//!   `record`, before it writes its usage and replies.
 //! - `nano` is written as `totalNanoAiu` to the `--usage-output-file` file.
 //! - `log`, when present, is written to a process log in the `--log-dir` directory, as Copilot
 //!   writes its warnings there.
@@ -21,6 +28,8 @@ use std::{
     io::{self, Write},
     path::Path,
     process::ExitCode,
+    thread,
+    time::Duration,
 };
 
 /// The variable that makes the test binary act as the stand-in.
@@ -44,6 +53,23 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     }
     let answer: Value =
         serde_json::from_slice(&fs::read(dir.join("answer.json")).unwrap()).unwrap();
+    let id = args
+        .iter()
+        .position(|arg| arg == "--session-id")
+        .map(|at| &args[at + 1]);
+    if let (Some(record), Some(id)) = (answer["record"].as_str(), id) {
+        let home = env::var_os("COPILOT_HOME").unwrap();
+        let session = Path::new(&home).join("session-state").join(id);
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("events.jsonl"), record).unwrap();
+        if let Some(shrink) = answer["shrink"].as_u64() {
+            thread::sleep(Duration::from_millis(shrink));
+            fs::write(session.join("events.jsonl"), "").unwrap();
+        }
+    }
+    if let Some(hold) = answer["hold"].as_u64() {
+        thread::sleep(Duration::from_millis(hold));
+    }
     if let Some(nano) = answer["nano"].as_u64() {
         let usage = json!({ "totalNanoAiu": nano, "totalPremiumRequestCost": 1 });
         fs::write(value(&args, "--usage-output-file"), usage.to_string()).unwrap();
