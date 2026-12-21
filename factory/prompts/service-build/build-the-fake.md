@@ -34,6 +34,7 @@ Do these steps unless this step is asked for the result of a commit an earlier a
 8. Update the documentation that describes the new behavior. For each CLI command the build adds or changes, run the command against a build of the package and show in that documentation the exact command line and the output it printed, as a text block with fictional names and values.
 9. Build the package and run its checks. Record the command and whether it passed.
 10. Commit the change and record the full commit SHA and branch.
+    {contract:18}Write the trailers that the run's instructions name, such as `Co-authored-by:` lines, as one block at the end of each commit message, with a blank line before the block and none between or inside it. Git reads trailers only from the last paragraph, so a blank line between two `Co-authored-by:` lines drops the first. The check runs `git interpret-trailers --parse` on every non-merge commit from `base` to `commit` and fails `commit-trailers-split`, naming each co-author whose `Co-authored-by:` line it doesn't read as a trailer.
 
 ## Asked for the result of a commit
 

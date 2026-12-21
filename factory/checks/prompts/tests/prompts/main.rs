@@ -773,6 +773,9 @@ const TESTS: &[harness::Test] = &[
         "build_changes_only_its_service_files",
         owned::build_changes_only_its_service_files,
     ),
+    ("contiguous_trailers_pass", owned::contiguous_trailers_pass),
+    ("split_trailers_fail", owned::split_trailers_fail),
+    ("repeated_trailers_pass", owned::repeated_trailers_pass),
     (
         "build_within_its_service_files_passes",
         owned::build_within_its_service_files_passes,
