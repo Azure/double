@@ -70,6 +70,54 @@ pub(crate) fn rerun_that_narrows_a_scenario_fails() {
         .names("write-and-validate-scenarios: scenario-narrowed: rg-delete: ");
 }
 
+/// From contract 12 a case that sends several API versions covers its items at each of them,
+/// so a rerun that reorders the list, or splits it across two required scenarios, keeps the
+/// coverage, and one that drops a version loses it. Contract 11 compares the whole list as one
+/// version, as it always has.
+pub(crate) fn rerun_compares_each_api_version() {
+    let tree = Tree::new("rerun-versions");
+    let mut scope = fixture("select-scope");
+    scope["operations"][3]["api_version"] = json!(["2022-09-01", "2021-04-01"]);
+    let with = |version: &str| {
+        let mut scenarios = fixture(STEP);
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        scenarios
+    };
+    let prior = with("2022-09-01, 2021-04-01");
+    let inputs = [("select-scope", &scope), (STEP, &prior)];
+
+    let reordered = with("2021-04-01, 2022-09-01");
+    tree.check_with(STEP, &reordered, &inputs).passes(STEP);
+
+    let mut split = with("2022-09-01");
+    let mut older = scenario(&mut split, "rg-delete").clone();
+    older["case"]["id"] = json!("rg-delete-older");
+    older["case"]["api_version"] = json!("2021-04-01");
+    split["scenarios"].as_array_mut().unwrap().push(older);
+    tree.check_with(STEP, &split, &inputs).passes(STEP);
+
+    let narrowed = tree.check_with(STEP, &with("2022-09-01"), &inputs);
+    narrowed.names("write-and-validate-scenarios: scenario-narrowed: rg-delete: ");
+    assert!(
+        narrowed
+            .stderr
+            .contains("ResourceGroups_Delete at 2021-04-01;")
+            && !narrowed.stderr.contains("at 2022-09-01"),
+        "{}",
+        narrowed.stderr
+    );
+
+    let whole = tree.check_under(Some("11"), STEP, &reordered, &inputs);
+    whole.names("write-and-validate-scenarios: scenario-narrowed: rg-delete: ");
+    assert!(
+        whole
+            .stderr
+            .contains("ResourceGroups_Delete at 2022-09-01, 2021-04-01;"),
+        "{}",
+        whole.stderr
+    );
+}
+
 /// A first run has no prior set, so the same narrowed set passes.
 pub(crate) fn first_run_has_nothing_to_keep() {
     let tree = Tree::new("rerun-first");

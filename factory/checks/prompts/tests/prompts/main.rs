@@ -443,6 +443,14 @@ const TESTS: &[harness::Test] = &[
         coverage::every_scope_item_has_a_scenario,
     ),
     (
+        "operations_declare_each_api_version",
+        coverage::operations_declare_each_api_version,
+    ),
+    (
+        "negative_cases_name_the_version_they_refuse",
+        coverage::negative_cases_name_the_version_they_refuse,
+    ),
+    (
         "pinned_runs_keep_their_contract",
         coverage::pinned_runs_keep_their_contract,
     ),
@@ -461,6 +469,10 @@ const TESTS: &[harness::Test] = &[
     (
         "rerun_that_narrows_a_scenario_fails",
         rerun::rerun_that_narrows_a_scenario_fails,
+    ),
+    (
+        "rerun_compares_each_api_version",
+        rerun::rerun_compares_each_api_version,
     ),
     (
         "first_run_has_nothing_to_keep",

@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 11` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 12` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -54,6 +54,18 @@
 //!   client can use on each plane, each call shape travels over a transport its client lists,
 //!   and each scope operation this service answers travels over a transport some analyzed client
 //!   lists for its plane. A run that started under contract 10 or earlier is not asked for them.
+//!
+//!   From contract 12, each write-and-validate-scenarios case covers each scope operation this
+//!   service answers at an API version the scope's `api_version` lists for it, and fails
+//!   `api-version-undeclared` at any other. A case's `api_version` lists each version it sends,
+//!   separated by commas, or is `omitted` alone, and fails `api-version-malformed` with an empty
+//!   entry or `omitted` in a list. A negative case that shows the service refuses a
+//!   version instead names it in `refused_api_version`, and fails `api-version-refusal-invalid`
+//!   when it isn't negative, doesn't send it, or covers an operation the scope lists at it. A run
+//!   that started under contract 11 or earlier accepts any version, as its scope could list only
+//!   one. A rerun compares a prior case's coverage at each version it lists, so reordering the
+//!   list or splitting it across scenarios keeps the coverage; a run that started under
+//!   contract 11 or earlier compares the whole `api_version` as one version.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
 //!   the repository's `HEAD`, whose package passed, and whose only other defects are the
@@ -170,7 +182,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 11;
+const CURRENT: u8 = 12;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -480,12 +492,21 @@ fn write_scenarios<'v>(
     }
     if let Some(scope) = input("select-scope") {
         if current {
+            let registry = Registry::load(workflow)?;
             defects.extend(coverage::check(
                 output,
                 scope,
                 input("discover-behavior"),
-                &Registry::load(workflow)?,
+                &registry,
             ));
+            if contract >= 12 {
+                defects.extend(coverage::versions(
+                    output,
+                    scope,
+                    input("discover-behavior"),
+                    &registry,
+                ));
+            }
         }
         defects.extend(usecase::cover(output, scope));
         if contract >= 8 {
@@ -493,6 +514,7 @@ fn write_scenarios<'v>(
                 output,
                 input("write-and-validate-scenarios"),
                 scope,
+                contract >= 12,
             ));
         }
     }

@@ -196,6 +196,145 @@ pub(crate) fn every_scope_item_has_a_scenario() {
     );
 }
 
+/// Released clients send one operation at different API versions, so a scope operation declares
+/// each of them, and from contract 12 a scenario covers it at any one it declares and at no
+/// other. A single version stays a string, as scopes written before the list were.
+pub(crate) fn operations_declare_each_api_version() {
+    let tree = Tree::new("api-versions");
+    let mut scope = fixture("select-scope");
+    assert_eq!(scope["operations"][3]["name"], "ResourceGroups_Delete");
+    let mut stray = fixture("write-and-validate-scenarios");
+    scenario(&mut stray, "rg-delete")["case"]["api_version"] = json!("2021-04-01");
+    tree.check("select-scope", &scope).passes("select-scope");
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &stray,
+        &[("select-scope", &scope)],
+    )
+    .names(
+        "write-and-validate-scenarios: api-version-undeclared: rg-delete: ResourceGroups_Delete \
+         at 2021-04-01; the scope declares it at 2022-09-01",
+    );
+    // A run that started under contract 11 wrote its scenarios when its scope could list only
+    // one version, so its check accepts a version the scope doesn't list.
+    tree.check_under(
+        Some("11"),
+        "write-and-validate-scenarios",
+        &stray,
+        &[("select-scope", &scope)],
+    )
+    .passes("write-and-validate-scenarios");
+
+    scope["operations"][3]["api_version"] = json!(["2022-09-01", "2021-04-01"]);
+    tree.check("select-scope", &scope).passes("select-scope");
+    for version in [
+        "2022-09-01",
+        "2021-04-01",
+        "2021-04-01, 2022-09-01",
+        "omitted",
+    ] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("select-scope", &scope)],
+        )
+        .passes("write-and-validate-scenarios");
+    }
+    for version in ["2020-06-01", "2021-04-01, 2020-06-01"] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("select-scope", &scope)],
+        )
+        .names(
+            "write-and-validate-scenarios: api-version-undeclared: rg-delete: \
+             ResourceGroups_Delete at 2020-06-01; the scope declares it at 2022-09-01, 2021-04-01",
+        );
+    }
+
+    for versions in [
+        json!([]),
+        json!(["2022-09-01", "2022-09-01"]),
+        json!(["latest"]),
+    ] {
+        scope["operations"][3]["api_version"] = versions;
+        tree.check("select-scope", &scope)
+            .names("select-scope: schema-invalid: /operations/3/api_version");
+    }
+
+    // A case's version list names a version in every entry, and `omitted` only stands alone.
+    // Contract 11 keeps accepting them.
+    let scope = fixture("select-scope");
+    for version in [",", "2022-09-01,", " , 2022-09-01", "omitted, 2022-09-01"] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        let inputs = [("select-scope", &scope)];
+        tree.check_with("write-and-validate-scenarios", &scenarios, &inputs)
+            .names(&format!(
+                "write-and-validate-scenarios: api-version-malformed: rg-delete: `{version}`"
+            ));
+        tree.check_under(
+            Some("11"),
+            "write-and-validate-scenarios",
+            &scenarios,
+            &inputs,
+        )
+        .passes("write-and-validate-scenarios");
+    }
+}
+
+/// A negative case can show the service refuses an API version it doesn't serve: it names that
+/// version in `refused_api_version`, so the scope needn't declare a version the fake must not
+/// serve. Only a negative case that sends the version, at one no covered operation declares, may
+/// name it.
+pub(crate) fn negative_cases_name_the_version_they_refuse() {
+    let tree = Tree::new("refused-api-version");
+    let scope = fixture("select-scope");
+    let check = |kind: &str, version: &str, refused: Option<&str>| {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        let entry = scenario(&mut scenarios, "rg-delete");
+        entry["case"]["kind"] = json!(kind);
+        entry["case"]["api_version"] = json!(version);
+        if let Some(refused) = refused {
+            entry["refused_api_version"] = json!(refused);
+        }
+        tree.check_with(
+            "write-and-validate-scenarios",
+            &scenarios,
+            &[("select-scope", &scope)],
+        )
+    };
+    check("negative", "2015-01-01", Some("2015-01-01")).passes("write-and-validate-scenarios");
+    check("negative", "2015-01-01, 2022-09-01", Some("2015-01-01"))
+        .passes("write-and-validate-scenarios");
+
+    let undeclared = "write-and-validate-scenarios: api-version-undeclared: rg-delete: \
+                      ResourceGroups_Delete at 2015-01-01; the scope declares it at 2022-09-01";
+    check("negative", "2015-01-01", None).names(undeclared);
+    check("positive", "2015-01-01", None).names(undeclared);
+    check("positive", "2015-01-01", Some("2015-01-01")).names(
+        "write-and-validate-scenarios: api-version-refusal-invalid: rg-delete: it refuses \
+         2015-01-01, but its case is positive, not negative",
+    );
+    check("negative", "2015-01-01", Some("2014-04-01")).names(
+        "write-and-validate-scenarios: api-version-refusal-invalid: rg-delete: it refuses \
+         2014-04-01, but its case sends 2015-01-01",
+    );
+    check("negative", "2022-09-01", Some("2022-09-01")).names(
+        "write-and-validate-scenarios: api-version-refusal-invalid: rg-delete: it refuses \
+         2022-09-01, but the scope declares ResourceGroups_Delete at it",
+    );
+    for placeholder in ["omitted", "none"] {
+        check("negative", placeholder, Some(placeholder)).names(
+            "write-and-validate-scenarios: schema-invalid: /scenarios/5/refused_api_version",
+        );
+    }
+}
+
 /// A run whose workflow passes no `--contract` runs under contract 1, so the fields contract 2
 /// adds don't fail its steps; contract 2 requires them.
 pub(crate) fn pinned_runs_keep_their_contract() {
