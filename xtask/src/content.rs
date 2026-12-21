@@ -8,6 +8,7 @@
 //! directory, and neither uses the network.
 
 mod final_newline;
+mod layout;
 mod links;
 mod markdown;
 mod pins;
@@ -127,6 +128,11 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     if scope == Scope::Tree && paths.iter().any(|path| path == scripts::LIST) {
         findings.extend(scripts::stale(&paths));
     }
+    // The layout rules compare manifests and test folders across the workspace, which the staged
+    // check doesn't see whole.
+    if scope == Scope::Tree {
+        findings.extend(layout(root, scope, &paths)?);
+    }
     // A link names another file, which the staged check may not see, so only
     // the full check reads the links, after it has every page.
     let mut pages = BTreeMap::new();
@@ -166,6 +172,57 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         }
     }
     findings.extend(links::check(&paths, &pages));
+    Ok(findings)
+}
+
+/// Runs the layout rules on the root workspace's members. A repository without a root manifest
+/// has no workspace to check.
+fn layout(root: &Path, scope: Scope, paths: &[String]) -> Result<Vec<Finding>, Box<dyn Error>> {
+    let text = |path: &str| -> Result<Option<String>, Box<dyn Error>> {
+        Ok(read(root, scope, path)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    if !paths.iter().any(|path| path == layout::ROOT) {
+        return Ok(Vec::new());
+    }
+    let Some(workspace) = text(layout::ROOT)? else {
+        return Ok(Vec::new());
+    };
+    let workspace = match layout::parse(layout::ROOT, &workspace) {
+        Ok(workspace) => workspace,
+        Err(finding) => return Ok(vec![finding]),
+    };
+    let members = layout::Members::read(&workspace);
+    let mut findings = Vec::new();
+    let mut manifests = Vec::new();
+    let mut mains = BTreeMap::new();
+    for path in paths {
+        if !members.contains(path) {
+            continue;
+        }
+        let Some(manifest) = text(path)? else {
+            continue;
+        };
+        match layout::parse(path, &manifest) {
+            // A member with a workspace table is a workspace of its own.
+            Ok(table) if table.contains_key("workspace") => {}
+            Ok(table) => manifests.push(layout::Manifest {
+                path: path.clone(),
+                text: manifest,
+                table,
+            }),
+            Err(finding) => findings.push(finding),
+        }
+    }
+    for manifest in &manifests {
+        let main = manifest.path.replace("Cargo.toml", "tests/main.rs");
+        if paths.contains(&main)
+            && let Some(source) = text(&main)?
+        {
+            mains.insert(main, source);
+        }
+    }
+    findings.extend(layout::dependencies(&workspace, &manifests));
+    findings.extend(layout::tests(&manifests, &mains, paths));
     Ok(findings)
 }
 

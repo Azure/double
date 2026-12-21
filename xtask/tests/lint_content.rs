@@ -571,3 +571,56 @@ fn a_pinned_source_label_that_differs_from_its_link_fails() {
 
     assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
 }
+
+#[test]
+fn the_full_check_runs_the_layout_rules_and_the_staged_check_leaves_them_out() {
+    let scratch = Scratch::new("layout");
+    scratch.stage(".editorconfig", EDITORCONFIG);
+    scratch.stage(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/out\"]\n\n[workspace.dependencies]\nserde = \"1\"\n",
+    );
+    for folder in ["crates/a/tests", "crates/out"] {
+        fs::create_dir_all(scratch.dir.join(folder)).unwrap();
+    }
+    scratch.stage(
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nautotests = false\n\n[dependencies]\nserde = \"1\"\n",
+    );
+    scratch.stage("crates/out/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
+    scratch.stage(
+        "crates/a/tests/main.rs",
+        "mod declared; // one executable\n",
+    );
+    scratch.stage("crates/a/tests/declared.rs", "\n");
+    scratch.stage("crates/a/tests/stray.rs", "\n");
+
+    let full = scratch.xtask(&["lint-content"]);
+    let output = text(&full);
+    assert!(!full.status.success(), "{output}");
+    assert!(
+        output.contains("error: crates/a/Cargo.toml:6: serde has its version in [workspace.dependencies] of Cargo.toml."),
+        "{output}"
+    );
+    assert!(
+        output.contains("error: crates/a/tests/stray.rs:1: This crate builds its integration tests as one executable, and nothing builds this file."),
+        "{output}"
+    );
+    assert!(!output.contains("crates/out"), "{output}");
+    assert!(!output.contains("declared.rs"), "{output}");
+    assert!(
+        output.contains("break the content rules in 2 places"),
+        "{output}"
+    );
+
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+    assert!(staged.status.success(), "{}", text(&staged));
+
+    scratch.stage("crates/a/Cargo.toml", "[dependencies\n");
+    let broken = text(&scratch.xtask(&["lint-content"]));
+    assert!(
+        broken
+            .contains("error: crates/a/Cargo.toml:1: The layout rules can't read this manifest: "),
+        "{broken}"
+    );
+}
