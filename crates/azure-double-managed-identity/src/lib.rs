@@ -93,6 +93,22 @@ impl ManagedIdentity {
         )
     }
 
+    fn not_implemented(call: &Call<'_>) -> Response {
+        Self::response(
+            StatusCode::NOT_IMPLEMENTED,
+            &json!({
+                "error": {
+                    "code": "NotImplemented",
+                    "message": format!(
+                        "Azure Double doesn't emulate {} {}.",
+                        call.request.method(),
+                        call.request.uri().path()
+                    ),
+                }
+            }),
+        )
+    }
+
     fn query(call: &Call<'_>, name: &str) -> Option<String> {
         call.request
             .uri()
@@ -122,14 +138,18 @@ impl ManagedIdentity {
 
     fn token(&self, call: &Call<'_>, app_service: bool) -> Response {
         let Some(configuration) = self.configuration.get("host").map(|entry| (*entry.value).clone()) else {
-            return Self::error(StatusCode::BAD_REQUEST, "The managed identity host is not configured.");
+            return Self::not_implemented(call);
         };
         let Some(resource) = Self::query(call, "resource") else {
             return Self::error(StatusCode::BAD_REQUEST, "The resource query parameter is required.");
         };
-        let identity = match self.assigned_identity(&configuration, Self::query(call, "client_id").as_deref()) {
-            Some(identity) => identity,
-            None => return Self::error(StatusCode::BAD_REQUEST, "The requested managed identity is not assigned to this host."),
+        let Some(identity) =
+            self.assigned_identity(&configuration, Self::query(call, "client_id").as_deref())
+        else {
+            return Self::error(
+                StatusCode::BAD_REQUEST,
+                "The requested managed identity is not assigned to this host.",
+            );
         };
         let Some(issuer) = &self.issuer else {
             return Self::error(StatusCode::INTERNAL_SERVER_ERROR, "The Microsoft Entra authority is not running.");
@@ -266,7 +286,7 @@ impl Provider for ManagedIdentity {
                 ManagementError::stale(
                     "managed identity configuration",
                     call.if_match,
-                    failed.current.map(|version| version.get()),
+                    failed.current.map(azure_double_state::Version::get),
                 )
             })?;
         }
