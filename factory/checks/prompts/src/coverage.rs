@@ -1,6 +1,6 @@
 //! Every operation and experience the scope puts in scope has a scenario, or an `unsupported`
-//! entry that says why with sources discovery read, and each scenario sends an operation at an
-//! API version the scope declares for it.
+//! entry that says why with sources discovery read. From contract 12 each scenario also sends
+//! an operation at an API version the scope declares for it.
 use crate::{
     Defect, defect, external, forms,
     registry::Registry,
@@ -93,9 +93,8 @@ pub(crate) fn named(scope: &Value) -> BTreeSet<&str> {
 }
 
 /// The scenarios cover the scope: each in-scope item by a scenario or a sourced `unsupported`
-/// entry, each `covers` entry refers to something the scope or discovery has, each operation
-/// this service answers is covered only at an API version the scope declares for it, and no
-/// scenario tests only operations another service provides. An `unsupported` entry may also
+/// entry, each `covers` entry refers to something the scope or discovery has, and no scenario
+/// tests only operations another service provides. An `unsupported` entry may also
 /// name a credential form discovery records, with the same sources.
 pub(crate) fn check(
     scenarios: &Value,
@@ -110,11 +109,6 @@ pub(crate) fn check(
     let mut covered = BTreeSet::new();
     let mut declarable = known.clone();
     declarable.extend(forms::ids(discovery));
-    let versions: BTreeMap<&str, Vec<&str>> = items(scope, "operations")
-        .iter()
-        .filter(|operation| external::provider(operation, discovery, registry).is_none())
-        .map(|operation| (text(operation, "name"), declared(operation)))
-        .collect();
     for entry in items(scenarios, "scenarios") {
         let id = text(&entry["case"], "id");
         let covers: Vec<&str> = items(entry, "covers")
@@ -126,18 +120,6 @@ pub(crate) fn check(
                 covered.insert(item);
             } else {
                 defects.push(defect("unknown-scope-item", format!("{id}: {item}")));
-            }
-            let Some(declared) = versions.get(item) else {
-                continue;
-            };
-            for version in sent(&entry["case"]).filter(|v| !declared.contains(v)) {
-                defects.push(defect(
-                    "api-version-undeclared",
-                    format!(
-                        "{id}: {item} at {version}; the scope declares it at {}",
-                        declared.join(", ")
-                    ),
-                ));
             }
         }
         if !covers.is_empty() && covers.iter().all(|item| others.contains(item)) {
@@ -178,6 +160,41 @@ pub(crate) fn check(
                 "scope-uncovered",
                 format!("{item}: no scenario covers it and no `unsupported` entry explains why"),
             ));
+        }
+    }
+    defects
+}
+
+/// From contract 12, each scenario covers each operation this service answers only at an API
+/// version the scope declares for it. An earlier contract accepts any version, as its scenarios
+/// were written before a scope could declare more than one.
+pub(crate) fn versions(
+    scenarios: &Value,
+    scope: &Value,
+    discovery: Option<&Value>,
+    registry: &Registry,
+) -> Vec<Defect> {
+    let versions: BTreeMap<&str, Vec<&str>> = items(scope, "operations")
+        .iter()
+        .filter(|operation| external::provider(operation, discovery, registry).is_none())
+        .map(|operation| (text(operation, "name"), declared(operation)))
+        .collect();
+    let mut defects = Vec::new();
+    for entry in items(scenarios, "scenarios") {
+        let id = text(&entry["case"], "id");
+        for item in items(entry, "covers").iter().filter_map(Value::as_str) {
+            let Some(listed) = versions.get(item) else {
+                continue;
+            };
+            for version in sent(&entry["case"]).filter(|version| !listed.contains(version)) {
+                defects.push(defect(
+                    "api-version-undeclared",
+                    format!(
+                        "{id}: {item} at {version}; the scope declares it at {}",
+                        listed.join(", ")
+                    ),
+                ));
+            }
         }
     }
     defects

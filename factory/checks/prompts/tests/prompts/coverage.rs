@@ -197,8 +197,8 @@ pub(crate) fn every_scope_item_has_a_scenario() {
 }
 
 /// Released clients send one operation at different API versions, so a scope operation declares
-/// each of them, and a scenario covers it at any one it declares and at no other. A single
-/// version stays a string, as scopes written before the list were.
+/// each of them, and from contract 12 a scenario covers it at any one it declares and at no
+/// other. A single version stays a string, as scopes written before the list were.
 pub(crate) fn operations_declare_each_api_version() {
     let tree = Tree::new("api-versions");
     let mut scope = fixture("select-scope");
@@ -215,6 +215,15 @@ pub(crate) fn operations_declare_each_api_version() {
         "write-and-validate-scenarios: api-version-undeclared: rg-delete: ResourceGroups_Delete \
          at 2021-04-01; the scope declares it at 2022-09-01",
     );
+    // A run that started under contract 11 wrote its scenarios when its scope could list only
+    // one version, so its check accepts a version the scope doesn't list.
+    tree.check_under(
+        Some("11"),
+        "write-and-validate-scenarios",
+        &stray,
+        &[("select-scope", &scope)],
+    )
+    .passes("write-and-validate-scenarios");
 
     scope["operations"][3]["api_version"] = json!(["2022-09-01", "2021-04-01"]);
     tree.check("select-scope", &scope).passes("select-scope");
