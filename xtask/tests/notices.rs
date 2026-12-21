@@ -338,6 +338,85 @@ fn only_normal_dependencies_of_the_release_package_ship() {
     );
 }
 
+/// `--package` and `--target` select other builds, as `cargo xtask factory-windows` does for the
+/// Windows factory programs: the crates the package links on the named target ship with their
+/// license texts, and the release's other notices and targets don't.
+#[test]
+fn selected_packages_and_targets_list_the_crates_they_link() {
+    let run = Run::new("selection");
+    let output = run.root.join("windows-notices.txt");
+    let output_arg = output.to_str().expect("the run directory is valid UTF-8");
+
+    assert_success(&run.notices(
+        "complete",
+        &[
+            "--package",
+            "azure-double",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--output",
+            output_arg,
+        ],
+    ));
+
+    let notices = fs::read_to_string(&output).expect("the selected notices are written");
+    for expected in [
+        "Each Rust crate below is linked by at least one build of azure-double for \
+         x86_64-pc-windows-gnu.",
+        "windows-only-dependency 0.1.0\nLicense: MIT\n",
+        "Copyright (c) The windows-only-dependency authors",
+        "Copyright (c) The licensed-dependency authors",
+    ] {
+        assert!(
+            notices.contains(expected),
+            "missing {expected:?}:\n{notices}"
+        );
+    }
+    for unexpected in ["musl-only-dependency", "Example Web Font", "Rich Felker"] {
+        assert!(
+            !notices.contains(unexpected),
+            "lists {unexpected:?}:\n{notices}"
+        );
+    }
+    assert!(
+        !run.path("complete").join(NOTICES).exists(),
+        "the release notices were written"
+    );
+}
+
+#[test]
+fn selection_without_an_output_or_with_check_is_refused() {
+    let run = Run::new("selection-usage");
+
+    for args in [
+        &[
+            "--package",
+            "azure-double",
+            "--target",
+            "x86_64-pc-windows-gnu",
+        ][..],
+        &["--package", "azure-double", "--output", "out.txt"],
+        &[
+            "--check",
+            "--package",
+            "azure-double",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--output",
+            "out.txt",
+        ],
+    ] {
+        let output = run.notices("complete", args);
+
+        assert!(!output.status.success(), "{args:?} succeeded");
+        assert!(
+            stderr(&output).contains("Usage:"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
+}
+
 #[test]
 fn portal_copy_is_written_and_checked() {
     let run = Run::new("portal-copy");

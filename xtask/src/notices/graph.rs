@@ -1,8 +1,9 @@
-//! Finds the third-party crates that a release ships.
+//! Finds the third-party crates that a release, or another set of programs,
+//! ships.
 //!
-//! A release ships the executables of the packages in [`release::PACKAGES`],
+//! A release ships the executables of the packages in [`crate::release::PACKAGES`],
 //! and `cargo xtask package` builds them for each target in
-//! [`release::BUILD_TARGETS`]. The crates linked into them
+//! [`crate::release::BUILD_TARGETS`]. The crates linked into them
 //! are the packages those packages reach through normal dependencies when
 //! built for a target. Build dependencies and procedural macros run only while
 //! compiling, so neither they nor the crates only they use end up in an
@@ -23,7 +24,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::{cargo, release, succeeded};
+use crate::{cargo, succeeded};
 
 /// A third-party crate that a release ships.
 #[derive(Debug)]
@@ -47,14 +48,15 @@ pub struct Graph {
     pub crates: Vec<Crate>,
 }
 
-/// Reads the crates a release of `manifest`'s workspace ships, on every
-/// release target.
+/// Reads the crates that builds of `packages` in `manifest`'s workspace link,
+/// on every one of `targets`. The release passes [`crate::release::PACKAGES`]
+/// and [`crate::release::BUILD_TARGETS`].
 ///
 /// # Errors
 ///
 /// Returns an error when `cargo metadata` or `cargo tree` fails, or when a
 /// crate `cargo tree` lists can't be matched to exactly one package.
-pub fn read(manifest: &Path) -> Result<Graph, Box<dyn Error>> {
+pub fn read(manifest: &Path, packages: &[&str], targets: &[&str]) -> Result<Graph, Box<dyn Error>> {
     let metadata: Value = serde_json::from_str(&succeeded(
         cargo_command("metadata", manifest)
             .args(["--format-version", "1"])
@@ -78,8 +80,8 @@ pub fn read(manifest: &Path) -> Result<Graph, Box<dyn Error>> {
     }
 
     let mut crates = BTreeMap::new();
-    for target in release::BUILD_TARGETS {
-        for (name, version) in linked(manifest, target)? {
+    for target in targets {
+        for (name, version) in linked(manifest, target, packages)? {
             let key = (name.as_str(), version.as_str());
             let found = third_party.get(&key).map_or(&[][..], Vec::as_slice);
             match (own.contains(&key), found) {
@@ -110,14 +112,18 @@ pub fn read(manifest: &Path) -> Result<Graph, Box<dyn Error>> {
     })
 }
 
-/// Lists the name and version of every package the release packages reach
-/// through normal dependencies on `target`, including the release packages.
-fn linked(manifest: &Path, target: &str) -> Result<BTreeSet<(String, String)>, Box<dyn Error>> {
+/// Lists the name and version of every package `packages` reach through
+/// normal dependencies on `target`, including `packages` themselves.
+fn linked(
+    manifest: &Path,
+    target: &str,
+    packages: &[&str],
+) -> Result<BTreeSet<(String, String)>, Box<dyn Error>> {
     let mut command = cargo_command("tree", manifest);
     command
         .args(["--target", target, "--edges", "normal,no-proc-macro"])
         .args(["--prefix", "none", "--format", "{p}"]);
-    for package in release::PACKAGES {
+    for package in packages {
         command.args(["--package", package]);
     }
     let listing = succeeded(command.output()?, &format!("cargo tree for {target}"))?;
