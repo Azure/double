@@ -17,6 +17,7 @@ name = "acceptance-tools"
 path = "src/tools.rs"
 
 [dependencies]
+factory-build-image = { path = "../../build-image" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

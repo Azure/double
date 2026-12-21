@@ -24,10 +24,13 @@ mod coverage;
 mod digest;
 mod docs;
 mod early;
+#[path = "../../../../build-image/tests/support/engine.rs"]
+mod engine;
 mod external;
 mod forms;
 #[path = "../../../../runner/tests/shared/harness.rs"]
 mod harness;
+mod image;
 mod late;
 mod official;
 mod owned;
@@ -49,6 +52,82 @@ use std::{env, process::ExitCode};
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "build_the_fake_runs_coverage_in_the_build_image",
+        image::build_the_fake_runs_coverage_in_the_build_image,
+    ),
+    (
+        "host_coverage_names_the_remedy",
+        image::host_coverage_names_the_remedy,
+    ),
+    (
+        "no_prompt_runs_a_build_image_command",
+        image::no_prompt_runs_a_build_image_command,
+    ),
+    (
+        "earlier_contract_and_opt_out_keep_host_coverage",
+        image::earlier_contract_and_opt_out_keep_host_coverage,
+    ),
+    (
+        "opt_in_runs_an_earlier_contract_in_the_build_image",
+        image::opt_in_runs_an_earlier_contract_in_the_build_image,
+    ),
+    (
+        "opt_in_runs_a_run_without_a_contract_in_the_build_image",
+        image::opt_in_runs_a_run_without_a_contract_in_the_build_image,
+    ),
+    (
+        "opt_in_and_opt_out_together_fail",
+        image::opt_in_and_opt_out_together_fail,
+    ),
+    (
+        "xtask_coverage_runs_in_the_build_image",
+        image::xtask_coverage_runs_in_the_build_image,
+    ),
+    (
+        "coverage_uses_the_committed_rust_channel",
+        image::coverage_uses_the_committed_rust_channel,
+    ),
+    (
+        "coverage_provisions_from_the_checked_image",
+        image::coverage_provisions_from_the_checked_image,
+    ),
+    (
+        "every_coverage_container_meets_the_capability_rule",
+        image::every_coverage_container_meets_the_capability_rule,
+    ),
+    (
+        "each_coverage_run_keeps_its_own_log",
+        image::each_coverage_run_keeps_its_own_log,
+    ),
+    (
+        "a_refused_coverage_run_issues_no_engine_command",
+        image::a_refused_coverage_run_issues_no_engine_command,
+    ),
+    (
+        "the_coverage_log_shows_the_mounts_socket_and_command",
+        image::the_coverage_log_shows_the_mounts_socket_and_command,
+    ),
+    (
+        "a_coverage_log_failure_still_removes_what_was_created",
+        image::a_coverage_log_failure_still_removes_what_was_created,
+    ),
+    (
+        "a_coverage_container_left_by_an_engine_error_is_removed",
+        image::a_coverage_container_left_by_an_engine_error_is_removed,
+    ),
+    (
+        "the_coverage_log_records_the_toolchain_probe",
+        image::the_coverage_log_records_the_toolchain_probe,
+    ),
+    (
+        "docs_check_runs_the_content_lint_in_the_build_image",
+        image::docs_check_runs_the_content_lint_in_the_build_image,
+    ),
+    (
+        "coverage_refuses_settings_that_keep_crates_io",
+        image::coverage_refuses_settings_that_keep_crates_io,
+    ),
     (
         "every_step_fixture_passes",
         early::every_step_fixture_passes,
@@ -896,6 +975,9 @@ const TESTS: &[harness::Test] = &[
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn main() -> ExitCode {
+    if let Some(code) = engine::stand_in() {
+        return code;
+    }
     if stand_in::started_as_acceptance() {
         return stand_in::acceptance();
     }

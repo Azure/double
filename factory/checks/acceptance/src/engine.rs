@@ -2,62 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::env;
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::Duration;
+use std::process::Command;
 
-use crate::toolchain::Cargo;
+pub use factory_build_image::{output, podman};
+
+use factory_build_image::Cargo;
 
 /// The label that marks every engine resource a run owns.
 const LABEL: &str = "org.azure.double.run";
-
-/// Runs a command and returns its trimmed standard output, or a description of the failure.
-///
-/// A remote engine client can fail to connect when many clients start at once. That failure
-/// happens before any request is sent, so the command is tried again, up to five times.
-pub fn output(command: &mut Command) -> Result<String, String> {
-    logged(command, None)
-}
-
-/// Runs a command as [`output`] does, and when `log` is given, appends to it the command, its
-/// standard output and error, and its exit status on each attempt.
-pub fn logged(command: &mut Command, mut log: Option<&mut dyn Write>) -> Result<String, String> {
-    let mut attempt = 1;
-    loop {
-        let out = command
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("{command:?}: {e}"))?;
-        if let Some(log) = log.as_mut() {
-            let written = writeln!(log, "$ {command:?}")
-                .and_then(|()| log.write_all(&out.stdout))
-                .and_then(|()| log.write_all(&out.stderr))
-                .and_then(|()| writeln!(log, "[{}]", out.status))
-                .and_then(|()| log.flush());
-            written.map_err(|e| format!("the provisioning log: {e}"))?;
-        }
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if attempt == 5 || !stderr.contains("Cannot connect to Podman") {
-            let status = out.status;
-            return Err(format!(
-                "{command:?} exited with {status}: {}",
-                stderr.trim()
-            ));
-        }
-        thread::sleep(Duration::from_secs(attempt));
-        attempt += 1;
-    }
-}
-
-/// Runs `podman` with the given arguments.
-pub fn podman(args: &[&str]) -> Result<String, String> {
-    output(Command::new("podman").args(args))
-}
 
 fn xtask(cargo: &Cargo, args: &[&str]) -> Result<String, String> {
     output(

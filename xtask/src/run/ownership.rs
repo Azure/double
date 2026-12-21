@@ -1,6 +1,6 @@
 //! Run IDs, resource names, ownership checks, and run storage that every tool sharing the
-//! engine uses the same way: the run harness, and the acceptance check, which includes this
-//! file because it can't depend on `xtask`.
+//! engine uses the same way: the run harness, and the factory's build image crate, which
+//! includes this file because it can't depend on `xtask`.
 //!
 //! A run's ID joins a hash of its worktree's path with a random nonce, so runs from different
 //! worktrees, or from different clients of one remote engine, never share a name. Every engine

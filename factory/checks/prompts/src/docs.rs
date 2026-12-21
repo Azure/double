@@ -409,12 +409,15 @@ fn read(root: &Path, path: &str) -> Option<String> {
 }
 
 /// Checks the docs step's output against the repository that holds `workflow` and the step's
-/// inputs, which `input` finds by name.
+/// inputs, which `input` finds by name. `cargo xtask coverage` runs in `place`, and with `lint`,
+/// so does `cargo xtask lint-content`.
 pub(crate) fn check<'v>(
     registry: &Registry,
     docs: &Value,
     workflow: &Path,
     input: impl Fn(&str) -> Option<&'v Value>,
+    place: crate::operations::Place,
+    lint: bool,
 ) -> Vec<Defect> {
     let root = &crate::workflow::root(workflow);
 
@@ -461,7 +464,7 @@ pub(crate) fn check<'v>(
     }
     defects.extend(screenshots(docs, root, doc, &page_links, inputs[0]));
     defects.extend(link_rules(docs, root, doc, &page_links, registry));
-    defects.extend(crate::operations::page(root, &page));
+    defects.extend(crate::operations::page(root, &page, place, lint));
     let services = read(root, "docs/services.md").unwrap_or_default();
     if !links(&services)
         .iter()

@@ -25,19 +25,16 @@
 //! exit status is 0 when the replay ran inside the boundary, whatever the commands printed.
 //!
 //! `--build-image` runs the check's own cargo commands, the run harness and the pack validator,
-//! in the pinned build image instead of with the host's cargo; see `toolchain`.
+//! in the pinned build image instead of with the host's cargo; see the `factory-build-image` crate.
 
 mod args;
 mod control;
 mod engine;
 mod link_local;
-#[path = "../../../../xtask/src/run/ownership.rs"]
-mod ownership;
 mod replay;
 mod session;
 mod setup;
 mod suite;
-mod toolchain;
 mod trace;
 mod verdict;
 mod versions;
@@ -51,8 +48,8 @@ use serde_json::{Value, json};
 
 use args::Args;
 use engine::{Run, podman};
+use factory_build_image::Cargo;
 use session::Product;
-use toolchain::Cargo;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
      [--timeout SECONDS] [--control] [--build-image]\n       \
@@ -95,12 +92,12 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = toolchain::build_image(kept)?;
+        let (cargo, build) = build_image(kept)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
     };
-    let log = build.as_ref().and_then(toolchain::Build::log);
+    let log = build.as_ref().and_then(factory_build_image::Build::log);
     if let Some(plan) = &plan {
         return replayed(&args, &suite, plan, &cargo, log);
     }
@@ -173,6 +170,21 @@ fn check() -> Result<bool, String> {
         control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
     finish(&args, report, &reasons, &summary, ("accepted", log))
+}
+
+/// Provisions the build image for the current directory, keeping its log in `kept`, and shows
+/// the pack validator's and run harness's commands on standard error and in the log.
+fn build_image(kept: Option<&Path>) -> Result<(Cargo, factory_build_image::Build), String> {
+    let (cargo, build) = factory_build_image::build_image(Path::new("."), kept)?;
+    for (role, command) in [
+        ("pack validator", cargo.shown(false)),
+        ("run harness", cargo.shown(true)),
+    ] {
+        let line = format!("The {role} runs: {command:?}");
+        let _ = writeln!(io::stderr(), "{line}");
+        build.note(&line);
+    }
+    Ok((cargo, build))
 }
 
 /// Refuses the suite's address setup unless it runs the operator's approved tools image on

@@ -1,20 +1,86 @@
-//! `cargo xtask coverage --check`, which checks a pinned service's routes, covering tests, and
-//! the operations table on its page against its pinned REST specification.
+//! `cargo xtask coverage`, which checks a pinned service's routes, covering tests, and the
+//! operations table on its page against its pinned REST specification, and writes the table and
+//! the specification snapshot.
+//!
+//! From the same contract the docs check also runs `cargo xtask lint-content`, the repository's
+//! content rules, on the committed tree.
+//!
+//! Both tasks build product crates, so from contract [`BUILD_IMAGE`] the check runs them in the
+//! pinned build image rather than with the host's cargo, as the acceptance check runs its own
+//! cargo commands, unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out and keeps the host's cargo.
+//! `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts a run on an earlier contract in, so a run whose workflow
+//! froze its commands before the build image also keeps product crates off the host. Either
+//! variable changes only where the task runs, not what the check checks.
+//! The check carries out a finding's remedy, a refresh of the snapshot or a write of the table,
+//! in the same image, and `prompts --xtask-coverage` runs the task the same way for a maintainer.
 
 use crate::{Defect, defect};
+use factory_build_image::{Access, Cargo};
 use std::{
+    io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, ExitCode, Stdio},
 };
 
 /// The comment that starts the operations table.
 const START: &str = "<!-- operations:start -->";
 
+/// The contract from which the check runs `cargo xtask coverage` in the pinned build image.
+pub(crate) const BUILD_IMAGE: u8 = 14;
+
+/// The variable that, set to `1`, keeps `cargo xtask coverage` on the host's cargo.
+const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";
+
+/// The variable that, set to `1`, runs `cargo xtask coverage` in the build image under any
+/// contract.
+const IMAGE_CARGO: &str = "DOUBLE_PROMPTS_BUILD_IMAGE";
+
+/// The folder, relative to the repository root, that the task's write modes change.
+const WRITES: &str = "docs/services";
+
+/// Where `cargo xtask coverage` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The host's cargo, which a run on a contract before [`BUILD_IMAGE`] keeps.
+    Host,
+    /// A container of the pinned build image.
+    Image,
+}
+
+/// Where a check under `contract` runs the task: in the build image from [`BUILD_IMAGE`], or
+/// under any contract when `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts in, unless
+/// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. Setting both is an error.
+pub(crate) fn place(contract: u8) -> Result<Place, String> {
+    match (opted(HOST_CARGO), opted(IMAGE_CARGO)) {
+        (true, true) => Err(format!(
+            "{HOST_CARGO}=1 and {IMAGE_CARGO}=1 are both set; set at most one: the first keeps \
+             `cargo xtask coverage` on the host's cargo, the second runs it in the build image"
+        )),
+        (false, true) => Ok(Place::Image),
+        (false, false) if contract >= BUILD_IMAGE => Ok(Place::Image),
+        (true | false, false) => Ok(Place::Host),
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn opted(variable: &str) -> bool {
+    std::env::var_os(variable).is_some_and(|value| value == "1")
+}
+
 /// A defect for each finding of the check when the build-the-fake step builds a service with a
 /// `spec` pin: a route whose method or path differs from its operation, an operation without a
-/// covering test, a stale table, and the rest. The build fixes them before the docs step runs.
-pub(crate) fn build(root: &Path) -> Vec<Defect> {
-    match findings(root) {
+/// covering test, a stale table, and the rest. The build fixes them before the docs step runs. In
+/// the build image, the check carries out a finding's remedy that the task names, refreshing the
+/// snapshot or writing the tables, so the build's agent never starts the image itself.
+pub(crate) fn build(root: &Path, place: Place) -> Vec<Defect> {
+    let task = match Task::new(root, place) {
+        Ok(task) => task,
+        Err(error) => return vec![defect("operations-check", error)],
+    };
+    match task.findings().and_then(|found| task.carry_out(found)) {
         Ok(found) => found
             .into_iter()
             .map(|line| defect("operations-check", line))
@@ -23,22 +89,50 @@ pub(crate) fn build(root: &Path) -> Vec<Defect> {
     }
 }
 
-/// A defect for each finding about a service page when `page` holds an operations table: a stale
-/// table, a missing page or markers, or a table without a pin. The build-the-fake check already
-/// reports the findings about routes and tests. When the task fails and no line names a file, such
-/// as when it can't read the registry or doesn't build, its output is the defect, since the task
-/// stopped before it checked any page.
-pub(crate) fn page(root: &Path, page: &str) -> Vec<Defect> {
-    if !page.contains(START) {
+/// The docs check's defects from the repository's own tasks, run with one build image: with
+/// `lint`, a `content-lint` defect when `cargo xtask lint-content` fails on the committed tree,
+/// and, when `page` holds an operations table, a defect for each finding about a service page: a
+/// stale table, a missing page or markers, or a table without a pin. The build-the-fake check
+/// already reports the findings about routes and tests. When the coverage task fails and no line
+/// names a file, such as when it can't read the registry or doesn't build, its output is the
+/// defect, since the task stopped before it checked any page. In the build image, the check
+/// writes a stale table itself.
+pub(crate) fn page(root: &Path, page: &str, place: Place, lint: bool) -> Vec<Defect> {
+    let table = page.contains(START);
+    if !table && !lint {
         return Vec::new();
     }
-    match findings(root) {
+    let task = match Task::new(root, place) {
+        Ok(task) => task,
+        Err(error) if table => return vec![defect("operations-check", error)],
+        Err(error) => return vec![defect("content-lint", error)],
+    };
+    let mut defects = if table {
+        page_findings(&task)
+    } else {
+        Vec::new()
+    };
+    if lint {
+        defects.extend(task.lint());
+    }
+    defects
+}
+
+/// The coverage task's findings about a service page, as [`page`] describes them.
+fn page_findings(task: &Task<'_>) -> Vec<Defect> {
+    let found = match task.findings() {
         Ok(found) if !found.is_empty() && !found.iter().any(|line| names_a_file(line)) => {
-            vec![defect("operations-check", found.join("\n"))]
+            return vec![defect("operations-check", found.join("\n"))];
         }
         Ok(found) => found
             .into_iter()
             .filter(|line| about_a_page(line))
+            .collect(),
+        Err(error) => return vec![defect("operations-check", error)],
+    };
+    match task.carry_out(found) {
+        Ok(found) => found
+            .into_iter()
             .map(|line| defect("operations-check", line))
             .collect(),
         Err(error) => vec![defect("operations-check", error)],
@@ -60,39 +154,242 @@ fn about_a_page(finding: &str) -> bool {
         .is_some_and(|file| file.starts_with("docs/services/") && file.ends_with("/README.md"))
 }
 
-/// The findings that `cargo xtask coverage --check` prints in the repository at `root`, one per
-/// line, or why it couldn't run.
-fn findings(root: &Path) -> Result<Vec<String>, String> {
-    let output = Command::new("cargo")
-        .args(["--quiet", "--locked", "xtask", "coverage", "--check"])
-        .current_dir(root)
-        // Cargo's own log would otherwise come before the task's findings.
-        .env_remove("CARGO_LOG")
-        // The task builds in the repository's own target folder, not in one the caller set.
-        .env_remove("CARGO_TARGET_DIR")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot run `cargo xtask coverage --check`: {error}"))?;
-    if output.status.success() {
-        return Ok(Vec::new());
+/// The task's remedy that refreshes the snapshot.
+const REFRESH: &str = "`cargo xtask coverage --refresh`";
+
+/// The task's remedy that writes the operations tables.
+const WRITE: &str = "`cargo xtask coverage`";
+
+/// What a mode of the task may change: nothing for `--check`, `docs/services` for the write
+/// modes, and the network only for `--refresh`, which reads the pinned specifications.
+fn access(flag: Option<&str>) -> Access {
+    match flag {
+        Some("--check") => Access::default(),
+        Some("--refresh") => Access {
+            writes: vec![WRITES.to_owned()],
+            network: true,
+            committed: false,
+        },
+        _ => Access {
+            writes: vec![WRITES.to_owned()],
+            network: false,
+            committed: false,
+        },
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let text = if stderr.trim().is_empty() {
-        stdout.trim()
+}
+
+/// `cargo xtask coverage` in the repository at `root`, with the host's cargo or in one
+/// provisioned build image that every mode the check runs shares, which is removed when dropped.
+struct Task<'a> {
+    root: &'a Path,
+    image: Option<(Cargo, factory_build_image::Build)>,
+}
+
+impl<'a> Task<'a> {
+    fn new(root: &'a Path, place: Place) -> Result<Self, String> {
+        let image = match place {
+            Place::Host => None,
+            Place::Image => Some(
+                factory_build_image::build_image(root, None)
+                    .map_err(|error| format!("cannot provision the build image: {error}"))?,
+            ),
+        };
+        Ok(Self { root, image })
+    }
+
+    /// A `cargo` command in the repository, with the host's cargo or in the image with `access`.
+    fn cargo(&self, access: &Access) -> Command {
+        let mut command = match &self.image {
+            None => {
+                let mut command = Cargo::Host.command();
+                // Cargo's own log would otherwise come before the task's findings.
+                command.env_remove("CARGO_LOG");
+                // The task builds in the repository's own target folder, not in one the caller
+                // set.
+                command.env_remove("CARGO_TARGET_DIR");
+                command
+            }
+            Some((cargo, _)) => cargo.with(access),
+        };
+        command.current_dir(self.root);
+        command
+    }
+
+    /// Records `command` as what `task` runs, in the image's provisioning log and on standard
+    /// error, when it runs in the image.
+    fn show(&self, task: &str, command: &Command) {
+        if let Some((_, build)) = &self.image {
+            // Built from the program and arguments, because a command's debug form on Unix
+            // starts with its working folder.
+            let words: Vec<String> = std::iter::once(command.get_program())
+                .chain(command.get_args())
+                .map(|word| format!("{:?}", word.to_string_lossy()))
+                .collect();
+            let line = format!("{task} runs: {}", words.join(" "));
+            let _ = writeln!(io::stderr(), "{line}");
+            build.note(&line);
+        }
+    }
+
+    /// A `cargo` command for the task with `flag`, with the access that mode has in the image,
+    /// which the image's provisioning log and standard error record.
+    fn command(&self, quiet: bool, flag: Option<&str>) -> Command {
+        let mut command = self.cargo(&access(flag));
+        if quiet {
+            command.arg("--quiet");
+        }
+        command.args(["--locked", "xtask", "coverage"]).args(flag);
+        self.show("The coverage task", &command);
+        command
+    }
+
+    /// A `content-lint` defect with what `cargo xtask lint-content` printed when it fails. In
+    /// the build image it runs in the image's clone of the committed `HEAD`, with no part of the
+    /// worktree mounted, so it checks what the build committed; with the host's cargo it runs in
+    /// the worktree.
+    fn lint(&self) -> Option<Defect> {
+        let mut command = self.cargo(&Access {
+            committed: true,
+            ..Access::default()
+        });
+        command.args(["--quiet", "--locked", "xtask", "lint-content"]);
+        self.show("The content lint", &command);
+        let output = match command.stdin(Stdio::null()).output() {
+            Ok(output) => output,
+            Err(error) => {
+                return Some(defect(
+                    "content-lint",
+                    format!("cannot run `cargo xtask lint-content`: {error}"),
+                ));
+            }
+        };
+        if output.status.success() {
+            return None;
+        }
+        let text = printed(&output.stdout, &output.stderr);
+        Some(defect(
+            "content-lint",
+            if text.is_empty() {
+                format!(
+                    "`cargo xtask lint-content` failed with {} and printed nothing",
+                    output.status
+                )
+            } else {
+                text
+            },
+        ))
+    }
+
+    /// The findings that `cargo xtask coverage --check` prints, one per line, or why it couldn't
+    /// run.
+    fn findings(&self) -> Result<Vec<String>, String> {
+        let output = self
+            .command(true, Some("--check"))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("cannot run `cargo xtask coverage --check`: {error}"))?;
+        if output.status.success() {
+            return Ok(Vec::new());
+        }
+        let text = printed(&output.stdout, &output.stderr);
+        if text.is_empty() {
+            return Err(format!(
+                "`cargo xtask coverage --check` failed with {} and printed nothing",
+                output.status
+            ));
+        }
+        Ok(text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// `found` after the check carries out, in the build image, each remedy the findings name:
+    /// `cargo xtask coverage --refresh`, then `cargo xtask coverage` to write the tables from
+    /// the refreshed snapshot, or only the latter. Each finding with a remedy then says the check
+    /// left the change in the worktree for the build to commit. With the host's cargo, the
+    /// findings keep the task's own remedies.
+    fn carry_out(&self, found: Vec<String>) -> Result<Vec<String>, String> {
+        if self.image.is_none() {
+            return Ok(found);
+        }
+        let refresh = found.iter().any(|line| line.contains(REFRESH));
+        let write = refresh || found.iter().any(|line| line.contains(WRITE));
+        let modes: &[Option<&str>] = match (refresh, write) {
+            (true, _) => &[Some("--refresh"), None],
+            (false, true) => &[None],
+            (false, false) => &[],
+        };
+        for flag in modes {
+            let shown = flag.map_or_else(|| WRITE.to_owned(), |_| REFRESH.to_owned());
+            let output = self
+                .command(false, *flag)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| format!("cannot run {shown}: {error}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "the check ran {shown} in the build image to carry out a finding's remedy, and it failed with {}: {}",
+                    output.status,
+                    printed(&output.stdout, &output.stderr)
+                ));
+            }
+        }
+        Ok(found.into_iter().map(|line| carried(&line)).collect())
+    }
+}
+
+/// The text a task printed: its standard error, or its standard output when it printed no error.
+fn printed(stdout: &[u8], stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    if stderr.trim().is_empty() {
+        String::from_utf8_lossy(stdout).trim().to_owned()
     } else {
-        stderr.trim()
-    };
-    if text.is_empty() {
-        return Err(format!(
-            "`cargo xtask coverage --check` failed with {} and printed nothing",
-            output.status
-        ));
+        stderr.trim().to_owned()
     }
-    Ok(text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect())
+}
+
+/// `finding` with its remedy, which the check carried out in the build image, replaced by what
+/// the build does next.
+fn carried(finding: &str) -> String {
+    let done = |task: &str| {
+        format!(
+            "The check ran {task} in the build image, which left its changes under `docs/services` in the worktree; commit them."
+        )
+    };
+    for (sentence, task) in [
+        (format!("Run {REFRESH}."), REFRESH),
+        (format!("Run {WRITE}."), WRITE),
+    ] {
+        if finding.contains(&sentence) {
+            return finding.replace(&sentence, &done(task));
+        }
+    }
+    if finding.contains(REFRESH) {
+        return format!("{finding} {}", done(REFRESH));
+    }
+    finding.to_owned()
+}
+
+/// Runs `cargo xtask coverage` with `flag`, `--check`, `--refresh`, or none to write the tables,
+/// in the repository that holds the working directory, in the build image unless
+/// `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, which is an error alongside
+/// `DOUBLE_PROMPTS_BUILD_IMAGE=1`. The write modes may change only `docs/services`, and
+/// only `--refresh`, which reads the pinned specifications, reaches the network. Returns the
+/// task's exit status.
+pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
+    let task = Task::new(Path::new("."), place(BUILD_IMAGE)?)?;
+    let status = task
+        .command(false, flag)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|error| format!("cannot run `cargo xtask coverage`: {error}"))?;
+    drop(task);
+    Ok(match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::from(2),
+    })
 }

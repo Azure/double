@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::session::{self, Product, Session, TOOLS};
 use crate::suite::Suite;
-use crate::toolchain::Cargo;
+use factory_build_image::Cargo;
 
 /// Runs the suite against the control product, records the outcomes, the control session's
 /// environment, and its inventory under `report.control`, and adds a reason for each required

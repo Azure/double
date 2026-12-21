@@ -186,12 +186,12 @@ pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
     for input in &inputs {
         command.args(["--input", input]);
     }
+    tree.environment(&mut command);
     let out = command
         .arg("--")
         .arg(env::current_exe().unwrap())
         .arg("dispatch")
         .arg(&script)
-        .env("PATH", tree.path())
         .env("HOME", &tree.root)
         .env("USERPROFILE", &tree.root)
         .env_remove("FACTORY_RUNNER_MINUTE")

@@ -1,0 +1,824 @@
+//! From contract 14 the check runs `cargo xtask coverage` in the pinned build image, never with
+//! the host's cargo, carries out a finding's remedy there, and `prompts --xtask-coverage` runs
+//! the task's modes there too. This
+//! test binary, linked onto `PATH` as `podman`, is the stand-in engine, and linked as `cargo`, it
+//! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
+//! stands in for the task.
+use crate::engine::{
+    BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
+};
+use crate::owned::{check_under, pin_graph};
+use crate::support::{Checked, Tree, repo};
+use std::{fs, path::PathBuf};
+
+/// The task's check, as the container and the host's cargo receive it.
+const CHECK: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--check"];
+
+/// The task's refresh, which the check runs to carry out a finding's remedy.
+const REFRESH: [&str; 4] = ["--locked", "xtask", "coverage", "--refresh"];
+
+/// The task's table write, which the check runs to carry out a finding's remedy.
+const WRITE: [&str; 3] = ["--locked", "xtask", "coverage"];
+
+/// The copy's root as the engine's host sees it.
+fn root(tree: &Tree) -> PathBuf {
+    let canonical = tree.work().canonicalize().unwrap();
+    let text = canonical.to_string_lossy();
+    PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+/// The Rust channel the repository's committed `rust-toolchain.toml` pins.
+fn channel() -> String {
+    committed_pins(&repo())
+        .split_once('\t')
+        .unwrap()
+        .1
+        .to_owned()
+}
+
+/// The content lint, as the container and the host's cargo receive it.
+const LINT: [&str; 4] = ["--quiet", "--locked", "xtask", "lint-content"];
+
+/// Each `cargo` container the engine ran, as its arguments.
+fn cargo_containers(tree: &Tree) -> Vec<Vec<String>> {
+    tree.engine_commands()
+        .into_iter()
+        .filter(|args| args.get(..2) == Some(&["run".to_owned(), "--rm".to_owned()][..]))
+        .collect()
+}
+
+/// Whether the cargo container `args` runs the content lint.
+fn lints(args: &[String]) -> bool {
+    args.ends_with(&LINT.map(str::to_owned))
+}
+
+/// Each `cargo xtask coverage` container the engine ran, as its arguments.
+fn containers(tree: &Tree) -> Vec<Vec<String>> {
+    cargo_containers(tree)
+        .into_iter()
+        .filter(|args| !lints(args))
+        .collect()
+}
+
+/// Each content lint container the engine ran, as its arguments.
+fn lint_containers(tree: &Tree) -> Vec<Vec<String>> {
+    cargo_containers(tree)
+        .into_iter()
+        .filter(|args| lints(args))
+        .collect()
+}
+
+/// Each host cargo run, as its arguments.
+fn host_cargo(tree: &Tree) -> Vec<Vec<String>> {
+    tree.engine_commands()
+        .into_iter()
+        .filter(|args| args[0] == "host-cargo")
+        .map(|args| args[1..].to_vec())
+        .collect()
+}
+
+/// Asserts `args` runs `cargo` with `task` in the image the check provisioned, by the ID its
+/// commit printed, with the committed Rust channel and no automatic toolchain install, the
+/// worktree read-only, `docs/services` writable only when `writes`, and the network only when
+/// `network`.
+fn in_image(tree: &Tree, args: &[String], task: &[&str], writes: bool, network: bool) {
+    let committed = tree
+        .engine_commands()
+        .into_iter()
+        .filter(|args| args[0] == "commit")
+        .count();
+    assert!(committed > 0, "no image was committed");
+    let at = args.iter().position(|arg| arg == "cargo").unwrap();
+    assert_eq!(args[at - 1], PROVISIONED, "{args:?}");
+    assert_eq!(&args[at + 1..], task, "{args:?}");
+    let env = options(args, "--env");
+    assert!(
+        env.contains(&format!("RUSTUP_TOOLCHAIN={}", channel()))
+            && env.contains(&"RUSTUP_AUTO_INSTALL=0".to_owned()),
+        "the container doesn't pin the committed channel: {args:?}"
+    );
+    assert_eq!(
+        options(args, "--cap-drop"),
+        ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"],
+        "{args:?}"
+    );
+    let expected: &[&str] = if network { &[] } else { &["none"] };
+    assert_eq!(options(args, "--network"), expected, "{args:?}");
+    let mount = options(args, "--workdir").remove(0);
+    let root = root(tree);
+    let volumes = options(args, "--volume");
+    assert!(
+        volumes.contains(&format!("{}:{mount}:ro", root.display())),
+        "the worktree isn't read-only: {args:?}"
+    );
+    let docs = format!(
+        "{}:{mount}/docs/services",
+        root.join("docs").join("services").display()
+    );
+    assert_eq!(volumes.contains(&docs), writes, "{args:?}");
+    assert!(
+        volumes
+            .iter()
+            .filter(|volume| volume.starts_with(&root.display().to_string()))
+            .all(|volume| volume.ends_with(":ro")
+                || volume.ends_with("/target/hermetic")
+                || *volume == docs),
+        "{args:?}"
+    );
+}
+
+/// Asserts the check ran `cargo xtask coverage --check` in `runs` containers of the build image,
+/// each with the worktree read-only, and never with the host's cargo.
+pub(crate) fn checked_in_image(tree: &Tree, runs: usize) {
+    ran_in_image(tree, runs, &[]);
+}
+
+/// Asserts the check ran `runs` containers of the build image and never the host's cargo: the
+/// table write, with `docs/services` writable and no network, in the containers that `writes`
+/// lists by position, and `cargo xtask coverage --check` with the worktree read-only in the rest.
+pub(crate) fn ran_in_image(tree: &Tree, runs: usize, writes: &[usize]) {
+    let containers = containers(tree);
+    assert_eq!(containers.len(), runs, "{containers:?}");
+    for (at, args) in containers.iter().enumerate() {
+        if writes.contains(&at) {
+            in_image(tree, args, &WRITE, true, false);
+        } else {
+            in_image(tree, args, &CHECK, false, false);
+        }
+    }
+    assert_eq!(host_cargo(tree), Vec::<Vec<String>>::new());
+}
+
+/// A build-the-fake run that pins a specification runs `cargo xtask coverage --check` in the
+/// build image with the worktree read-only, never with the host's cargo. When a finding's remedy
+/// refreshes the snapshot, the check carries it out in the same image, `--refresh` with
+/// `docs/services` writable and the network, then the table write without the network, and
+/// tells the build to commit the changes instead of naming a command to run.
+pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
+    let tree = Tree::new("image-build");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    check_under(&tree, &base, &own, "graph", "14", &[]).passes("build-the-fake");
+    let runs = containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    in_image(&tree, &runs[0], &CHECK, false, false);
+
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n",
+    )
+    .unwrap();
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(
+        result.stderr.lines().any(|line| line
+            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` in the worktree; commit them."),
+        "{}",
+        result.stderr
+    );
+    let runs = containers(&tree);
+    assert_eq!(runs.len(), 4, "{runs:?}");
+    in_image(&tree, &runs[1], &CHECK, false, false);
+    in_image(&tree, &runs[2], &REFRESH, true, true);
+    in_image(&tree, &runs[3], &WRITE, true, false);
+    assert_eq!(
+        fs::read_to_string(tree.work().join("docs/services/specs.json")).unwrap(),
+        "[\"coverage\"]\n"
+    );
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// With the host's cargo the check carries out no remedy, so a finding keeps the task's own.
+pub(crate) fn host_coverage_names_the_remedy() {
+    let tree = Tree::new("image-host-remedy");
+    let (base, own, _) = pin_graph(&tree);
+    let specs = tree.work().join("docs/services/specs.json");
+    let before = fs::read(&specs).ok();
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n",
+    )
+    .unwrap();
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
+    assert!(
+        result.stderr.lines().any(|line| line
+            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`."),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fs::read(&specs).ok(), before);
+}
+
+/// Asserts the check ran the task with the host's cargo, which the stand-in fails, and no
+/// container.
+fn on_the_host(tree: &Tree, result: &Checked, runs: usize) {
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(
+        result.stderr.lines().any(|line| line.starts_with(
+            "build-the-fake: operations-check: `cargo xtask coverage --check` failed with"
+        )),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(
+        host_cargo(tree),
+        vec![CHECK.map(str::to_owned).to_vec(); runs]
+    );
+    assert_eq!(containers(tree), Vec::<Vec<String>>::new());
+}
+
+/// A run on contract 13, and one that sets `DOUBLE_PROMPTS_HOST_CARGO=1`, keep the host's cargo.
+pub(crate) fn earlier_contract_and_opt_out_keep_host_coverage() {
+    let tree = Tree::new("image-earlier");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let earlier = check_under(&tree, &base, &own, "graph", "13", &[]);
+    on_the_host(&tree, &earlier, 1);
+    let opted = check_under(
+        &tree,
+        &base,
+        &own,
+        "graph",
+        "14",
+        &[("DOUBLE_PROMPTS_HOST_CARGO", "1")],
+    );
+    on_the_host(&tree, &opted, 2);
+}
+
+/// The variable that opts a run on an earlier contract into the build image.
+const OPT_IN: (&str, &str) = ("DOUBLE_PROMPTS_BUILD_IMAGE", "1");
+
+/// A build-the-fake run on contract 10, whose frozen commands predate the build image, keeps the
+/// host's cargo, and `DOUBLE_PROMPTS_BUILD_IMAGE=1` moves its coverage task into the build image
+/// without changing what the check checks.
+pub(crate) fn opt_in_runs_an_earlier_contract_in_the_build_image() {
+    let tree = Tree::new("image-opt-in");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let earlier = check_under(&tree, &base, &own, "graph", "10", &[]);
+    on_the_host(&tree, &earlier, 1);
+
+    let tree = Tree::new("image-opt-in-set");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    check_under(&tree, &base, &own, "graph", "10", &[OPT_IN]).passes("build-the-fake");
+    checked_in_image(&tree, 1);
+    fs::write(
+        tree.work().join("findings"),
+        "graph: the route GET /me has no covering test.\n",
+    )
+    .unwrap();
+    let found = check_under(&tree, &base, &own, "graph", "10", &[OPT_IN]);
+    assert_eq!(found.code, Some(1), "{}", found.stderr);
+    assert!(
+        found.stderr.lines().any(|line| line
+            == "build-the-fake: operations-check: graph: the route GET /me has no covering test."),
+        "{}",
+        found.stderr
+    );
+    checked_in_image(&tree, 2);
+}
+
+/// A docs check with no `--contract`, as a frozen command runs it, counts as contract 1 and keeps
+/// the host's cargo, and `DOUBLE_PROMPTS_BUILD_IMAGE=1` runs its coverage task in the build image.
+pub(crate) fn opt_in_runs_a_run_without_a_contract_in_the_build_image() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let tree = Tree::new("image-opt-in-none");
+    tree.install_engine();
+    crate::docs::with_operations_table(&tree);
+    let host = tree.check_env(None, step, &docs, &[], &[]);
+    assert_eq!(host.code, Some(1), "{}", host.stderr);
+    assert_eq!(
+        host_cargo(&tree),
+        vec![CHECK.map(str::to_owned).to_vec()],
+        "{}",
+        host.stderr
+    );
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+
+    let tree = Tree::new("image-opt-in-none-set");
+    tree.install_engine();
+    crate::docs::with_operations_table(&tree);
+    tree.check_env(None, step, &docs, &[], &[OPT_IN])
+        .passes(step);
+    checked_in_image(&tree, 1);
+}
+
+/// From contract 14 the docs check runs `cargo xtask lint-content` in the build image, in the
+/// image's clone of the committed `HEAD` with no part of the worktree mounted and no network,
+/// and never with the host's cargo. It checks only what is committed, and a lint failure fails
+/// the step with `content-lint` and what the lint printed. Contract 13 runs no lint, and
+/// `DOUBLE_PROMPTS_HOST_CARGO=1` runs it with the host's cargo.
+pub(crate) fn docs_check_runs_the_content_lint_in_the_build_image() {
+    let step = "write-service-docs";
+    let docs = crate::support::fixture(step);
+    let tree = Tree::new("image-lint");
+    tree.install_engine();
+    tree.commit_all();
+    tree.check_env(Some("14"), step, &docs, &[], &[])
+        .passes(step);
+    let runs = lint_containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let args = &runs[0];
+    let at = args.iter().position(|arg| arg == "cargo").unwrap();
+    assert_eq!(args[at - 1], PROVISIONED, "{args:?}");
+    assert_eq!(&args[at + 1..], LINT, "{args:?}");
+    assert_eq!(options(args, "--workdir"), ["/build"], "{args:?}");
+    assert_eq!(options(args, "--network"), ["none"], "{args:?}");
+    let root = root(&tree).display().to_string();
+    let volumes = options(args, "--volume");
+    assert!(
+        !volumes.iter().any(|volume| volume.starts_with(&root)),
+        "the lint container mounts the worktree: {args:?}"
+    );
+    assert!(
+        options(args, "--env").contains(&format!("RUSTUP_TOOLCHAIN={}", channel())),
+        "{args:?}"
+    );
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let findings = tree.work().join("lint-findings");
+    fs::write(
+        &findings,
+        "docs/services/graph/README.md:3: a broken link\n",
+    )
+    .unwrap();
+    tree.check_env(Some("14"), step, &docs, &[], &[])
+        .passes(step);
+    tree.commit_all();
+    tree.check_env(Some("14"), step, &docs, &[], &[])
+        .names("write-service-docs: content-lint: docs/services/graph/README.md:3: a broken link");
+    assert_eq!(lint_containers(&tree).len(), 3);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let earlier = tree.check_env(Some("13"), step, &docs, &[], &[]);
+    earlier.passes(step);
+    assert_eq!(lint_containers(&tree).len(), 3);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let opted = tree.check_env(
+        Some("14"),
+        step,
+        &docs,
+        &[],
+        &[("DOUBLE_PROMPTS_HOST_CARGO", "1")],
+    );
+    assert_eq!(opted.code, Some(1), "{}", opted.stderr);
+    assert!(
+        opted
+            .stderr
+            .contains("write-service-docs: content-lint: `cargo xtask lint-content` failed with"),
+        "{}",
+        opted.stderr
+    );
+    assert_eq!(host_cargo(&tree), [LINT.map(str::to_owned).to_vec()]);
+    assert_eq!(lint_containers(&tree).len(), 3);
+}
+
+/// Setting both `DOUBLE_PROMPTS_HOST_CARGO=1` and `DOUBLE_PROMPTS_BUILD_IMAGE=1` is an error that
+/// names both, for the step check under an earlier and the current contract and for
+/// `prompts --xtask-coverage`, and nothing runs cargo.
+pub(crate) fn opt_in_and_opt_out_together_fail() {
+    let tree = Tree::new("image-both");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let both = [("DOUBLE_PROMPTS_HOST_CARGO", "1"), OPT_IN];
+    let mut results: Vec<Checked> = ["10", "14"]
+        .into_iter()
+        .map(|contract| check_under(&tree, &base, &own, "graph", contract, &both))
+        .collect();
+    results.push(tree.prompts_env(&["--xtask-coverage", "--check"], &both));
+    for result in results {
+        assert_eq!(result.code, Some(2), "{}", result.stderr);
+        assert!(
+            result
+                .stderr
+                .contains("DOUBLE_PROMPTS_HOST_CARGO=1 and DOUBLE_PROMPTS_BUILD_IMAGE=1 are both set; set at most one"),
+            "{}",
+            result.stderr
+        );
+    }
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+}
+
+/// `prompts --xtask-coverage` runs each of the task's modes in the build image: `--check` with
+/// no network and nothing writable, the table writer with `docs/services` writable, and
+/// `--refresh` with `docs/services` writable and the network, never with the host's cargo.
+pub(crate) fn xtask_coverage_runs_in_the_build_image() {
+    let tree = Tree::new("image-xtask");
+    tree.install_engine();
+    tree.commit_all();
+    let snapshot = tree.work().join("docs/services/specs.json");
+
+    let refresh = tree.prompts(&["--xtask-coverage", "--refresh"]);
+    assert_eq!(refresh.code, Some(0), "{}", refresh.stderr);
+    assert_eq!(
+        fs::read_to_string(&snapshot).unwrap(),
+        "[\"coverage\", \"--refresh\"]\n"
+    );
+    let write = tree.prompts(&["--xtask-coverage"]);
+    assert_eq!(write.code, Some(0), "{}", write.stderr);
+    assert_eq!(fs::read_to_string(&snapshot).unwrap(), "[\"coverage\"]\n");
+    fs::write(tree.work().join("findings"), "A finding.\n").unwrap();
+    let check = tree.prompts(&["--xtask-coverage", "--check"]);
+    assert_eq!(check.code, Some(1), "{}", check.stderr);
+    assert!(check.stderr.contains("A finding."), "{}", check.stderr);
+
+    let runs = containers(&tree);
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    let task = |flag: &[&'static str]| [&CHECK[1..4], flag].concat();
+    in_image(&tree, &runs[0], &task(&["--refresh"]), true, true);
+    in_image(&tree, &runs[1], &task(&[]), true, false);
+    in_image(&tree, &runs[2], &task(&["--check"]), false, false);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+
+    let opted = tree.prompts_env(&["--xtask-coverage"], &[("DOUBLE_PROMPTS_HOST_CARGO", "1")]);
+    assert_eq!(opted.code, Some(1), "{}", opted.stderr);
+    assert_eq!(host_cargo(&tree), [task(&[])]);
+}
+
+/// The provisioning log `result` reported, after asserting that it is a new log of the run's own
+/// under the worktree's `target/acceptance/<run ID>/`.
+fn run_log(tree: &Tree, result: &Checked) -> PathBuf {
+    let line = |prefix: &str| {
+        result
+            .stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} line: {}", result.stderr))
+            .to_owned()
+    };
+    let id = line("Build image run ID: ");
+    let log = PathBuf::from(line("Provisioning log: "));
+    assert_eq!(
+        log,
+        root(tree)
+            .join("target")
+            .join("acceptance")
+            .join(&id)
+            .join(format!("provision-{id}.log"))
+    );
+    log
+}
+
+/// An uncommitted `rust-toolchain.toml` in the worktree doesn't choose the coverage task's
+/// toolchain: its container gets the committed channel, with no automatic install.
+pub(crate) fn coverage_uses_the_committed_rust_channel() {
+    let tree = Tree::new("image-channel");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    fs::write(
+        tree.work().join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.0.0\"\n",
+    )
+    .unwrap();
+    check_under(&tree, &base, &own, "graph", "14", &[]).passes("build-the-fake");
+    let runs = containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    in_image(&tree, &runs[0], &CHECK, false, false);
+    assert!(!runs[0].contains(&"RUSTUP_TOOLCHAIN=1.0.0".to_owned()));
+}
+
+/// A toolchain image tag that moves after the check verified its facts doesn't change what the
+/// coverage task runs in: provisioning starts from the verified image's ID, and the task runs in
+/// the committed image's ID.
+pub(crate) fn coverage_provisions_from_the_checked_image() {
+    let tree = Tree::new("image-moved");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    check_under(&tree, &base, &own, "graph", "14", &[(MOVE, "1")]).passes("build-the-fake");
+    let record = tree.root.join("engine-state").join("record");
+    assert_eq!(
+        fs::read_to_string(record.join("provisioned_from")).unwrap(),
+        CHECKED
+    );
+    let provision: Vec<Vec<String>> = tree
+        .engine_commands()
+        .into_iter()
+        .filter(|args| {
+            args.starts_with(&[
+                "run".to_owned(),
+                "--pull=never".to_owned(),
+                "--detach".to_owned(),
+            ])
+        })
+        .collect();
+    assert_eq!(provision.len(), 1, "{provision:?}");
+    assert!(provision[0].contains(&CHECKED.to_owned()), "{provision:?}");
+    in_image(&tree, &containers(&tree)[0], &CHECK, false, false);
+}
+
+/// Every container a coverage run starts, the toolchain probe, the provisioning container, and
+/// the coverage container, meets the acceptance inventory's capability rule whatever the
+/// engine's defaults: it adds no capability, doesn't run privileged, and drops `CAP_NET_ADMIN`
+/// and `CAP_SYS_ADMIN`.
+pub(crate) fn every_coverage_container_meets_the_capability_rule() {
+    let tree = Tree::new("image-capabilities");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    check_under(&tree, &base, &own, "graph", "14", &[]).passes("build-the-fake");
+    let started: Vec<Vec<String>> = tree
+        .engine_commands()
+        .into_iter()
+        .filter(|args| args[0] == "run")
+        .collect();
+    // The rustc probe, the provisioning container, and the coverage container.
+    assert_eq!(started.len(), 3, "{started:?}");
+    for args in started {
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("--cap-add") || a.starts_with("--privileged")),
+            "{args:?}"
+        );
+        assert_eq!(
+            options(&args, "--cap-drop"),
+            ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"],
+            "{args:?}"
+        );
+    }
+}
+
+/// Each coverage run writes a new provisioning log of its own, named with its run ID, and a
+/// later run leaves an earlier run's log as it was.
+pub(crate) fn each_coverage_run_keeps_its_own_log() {
+    let tree = Tree::new("image-logs");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let first = check_under(&tree, &base, &own, "graph", "14", &[]);
+    first.passes("build-the-fake");
+    let first_log = run_log(&tree, &first);
+    let before = fs::read_to_string(&first_log).unwrap();
+    assert!(before.contains("\n$ "), "{before}");
+    let second = check_under(&tree, &base, &own, "graph", "14", &[]);
+    second.passes("build-the-fake");
+    let second_log = run_log(&tree, &second);
+    assert_ne!(first_log, second_log);
+    assert_eq!(fs::read_to_string(&first_log).unwrap(), before);
+}
+
+/// A coverage request the check refuses, or a machine without the toolchain image setting, fails
+/// before any engine command, so no build image is provisioned for it.
+pub(crate) fn a_refused_coverage_run_issues_no_engine_command() {
+    let tree = Tree::new("image-refused");
+    tree.install_engine();
+    tree.commit_all();
+    for args in [
+        &["--xtask-coverage", "--check", "--refresh"][..],
+        &["--xtask-coverage", "--bogus"],
+    ] {
+        let refused = tree.prompts(args);
+        assert_eq!(refused.code, Some(2), "{args:?}: {}", refused.stderr);
+    }
+    let unset = tree.prompts_env(
+        &["--xtask-coverage", "--check"],
+        &[("DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE", "")],
+    );
+    assert_ne!(unset.code, Some(0), "{}", unset.stderr);
+    assert!(
+        unset.stderr.contains("DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE"),
+        "{}",
+        unset.stderr
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+}
+
+/// The coverage run's provisioning log and standard error show the engine socket, the worktree
+/// and run storage mounts, and the exact coverage command, and the log records the cleanup.
+pub(crate) fn the_coverage_log_shows_the_mounts_socket_and_command() {
+    let tree = Tree::new("image-evidence");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
+    result.passes("build-the-fake");
+    let text = fs::read_to_string(run_log(&tree, &result)).unwrap();
+    let root = root(&tree).display().to_string();
+    for line in [
+        "Engine socket: ".to_owned(),
+        format!("Worktree mount: {root} at "),
+        "Run storage mount: ".to_owned(),
+        "The coverage task runs: \"podman\" \"run\"".to_owned(),
+    ] {
+        assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
+        assert!(
+            result.stderr.contains(&line),
+            "standard error lacks {line:?}:\n{}",
+            result.stderr
+        );
+    }
+    let command = text
+        .lines()
+        .find(|line| line.starts_with("The coverage task runs: "))
+        .unwrap();
+    assert!(
+        command.ends_with(r#""cargo" "--quiet" "--locked" "xtask" "coverage" "--check""#),
+        "{command}"
+    );
+    assert!(text.contains("cleanup: removed the image "), "{text}");
+    assert!(text.contains("cleanup: removed the volume "), "{text}");
+}
+
+/// The coverage run's provisioning log records the `rustc` probe's command, the version it
+/// reported, and its exit status, the facts the check accepted the toolchain image on, and the
+/// target volume's creation, as it records every other provisioning command.
+pub(crate) fn the_coverage_log_records_the_toolchain_probe() {
+    let tree = Tree::new("image-probe");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    let result = check_under(&tree, &base, &own, "graph", "14", &[]);
+    result.passes("build-the-fake");
+    let text = fs::read_to_string(run_log(&tree, &result)).unwrap();
+    let channel = channel();
+    let version = format!("rustc {channel} (stand-in 2026-01-01)");
+    let lines: Vec<&str> = text.lines().collect();
+    for (kind, command) in [
+        ("rustc", r#""rustc" "--version""#),
+        ("volume", r#""volume" "create""#),
+    ] {
+        let at = lines
+            .iter()
+            .position(|line| line.starts_with("$ ") && line.contains(command))
+            .unwrap_or_else(|| panic!("the log lacks the {kind} command:\n{text}"));
+        let status = lines[at + 1..]
+            .iter()
+            .find(|line| line.starts_with('['))
+            .unwrap_or_else(|| panic!("the log lacks the {kind} status:\n{text}"));
+        assert!(status.ends_with(": 0]"), "{kind}: {status}\n{text}");
+        if kind == "rustc" {
+            assert_eq!(lines[at + 1], version, "{text}");
+        }
+    }
+    for line in [
+        format!("Toolchain image: {STAND_IN_IMAGE} is {CHECKED}, whose layers begin with "),
+        format!("Toolchain: {version}, the Rust {channel} that commit "),
+    ] {
+        assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
+    }
+}
+
+/// A failure to write the coverage run's provisioning log after the engine created the
+/// provisioning container, or committed the image, fails the check and still removes what was
+/// created, because each is recorded for cleanup before the command that creates it runs.
+pub(crate) fn a_coverage_log_failure_still_removes_what_was_created() {
+    for at in ["run", "commit"] {
+        let tree = Tree::new(&format!("image-broken-{at}"));
+        tree.install_engine();
+        let (base, own, _) = pin_graph(&tree);
+        let logs = tree.work().join("target").join("acceptance");
+        fs::create_dir_all(&logs).unwrap();
+        let target = format!("{at}\t{}", logs.display());
+        let result = check_under(&tree, &base, &own, "graph", "14", &[(BREAK, &target)]);
+        assert_eq!(result.code, Some(1), "{}", result.stderr);
+        assert!(
+            result.stderr.contains("the provisioning log"),
+            "{}",
+            result.stderr
+        );
+        assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
+        assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+        let state = tree.root.join("engine-state");
+        for kind in ["container", "image", "volume"] {
+            let left: Vec<_> = fs::read_dir(state.join(kind))
+                .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+                .unwrap_or_default();
+            assert!(
+                left.is_empty(),
+                "after a log failure at {at}, the {kind}s {left:?} are left:\n{}",
+                result.stderr
+            );
+        }
+    }
+}
+
+/// When the engine creates the coverage run's `rustc` probe or its cargo container and then
+/// fails, before `--rm` removes it, cleanup still removes the container, which carries a name of
+/// the run's and its label, before the image and the volume.
+pub(crate) fn a_coverage_container_left_by_an_engine_error_is_removed() {
+    for container in ["rustc", "cargo"] {
+        let tree = Tree::new(&format!("image-left-{container}"));
+        tree.install_engine();
+        let (base, own, _) = pin_graph(&tree);
+        let result = check_under(
+            &tree,
+            &base,
+            &own,
+            "graph",
+            "14",
+            &[(FAIL_CREATED, container)],
+        );
+        assert_ne!(result.code, Some(0), "{container}: {}", result.stderr);
+        assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+        let state = tree.root.join("engine-state");
+        let left = fs::read_to_string(state.join("record").join("left")).unwrap();
+        let removals: Vec<_> = tree
+            .engine_commands()
+            .into_iter()
+            .filter(|args| args.get(1).is_some_and(|word| word == "rm"))
+            .map(|args| (args[0].clone(), args.last().unwrap().clone()))
+            .collect();
+        let removed = removals
+            .iter()
+            .position(|(kind, name)| kind == "container" && *name == left);
+        assert!(
+            removed.is_some(),
+            "{container}: {left} wasn't removed: {removals:?}"
+        );
+        for kind in ["image", "volume"] {
+            assert!(
+                removals
+                    .iter()
+                    .position(|(k, _)| k == kind)
+                    .is_none_or(|at| removed < Some(at)),
+                "{container}: the {kind} was removed before {left}: {removals:?}"
+            );
+        }
+        if container == "cargo" {
+            let run = containers(&tree);
+            assert_eq!(run.len(), 1, "{run:?}");
+            assert_eq!(options(&run[0], "--name"), [left.as_str()], "{run:?}");
+            assert!(
+                removals.iter().any(|(kind, _)| kind == "image")
+                    && removals.iter().any(|(kind, _)| kind == "volume"),
+                "{container}: {removals:?}"
+            );
+        }
+        for kind in ["container", "image", "volume"] {
+            let rest: Vec<_> = fs::read_dir(state.join(kind))
+                .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+                .unwrap_or_default();
+            assert!(
+                rest.is_empty(),
+                "{container}: the {kind}s {rest:?} are left:\n{}",
+                result.stderr
+            );
+        }
+    }
+}
+
+/// Cargo settings that don't replace crates.io with a source they define are refused before any
+/// engine command, so the coverage task never provisions from crates.io.
+pub(crate) fn coverage_refuses_settings_that_keep_crates_io() {
+    let tree = Tree::new("image-crates-io");
+    tree.install_engine();
+    tree.commit_all();
+    let settings = tree.root.join("incomplete.toml");
+    fs::write(&settings, "[net]\nretry = 5\n").unwrap();
+    let settings = settings.display().to_string();
+    let refused = tree.prompts_env(
+        &["--xtask-coverage", "--check"],
+        &[("DOUBLE_CARGO_CONFIG", &settings)],
+    );
+    assert_ne!(refused.code, Some(0), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("doesn't replace crates.io")
+            && refused.stderr.contains("[source.crates-io] replace-with"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+}
+
+/// Each prompt file under `dir`, with its text.
+fn prompts_in(dir: &std::path::Path, found: &mut Vec<(PathBuf, String)>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            prompts_in(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            let text = fs::read_to_string(&path).unwrap();
+            found.push((path, text));
+        }
+    }
+}
+
+/// No prompt tells its agent to run a command that starts the build image, which would run
+/// outside the run's engine slot, or to run the coverage task, whose remedies the step's check
+/// carries out in the build image. The workflow's command and check steps run those.
+pub(crate) fn no_prompt_runs_a_build_image_command() {
+    let mut prompts = Vec::new();
+    prompts_in(&repo().join("factory").join("prompts"), &mut prompts);
+    assert!(prompts.len() > 1, "{prompts:?}");
+    let commands = [
+        "prompts --xtask-coverage",
+        "prompts --run-acceptance",
+        "prompts --replay-demonstrations",
+        "--build-image",
+        "run `cargo xtask coverage",
+        "run `cargo xtask lint-content",
+        "check its text with [cargo xtask lint-content",
+    ];
+    let named: Vec<String> = prompts
+        .iter()
+        .flat_map(|(path, text)| {
+            let lower = text.to_lowercase();
+            commands
+                .iter()
+                .filter(move |command| lower.contains(&command.to_lowercase()))
+                .map(move |command| format!("{} names {command}", path.display()))
+        })
+        .collect();
+    assert_eq!(named, Vec::<String>::new());
+}

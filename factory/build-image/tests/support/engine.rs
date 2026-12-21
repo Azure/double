@@ -1,0 +1,586 @@
+//! A stand-in container engine for tests of the build image, shared by the acceptance check's
+//! and the `prompts` check's tests, which include this file with `#[path]`.
+//!
+//! The test binary that includes it serves as the stand-ins. Copied or linked as `podman`, it
+//! records each command in the log [`LOG`] names, answers `info` as the engine [`ENGINE`]
+//! describes, serves a socket for `system service` unless [`SERVICE`] is `broken`, and runs each
+//! cargo command a container would run with the cargo that built the test, in the working
+//! directory the check gave the engine, so a command reads and writes real files. The run
+//! harness's `cargo xtask run` fails with [`REFUSED`], which ends a check before any product
+//! starts. With [`SCRIPTS`] set, it runs each `provision.sh` step it is given with bash in a
+//! stand-in container. It keeps the label of each container, image, and volume the check
+//! creates in the folder [`STATE`] names, and answers `exists`, `inspect`, and `rm` from it,
+//! with the owner [`OWNER`] names in place of each label when that is set. Its `image inspect`
+//! fails for [`ABSENT`], reports the layers [`LAYERS`] names, and the labels [`LABELS`] names,
+//! for any other local toolchain image, and knows only the base image [`PINS`] names, and the
+//! toolchain image's `rustc` reports the version it names. With [`MOVE`] set, the toolchain
+//! image's tag moves to another image once its `rustc` ran, and the stand-in keeps the image each
+//! provisioning container really started from. With [`EDIT`] set, the `system` step rewrites the
+//! Cargo settings file it names, as an edit during provisioning would. It keeps the text of the
+//! Cargo settings copied into the provisioning container, and `commit` prints [`PROVISIONED`] as
+//! the committed image's ID. With [`BREAK`] set to a command and a folder, the stand-in turns
+//! each provisioning log in that folder into a folder once that command has succeeded, so the
+//! check's next write to the log fails. Copied or linked as `cargo` ahead of every other directory on
+//! `PATH`, it records that the host's cargo ran and fails.
+
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// Where the stand-ins record their commands, one JSON array of arguments per line.
+pub(crate) const LOG: &str = "BUILD_IMAGE_TEST_LOG";
+/// `remote`, or `local:PATH` for a local engine whose default socket is at `PATH`.
+pub(crate) const ENGINE: &str = "BUILD_IMAGE_TEST_ENGINE";
+/// `broken` makes the stand-in engine service exit at once.
+pub(crate) const SERVICE: &str = "BUILD_IMAGE_TEST_SERVICE";
+/// The socket a remote stand-in engine reports.
+pub(crate) const REMOTE: &str = "/run/user/1000/podman/podman.sock";
+/// What the harness's `start` prints when the stand-in engine refuses it.
+pub(crate) const REFUSED: &str = "the stand-in engine starts no harness run";
+/// What the broken stand-in service prints.
+pub(crate) const BROKEN: &str = "the stand-in service can't listen";
+/// The variable that names the toolchain image.
+pub(crate) const TOOLCHAIN: &str = "DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE";
+/// The toolchain image the tests name.
+pub(crate) const STAND_IN_IMAGE: &str = "localhost/stand-in-toolchain:1";
+/// An image the stand-in engine doesn't have.
+pub(crate) const ABSENT: &str = "localhost/absent-toolchain:1";
+/// The stand-in container's folder, where the provisioning steps run.
+pub(crate) const SCRIPTS: &str = "BUILD_IMAGE_TEST_SCRIPTS";
+/// The bash that runs the provisioning steps.
+pub(crate) const BASH: &str = "BUILD_IMAGE_TEST_BASH";
+/// Where the stand-in engine keeps the labels of the resources the check created.
+pub(crate) const STATE: &str = "BUILD_IMAGE_TEST_STATE";
+/// The run ID the stand-in engine reports in every resource's label in place of its own.
+pub(crate) const OWNER: &str = "BUILD_IMAGE_TEST_OWNER";
+/// The base image the stand-in engine has and the version the toolchain image's `rustc` reports,
+/// tab-separated.
+pub(crate) const PINS: &str = "BUILD_IMAGE_TEST_PINS";
+/// The toolchain image's layers, comma-separated, in place of [`BASE_LAYERS`] and one more.
+pub(crate) const LAYERS: &str = "BUILD_IMAGE_TEST_LAYERS";
+/// The base image and toolchain, tab-separated, that the toolchain image's labels claim; unset,
+/// it has no labels.
+pub(crate) const LABELS: &str = "BUILD_IMAGE_TEST_LABELS";
+/// The layers of the base image the stand-in engine has.
+const BASE_LAYERS: [&str; 2] = ["sha256:base-1", "sha256:base-2"];
+/// The label that marks each engine resource with the check's run ID.
+pub(crate) const LABEL: &str = "org.azure.double.acceptance";
+/// Set, the toolchain image's tag moves to [`MOVED`] once its `rustc` ran.
+pub(crate) const MOVE: &str = "BUILD_IMAGE_TEST_MOVE";
+/// The ID the stand-in toolchain image has.
+pub(crate) const CHECKED: &str = "sha256:stand-in";
+/// The ID of the image the moved tag names.
+const MOVED: &str = "sha256:moved";
+/// The Cargo settings file the `system` step rewrites.
+pub(crate) const EDIT: &str = "BUILD_IMAGE_TEST_EDIT";
+/// The ID the stand-in engine gives the committed image.
+pub(crate) const PROVISIONED: &str = "sha256:provisioned";
+/// `run` or `commit`, a tab, and the folder whose provisioning logs break once that command ran.
+pub(crate) const BREAK: &str = "BUILD_IMAGE_TEST_BREAK";
+/// When set, the stand-in engine fails the first `container rm`.
+pub(crate) const FAIL_RM: &str = "BUILD_IMAGE_TEST_FAIL_RM";
+/// `rustc` or `cargo`: the stand-in engine creates that container, then fails before `--rm`
+/// removes it.
+pub(crate) const FAIL_CREATED: &str = "BUILD_IMAGE_TEST_FAIL_CREATED";
+
+/// Plays the stand-in this test binary was started as, if any: the engine when its name is
+/// `podman`, or the host's cargo, which records that it ran and fails, when its name is `cargo`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+pub(crate) fn stand_in() -> Option<ExitCode> {
+    let exe = env::current_exe().unwrap();
+    let args: Vec<String> = env::args().skip(1).collect();
+    match exe.file_stem().and_then(|stem| stem.to_str()) {
+        Some("podman") => Some(podman(&args)),
+        Some("cargo") => {
+            record(&[vec!["host-cargo".to_owned()], args].concat());
+            Some(ExitCode::from(1))
+        }
+        _ => None,
+    }
+}
+
+/// The commands the stand-ins recorded in `log`, each as its arguments.
+pub(crate) fn commands(log: &Path) -> Vec<Vec<String>> {
+    let text = fs::read_to_string(log).unwrap_or_default();
+    text.lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|args| {
+            args.as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap().to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn record(args: &[String]) {
+    let log = PathBuf::from(env::var_os(LOG).unwrap());
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .unwrap();
+    writeln!(file, "{}", serde_json::to_string(args).unwrap()).unwrap();
+}
+
+/// The stand-in engine.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn podman(args: &[String]) -> ExitCode {
+    record(args);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["cp", source, target] = words.as_slice()
+        && target.ends_with(":/build")
+    {
+        fs::write(state("record", "build"), source).unwrap();
+    }
+    match words.as_slice() {
+        ["info", ..] => {
+            let engine = env::var(ENGINE).unwrap();
+            match engine.strip_prefix("local:") {
+                Some(path) => say(&mut io::stdout(), &format!("false {path}")),
+                None => say(&mut io::stdout(), &format!("true {REMOTE}")),
+            }
+            ExitCode::SUCCESS
+        }
+        ["system", "service", "--time=0", socket] => {
+            if env::var(SERVICE).as_deref() == Ok("broken") {
+                say(&mut io::stderr(), BROKEN);
+                return ExitCode::from(125);
+            }
+            serve(Path::new(socket.strip_prefix("unix://").unwrap()))
+        }
+        ["exec", .., "id", "-u" | "-g", "dev"] => {
+            say(&mut io::stdout(), "1000");
+            ExitCode::SUCCESS
+        }
+        ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
+        ["run", "--pull=never", "--rm", .., "rustc", "--version"] => rustc(),
+        ["run", "--rm", ..] => {
+            let at = words.iter().position(|word| *word == "cargo").unwrap();
+            if words[at + 1..]
+                .windows(2)
+                .any(|pair| pair == ["xtask", "run"])
+            {
+                say(&mut io::stderr(), REFUSED);
+                return ExitCode::from(1);
+            }
+            let mut cargo = Command::new(env!("CARGO"));
+            // A container in the image's clone runs in the clone the check copied in.
+            if options(args, "--workdir") == ["/build"] {
+                cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());
+            }
+            let status = cargo.args(&words[at + 1..]).status().unwrap();
+            ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
+        }
+        ["container" | "image" | "volume", "exists", name] => {
+            ExitCode::from(u8::from(!state(words[0], name).exists()))
+        }
+        ["container" | "image" | "volume", "inspect", name] if state(words[0], name).exists() => {
+            inspect(words[0], name)
+        }
+        ["image", "inspect", image] => toolchain(image),
+        ["container", "rm", .., name] if fails_removal(name) => ExitCode::from(125),
+        ["container" | "image" | "volume", "rm", .., name] => {
+            let _ = fs::remove_file(state(words[0], name));
+            ExitCode::SUCCESS
+        }
+        ["rm", .., name] => {
+            let _ = fs::remove_file(state("container", name));
+            ExitCode::SUCCESS
+        }
+        ["rmi", .., name] => {
+            let _ = fs::remove_file(state("image", name));
+            ExitCode::SUCCESS
+        }
+        ["run", "--pull=never", "--detach", ..] => provisioning(args, &words),
+        ["volume", "create", "--label", label, name] => {
+            created("volume", name, label);
+            ExitCode::SUCCESS
+        }
+        ["commit", "--change", change, _, tag] => {
+            created("image", tag, change.strip_prefix("LABEL ").unwrap());
+            say(&mut io::stdout(), PROVISIONED);
+            break_logs("commit");
+            ExitCode::SUCCESS
+        }
+        ["exec", ..] if env::var_os(SCRIPTS).is_some() => contained(&words),
+        ["cp", source, target] if env::var_os(SCRIPTS).is_some() => {
+            copy_in(source, target);
+            ExitCode::SUCCESS
+        }
+        ["exec", .., "system"] if env::var_os(EDIT).is_some() => {
+            fs::write(env::var_os(EDIT).unwrap(), "[net]\nretry = 9\n").unwrap();
+            ExitCode::SUCCESS
+        }
+        ["cp", source, target] if target.ends_with("/.cargo/config.toml") => {
+            fs::copy(source, state("record", "config")).unwrap();
+            ExitCode::SUCCESS
+        }
+        ["cp" | "exec", ..] => ExitCode::SUCCESS,
+        _ => {
+            say(
+                &mut io::stderr(),
+                &format!("the stand-in engine has no {words:?}"),
+            );
+            ExitCode::from(125)
+        }
+    }
+}
+
+/// Whether the run that `args`, `words` as text, describes fails after the engine created its
+/// container, which `--rm` then doesn't remove: when [`FAIL_CREATED`] names it, `rustc` for the
+/// probe or `cargo` for a cargo container.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn fails_created(args: &[String], words: &[&str]) -> bool {
+    let container = match words {
+        [.., "rustc", "--version"] => "rustc",
+        ["run", "--rm", ..] => "cargo",
+        _ => return false,
+    };
+    if env::var(FAIL_CREATED).as_deref() != Ok(container) {
+        return false;
+    }
+    let name = &options(args, "--name")[0];
+    created("container", name, &options(args, "--label")[0]);
+    fs::write(state("record", "left"), name).unwrap();
+    say(
+        &mut io::stderr(),
+        &format!("the stand-in engine created {name} and then failed"),
+    );
+    true
+}
+
+/// Whether removing the container `name` fails: only the first removal, when [`FAIL_RM`] is set.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn fails_removal(name: &str) -> bool {
+    let failed = state("record", "rm-failed");
+    if env::var_os(FAIL_RM).is_none() || failed.exists() {
+        return false;
+    }
+    fs::write(failed, name).unwrap();
+    say(
+        &mut io::stderr(),
+        &format!("the stand-in engine can't remove {name} this time"),
+    );
+    true
+}
+
+/// Starts the stand-in provisioning container that `args`, `words` as text, describe, and keeps
+/// the image it really started from, which is another when the tag it names has moved.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn provisioning(args: &[String], words: &[&str]) -> ExitCode {
+    created(
+        "container",
+        &options(args, "--name")[0],
+        &options(args, "--label")[0],
+    );
+    let at = words.iter().position(|word| *word == "sleep").unwrap();
+    let image = match words[at - 1] {
+        STAND_IN_IMAGE if state("record", "moved").exists() => MOVED,
+        STAND_IN_IMAGE => CHECKED,
+        image => image,
+    };
+    fs::write(state("record", "provisioned-from"), image).unwrap();
+    if let Some(dir) = env::var_os(SCRIPTS) {
+        let cache = options(args, "--volume");
+        if let Some(cache) = cache.first() {
+            let cache = cache.strip_suffix(":/input-cache:ro").unwrap();
+            fs::write(Path::new(&dir).join("cache"), cache).unwrap();
+        }
+    }
+    break_logs("run");
+    ExitCode::SUCCESS
+}
+
+/// When [`BREAK`] names `command`, turns each provisioning log in the folder it names, or in a
+/// folder within it, into a folder, so the check can no longer append to it. Where the check holds the log open, the
+/// replacement may not take, and its writes then still succeed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn break_logs(command: &str) {
+    let Ok(target) = env::var(BREAK) else { return };
+    let (at, dir) = target.split_once('\t').unwrap();
+    if at != command {
+        return;
+    }
+    let dir = Path::new(dir);
+    // The folder's own logs, and those one folder down, where a run without a report keeps its
+    // log in a folder named after its run ID.
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            paths.extend(
+                fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        }
+        paths.push(path);
+    }
+    for path in paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("provision-")
+            && path.extension() == Some(std::ffi::OsStr::new("log"))
+            && path.is_file()
+        {
+            let _ = fs::remove_file(&path).and_then(|()| fs::create_dir(&path));
+        }
+    }
+}
+
+/// The file where the stand-in engine keeps the label of its `kind` resource `name`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn state(kind: &str, name: &str) -> PathBuf {
+    let file: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let dir = PathBuf::from(env::var_os(STATE).unwrap()).join(kind);
+    fs::create_dir_all(&dir).unwrap();
+    dir.join(file)
+}
+
+/// Keeps the run ID that `label`, `LABEL=ID`, gives the `kind` resource `name`.
+fn created(kind: &str, name: &str, label: &str) {
+    let id = label.strip_prefix(LABEL).and_then(|l| l.strip_prefix('='));
+    fs::write(state(kind, name), id.unwrap()).unwrap();
+}
+
+/// Prints the `kind` resource `name` as `inspect` does, with its label in the place the
+/// engine reports it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn inspect(kind: &str, name: &str) -> ExitCode {
+    let id = env::var(OWNER).unwrap_or_else(|_| fs::read_to_string(state(kind, name)).unwrap());
+    let labels = serde_json::json!({ LABEL: id });
+    let data = match kind {
+        "volume" => serde_json::json!([{ "Labels": labels }]),
+        _ => serde_json::json!([{ "Config": { "Labels": labels } }]),
+    };
+    say(&mut io::stdout(), &data.to_string());
+    ExitCode::SUCCESS
+}
+
+/// Prints what the toolchain image's `rustc --version` reports: the version [`PINS`] names.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn rustc() -> ExitCode {
+    if env::var_os(MOVE).is_some() {
+        fs::write(state("record", "moved"), MOVED).unwrap();
+    }
+    let pins = env::var(PINS).unwrap();
+    let channel = pins.split_once('\t').unwrap().1;
+    say(
+        &mut io::stdout(),
+        &format!("rustc {channel} (stand-in 2026-01-01)"),
+    );
+    ExitCode::SUCCESS
+}
+
+/// Prints the local `image` as `image inspect` does: the base image [`PINS`] names with
+/// [`BASE_LAYERS`], or a toolchain image with the layers of [`LAYERS`] and the labels of
+/// [`LABELS`]. It fails for [`ABSENT`] and any other image.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn toolchain(image: &str) -> ExitCode {
+    let pins = env::var(PINS).unwrap();
+    let data = if image == pins.split_once('\t').unwrap().0 {
+        serde_json::json!([{ "Id": "sha256:base", "RootFS": { "Layers": BASE_LAYERS } }])
+    } else if image != ABSENT && image.starts_with("localhost/") {
+        let layers: Vec<String> = match env::var(LAYERS) {
+            Ok(layers) => layers.split(',').map(str::to_owned).collect(),
+            Err(_) => [&BASE_LAYERS[..], &["sha256:toolchain"]]
+                .concat()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        };
+        let labels = env::var(LABELS).ok().map(|labels| {
+            let (base, channel) = labels.split_once('\t').unwrap();
+            serde_json::json!({
+                "org.azure.double.base": base,
+                "org.azure.double.toolchain": channel,
+            })
+        });
+        serde_json::json!([{
+            "Id": CHECKED,
+            "RootFS": { "Layers": layers },
+            "Config": { "Labels": labels },
+        }])
+    } else {
+        say(
+            &mut io::stderr(),
+            &format!("Error: {image}: image not known"),
+        );
+        return ExitCode::from(125);
+    };
+    say(&mut io::stdout(), &data.to_string());
+    ExitCode::SUCCESS
+}
+
+/// The stand-in container's folder: the clone copied in at `/build`, dev's home, the tool
+/// stand-ins, and the sources they recorded.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn container() -> PathBuf {
+    PathBuf::from(env::var_os(SCRIPTS).unwrap())
+}
+
+/// Copies `source` where the stand-in container keeps `target`'s path.
+fn copy_in(source: &str, target: &str) {
+    let path = target.split_once(':').unwrap().1;
+    let dir = container();
+    if path == "/build" {
+        fs::write(dir.join("build"), source).unwrap();
+    } else {
+        let home = path.strip_prefix("/home/dev/").unwrap();
+        let to = dir.join("home").join(home);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(source, to).unwrap();
+    }
+}
+
+/// Runs a command `exec` gives the stand-in container: a `provision.sh` step runs with bash and
+/// the tool stand-ins ahead on `PATH`, with `/build` as the clone and dev's home in the folder.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn contained(words: &[&str]) -> ExitCode {
+    let script = "/build/xtask/ci/provision.sh";
+    let Some(at) = words.iter().position(|word| *word == script) else {
+        return ExitCode::SUCCESS;
+    };
+    let dir = container();
+    let build = fs::read_to_string(dir.join("build")).unwrap();
+    let vars: Vec<String> = words[..at].iter().map(|w| (*w).to_owned()).collect();
+    let mut command = Command::new(env::var_os(BASH).unwrap());
+    command
+        .arg("-c")
+        .arg(STEP)
+        .arg("step")
+        .args(&words[at + 1..])
+        .env("STEP", words[at + 1])
+        .env("STUBS", dir.join("stubs"))
+        .env("SOURCES", dir.join("sources"))
+        .env("STAND_IN_BUILD", &build)
+        .env("STAND_IN_HOME", dir.join("home"))
+        .env(
+            "STAND_IN_CACHE",
+            fs::read_to_string(dir.join("cache")).unwrap_or_default(),
+        );
+    for var in options(&vars, "--env") {
+        let (name, value) = var.split_once('=').unwrap();
+        if name != "HOME" {
+            command.env(name, value);
+        }
+    }
+    let status = command.status().unwrap();
+    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
+}
+
+/// Runs a `provision.sh` step as the stand-in container would: `/build` is the copied clone,
+/// `$HOME` is dev's home in the container's folder, the input cache is the folder the check
+/// mounted at `/input-cache`, and the tool stand-ins come first on `PATH`. Paths convert to
+/// bash's own form where bash is Git's, on Windows.
+pub(crate) const STEP: &str = r#"
+posix() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
+export PATH="$(posix "$STUBS"):$PATH" SOURCES="$(posix "$SOURCES")"
+export STAND_IN_BUILD="$(posix "$STAND_IN_BUILD")" HOME="$(posix "$STAND_IN_HOME")"
+cd() { if [[ ${1:-} == /build ]]; then builtin cd "$STAND_IN_BUILD"; else builtin cd "$@"; fi; }
+export -f cd
+source "$STAND_IN_BUILD/xtask/ci/provision.sh"
+if [[ -n $STAND_IN_CACHE ]]; then cache=$(posix "$STAND_IN_CACHE"); fi
+main "$@"
+"#;
+
+/// Serves `socket` until the check stops the stand-in service.
+#[cfg(unix)]
+fn serve(socket: &Path) -> ExitCode {
+    let _listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    loop {
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Creates `socket` and waits until the check stops the stand-in service. The check takes a
+/// socket that exists as served where the standard library has no Unix sockets.
+#[cfg(not(unix))]
+fn serve(socket: &Path) -> ExitCode {
+    fs::write(socket, "").unwrap();
+    loop {
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// The values that follow each `option` in `args`.
+pub(crate) fn options(args: &[String], option: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|pair| pair[0] == option)
+        .map(|pair| pair[1].clone())
+        .collect()
+}
+
+/// The base image and toolchain, tab-separated, that the worktree at `root` commits.
+pub(crate) fn committed_pins(root: &Path) -> String {
+    let show = |file: &str| {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args(["show", &format!("HEAD:{file}")])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let toolchain = show("rust-toolchain.toml");
+    let channel = toolchain
+        .lines()
+        .find_map(|line| line.strip_prefix("channel = \""))
+        .unwrap()
+        .trim_end_matches('"');
+    format!("{}\t{channel}", show("xtask/ci/azure-linux-image").trim())
+}
+
+/// Writes `line` to `out`, as the program the stand-in plays would print it.
+fn say(out: &mut impl Write, line: &str) {
+    writeln!(out, "{line}").unwrap();
+}

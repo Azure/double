@@ -116,8 +116,8 @@ impl Walk {
 
     fn runner_command(&self) -> Command {
         let mut command = Command::new(&self.runner);
+        self.tree.environment(&mut command);
         command
-            .env("PATH", self.tree.path())
             .env("HOME", &self.tree.root)
             .env("USERPROFILE", &self.tree.root)
             .env_remove("FACTORY_RUNNER_MINUTE")
@@ -305,7 +305,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"13\"", "")
+        .replace(", --contract, \"14\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
