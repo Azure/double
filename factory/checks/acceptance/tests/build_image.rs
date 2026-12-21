@@ -127,6 +127,7 @@ fn main() -> ExitCode {
     let stand_ins = StandIns::new();
     let mut tests: Vec<Test> = tests![
         cargo_commands_run_in_the_provisioned_image,
+        every_container_meets_the_capability_rule,
         a_local_engine_without_a_socket_gets_a_service,
         a_service_that_cannot_start_fails_the_check,
         provisioning_reads_the_configured_package_source,
@@ -920,6 +921,31 @@ fn cargo_commands_run_in_the_provisioned_image(stand_ins: &StandIns) {
                 .any(|args| args.last() == Some(resource)),
             "the {kind} is kept: {:?}",
             checked.commands
+        );
+    }
+}
+
+/// Every container the check starts, the toolchain probe, the provisioning container, and both
+/// cargo containers, meets the acceptance inventory's capability rule whatever the engine's
+/// defaults: it adds no capability, doesn't run privileged, and drops `CAP_NET_ADMIN` and
+/// `CAP_SYS_ADMIN`.
+fn every_container_meets_the_capability_rule(stand_ins: &StandIns) {
+    let checked = stand_ins.check("remote", "");
+    checked.reached_the_harness();
+    let started = checked.starting(&["run"]);
+    // The rustc probe, the provisioning container, and the two cargo containers.
+    assert_eq!(started.len(), 4, "{:?}", checked.commands);
+    for args in started {
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("--cap-add") || a.starts_with("--privileged")),
+            "{args:?}"
+        );
+        assert_eq!(
+            options(args, "--cap-drop"),
+            ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"],
+            "{args:?}"
         );
     }
 }

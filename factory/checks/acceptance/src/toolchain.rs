@@ -43,6 +43,7 @@ use serde_json::Value;
 
 use crate::engine::{logged, output, podman};
 use crate::ownership;
+use crate::session;
 
 /// Where the engine's socket is mounted in the harness's containers.
 const SOCKET: &str = "/run/podman/podman.sock";
@@ -217,6 +218,12 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// The engine options that drop each capability the acceptance inventory denies, so a container
+/// the check starts holds none of them even when the engine's default set does.
+fn dropped<'a>() -> impl Iterator<Item = &'a str> {
+    session::DENIED.iter().flat_map(|cap| ["--cap-drop", *cap])
+}
+
 impl Cargo {
     /// A `cargo` command that runs in the check's working directory without the engine.
     pub fn command(&self) -> Command {
@@ -244,7 +251,8 @@ impl Cargo {
                 "--userns",
                 &image.userns,
             ])
-            .args(["--workdir", &image.workdir]);
+            .args(["--workdir", &image.workdir])
+            .args(dropped());
         for volume in &image.volumes {
             command.args(["--volume", volume]);
         }
@@ -639,6 +647,7 @@ fn toolchain_image(
         "--user",
         "dev",
     ];
+    run.extend(dropped());
     for var in [ENV[0], ENV[1], &rustup, "RUSTUP_AUTO_INSTALL=0"] {
         run.extend(["--env", var]);
     }
@@ -703,6 +712,7 @@ fn provision(
         "--user",
         "root",
     ];
+    run.extend(dropped());
     if let Some(volume) = &sources.cache {
         run.extend(["--volume", volume]);
     }

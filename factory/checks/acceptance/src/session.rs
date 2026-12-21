@@ -364,7 +364,7 @@ const SETUP_SECONDS: u64 = 30;
 /// The capabilities no container but the address setup container may hold. Podman's default
 /// set has neither, so this names the two that reach network and mount configuration rather
 /// than listing the defaults, which an engine's configuration can change.
-const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
+pub const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
 
 /// Lists one inspected container and adds a reason for each finding.
 ///
