@@ -40,9 +40,25 @@ pub(crate) fn every_step_fixture_passes() {
             let discovery = fixture("discover-behavior");
             let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
             tree.check_with(step, &output, &inputs).passes(step);
-            let checked = tree.check(step, &output);
-            checked.names(&format!("{step}: target-base-unresolved: "));
-            assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+            // Only a new target base fixes these findings, so the check exits 4 and names the
+            // input on standard output.
+            let unknown = json!("refs/heads/no-such-branch");
+            let inputs = [("discover-behavior", &discovery), ("target-base", &unknown)];
+            for checked in [
+                tree.check_with(step, &output, &inputs),
+                tree.check(step, &output),
+            ] {
+                assert_eq!(checked.code, Some(4), "{}", checked.stderr);
+                assert!(
+                    checked
+                        .stderr
+                        .starts_with(&format!("{step}: target-base-unresolved: ")),
+                    "{}",
+                    checked.stderr
+                );
+                assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+                assert_eq!(checked.stdout, "target-base\n");
+            }
             let checked = tree.check_lacking(
                 Some("12"),
                 step,

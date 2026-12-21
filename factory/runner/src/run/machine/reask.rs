@@ -5,6 +5,7 @@
 //! attempt's output is checked as usual. Without the opt-in, status 3 is an ordinary failure.
 use super::Run;
 use super::evidence::resolve;
+use super::halt::INPUT_ONLY;
 use super::process::{Ended, limit, outcome};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
@@ -14,8 +15,9 @@ use std::{collections::BTreeMap, fs::File};
 /// describing work the attempt committed. Any other failing status is an ordinary failure.
 pub(super) const UNLISTED: i32 = 3;
 
-/// A failed check paired with its detail, and whether the check exited `UNLISTED`.
-type Validated = (Option<(Vec<String>, String)>, bool);
+/// A failed check paired with its detail, whether the check exited `UNLISTED`, and the inputs
+/// it named as the only fix when it exited `INPUT_ONLY`.
+type Validated = (Option<(Vec<String>, String)>, bool, Vec<String>);
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
 /// commit the attempt left.
@@ -51,14 +53,23 @@ impl Run {
             ),
             None => self.spawn(validation, Some(bytes), limit(step)?),
         };
-        let unlisted = matches!(
-            &ended,
-            Ok(Ended::Exited(status, ..)) if status.code() == Some(UNLISTED)
-        );
-        let failure = outcome(validation, ended)
-            .1
-            .map(|detail| (validation.to_vec(), detail));
-        Ok((failure, unlisted))
+        let code = match &ended {
+            Ok(Ended::Exited(status, ..)) => status.code(),
+            _ => None,
+        };
+        let (stdout, failure) = outcome(validation, ended);
+        let named = if code == Some(INPUT_ONLY) {
+            String::from_utf8_lossy(&stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let failure = failure.map(|detail| (validation.to_vec(), detail));
+        Ok((failure, code == Some(UNLISTED), named))
     }
 
     /// The commit `HEAD` names in the working directory, or `None` when it names none, such as

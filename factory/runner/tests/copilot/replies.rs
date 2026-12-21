@@ -207,3 +207,26 @@ pub(crate) fn question_reply_fails_the_attempt() {
     let actual = status["repairs"][0]["actual"].as_str().unwrap_or_default();
     assert!(actual.contains("reply-asks-question"), "{status}");
 }
+
+/// A reply that says it is blocked, in the emphasis agents write it with, reports the block with
+/// the rest of that line between its start and its spending, and still keeps the result that
+/// ends the reply.
+pub(crate) fn blocked_reply_reports_the_block() {
+    let reply = "Tests pass.\n\n**Blocked:** `target-base` includes prose after its commit.\n\n\
+                 ```json\n{\"plan\": 1}\n```\n";
+    let answer = json!({ "reply": reply, "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched("blocked", &answer);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let reported = json!({ "blocked": "`target-base` includes prose after its commit." });
+    let lines: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
+    assert_eq!(
+        lines,
+        [
+            json!({ "started": true }).to_string(),
+            reported.to_string(),
+            json!({ "spent": 1 }).to_string(),
+        ]
+    );
+    let kept = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    assert_eq!(kept, "{\"plan\": 1}\n");
+}

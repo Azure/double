@@ -5,13 +5,14 @@
 //! spending reservation, writes the JSON object that ends the agent's reply to the order's
 //! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
 //! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
-//! can spend, and then the AI credits the call used as the step's spending. When Copilot's logs
-//! say it dropped events from the stream it prints the reply from, the printed reply can be
-//! missing parts, so Copilot's own record of the session decides: a record that shows the
-//! printed reply whole leaves it, a record that holds the session's last assistant message
-//! whole gives that message as the reply in its place, and otherwise the call gives no output
-//! and fails as `reply-incomplete`. A run is unattended, so no one answers a reply that ends
-//! with a question, with or without a result before it. When the order lists route backs in
+//! can spend, then `{"blocked": REASON}` when a line of the reply starts with `Blocked:`, with
+//! the rest of that line, and then the AI credits the call used as the step's spending. When
+//! Copilot's logs say it dropped events from the stream it prints the reply from, the printed
+//! reply can be missing parts, so Copilot's own record of the session decides: a record that
+//! shows the printed reply whole leaves it, a record that holds the session's last assistant
+//! message whole gives that message as the reply in its place, and otherwise the call gives no
+//! output and fails as `reply-incomplete`. A run is unattended, so no one answers a reply that
+//! ends with a question, with or without a result before it. When the order lists route backs in
 //! `route_back`, the question routes back: the output is a question result that asks the step
 //! owning the answer, and the step runs again once that step answers. Otherwise the reply gives
 //! no output, and the call fails as `reply-asks-question` with the question. A prompt too long
@@ -37,7 +38,7 @@ mod reply;
 mod stream;
 
 use model::{model, without_model};
-use reply::{RouteBack, keep};
+use reply::{RouteBack, blocked, keep};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -174,6 +175,11 @@ fn main() -> ExitCode {
     }
     if called.status.success() && failure.is_none() {
         failure = keep(&reply, &call.output, &call.routes).err();
+    }
+    if called.status.success()
+        && let Some(reason) = blocked(&reply)
+    {
+        report(&json!({ "blocked": reason }));
     }
     let spent = spent(&call.usage, options.per_unit).unwrap_or_else(|| {
         warn(&format!(

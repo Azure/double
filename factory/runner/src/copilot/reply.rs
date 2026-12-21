@@ -99,6 +99,24 @@ fn routed(question: &str, route: &RouteBack) -> Result<Value, String> {
     Ok(value)
 }
 
+/// The reason in the first line of the reply that says the agent is blocked: a line that starts
+/// with `Blocked:`, in any case and with any Markdown emphasis or quoting around the word, such
+/// as `**Blocked:** the input is wrong` or `**Blocked**: the input is wrong`. `None` when no line
+/// does.
+pub(super) fn blocked(reply: &str) -> Option<String> {
+    let emphasis = |c: char| c == '*' || c == '_';
+    reply.lines().find_map(|line| {
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || "*_>-".contains(c));
+        let (word, rest) = line.split_at_checked("Blocked".len())?;
+        if !word.eq_ignore_ascii_case("Blocked") {
+            return None;
+        }
+        let rest = rest.trim_start_matches(emphasis).strip_prefix(':')?;
+        let reason = rest.trim_matches(|c: char| c.is_whitespace() || emphasis(c));
+        Some(brief(reason)).filter(|reason| !reason.is_empty())
+    })
+}
+
 /// The last sentence of the reply's closing text when that text ends with `?`. The closing text
 /// is what follows the result that ends at `end`, or the whole reply when it has no result.
 fn asks(reply: &str, end: Option<usize>) -> Option<String> {

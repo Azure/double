@@ -1,6 +1,7 @@
 //! What a dispatch program reported on standard output, which the runner saves as `stdout.log`
-//! beside the work order: the spending it measured, whether it started the work, and the file
-//! it gave the agent in place of a prompt too long for a command line.
+//! beside the work order: the spending it measured, whether it started the work, the file it
+//! gave the agent in place of a prompt too long for a command line, and why the agent said it
+//! was blocked.
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -15,6 +16,8 @@ pub(crate) struct Report {
     pub(crate) reason: Option<String>,
     /// The last text `prompt`: the file the program gave the agent instead of the prompt.
     pub(crate) prompt: Option<String>,
+    /// The last text `blocked`: why the agent said it can't do the work, which may name an input.
+    pub(crate) blocked: Option<String>,
 }
 
 impl Report {
@@ -56,5 +59,9 @@ pub(crate) fn reported(stdout: &Path) -> Report {
             .iter()
             .rev()
             .find_map(|line| line.get("prompt")?.as_str().map(str::to_owned)),
+        blocked: lines
+            .iter()
+            .rev()
+            .find_map(|line| line.get("blocked")?.as_str().map(str::to_owned)),
     }
 }
