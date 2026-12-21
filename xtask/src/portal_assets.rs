@@ -182,3 +182,92 @@ pub(super) fn check() -> Result<(), Box<dyn Error>> {
         .into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    const WORKFLOW: &str = ".github/workflows/ci.yml";
+
+    /// The portal job runs the image's checks as four groups side by side. Together the groups
+    /// run every command that the image runs by default, so a check added to the image can't go
+    /// missing from the pull request checks. `xtask/tests/portal_check_script.rs` runs the script.
+    #[test]
+    fn the_portal_job_runs_every_command_of_the_portal_check_image() {
+        let root = crate::workspace_root();
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("readable");
+        let image = read("portal/Containerfile.test");
+        let command = image
+            .lines()
+            .find_map(|line| line.strip_prefix("CMD [\"sh\", \"-ec\", \""))
+            .and_then(|rest| rest.strip_suffix("\"]"))
+            .expect("the image's command is one sh -ec line");
+        assert!(
+            read(WORKFLOW).contains(
+                "run: bash xtask/ci/portal-check.sh \"$PORTAL_CHECK_IMAGE\" \"$RUNNER_TEMP\""
+            ),
+            "the portal job runs the script"
+        );
+        let script = read("xtask/ci/portal-check.sh");
+        let list = script
+            .split_once("commands=(\n")
+            .and_then(|(_, rest)| rest.split_once("\n)\n"))
+            .map(|(list, _)| list)
+            .expect("the script lists its groups in `commands`");
+        // The management suite runs as two groups: one file, and every file but that one. The
+        // two together are the package's `test:management` script, with its options.
+        let package = read("portal/package.json");
+        let management = "node --test --test-concurrency=1 tests/management/*.test.mjs";
+        assert!(
+            package.contains(&format!("\"test:management\": \"{management}\"")),
+            "the script splits the `test:management` command, so the two have to change together"
+        );
+        let slow = "tests/management/accessibility.test.mjs";
+        assert!(root.join("portal").join(slow).is_file(), "{slow}");
+        let (start, files) = management.rsplit_once(' ').expect("the files come last");
+        let one = format!("{start} {slow}");
+        let others = format!("{start} $(ls {files} | grep -v /accessibility.test.mjs)");
+        let mut split = std::collections::BTreeSet::new();
+        let listed: Vec<Vec<&str>> = list
+            .lines()
+            .map(|line| {
+                let group = line.trim().trim_matches(['"', '\'']);
+                group
+                    .split(" && ")
+                    .map(|run| {
+                        if run == one || run == others {
+                            split.insert(run);
+                            "npm run test:management"
+                        } else {
+                            run
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            split.len(),
+            2,
+            "both halves of the management suite run: {list}"
+        );
+        // The build rewrites the generated extension files, so the check of the checked-in ones
+        // has to come first in its group.
+        for group in &listed {
+            if let Some(check) = group
+                .iter()
+                .position(|run| *run == "npm run check:extensions-dist")
+            {
+                let build = group.iter().position(|run| *run == "npm run build");
+                assert!(build.is_none_or(|build| check < build), "{group:?}");
+            }
+        }
+        let groups: Vec<&str> = listed.into_iter().flatten().collect();
+
+        let steps: Vec<&str> = command.split(" && ").collect();
+        assert!(steps.len() >= 5, "{steps:?}");
+        for step in steps {
+            assert!(
+                groups.contains(&step),
+                "the portal job doesn't run `{step}`: {groups:?}"
+            );
+        }
+    }
+}

@@ -22,8 +22,6 @@ mod notices;
 mod package;
 mod portal_assets;
 mod release;
-#[cfg(test)]
-mod required_checks;
 mod run;
 mod rust_files;
 mod sample;
