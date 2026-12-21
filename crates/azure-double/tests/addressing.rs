@@ -6,17 +6,12 @@
 //! reaches each one.
 //!
 //! The test that runs each addressing's defaults binds the documented ports 7401 to 7404, so it
-//! runs them one after another in one test.
+//! runs them one after another in one test. Every test file runs in the same process at the same
+//! time, so no other test may bind those ports.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
-#[path = "support/tls_client.rs"]
-mod tls_client;
-
+use crate::support::child;
+use crate::support::tls_client;
+use crate::support::unseeded;
 use std::net::TcpStream;
 use std::process::ExitStatus;
 use std::sync::Arc;

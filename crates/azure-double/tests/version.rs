@@ -1,9 +1,7 @@
 //! Tests for the version line that `azure-double --version` prints.
 
+use crate::support::version;
 use std::process::Command;
-
-#[path = "support/version.rs"]
-mod version;
 
 #[test]
 fn version_is_the_build_version() {

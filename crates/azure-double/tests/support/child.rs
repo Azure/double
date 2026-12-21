@@ -2,8 +2,9 @@
 //! its standard error as it arrives, bounds every wait, and kills and reaps the process when a
 //! wait runs out and when it's dropped. A test that fails while it holds the process gets the
 //! process's standard error in its failure report. Each test builds its own command line and
-//! checks its own results; this module owns only the process. A test declares this module once,
-//! at its root, and the support modules that start Azure Double use it from there.
+//! checks its own results; this module owns only the process. The tests in `main.rs` reach it
+//! through `support`. A test target of its own declares it once, at its root, and the support
+//! modules that start Azure Double use it from there.
 //!
 //! A process the child starts can inherit its outputs and hold them open after the child exits,
 //! so the helper never waits for the end of an output without a deadline either: reading what's
@@ -146,6 +147,7 @@ impl Child {
 
     /// Kills and reaps the process, and returns what it wrote to standard error. Panics if
     /// standard error is still open [`HANG_LIMIT`] after the process stopped.
+    #[cfg(target_os = "linux")]
     pub fn stop(&mut self) -> String {
         self.kill();
         if !self.read_stderr_within(polls(HANG_LIMIT)) {

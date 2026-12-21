@@ -2,15 +2,8 @@
 //! document they name before any listener binds, so the first request to the sign-in authority
 //! finds each tenant, and the banner names each tenant and the users who can sign in to it.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests use only part of the instance helper")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::instance;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;

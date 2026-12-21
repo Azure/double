@@ -10,9 +10,8 @@
 //! whether this machine has it, and the ones that can check the other outcome when it doesn't,
 //! so a run in a container without IPv6 covers it.
 
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::instance;
 use std::cell::RefCell;
 use std::fs;
 use std::net::{Ipv6Addr, TcpListener, TcpStream};
@@ -28,16 +27,6 @@ use rustix::io::Errno;
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use socket2::{Domain, Protocol, Socket, Type};
-
-#[cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "only the Linux tests stop a server")
-)]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests need only send_to, and only on Linux")]
-mod instance;
 
 use child::Child;
 #[cfg(target_os = "linux")]

@@ -1,11 +1,7 @@
 //! Starts the built CLI and exercises the live portal over loopback HTTP.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/version.rs"]
-mod version;
-
+use crate::support::child;
+use crate::support::version;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};

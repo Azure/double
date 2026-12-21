@@ -1,8 +1,8 @@
 //! The command a test runs an Azure Double executable with. It leaves out `AZURE_DOUBLE_SEED` and
 //! `AZURE_DOUBLE_SERVICES`, which a developer's shell may set so that each `start` imports tenant
 //! documents or starts only some services, so neither can change what the test sees or stop
-//! `start`. A test declares this module once, at its root, and the support modules that start
-//! Azure Double use it from there.
+//! `start`. The tests in `main.rs` reach it through `support`. A test target of its own declares it
+//! once, at its root, and the support modules that start Azure Double use it from there.
 
 use std::ffi::OsStr;
 use std::process::Command;

@@ -4,12 +4,8 @@
 //! sets and gets a secret through the configured vault's name, and that every other name under the
 //! wildcard gets `421`. Tokens come from the product's own authority.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::unseeded;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};

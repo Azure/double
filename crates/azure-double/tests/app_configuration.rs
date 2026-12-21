@@ -2,18 +2,8 @@
 //! `--app-configuration-port` or `--app-configuration-origin` selects it, readiness lists it as
 //! `appConfiguration`, and, until a provider serves App Configuration's routes, it answers `501`.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process, readiness and one request"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::instance;
 use std::process::Command;
 
 use child::{Child, HANG_LIMIT};

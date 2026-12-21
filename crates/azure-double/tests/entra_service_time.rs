@@ -9,27 +9,8 @@
 //! [authorization-code documentation](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#successful-response)
 //! describes as "about 1 minute", so a test can expire one by moving the clock.
 
-#[path = "support/authority.rs"]
-#[expect(dead_code, reason = "these tests need only the request helpers")]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/graph.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests redeem the member's authorization code themselves"
-)]
-mod graph;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process and its commands"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::graph;
 use authority::{decode, no_tokens, send};
 use graph::{CLIENT, Graph, USER};
 use serde_json::{Value, json};

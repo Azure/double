@@ -8,20 +8,8 @@
 //! These checks follow the addresses the authority answers with, over TLS, trusting only the
 //! installation root.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[expect(
-    dead_code,
-    reason = "these tests need only start and the management API"
-)]
-#[path = "support/instance.rs"]
-mod instance;
-#[path = "support/tls_client.rs"]
-mod tls_client;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::instance;
+use crate::support::tls_client;
 use std::sync::Arc;
 
 use rustls::ClientConfig;

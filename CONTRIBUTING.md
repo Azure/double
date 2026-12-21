@@ -75,6 +75,8 @@ The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `
 
 To run the suite against the committed checkout in an offline Azure Linux container, use `cargo xtask ci --runtime podman`. Podman is the only supported runtime. See the [hermetic runs guide](docs/hermetic-runs.md) for how the command isolates each run. Keep credentials out of any Cargo configuration file used for provisioning.
 
+The integration tests of `azure-double` build as one executable. [tests/main.rs](crates/azure-double/tests/main.rs) declares each test file as a module, and the helpers that the tests share live in [tests/support](crates/azure-double/tests/support). To add a test file, declare it in `main.rs`. To run one file, run `cargo test --locked -p azure-double --test main <file>::`. The filter matches any part of a test's name, so `time::` also runs `entra_service_time::`. To run one test, give its full name and `--exact`, after `--`. A test file that needs a program outside the Rust toolchain is its own target in [Cargo.toml](crates/azure-double/Cargo.toml) with `required-features`, as [Run the checks locally](docs/local-checks.md) describes. The tests share one process, so a test must not change process-wide state, such as an environment variable or the current directory, and must choose its ports and file names at run time. The one test that binds fixed ports is in [tests/addressing.rs](crates/azure-double/tests/addressing.rs), and it explains why.
+
 Some changes need a step that the suite doesn't take for you:
 
 | When you change | Do this |

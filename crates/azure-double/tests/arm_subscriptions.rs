@@ -25,21 +25,8 @@
 //! [Microsoft Q&A 1055230](https://learn.microsoft.com/en-us/answers/questions/1055230/logic-app-run-issues),
 //! which no Microsoft page or recording confirms.
 
-#[path = "support/authority.rs"]
-#[expect(dead_code, reason = "these tests need only the request helpers")]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process and its commands"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::instance;
 use authority::{Answer, decode, form, random, send};
 use instance::Instance;
 use serde_json::{Value, json};

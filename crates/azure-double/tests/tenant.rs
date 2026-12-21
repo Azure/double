@@ -3,15 +3,7 @@
 //! through the commands and over HTTP, changes it at the version it read, and checks that every
 //! refusal says what to do.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests use only part of the instance helper")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::instance;
 use std::path::PathBuf;
 use std::process::Command;
 

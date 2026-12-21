@@ -5,15 +5,7 @@
 //! The throttling error's shape comes from Microsoft Graph's throttling guidance:
 //! <https://learn.microsoft.com/en-us/graph/throttling#sample-response>.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests use only part of the instance helper")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::instance;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
