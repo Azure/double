@@ -1,0 +1,10 @@
+# Questions factory runs have asked
+
+A service-build run is unattended, so no one answers a question an agent asks the operator. The run routes such a question back to the step that owns the answer, as [Questions route back](README.md#questions-route-back) says. Each question below came from a recorded run. It names the step that should have settled it before anyone asked, and the rule that now settles it, so the next run doesn't ask it.
+
+| Question | Asked by | Owner | Why that step owns it | Settled by |
+| --- | --- | --- | --- | --- |
+| Microsoft.Resources Subscriptions - List: whether to treat the explicit requirements in the use case's issue comment as authoritative for the change, though no Microsoft source confirms them, or to stop. The agent declined the work and ended with that question. The reply is the [recorded fixture](../../factory/fixtures/prompts/service-build/recorded/subscriptions-list-decline.md). | build-the-fake | select-scope | Scope quotes the use case's requirements, so it decides what authority they carry. | [Open choices](../../factory/prompts/service-build/open-choices.md#follow-the-maintainers-stated-requirements): a requirement a maintainer states is a choice the run follows unless locked evidence contradicts it, and one without a source stays `unresolved` rather than stopping the build. |
+| App Configuration: which released token-signature validator, package and version, is authorized for the fake's own checks of a token's signature, issuer, audience, and lifetime. The build treated a crate the fake uses as a client that needed selecting, and the route back couldn't answer it. | build-the-fake | select-scope | Scope selects the clients, so it says what is and isn't a client. | A separate change owns the rule that the fake's internal dependencies aren't clients. |
+
+When a run asks a new question, add it here with the step that owns it and the rule that settles it, and add the rule to [Open choices](../../factory/prompts/service-build/open-choices.md) or the owning step's prompt.
