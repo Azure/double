@@ -25,6 +25,26 @@ use std::{env, path::Path, process::ExitCode};
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
     (
+        "question_after_the_file_routes_back",
+        outputs::question_after_the_file_routes_back,
+    ),
+    (
+        "question_after_the_file_fails_without_a_route_back",
+        outputs::question_after_the_file_fails_without_a_route_back,
+    ),
+    (
+        "stale_output_file_is_not_the_output",
+        outputs::stale_output_file_is_not_the_output,
+    ),
+    (
+        "non_object_output_file_fails",
+        outputs::non_object_output_file_fails,
+    ),
+    (
+        "output_file_with_a_byte_order_mark_is_the_output",
+        outputs::output_file_with_a_byte_order_mark_is_the_output,
+    ),
+    (
         "large_output_file_is_the_output",
         outputs::large_output_file_is_the_output,
     ),

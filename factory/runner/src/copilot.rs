@@ -152,7 +152,16 @@ fn main() -> ExitCode {
     // A usage file left from an earlier call would report someone else's spending, and a log
     // line left from one would describe someone else's stream.
     let _ = fs::remove_file(&call.usage);
-    let _ = fs::remove_file(&call.result);
+    // A result file left from an earlier call would pass for this call's result.
+    match fs::remove_file(&call.result) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return refuse(&format!(
+                "cannot remove the earlier result `{}`: {error}",
+                call.result.display()
+            ));
+        }
+        _ => {}
+    }
     let logs = stream::Logs::before(&call.logs);
     let started = Command::new(&options.copilot)
         .args(&call.args)
@@ -183,16 +192,17 @@ fn main() -> ExitCode {
     // whole, so it gives the step nothing unless Copilot's record of the session shows it whole
     // or holds the whole reply in its place.
     let mut failure = None;
-    // A result in the file the agent wrote doesn't depend on the reply, so a reply that lost
-    // events or ends in a cut-off result doesn't fail the attempt.
-    let mut written = false;
+    // A result in the file the agent wrote doesn't depend on the rest of the reply, so a reply
+    // that lost events or ends in a cut-off result doesn't fail the attempt. A question that ends
+    // the reply still decides, as `keep` says.
+    let mut written = None;
     if status.success() {
-        match from_file(&call.result, &call.output) {
+        match from_file(&call.result) {
             Ok(found) => written = found,
             Err(error) => failure = Some(error),
         }
     }
-    if status.success() && failure.is_none() && !written {
+    if status.success() && failure.is_none() && written.is_none() {
         match logs.reply(&reply, home().as_deref()) {
             Ok(None) => {}
             Ok(Some(recorded)) => {
@@ -209,8 +219,8 @@ fn main() -> ExitCode {
             call.reply.display()
         ));
     }
-    if status.success() && failure.is_none() && !written {
-        failure = keep(&reply, &call.output, &call.routes).err();
+    if status.success() && failure.is_none() {
+        failure = keep(&reply, written.as_deref(), &call.output, &call.routes).err();
     }
     let spent = spent(&call.usage, options.per_unit).unwrap_or_else(|| {
         warn(&format!(

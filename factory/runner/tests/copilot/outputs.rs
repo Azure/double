@@ -8,11 +8,30 @@ use std::{fs, path::Path, process::Output};
 /// Runs `copilot-dispatch` on an order whose agent behaves as `answer` says, and returns its
 /// result with the order.
 fn dispatched(test: &str, answer: &Value) -> (Scratch, Value, Output) {
+    dispatched_with(test, answer, None, None)
+}
+
+/// Runs `copilot-dispatch` as [`dispatched`] does, on an order that lists `routes` as its route
+/// backs when given, after leaving `stale` as the attempt's `result/result.json` when given.
+fn dispatched_with(
+    test: &str,
+    answer: &Value,
+    routes: Option<Value>,
+    stale: Option<&str>,
+) -> (Scratch, Value, Output) {
     let scratch = Scratch::new(test);
     let prompt = scratch.root.join("prompt.md");
     fs::write(&prompt, "Plan.\n").unwrap();
     scratch.answer(answer);
-    let order = scratch.order(Some(&prompt));
+    let mut order = scratch.order(Some(&prompt));
+    if let Some(routes) = routes {
+        order["route_back"] = routes;
+    }
+    if let Some(stale) = stale {
+        let dir = scratch.root.join("order").join("result");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("result.json"), stale).unwrap();
+    }
     let out = scratch.dispatch(&order, &options());
     (scratch, order, out)
 }
@@ -103,4 +122,90 @@ pub(crate) fn reply_result_is_used_without_an_output_file() {
     let (_scratch, order, out) = dispatched("no-file", &answer);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(kept(&order), PLAN);
+}
+
+/// The question that ends a reply in the tests below, which asks about scope.
+const QUESTION: &str = "Which requirements are in scope?";
+
+/// A reply that ends with a question still routes back when the agent wrote its file, because the
+/// result it holds is one the agent still asks about.
+pub(crate) fn question_after_the_file_routes_back() {
+    let routes = json!([{ "to": "select-scope", "when": "/needs_evidence/select-scope" }]);
+    let answer = json!({
+        "reply": format!("I wrote the plan. {QUESTION}"),
+        "file": PLAN,
+        "nano": 1_000_000_000_u64,
+    });
+    let (_scratch, order, out) = dispatched_with("file-question", &answer, Some(routes), None);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let asked: Value = serde_json::from_str(&kept(&order)).unwrap();
+    let expected = json!({
+        "reply_question": QUESTION,
+        "needs_evidence": { "select-scope": [{ "question": QUESTION }] }
+    });
+    assert_eq!(asked, expected);
+}
+
+/// Without a route back, a reply that ends with a question fails as `reply-asks-question` and
+/// keeps no output, although the agent wrote its file.
+pub(crate) fn question_after_the_file_fails_without_a_route_back() {
+    let answer = json!({
+        "reply": format!("I wrote the plan. {QUESTION}"),
+        "file": PLAN,
+        "nano": 1_000_000_000_u64,
+    });
+    let (_scratch, order, out) = dispatched("file-question-unrouted", &answer);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(text(&out.stdout), started_then_spent(1));
+    assert!(stderr.contains("reply-asks-question"), "{stderr}");
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+}
+
+/// A valid file left in the attempt's folder by an earlier call is not this call's result: when
+/// the agent writes no file, the reply decides the output, or fails the attempt.
+pub(crate) fn stale_output_file_is_not_the_output() {
+    let stale = "{\"plan\": \"stale\"}\n";
+    let answer = json!({ "output": PLAN, "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched_with("stale", &answer, None, Some(stale));
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(kept(&order), PLAN);
+
+    let answer = json!({ "reply": "Done.", "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched_with("stale-no-reply", &answer, None, Some(stale));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("reply-not-json"), "{stderr}");
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+}
+
+/// A file that holds JSON but not an object fails, naming the file, with no output.
+pub(crate) fn non_object_output_file_fails() {
+    let answer = json!({ "output": PLAN, "file": "[1]", "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched("non-object", &answer);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("output-file-not-json"), "{stderr}");
+    assert!(stderr.contains("result.json"), "{stderr}");
+    assert!(stderr.contains("isn't an object"), "{stderr}");
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+}
+
+/// Windows PowerShell 5.1 writes a byte order mark at the start of a UTF-8 file. The file still
+/// gives the step its result, and a parse error after the mark counts the mark in its offset.
+pub(crate) fn output_file_with_a_byte_order_mark_is_the_output() {
+    let file = format!("\u{feff}{PLAN}");
+    let answer = json!({ "reply": "Done.", "file": file, "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched("bom", &answer);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(kept(&order), PLAN);
+
+    let answer = json!({ "file": "\u{feff}{\"plan\": }", "nano": 1_000_000_000_u64 });
+    let (_scratch, _order, out) = dispatched("bom-malformed", &answer);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("line 1, column 10, byte offset 12"),
+        "{stderr}"
+    );
 }
