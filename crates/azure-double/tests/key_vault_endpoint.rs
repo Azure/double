@@ -454,6 +454,95 @@ fn a_vault_created_through_resource_manager_serves_secrets_at_its_uri_until_dele
     assert_a_new_vault_with_the_name_starts_empty(&server);
 }
 
+/// Pins each Resource Manager answer to a vault create, read, update and delete: the status, the
+/// content type and the whole body. The registry reads the vault routes into its resource type
+/// table when the services start, and these answers stay as they are.
+#[test]
+fn resource_manager_answers_vault_writes_reads_and_deletes_with_fixed_documents() {
+    let server = Server::start();
+    let request = properties(TENANT, &all_secrets());
+    let vault = |method: &str, body: &Value| {
+        exchange(
+            &server.resource_manager,
+            &server.resource_manager,
+            method,
+            &Server::vault_path("pinned-group", "pinned-vault"),
+            body,
+            Some(&server.arm_token),
+        )
+    };
+    let json_type = |headers: &str| {
+        let types: Vec<String> = header_named(headers, "Content-Type")
+            .iter()
+            .map(|line| {
+                line.split_once(':')
+                    .map_or("", |(_, value)| value.trim())
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(types, ["application/json; charset=utf-8"], "{headers}");
+    };
+    let uri = format!("http://{}/", server.host("pinned-vault"));
+    let id = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/pinned-group/providers/Microsoft.KeyVault/vaults/pinned-vault"
+    );
+
+    let document = json!({
+        "id": id,
+        "name": "pinned-vault",
+        "type": "Microsoft.KeyVault/vaults",
+        "location": "eastus",
+        "tags": {},
+        "properties": {
+            "tenantId": TENANT,
+            "sku": {"family": "A", "name": "standard"},
+            "enableRbacAuthorization": false,
+            "accessPolicies": all_secrets(),
+            "enableSoftDelete": true,
+            "softDeleteRetentionInDays": 90,
+            "vaultUri": uri,
+            "provisioningState": "Succeeded"
+        }
+    });
+
+    let (status, headers, created) = vault("PUT", &request);
+    assert_eq!(status, 201, "{created}");
+    json_type(&headers);
+    assert_eq!(created, document);
+
+    let (status, headers, read) = vault("GET", &Value::Null);
+    assert_eq!(status, 200, "{read}");
+    json_type(&headers);
+    assert_eq!(
+        read, created,
+        "a read answers the document the create answered"
+    );
+
+    let (status, headers, updated) = vault("PUT", &request);
+    assert_eq!(status, 200, "{updated}");
+    json_type(&headers);
+    assert_eq!(
+        updated, created,
+        "the same request leaves the same document"
+    );
+
+    let (status, _, body) = vault("DELETE", &Value::Null);
+    assert_eq!((status, body), (200, Value::Null));
+    let (status, _, body) = vault("DELETE", &Value::Null);
+    assert_eq!((status, body), (204, Value::Null));
+
+    let (status, headers, missing) = vault("GET", &Value::Null);
+    assert_eq!(status, 404, "{missing}");
+    json_type(&headers);
+    assert_eq!(
+        missing,
+        json!({"error": {
+            "code": "ResourceNotFound",
+            "message": "The Resource 'Microsoft.KeyVault/vaults/pinned-vault' was not found."
+        }})
+    );
+}
+
 /// A created vault answers an authorized secrets request at an unsupported `api-version`, or
 /// without one, with the same `400 BadParameter` the configured vault gives, before the request
 /// runs, so nothing is stored.

@@ -888,6 +888,7 @@ mod tests {
     use azure_double_ambient::ServiceClock;
     use azure_double_directory::Directory;
     use azure_double_provider::http::{self, StatusCode, header::HOST};
+    use azure_double_provider::registry::{ResourceTypes, Scope, Target};
     use azure_double_provider::{Bytes, Call, Gate, Host, Origins, Provider as _};
     use serde_json::{Value, json};
 
@@ -1107,5 +1108,43 @@ mod tests {
         ] {
             assert!(!valid_name(name), "{name}");
         }
+    }
+
+    /// The resource type table reads the vault routes as Microsoft.KeyVault/vaults in a resource
+    /// group, with no declaration besides the routes.
+    #[test]
+    fn the_vault_routes_serve_the_vault_type_in_a_resource_group() {
+        let types = ResourceTypes::new(&[("key-vault", super::routes())]).expect("one service");
+        let served = types
+            .served()
+            .map(|entry| {
+                (
+                    entry.resource_type.as_str(),
+                    entry.scope,
+                    entry.target,
+                    entry.method.clone(),
+                    entry.service,
+                    entry.routes.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let vault = |method, route| {
+            (
+                "Microsoft.KeyVault/vaults",
+                Scope::ResourceGroup,
+                Target::Resource,
+                method,
+                "key-vault",
+                vec![route],
+            )
+        };
+        assert_eq!(
+            served,
+            [
+                vault(http::Method::PUT, "vault-create-or-update"),
+                vault(http::Method::GET, "vault-get"),
+                vault(http::Method::DELETE, "vault-delete"),
+            ]
+        );
     }
 }

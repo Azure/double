@@ -8,9 +8,11 @@
 //!
 //! [`Registry::start`] resolves the whole plan before anything runs, and returns an error that
 //! names the problem for an unknown service name, a needed handle that nothing offers, a handle
-//! offered twice, a cycle, a handle offered as one type and asked for as another, and two
-//! services that serve overlapping routes on one host. The caller binds no listener until it
-//! succeeds.
+//! offered twice, a cycle, a handle offered as one type and asked for as another, two services
+//! that serve overlapping routes on one host, and two services that serve one Resource Manager
+//! resource type, with any method, on a resource or the collection, at any scope. The caller binds
+//! no listener until it succeeds. [`Running::resource_types`] says
+//! which service serves each resource type, read from the routes the services declare.
 //!
 //! A [`Handle`] is a typed key defined once by the crate that owns the value, such as a
 //! `Mailbox` handle in the mail crate. The registry stores the value type-erased, so it knows no
@@ -51,6 +53,10 @@ use azure_double_ambient::ServiceClock;
 use serde_json::{Value, json};
 
 use crate::{Host, Provider, Route};
+
+mod resource_types;
+
+pub use resource_types::{ResourceTypes, Scope, Served, Target};
 
 /// The instance's one service clock, offered by the clock service that every instance starts.
 pub const CLOCK: Handle<ServiceClock> = Handle::new("clock.service");
@@ -534,6 +540,7 @@ pub struct Running {
     providers: Vec<Box<dyn Provider>>,
     roster: Roster,
     handles: Handles,
+    resource_types: ResourceTypes,
 }
 
 impl fmt::Debug for Running {
@@ -555,6 +562,13 @@ impl Running {
     #[must_use]
     pub fn handles(&self) -> &Handles {
         &self.handles
+    }
+
+    /// The resource types the running services serve on the Resource Manager host, read from their
+    /// routes.
+    #[must_use]
+    pub fn resource_types(&self) -> &ResourceTypes {
+        &self.resource_types
     }
 
     /// The providers of the running services, in build order.
@@ -616,8 +630,9 @@ impl Registry {
     ///
     /// Returns an error before building anything when a name is unknown, a needed handle has no
     /// offerer, two services offer one handle or one name, or the order has a cycle, and after
-    /// building when a service fails, offers other than it declared, or serves a route another
-    /// service serves.
+    /// building when a service fails, offers other than it declared, serves a route another
+    /// service serves, or serves a Resource Manager resource type that another service serves,
+    /// with any method, on a resource or the collection, at any scope ([`ResourceTypes::new`]).
     pub fn start(
         mut self,
         selection: &[&str],
@@ -669,10 +684,12 @@ impl Registry {
             }
         }
         check_routes(&routes)?;
+        let resource_types = ResourceTypes::new(&routes)?;
         Ok(Running {
             providers,
             roster,
             handles,
+            resource_types,
         })
     }
 
