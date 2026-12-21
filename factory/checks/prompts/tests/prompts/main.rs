@@ -113,6 +113,10 @@ const TESTS: &[harness::Test] = &[
         image::a_coverage_log_failure_still_removes_what_was_created,
     ),
     (
+        "a_coverage_container_left_by_an_engine_error_is_removed",
+        image::a_coverage_container_left_by_an_engine_error_is_removed,
+    ),
+    (
         "coverage_refuses_settings_that_keep_crates_io",
         image::coverage_refuses_settings_that_keep_crates_io,
     ),

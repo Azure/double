@@ -4,7 +4,7 @@
 //! test binary, linked onto `PATH` as `podman`, is the stand-in engine, and linked as `cargo`, it
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
-use crate::engine::{BREAK, CHECKED, MOVE, PROVISIONED, committed_pins, options};
+use crate::engine::{BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, committed_pins, options};
 use crate::owned::{check_under, pin_graph};
 use crate::support::{Checked, Tree, repo};
 use std::{fs, path::PathBuf};
@@ -551,6 +551,71 @@ pub(crate) fn a_coverage_log_failure_still_removes_what_was_created() {
             assert!(
                 left.is_empty(),
                 "after a log failure at {at}, the {kind}s {left:?} are left:\n{}",
+                result.stderr
+            );
+        }
+    }
+}
+
+/// When the engine creates the coverage run's `rustc` probe or its cargo container and then
+/// fails, before `--rm` removes it, cleanup still removes the container, which carries a name of
+/// the run's and its label, before the image and the volume.
+pub(crate) fn a_coverage_container_left_by_an_engine_error_is_removed() {
+    for container in ["rustc", "cargo"] {
+        let tree = Tree::new(&format!("image-left-{container}"));
+        tree.install_engine();
+        let (base, own, _) = pin_graph(&tree);
+        let result = check_under(
+            &tree,
+            &base,
+            &own,
+            "graph",
+            "14",
+            &[(FAIL_CREATED, container)],
+        );
+        assert_ne!(result.code, Some(0), "{container}: {}", result.stderr);
+        assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+        let state = tree.root.join("engine-state");
+        let left = fs::read_to_string(state.join("record").join("left")).unwrap();
+        let removals: Vec<_> = tree
+            .engine_commands()
+            .into_iter()
+            .filter(|args| args.get(1).is_some_and(|word| word == "rm"))
+            .map(|args| (args[0].clone(), args.last().unwrap().clone()))
+            .collect();
+        let removed = removals
+            .iter()
+            .position(|(kind, name)| kind == "container" && *name == left);
+        assert!(
+            removed.is_some(),
+            "{container}: {left} wasn't removed: {removals:?}"
+        );
+        for kind in ["image", "volume"] {
+            assert!(
+                removals
+                    .iter()
+                    .position(|(k, _)| k == kind)
+                    .is_none_or(|at| removed < Some(at)),
+                "{container}: the {kind} was removed before {left}: {removals:?}"
+            );
+        }
+        if container == "cargo" {
+            let run = containers(&tree);
+            assert_eq!(run.len(), 1, "{run:?}");
+            assert_eq!(options(&run[0], "--name"), [left.as_str()], "{run:?}");
+            assert!(
+                removals.iter().any(|(kind, _)| kind == "image")
+                    && removals.iter().any(|(kind, _)| kind == "volume"),
+                "{container}: {removals:?}"
+            );
+        }
+        for kind in ["container", "image", "volume"] {
+            let rest: Vec<_> = fs::read_dir(state.join(kind))
+                .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+                .unwrap_or_default();
+            assert!(
+                rest.is_empty(),
+                "{container}: the {kind}s {rest:?} are left:\n{}",
                 result.stderr
             );
         }
