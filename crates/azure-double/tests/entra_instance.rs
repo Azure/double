@@ -7,18 +7,7 @@
 //! `login.microsoftonline.com`, and raises on any status but success
 //! (`ClientApplication._get_instance_metadata` in `msal/application.py`).
 
-#[path = "support/authority.rs"]
-#[expect(
-    dead_code,
-    reason = "instance discovery needs only the host and plain requests"
-)]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
 use authority::{Host, form, send};
 use serde_json::{Value, json};
 

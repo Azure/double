@@ -6,16 +6,8 @@
 //! issuer is that tenant's. Error AADSTS50194 refuses `/common` to an application that isn't
 //! multitenant.
 
-#[path = "support/authority.rs"]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/tenancy.rs"]
-mod tenancy;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::tenancy;
 use authority::{form, no_tokens, parameter, send};
 use serde_json::json;
 use tenancy::{

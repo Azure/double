@@ -70,13 +70,13 @@ One offline run on six virtual CPUs takes 136.661 seconds with a fresh target, i
 
 ## Terminal tests
 
-On Linux, the [CLI tests](../crates/azure-double/tests/cli.rs) whose names start with `terminal::` run the executable on a pseudo-terminal to check the help banner. They create the pseudo-terminal with the `script` command from util-linux. Before you run them, check that `script --version` prints a line that starts with `script from util-linux`. To run only these tests, run `cargo test --locked -p azure-double --test cli terminal::`.
+On Linux, the [CLI tests](../crates/azure-double/tests/cli.rs) whose names start with `cli::terminal::` run the executable on a pseudo-terminal to check the help banner. They create the pseudo-terminal with the `script` command from util-linux. Before you run them, check that `script --version` prints a line that starts with `script from util-linux`. To run only these tests, run `cargo test --locked -p azure-double --test main cli::terminal::`.
 
 If `script` isn't on the `PATH`, each of these tests fails with a panic message that starts with `script from util-linux starts:` and names the error. The `cargo test` command then exits with status 101. On other operating systems, Cargo doesn't compile these tests, so `cargo test` neither runs nor lists them. To check the banner from another operating system, run them on Linux, such as in a Linux container.
 
 ## Bind tests
 
-Run the [bind tests](../crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test bind`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test.
+Run the [bind tests](../crates/azure-double/tests/bind.rs) with `cargo test --locked -p azure-double --test main bind::`. On Linux, a successful TCP probe counts only if the listening socket belongs to the Azure Double process started by that test. The tests read that child's socket descriptors and the kernel TCP tables in `/proc` to tell its listeners apart from another process listening on the same port at a different address. Run the tests where they can read those entries; a permission error or ambiguous observation fails the test.
 
 ## OpenSSL certificate tests
 

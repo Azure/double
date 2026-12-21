@@ -5,18 +5,12 @@
 //! Every test sets each port option to 0, so the operating system picks free ports and the tests
 //! never collide with each other or with an Azure Double someone is running.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests use only part of the instance helper")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::instance;
+use crate::support::unseeded;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Command, ExitStatus};
+use std::process::ExitStatus;
 use std::thread;
 use std::time::Duration;
 
@@ -734,7 +728,7 @@ fn interrupt_stops_start_and_releases_every_port() {
     let listeners = listeners::owned_by(server.id(), &ports);
     let idle = TcpStream::connect(("127.0.0.1", ports[0])).expect("the portal accepts");
 
-    let sent = Command::new("sh")
+    let sent = std::process::Command::new("sh")
         .args(["-c", "kill -INT \"$0\""])
         .arg(server.id().to_string())
         .status()

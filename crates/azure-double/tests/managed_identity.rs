@@ -12,15 +12,8 @@
 //! loopback addresses, and check that it refuses 169.254.169.254 clearly when the address is
 //! missing.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests use only part of the instance helper")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::instance;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;

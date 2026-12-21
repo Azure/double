@@ -4,16 +4,8 @@
 //! credentials stay in the tenant that registered it, and that consent in another tenant creates a
 //! service principal there, which holds that tenant's consent and app role assignments.
 
-#[path = "support/authority.rs"]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/tenancy.rs"]
-mod tenancy;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::tenancy;
 use authority::{CertificateKey, form, no_tokens, parameter, send};
 use serde_json::json;
 use tenancy::{

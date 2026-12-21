@@ -2,21 +2,8 @@
 //! running instance: the seed it writes signs in as its application with a client credential at
 //! the instance's authority and lists its subscription from Resource Manager.
 
-#[path = "support/authority.rs"]
-#[expect(dead_code, reason = "this test needs only the request helpers")]
-mod authority;
-#[expect(dead_code, reason = "this test uses only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "this test needs only the process and its endpoints"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::instance;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};

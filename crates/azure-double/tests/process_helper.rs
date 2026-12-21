@@ -6,10 +6,7 @@
 //! the process it started before it gave up, rather than leaving that to the drop at the end.
 #![cfg(target_os = "linux")]
 
-#[expect(dead_code, reason = "these checks use only the waits that can run out")]
-#[path = "support/child.rs"]
-mod child;
-
+use crate::support::child;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;

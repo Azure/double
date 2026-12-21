@@ -6,18 +6,7 @@
 //!
 //! Tokens come from the product's own authority.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process, its management routes, and a listener's routes"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::instance;
 use instance::{Answer, Instance, send};
 use serde_json::{Value, json};
 

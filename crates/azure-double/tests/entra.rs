@@ -1,13 +1,6 @@
 //! Exercises the authority on the real host, seeded through its management API.
 
-#[path = "support/authority.rs"]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
 use std::ops::Deref;
 
 use authority::{

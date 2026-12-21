@@ -6,18 +6,7 @@
 //! of `Microsoft.KeyVault` at api-version 2026-05-15
 //! (<https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults>).
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process and its endpoints"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::instance;
 use std::ffi::OsStr;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;

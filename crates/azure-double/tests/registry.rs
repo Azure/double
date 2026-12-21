@@ -2,18 +2,9 @@
 //! the running services in `GET /api/status` and `GET /api/management/service`, the answers for a
 //! service that was not started, and the refusal of a plan before any listener binds.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process, its commands, and the management routes"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::child;
+use crate::support::instance;
+use crate::support::unseeded;
 use std::ffi::OsStr;
 use std::net::TcpListener;
 use std::process::Stdio;

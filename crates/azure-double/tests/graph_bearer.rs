@@ -9,23 +9,8 @@
 //! refusal is the 401 `InvalidAuthenticationToken` error that
 //! [Microsoft Graph errors](https://learn.microsoft.com/en-us/graph/errors) lists.
 
-#[path = "support/authority.rs"]
-#[expect(dead_code, reason = "these tests need only the request helpers")]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/graph.rs"]
-mod graph;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process and its commands"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::graph;
 use authority::{Answer, decode, send};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use graph::{CLIENT, GRAPH, Graph, UNASSIGNED, USER};

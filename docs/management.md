@@ -104,7 +104,7 @@ Azure Double reads every declaration when it starts. It refuses to start, and na
 
 A `GET` never takes `If-Match`: a provider's `unversioned_operations` can name a `GET`'s `id`, but Azure Double ignores it there, since a read already keeps no version check to turn off, and always lists a `GET` as `"versioned": false`.
 
-After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test management reference_page`, and commit [management-reference.md](management-reference.md). The same command with `-p azure-double-provider-example` regenerates the example provider's [management reference](../crates/azure-double-provider-example/management-reference.md). The `reference_page` tests fail when either page is stale.
+After you add or change an operation, regenerate the reference with `UPDATE_REFERENCE=1 cargo test --locked -p azure-double --test main management::reference_page`, and commit [management-reference.md](management-reference.md). `UPDATE_REFERENCE=1 cargo test --locked -p azure-double-provider-example --test management reference_page` regenerates the example provider's [management reference](../crates/azure-double-provider-example/management-reference.md). The `reference_page` tests fail when either page is stale.
 
 ## Tenants
 

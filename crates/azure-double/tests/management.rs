@@ -1,14 +1,12 @@
 //! Checks the built-in `management` command group of the `azure-double` executable.
 
+use crate::support::markdown_tables;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
-
-#[path = "support/markdown_tables.rs"]
-mod markdown_tables;
 
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces, in registry order followed by the platform management operations.
@@ -151,7 +149,7 @@ fn reference_page() {
         .replace("\r\n", "\n");
     assert!(
         saved == generated,
-        "{} is stale. Regenerate it with UPDATE_REFERENCE=1 cargo test -p azure-double --test management reference_page, and commit the result.",
+        "{} is stale. Regenerate it with UPDATE_REFERENCE=1 cargo test -p azure-double --test main management::reference_page, and commit the result.",
         file.display()
     );
 

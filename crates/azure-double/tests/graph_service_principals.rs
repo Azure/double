@@ -8,23 +8,8 @@
 //! `$filter=servicePrincipalNames/any(c:c eq '<id>')`, percent-encoding the whole filter, and then
 //! reads it by object id.
 
-#[path = "support/authority.rs"]
-#[expect(dead_code, reason = "these tests need only the request helpers")]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/graph.rs"]
-mod graph;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process and its commands"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::graph;
 use authority::{Answer, CertificateKey, send};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use graph::{CLIENT, CLIENT_SP, GRAPH_SP, Graph, UNASSIGNED, UNASSIGNED_SP, USER};

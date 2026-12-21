@@ -3,15 +3,8 @@
 //! `GET /api/management/requests` shows the newest entries. `start --request-log <path>` also
 //! appends each entry to a file as one line of JSON.
 
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(dead_code, reason = "these tests use only part of the instance helper")]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::instance;
+use crate::support::unseeded;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;

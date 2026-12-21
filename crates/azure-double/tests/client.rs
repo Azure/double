@@ -1,23 +1,13 @@
 //! Exercises private-profile setup and real Azure CLI requests through the public command.
 
+use crate::support::child;
+use crate::support::instance;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
-
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[expect(
-    dead_code,
-    reason = "these tests use only startup and endpoints from the instance helper"
-)]
-#[path = "support/instance.rs"]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
 
 use child::Child;
 use instance::Instance;

@@ -2,15 +2,12 @@
 //! them changes a trust store: `tests/trust_store.rs` covers `trust`, `untrust`, and `rotate` in
 //! a container.
 
+#[cfg(target_os = "linux")]
+use crate::support::root_certificate;
+use crate::support::shell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-
-#[cfg(target_os = "linux")]
-#[path = "support/root_certificate.rs"]
-mod root_certificate;
-#[path = "support/shell.rs"]
-mod shell;
 
 use shell::{ENVIRONMENT, SEPARATOR, evaluated, let_others_change, setting};
 

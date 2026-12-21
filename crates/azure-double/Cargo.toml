@@ -7,6 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+# One test executable holds the tests that need only the Rust toolchain: tests/main.rs declares each
+# file in tests as a module. The targets below that need more stay their own executables.
+autotests = false
+
+# The library has no doctests; its code blocks are not Rust.
+[lib]
+doctest = false
 
 [dependencies]
 arc-swap = { workspace = true }
@@ -59,6 +66,10 @@ rustls = { workspace = true }
 engine = []
 # Enables the test target that changes the system trust store. Run it only in a container.
 trust-store = []
+
+[[test]]
+name = "main"
+path = "tests/main.rs"
 
 [[test]]
 name = "devops_node"

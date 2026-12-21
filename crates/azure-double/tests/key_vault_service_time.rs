@@ -7,21 +7,8 @@
 //! [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)
 //! page describes. The authority dates both tokens in service time.
 
-#[path = "support/authority.rs"]
-#[expect(dead_code, reason = "these tests need only the request helpers")]
-mod authority;
-#[expect(dead_code, reason = "these tests use only part of the process helper")]
-#[path = "support/child.rs"]
-mod child;
-#[path = "support/instance.rs"]
-#[expect(
-    dead_code,
-    reason = "these tests need only the process and its commands"
-)]
-mod instance;
-#[path = "support/unseeded.rs"]
-mod unseeded;
-
+use crate::support::authority;
+use crate::support::instance;
 use authority::{decode, form, random, send};
 use instance::Instance;
 use serde_json::{Value, json};
