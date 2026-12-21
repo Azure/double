@@ -43,6 +43,11 @@ const TESTS: &[harness::Test] = &[
         "dispatch_renders_the_step_check",
         run::dispatch_renders_the_step_check,
     ),
+    #[cfg(unix)]
+    (
+        "rendered_check_survives_a_shell",
+        run::rendered_check_survives_a_shell,
+    ),
     ("run_completes_a_workflow", run::run_completes_a_workflow),
     (
         "resume_after_kill_skips_completed_steps",

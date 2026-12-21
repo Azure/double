@@ -137,8 +137,10 @@
 //!   From contract 20, an agent step's prompt gives the agent its step check as `{check}` to run on
 //!   a draft before it replies. `--draft` makes the check skip what builds crates or needs the
 //!   build image: write-service-docs' `cargo xtask coverage --check` and `cargo xtask
-//!   lint-content`, build-the-fake's `cargo xtask coverage --check`, and build-protocol-crates'
-//!   crate build. It reports every other defect the full check reports, prints one
+//!   lint-content`, and build-the-fake's `cargo xtask coverage --check`. For build-protocol-crates
+//!   it runs the checks that read only Git and stops before the first Cargo step, so the crate
+//!   build and the dependency policy are left out. It reports every other defect the full check
+//!   reports, prints one
 //!   `ID: skipped: NAME: WHY` line on standard output for each check it left out, and never
 //!   starts the build image or the host's cargo. A draft that passes is not a verdict: the
 //!   runner's check after the reply, without `--draft`, decides.
@@ -543,16 +545,16 @@ fn check_step(
         "build-protocol-crates" if contract >= 16 && input("select-scope").is_none() => {
             defects.push(defect("input-missing", "select-scope"));
         }
-        "build-protocol-crates" if defects.is_empty() && !draft => {
+        "build-protocol-crates" if defects.is_empty() => {
             defects.extend(crates::built(
                 &output,
                 input("discover-behavior"),
                 input("target-base").and_then(Value::as_str),
                 input("select-scope").filter(|_| contract >= 16),
                 &workflow::root(workflow),
+                draft,
             ));
         }
-        "build-protocol-crates" => {}
         "build-the-fake" => {
             defects.extend(build_the_fake(
                 &output, workflow, contract, &input, shared, draft,
@@ -874,7 +876,10 @@ fn skipped(step: &str) {
             "operations-check",
             "`cargo xtask coverage --check` on the build commit needs the build image",
         )],
-        "build-protocol-crates" => &[("crates-built", "building the protocol crates needs cargo")],
+        "build-protocol-crates" => &[(
+            "crates-built",
+            "the checks that run cargo on the commit need cargo; the Git checks ran",
+        )],
         _ => &[],
     };
     let mut stdout = io::stdout().lock();

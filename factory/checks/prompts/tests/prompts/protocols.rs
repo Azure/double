@@ -1629,6 +1629,45 @@ pub(crate) fn defective_protocol_crate_report_never_runs_cargo() {
     }
 }
 
+/// `--draft` on the protocol crates step runs the checks that read only Git and stops before
+/// Cargo, listing the crate build as skipped.
+pub(crate) fn draft_check_runs_the_git_checks_and_skips_cargo() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-draft");
+    let base = workspace(&tree, &[]);
+    let work = tree.work();
+    let target = json!(base);
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    amqp(&tree, &[]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let moved = json!({
+        "base": built,
+        "commit": built,
+        "crates": [amqp_entry("new", &json!([]))]
+    });
+    let calls = stand_in::cargo_calls(&tree).len();
+    let draft = tree.check_draft("20", step, &moved, &inputs);
+    draft.names(&format!(
+        "{step}: base-mismatch: the step reports {built} as its start"
+    ));
+    assert!(
+        draft
+            .stdout
+            .lines()
+            .any(|line| line.starts_with(&format!("{step}: skipped: crates-built: "))),
+        "{}",
+        draft.stdout
+    );
+    assert_eq!(
+        stand_in::cargo_calls(&tree)[calls..],
+        [] as [String; 0],
+        "{}",
+        draft.stderr
+    );
+}
+
 /// `path` made absolute, with every link resolved and without the verbatim prefix Windows adds,
 /// as a process sees its working directory.
 fn plain(path: &Path) -> PathBuf {

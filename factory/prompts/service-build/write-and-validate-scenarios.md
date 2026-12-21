@@ -93,7 +93,7 @@ A run is unattended, so no one answers a question your reply asks. When a case n
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 {contract:20}## Check your draft before you reply
-{contract:20}The check that decides this step's result is a deterministic program, and every input it reads is in your hands. Run it yourself before you reply:
+{contract:20}The check that decides this step's result is a deterministic program, and every input it reads is a file you can read. Run it yourself before you reply:
 {contract:20}
 {contract:20}1. Write your draft of the output to `{draft}`.
 {contract:20}2. Run this from the repository root:

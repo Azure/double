@@ -587,6 +587,7 @@ pub(crate) fn built(
     target: Option<&str>,
     scope: Option<&Value>,
     root: &Path,
+    draft: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let discovery = match discovered(discovery) {
@@ -634,8 +635,9 @@ pub(crate) fn built(
         .collect();
     defects.extend(reported(root, base, commit, &dependencies));
     // Cargo runs only for a report with no defect at all, so the base is the verified target
-    // base, the commit stays in scope, and the crate list names each protocol once.
-    if !defects.is_empty() {
+    // base, the commit stays in scope, and the crate list names each protocol once. A draft
+    // check stops here, before the first Cargo step.
+    if draft || !defects.is_empty() {
         return defects;
     }
     let scratch = match scratch(root) {

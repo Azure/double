@@ -117,7 +117,7 @@ fn script_path(log: &str) -> &str {
 
 /// `"check": {"first": "...", "fixed": "...", "dir": DIR}` makes the answer work as an agent
 /// that follows its prompt's check section: it writes `first` as its draft, runs the command the
-/// prompt shows on a line that starts with `prompts `, in `DIR`, and expects it to fail, keeping
+/// prompt shows on the line that holds `--output`, in `DIR`, and expects it to fail, keeping
 /// that report in `<script>.first`. It then writes `fixed`, expects the command to pass, and
 /// replies with `fixed`.
 fn run_check(script: &str, order: &Value, check: &Value) {
@@ -125,7 +125,7 @@ fn run_check(script: &str, order: &Value, check: &Value) {
     let line = prompt
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("prompts "))
+        .find(|line| line.contains(" --output "))
         .unwrap();
     let words: Vec<&str> = line.split_whitespace().collect();
     let at = words.iter().position(|word| *word == "--output").unwrap();

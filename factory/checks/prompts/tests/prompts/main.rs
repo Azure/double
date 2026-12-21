@@ -566,6 +566,10 @@ const TESTS: &[harness::Test] = &[
         protocols::defective_protocol_crate_report_never_runs_cargo,
     ),
     (
+        "draft_check_runs_the_git_checks_and_skips_cargo",
+        protocols::draft_check_runs_the_git_checks_and_skips_cargo,
+    ),
+    (
         "protocol_crate_is_inspected_in_isolation",
         protocols::protocol_crate_is_inspected_in_isolation,
     ),

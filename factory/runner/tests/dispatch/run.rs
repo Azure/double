@@ -1,7 +1,7 @@
 //! `runner run` behavior through the CLI, with the stand-in as the dispatch program.
 use crate::support::{BUILD, PLAN, Scratch, start_args, text};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::Path};
 
 fn read(path: &Value) -> String {
     fs::read_to_string(path.as_str().unwrap()).unwrap()
@@ -52,12 +52,10 @@ pub(crate) fn dispatch_uses_runner_work_order() {
     );
 }
 
-/// A prompt that cites `{check}` gets the step's validation command as an agent runs it on a
-/// draft: each input at its retained file, `{output}` at a draft path in the worktree, and
-/// `--draft` last.
-pub(crate) fn dispatch_renders_the_step_check() {
-    let scratch = Scratch::new("check");
-    let flow = "name: flow
+/// A one-step flow in the scratch work folder whose step validates with `validation`, a YAML list.
+fn one_step(scratch: &Scratch, validation: &str) {
+    let flow = format!(
+        "name: flow
 inputs: [scope]
 required_checks: [scenarios]
 start: only
@@ -67,13 +65,25 @@ steps:
     agent: Sage
     inputs: [scope]
     output_schema: result.schema.json
-    validation: [git, diff, --no-index, --quiet, \"{input:scope}\", \"{output}\"]
+    validation: {validation}
     checks: [scenarios]
-    transitions: { success: complete, failure: only }
-    limits: { attempts: 1, minutes: 5, spending: 3 }
-    after_interruption: { mode: rerun }
-";
+    transitions: {{ success: complete, failure: only }}
+    limits: {{ attempts: 1, minutes: 5, spending: 3 }}
+    after_interruption: {{ mode: rerun }}
+"
+    );
     fs::write(scratch.work.join("flow.yaml"), flow).unwrap();
+}
+
+/// A prompt that cites `{check}` gets the step's validation command as an agent runs it on a
+/// draft: each input at its retained file, `{output}` at a draft path in the worktree, and
+/// `--draft` last.
+pub(crate) fn dispatch_renders_the_step_check() {
+    let scratch = Scratch::new("check");
+    one_step(
+        &scratch,
+        "[git, diff, --no-index, --quiet, \"{input:scope}\", \"{output}\"]",
+    );
     scratch.prompt("only", "Write `{draft}`.\nRun {check}\nDone.\n");
     scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
     let out = scratch.start("check", "20");
@@ -89,18 +99,58 @@ steps:
     let words: Vec<&str> = command.split(' ').collect();
     let draft = words[words.len() - 2];
     assert!(
-        draft.ends_with("/target/factory-draft/only.json"),
+        Path::new(draft).ends_with("target/factory-draft/only.json"),
         "{prompt}"
     );
+    assert_eq!(Path::new(words[0]).file_stem().unwrap(), "git");
+    assert!(Path::new(words[0]).is_absolute(), "{prompt}");
     assert_eq!(
-        words[..words.len() - 2],
-        ["git", "diff", "--no-index", "--quiet", scope]
+        words[1..words.len() - 2],
+        ["diff", "--no-index", "--quiet", scope]
     );
     assert_eq!(words[words.len() - 1], "--draft");
     assert!(
         prompt.starts_with(&format!("Write `{draft}`.\n")),
         "{prompt}"
     );
+}
+
+/// The rendered `{check}` is one shell command whatever the path holds: a folder with a space and
+/// a `$` reaches the check as the same words, and the check finds the draft there.
+#[cfg(unix)]
+pub(crate) fn rendered_check_survives_a_shell() {
+    let scratch = Scratch::new("shell $HOME `x` it's");
+    one_step(
+        &scratch,
+        "[sh, -c, \"test -f \\\"$1\\\"\", sh, \"{output}\"]",
+    );
+    scratch.prompt("only", "Run {check}\n");
+    scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
+    let out = scratch.start("shell", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let order = &scratch.dispatches()[0];
+    let prompt = read(&order["prompt"]);
+    let command = prompt.strip_prefix("Run ").unwrap().trim_end();
+    let sh = |script: &str| {
+        std::process::Command::new("sh")
+            .args(["-c", script])
+            .current_dir(&scratch.work)
+            .output()
+            .unwrap()
+    };
+    let words = sh(&format!("printf '%s\\n' {command}"));
+    let words = text(&words.stdout);
+    let words: Vec<&str> = words.lines().collect();
+    let draft = Path::new(words[words.len() - 2]);
+    assert!(
+        draft.ends_with("target/factory-draft/only.json"),
+        "{prompt}"
+    );
+    assert!(draft.starts_with(&scratch.root), "{words:?}");
+    fs::write(draft, "widgets\n").unwrap();
+    let ran = sh(command);
+    assert!(ran.status.success(), "{}\n{}", text(&ran.stderr), prompt);
 }
 
 /// A run takes every step to completion, records each check, and settles reported spending.
