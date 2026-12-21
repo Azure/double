@@ -200,6 +200,10 @@ pub(crate) struct Pending {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) head: Option<String>,
+    /// The attempt answers an ask for the list its previous attempt left out, so its check
+    /// can't ask again. Kept with the pending work so that a stopped process doesn't reset it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) answers: bool,
 }
 
 /// The retained output and reported spending of an attempt whose check waits for `runner pin`.

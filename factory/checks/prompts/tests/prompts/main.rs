@@ -433,6 +433,14 @@ const TESTS: &[harness::Test] = &[
         owned::unlisted_build_with_another_defect_fails,
     ),
     (
+        "unlisted_build_with_failed_package_fails",
+        owned::unlisted_build_with_failed_package_fails,
+    ),
+    (
+        "unlisted_build_behind_head_fails",
+        owned::unlisted_build_behind_head_fails,
+    ),
+    (
         "existing_provider_crate_files_pass_only_for_their_service",
         owned::existing_provider_crate_files_pass_only_for_their_service,
     ),

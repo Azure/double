@@ -1,6 +1,7 @@
 //! Repair tasks reach the agent that has to act on them: in the work order and in the prompt
 //! of the step a failure leads to.
-use crate::support::{BUILD, PLAN, Scratch, commit_all, git_command, text};
+use crate::interruption::interrupt_build;
+use crate::support::{BUILD, PLAN, Scratch, commit_all, head, text};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -368,7 +369,7 @@ pub(crate) fn committed_work_without_its_list_is_asked_again() {
     assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
     assert_eq!(asked_again(&scratch, "asked-again"), [true, false]);
 
-    let head = head(&scratch);
+    let head = head(&scratch.work);
     let repairs = &scratch.dispatches()[1]["repairs"];
     let expected = repairs[0]["expected"].as_str().unwrap();
     assert!(expected.contains(&head), "{expected}");
@@ -407,11 +408,21 @@ pub(crate) fn second_missing_list_fails_the_attempt() {
     assert_eq!(asked_again(&scratch, "twice"), [true, false]);
 }
 
-/// The commit the working directory's `HEAD` names.
-fn head(scratch: &Scratch) -> String {
-    let out = git_command(&scratch.work)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    text(&out.stdout)
+/// The once-only ask is kept in the run record: when the attempt that answers it is interrupted
+/// and runs again, a second empty list from the rerun fails the attempt instead of asking again.
+pub(crate) fn interrupted_answer_is_not_asked_again() {
+    let scratch = listed("asked-interrupted");
+    let work = scratch.work.to_str().unwrap();
+    let unlisted = json!({ "output": UNLISTED, "spent": 1, "commit": work });
+    scratch.answers(&json!({
+        "build": [unlisted, { "hang": true }, unlisted, { "output": BUILD, "spent": 1 }],
+    }));
+    interrupt_build(&scratch, scratch.spawn("asked-interrupted", "30"));
+
+    blocked_on_attempts(&scratch.resume("asked-interrupted"));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build", "build"]);
+    assert_eq!(
+        asked_again(&scratch, "asked-interrupted"),
+        [true, false, false]
+    );
 }

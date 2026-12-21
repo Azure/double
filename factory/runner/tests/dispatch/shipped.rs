@@ -1,0 +1,199 @@
+//! The runner with the shipped `prompts` check: a build that committed its work and returned an
+//! empty scenario list is asked once for the list, and the answer that lists it passes.
+use crate::support::{Scratch, commit_all, head, text};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// The repository this test runs from.
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Files the build check reads, relative to the repository root.
+const FILES: &[&str] = &[
+    "factory/workflows/service-build.yaml",
+    "factory/schemas/pack.schema.json",
+    "docs/services/services.yaml",
+];
+
+/// Directories the build check reads, copied whole, relative to the repository root.
+const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-build"];
+
+/// Files of the Microsoft Graph service the build changes, all within the paths the registry
+/// gives it.
+const CHANGED: &[&str] = &[
+    "crates/azure-double/src/graph.rs",
+    "crates/azure-double/src/graph/auth.rs",
+    "crates/azure-double/src/graph/membership.rs",
+    "crates/azure-double/src/graph/query.rs",
+    "docs/services/graph/routes.md",
+    "tests/acceptance/graph/Fixture.cs",
+    "tests/acceptance/graph/Graph.Acceptance.csproj",
+    "tests/acceptance/graph/Program.cs",
+];
+
+/// A location discovery read, cited by each scenario the recorded build left unimplemented.
+const READ: &str = "https://learn.microsoft.com/en-us/graph/api/overview?view=graph-rest-1.0";
+
+/// Builds the shipped `prompts` check in the directory that holds this test's own build, where
+/// the workspace build has usually left it, and returns the executable.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn prompts_binary() -> PathBuf {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = Command::new(cargo)
+        .args(["build", "--quiet", "--locked", "--offline", "-j", "6"])
+        .args(["-p", "factory-prompts-check", "--bin", "prompts"])
+        .arg("--message-format=json")
+        .arg("--manifest-path")
+        .arg(repo().join("Cargo.toml"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|message| message["target"]["name"] == "prompts" && message["executable"].is_string())
+        .unwrap()["executable"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap()
+}
+
+/// Copies the files the build check reads into the scratch working tree.
+fn copy_inputs(work: &Path) {
+    for file in FILES {
+        let to = work.join(file);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(repo().join(file), to).unwrap();
+    }
+    for dir in DIRS {
+        let to = work.join(dir);
+        fs::create_dir_all(&to).unwrap();
+        for entry in fs::read_dir(repo().join(dir)).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// A workflow with one build step whose check is the production build-the-fake check, as the
+/// production workflow runs it, and which has a single attempt.
+fn workflow(work: &Path) -> String {
+    let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let validation = production
+        .lines()
+        .find(|line| line.contains("--step, build-the-fake,"))
+        .unwrap()
+        .trim();
+    format!(
+        "name: flow
+inputs: [write-and-validate-scenarios, discover-behavior]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [write-and-validate-scenarios, discover-behavior]
+    output_schema: result.schema.json
+    {validation}
+    checks: [scenarios]
+    transitions: {{ success: complete, failure: build }}
+    limits: {{ attempts: 1, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+"
+    )
+}
+
+/// The build-the-fake output the Graph run returned, based on `base` and committed at the head
+/// the stand-in substitutes, with sources for the scenarios it left unimplemented.
+fn recorded(base: &str) -> Value {
+    let file =
+        repo().join("factory/fixtures/prompts/service-build/recorded/graph-build-the-fake.json");
+    let mut build: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    build["base"] = json!(base);
+    build["commit"] = json!("{head}");
+    for entry in build["scenarios"].as_array_mut().unwrap() {
+        if entry["status"] == "not-implemented" {
+            entry["sources"] = json!([READ]);
+        }
+    }
+    build
+}
+
+/// Scenarios that lock each scenario `build` implemented and leave the rest unlocked.
+fn scenarios_for(build: &Value) -> Value {
+    let scenarios: Vec<Value> = build["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            json!({
+                "case": { "id": entry["id"], "expected_result": entry["expected_result"] },
+                "locked": entry["status"] == "implemented",
+                "required": true
+            })
+        })
+        .collect();
+    json!({ "service": "graph", "awaiting_reference": false, "unsupported": [], "scenarios": scenarios })
+}
+
+/// A build that committed its Graph files and returned an empty scenario list fails the shipped
+/// check with exit status 3, so the runner asks the step once for the list instead of using its
+/// only attempt; the answer that lists the committed work passes the same check.
+pub(crate) fn shipped_check_asks_a_committed_build_for_its_list() {
+    let scratch = Scratch::new("shipped-unlisted");
+    let work = scratch.work.clone();
+    copy_inputs(&work);
+    fs::write(work.join("flow.yaml"), workflow(&work)).unwrap();
+    for path in CHANGED {
+        let file = work.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "before\n").unwrap();
+    }
+    let base = commit_all(&work, "Base");
+    let build = recorded(&base);
+    let mut unlisted = build.clone();
+    unlisted["scenarios"] = json!([]);
+    let scenarios = scratch.root.join("scenarios.json");
+    fs::write(&scenarios, scenarios_for(&build).to_string()).unwrap();
+    let discovery = scratch.root.join("discovery.json");
+    fs::write(&discovery, json!({ "read": [READ] }).to_string()).unwrap();
+
+    let prompts = prompts_binary();
+    scratch.use_checks(prompts.parent().unwrap());
+    let dir = work.to_str().unwrap();
+    scratch.answers(&json!({
+        "build": [
+            { "output": unlisted.to_string(), "spent": 1, "commit": dir, "paths": CHANGED },
+            { "output": build.to_string(), "spent": 1, "at": dir },
+        ],
+    }));
+    let scenarios = format!("write-and-validate-scenarios={}", scenarios.display());
+    let discovery = format!("discover-behavior={}", discovery.display());
+    let args = ["--workflow", "flow.yaml", "--budget", "20"];
+    let args = [&args[..], &["--input", &scenarios, "--input", &discovery]].concat();
+    let out = scratch.launch("shipped-unlisted", &args);
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{shown}");
+
+    assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    let repairs = &scratch.dispatches()[1]["repairs"];
+    let expected = repairs[0]["expected"].as_str().unwrap();
+    assert!(expected.contains(&head(&work)), "{expected}");
+    let actual = repairs[0]["actual"].as_str().unwrap();
+    assert!(
+        actual.contains("exited with status 3") && actual.contains("scenarios-unlisted"),
+        "{actual}"
+    );
+    let status = scratch.status("shipped-unlisted");
+    assert_eq!(status["status"], "complete", "{status}");
+}

@@ -224,6 +224,17 @@ fn within() -> Vec<&'static str> {
 /// Checks the recorded build, committed as `paths` at the repository's `HEAD` with its package
 /// passing, after it returned an empty `scenarios` list, under `contract`.
 fn unlisted_under(test: &str, paths: &[&str], contract: Option<&str>) -> Checked {
+    unlisted_after(test, paths, contract, |_, _| {})
+}
+
+/// Checks the recorded build as `unlisted_under` does, after `change` edits the empty-list
+/// output or the repository.
+fn unlisted_after(
+    test: &str,
+    paths: &[&str],
+    contract: Option<&str>,
+    change: impl Fn(&Tree, &mut Value),
+) -> Checked {
     let tree = Tree::new(test);
     let (base, head) = history(&tree, paths);
     let mut build = recorded();
@@ -231,8 +242,23 @@ fn unlisted_under(test: &str, paths: &[&str], contract: Option<&str>) -> Checked
     build["base"] = json!(base);
     let mut unlisted = build.clone();
     unlisted["scenarios"] = json!([]);
+    change(&tree, &mut unlisted);
     let contract = contract.map_or_else(|| current(&tree), str::to_owned);
     validate_against(&tree, &unlisted, &build, &contract, "graph")
+}
+
+/// Asserts that `checked` failed as an ordinary failure: exit status 1, scenarios missing, and
+/// no `scenarios-unlisted`.
+fn fails_listed(checked: &Checked) {
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    assert!(
+        checked
+            .stderr
+            .contains("build-the-fake: scenario-missing: ")
+            && !checked.stderr.contains("scenarios-unlisted"),
+        "{}",
+        checked.stderr
+    );
 }
 
 /// A build that committed work whose package passed, and returned an empty scenario list with
@@ -253,15 +279,47 @@ pub(crate) fn committed_build_without_its_scenarios_is_unlisted() {
     );
 }
 
-/// A run pinned to contract 7 keeps the exit status its check returned for the same output.
+/// A run pinned to contract 7, 8, or 9 keeps the exit status its check returned for the same
+/// output.
 pub(crate) fn unlisted_build_fails_as_before_under_earlier_contract() {
-    let checked = unlisted_under("owned-unlisted-earlier", &within(), Some("7"));
-    checked.names("build-the-fake: scenario-missing: ");
-    assert!(
-        !checked.stderr.contains("scenarios-unlisted"),
-        "{}",
-        checked.stderr
-    );
+    for contract in ["7", "8", "9"] {
+        let test = format!("owned-unlisted-earlier-{contract}");
+        fails_listed(&unlisted_under(&test, &within(), Some(contract)));
+    }
+}
+
+/// An empty list from a build whose package failed is an ordinary failure: the work doesn't
+/// stand, so the build isn't asked only for its list. The build holds for scenario review,
+/// where a failed package is no defect of its own.
+pub(crate) fn unlisted_build_with_failed_package_fails() {
+    let checked = unlisted_after("owned-unlisted-failed", &within(), None, |_, build| {
+        let locked = recorded()["scenarios"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["status"] == "implemented")
+            .unwrap()["id"]
+            .clone();
+        build["package"]["result"] = json!("failed");
+        build["scenario_review"] = json!(true);
+        build["review"] = json!({
+            "scenarios": [locked],
+            "reason": "The locked expectation contradicts the service's documented response.",
+            "sources": [READ]
+        });
+    });
+    fails_listed(&checked);
+}
+
+/// An empty list for a commit that is no longer the repository's `HEAD` is an ordinary
+/// failure: the list would describe work other than what the repository holds.
+pub(crate) fn unlisted_build_behind_head_fails() {
+    let checked = unlisted_after("owned-unlisted-behind", &within(), None, |tree, _| {
+        let work = tree.work();
+        fs::write(work.join("crates/azure-double/src/graph.rs"), "later\n").unwrap();
+        commit(&work, "Later");
+    });
+    fails_listed(&checked);
 }
 
 /// An empty list beside any other defect, such as a file outside the service's paths, fails

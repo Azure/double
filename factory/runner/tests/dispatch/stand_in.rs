@@ -9,7 +9,9 @@
 //! writes that text to standard error.
 //! - `{"output": "...", "spent": N}` writes the output and reports N spent.
 //! - `"commit": DIR` in any answer that isn't hanging changes a file in the Git working tree
-//!   `DIR` and commits it, as an agent that commits its work.
+//!   `DIR`, or each file `"paths"` lists, and commits it, as an agent that commits its work,
+//!   before it writes the output. `{head}` in the output becomes the commit `HEAD` names in that
+//!   tree, or in the tree `"at": DIR` names when the answer commits nothing.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
 //! - `"say": {...}` in any answer prints that object as the last line of standard output, as a
 //!   dispatch program's report; a hanging answer prints it after the release.
@@ -72,13 +74,27 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     if answer["spawn"] == true {
         return spawn(script_path(&log));
     }
-    if let Some(output) = answer["output"].as_str() {
-        fs::write(order["output"].as_str().unwrap(), output).unwrap();
-    }
     if let Some(dir) = answer["commit"].as_str() {
         let dir = Path::new(dir);
-        fs::write(dir.join("work.txt"), format!("{step} {earlier}\n")).unwrap();
+        let changed = format!("{step} {earlier}\n");
+        match answer["paths"].as_array() {
+            Some(paths) => {
+                for path in paths {
+                    let file = dir.join(path.as_str().unwrap());
+                    fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    fs::write(file, &changed).unwrap();
+                }
+            }
+            None => fs::write(dir.join("work.txt"), &changed).unwrap(),
+        }
         crate::support::commit_all(dir, "Work");
+    }
+    if let Some(output) = answer["output"].as_str() {
+        let output = match answer["commit"].as_str().or(answer["at"].as_str()) {
+            Some(dir) => output.replace("{head}", &crate::support::head(Path::new(dir))),
+            None => output.to_owned(),
+        };
+        fs::write(order["output"].as_str().unwrap(), output).unwrap();
     }
     if let Some(spent) = answer["spent"].as_u64() {
         println!("{}", serde_json::json!({ "spent": spent }));

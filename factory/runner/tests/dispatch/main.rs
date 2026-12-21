@@ -26,6 +26,7 @@ mod pins;
 mod repair;
 mod revalidate;
 mod run;
+mod shipped;
 mod stand_in;
 mod support;
 mod timeout;
@@ -226,6 +227,14 @@ const TESTS: &[harness::Test] = &[
     (
         "second_missing_list_fails_the_attempt",
         repair::second_missing_list_fails_the_attempt,
+    ),
+    (
+        "interrupted_answer_is_not_asked_again",
+        repair::interrupted_answer_is_not_asked_again,
+    ),
+    (
+        "shipped_check_asks_a_committed_build_for_its_list",
+        shipped::shipped_check_asks_a_committed_build_for_its_list,
     ),
     (
         "revalidate_keeps_a_passing_step",

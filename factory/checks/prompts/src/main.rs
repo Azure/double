@@ -148,7 +148,8 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
     }
 }
 
-/// The newest step contract this check knows.
+/// The newest step contract this check knows. Contract 9 is reserved for a separate pending change,
+/// so this check applies contract 8's rules to it.
 const CURRENT: u8 = 10;
 
 /// What the command line asks for.

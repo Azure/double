@@ -121,7 +121,7 @@ pub(crate) fn ending(record: &Record) -> Ending {
 }
 
 /// The full ID of `commit` in `workdir`'s Git repository.
-fn resolve(workdir: &Path, commit: &str) -> Result<String, String> {
+pub(super) fn resolve(workdir: &Path, commit: &str) -> Result<String, String> {
     let unknown = || format!("`{commit}` is not a commit in `{}`", workdir.display());
     if commit.starts_with('-') {
         return Err(unknown());

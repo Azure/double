@@ -299,6 +299,7 @@ impl Run {
         } else {
             None
         };
+        let answers = self.answers(id, &inputs);
         let pending = Pending {
             step: id.to_owned(),
             attempt: tried + 1,
@@ -307,6 +308,7 @@ impl Run {
             prompt,
             checking: None,
             head: if agent { self.head() } else { None },
+            answers,
         };
         self.record.pending = Some(pending.clone());
         self.save()?;

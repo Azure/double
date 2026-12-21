@@ -446,6 +446,11 @@ pub(crate) fn commit_all(dir: &Path, message: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
+/// The commit `HEAD` names in the Git working tree `dir`.
+pub(crate) fn head(dir: &Path) -> String {
+    git(dir, &["rev-parse", "HEAD"])
+}
+
 /// A `git` command in `dir` that reads no host configuration and runs no hooks: the global and
 /// system configuration files are ignored, the identity is set here, and hooks are looked up in
 /// the null device.

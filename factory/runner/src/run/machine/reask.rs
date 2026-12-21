@@ -3,13 +3,11 @@
 //! another full attempt would redo work that already stands. The step is asked once more, with
 //! a repair task that names the commit, and that attempt's output is checked as usual.
 use super::Run;
+use super::evidence::resolve;
 use super::process::{Ended, limit, outcome};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
-use std::{
-    fs::File,
-    process::{Command, Stdio},
-};
+use std::{collections::BTreeMap, fs::File};
 
 /// The exit status with which a check says that the output it rejected leaves out only a list
 /// describing work the attempt committed. Any other failing status is an ordinary failure.
@@ -63,32 +61,30 @@ impl Run {
     /// The commit `HEAD` names in the working directory, or `None` when it names none, such as
     /// outside a Git repository.
     pub(super) fn head(&self) -> Option<String> {
-        let out = Command::new("git")
-            .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-            .current_dir(&self.record.workdir)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        (out.status.success() && !id.is_empty()).then_some(id)
+        resolve(&self.record.workdir, "HEAD").ok()
     }
 
-    /// The commit the step is asked to describe when the check of `pending` exited `UNLISTED`:
-    /// `HEAD` moved since the attempt began, so the attempt committed work, and the step's
-    /// previous result on the same inputs wasn't itself asked again. `None` otherwise, and the
-    /// failure counts as any other.
-    pub(super) fn ask_again(&self, pending: &Pending, unlisted: bool) -> Option<String> {
-        let began = pending.head.as_deref().filter(|_| unlisted)?;
-        let previous = self
-            .record
+    /// Whether an attempt of `step` on `inputs` answers an ask for a list: the step's latest
+    /// result on the same inputs, passing over attempts a stopped process interrupted, was
+    /// asked again.
+    pub(super) fn answers(&self, step: &str, inputs: &BTreeMap<String, String>) -> bool {
+        self.record
             .results
             .iter()
             .rev()
-            .find(|result| result.step == pending.step && result.inputs == pending.inputs);
-        if previous.is_some_and(|result| result.asked_again) {
-            return None;
-        }
+            .filter(|result| !result.interrupted)
+            .find(|result| result.step == step && &result.inputs == inputs)
+            .is_some_and(|result| result.asked_again)
+    }
+
+    /// The commit the step is asked to describe when the check of `pending` exited `UNLISTED`:
+    /// `HEAD` moved since the attempt began, so the attempt committed work, and the attempt
+    /// doesn't itself answer an ask. `None` otherwise, and the failure counts as any other.
+    pub(super) fn ask_again(&self, pending: &Pending, unlisted: bool) -> Option<String> {
+        let began = pending
+            .head
+            .as_deref()
+            .filter(|_| unlisted && !pending.answers)?;
         self.head().filter(|now| now != began)
     }
 }
