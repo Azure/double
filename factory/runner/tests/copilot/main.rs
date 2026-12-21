@@ -60,8 +60,16 @@ const TESTS: &[harness::Test] = &[
     ),
     ("array_reply_is_not_json", replies::array_reply_is_not_json),
     (
-        "question_reply_fails_as_a_question",
-        replies::question_reply_fails_as_a_question,
+        "declined_question_routes_back_to_scope",
+        replies::declined_question_routes_back_to_scope,
+    ),
+    (
+        "behavior_question_routes_back_to_discovery",
+        replies::behavior_question_routes_back_to_discovery,
+    ),
+    (
+        "question_without_a_route_back_fails_as_a_question",
+        replies::question_without_a_route_back_fails_as_a_question,
     ),
     (
         "question_after_the_result_keeps_no_output",

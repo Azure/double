@@ -108,7 +108,7 @@ The runner finds each command, validator, and verification program the way the p
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
 - A `command` step runs its program, and its standard output becomes the step's output.
-- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, repair tasks, output file, time limit in minutes, and reserved spending. Running `next` again before the result arrives prints the same order and reserves nothing more.
+- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, repair tasks, output file, time limit in minutes, reserved spending, and in `route_back` the step's route backs, each as `{"to": STEP, "when": POINTER}` in the workflow order of their targets. Running `next` again before the result arrives prints the same order and reserves nothing more.
 - A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
 - A complete run prints ``run `RUN` is complete``.
 

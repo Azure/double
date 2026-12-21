@@ -74,18 +74,69 @@ pub(crate) fn array_reply_is_not_json() {
 
 /// A recorded build-step reply that declined to implement and ended with a question to the
 /// operator, with no result.
-const DECLINED: &str = "The workflow passed scope, discovery, and scenario validation, but the \
-                        build agent declined to implement because the tenant filtering, \
-                        empty-list, missing-version/token, and paging expectations remain open \
-                        against Microsoft sources. The repository is still clean; budget is \
-                        209/280 spent. Should I treat the issue comment's explicit requirements \
-                        as authoritative for implementation while leaving Azure validation open, \
-                        continue searching for independent Microsoft evidence first, or stop?\n";
+const DECLINED: &str =
+    include_str!("../../../fixtures/prompts/service-build/recorded/subscriptions-list-decline.md");
 
-/// No one answers during a run, so a reply that ends by asking the operator a question fails the
-/// attempt with `reply-asks-question` and the question, rather than as a reply that merely
-/// lacks JSON.
-pub(crate) fn question_reply_fails_as_a_question() {
+/// The question that ends [`DECLINED`].
+fn declined_question() -> &'static str {
+    let at = DECLINED.find("Should I").unwrap();
+    DECLINED[at..].trim()
+}
+
+/// The service-build build step's route backs, as the runner lists them in a work order.
+fn route_backs() -> Value {
+    json!([
+        { "to": "select-scope", "when": "/needs_evidence/select-scope" },
+        { "to": "discover-behavior", "when": "/needs_evidence/discover-behavior" },
+    ])
+}
+
+/// Runs `copilot-dispatch` on an order with the build's route backs, whose agent replies with
+/// `reply`, and returns the output it kept.
+fn routed(test: &str, reply: &str) -> Value {
+    let scratch = Scratch::new(test);
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Build.\n").unwrap();
+    scratch.answer(&json!({ "reply": reply, "nano": 1_000_000_000_u64 }));
+    let mut order = scratch.order(Some(&prompt));
+    order["route_back"] = route_backs();
+    let out = scratch.dispatch(&order, &options());
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), started_then_spent(1));
+    let kept = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    serde_json::from_str(&kept).unwrap()
+}
+
+/// The recorded reply asks whether to follow the use case's stated requirements, so its question
+/// routes back to scope, which owns requirement authority, instead of failing the attempt.
+pub(crate) fn declined_question_routes_back_to_scope() {
+    let question = declined_question();
+    let kept = routed("question-scope", DECLINED);
+    let expected = json!({
+        "reply_question": question,
+        "needs_evidence": { "select-scope": [{ "question": question }] }
+    });
+    assert_eq!(kept, expected);
+}
+
+/// A question about service behavior routes back to discovery, the last route back.
+pub(crate) fn behavior_question_routes_back_to_discovery() {
+    let question = "What does the list return when the tenant has no subscriptions?";
+    let kept = routed(
+        "question-discovery",
+        &format!("Paging is next. {question}\n"),
+    );
+    let expected = json!({
+        "reply_question": question,
+        "needs_evidence": { "discover-behavior": [{ "question": question }] }
+    });
+    assert_eq!(kept, expected);
+}
+
+/// A step with no route back has nowhere to send a question, so a reply that ends by asking the
+/// operator one fails the attempt with `reply-asks-question` and the question, rather than as a
+/// reply that merely lacks JSON.
+pub(crate) fn question_without_a_route_back_fails_as_a_question() {
     let answer = json!({ "reply": DECLINED, "nano": 1_000_000_000_u64 });
     let (_scratch, order, out) = dispatched("question", &answer);
     let stderr = text(&out.stderr);
@@ -97,7 +148,8 @@ pub(crate) fn question_reply_fails_as_a_question() {
 }
 
 /// A result followed by a question to the operator is a result the agent hasn't settled, so the
-/// step keeps no output from it.
+/// step keeps none of it: without a route back the attempt fails, and with one the step keeps
+/// only the question.
 pub(crate) fn question_after_the_result_keeps_no_output() {
     let reply = "```json\n{\"plan\": 1}\n```\n\nShould I also add paging, or stop here?\n";
     let answer = json!({ "reply": reply, "nano": 1_000_000_000_u64 });
@@ -106,10 +158,17 @@ pub(crate) fn question_after_the_result_keeps_no_output() {
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(!Path::new(order["output"].as_str().unwrap()).exists());
     assert!(stderr.contains("reply-asks-question"), "{stderr}");
+    let kept = routed("question-after-routed", reply);
+    assert!(kept.get("plan").is_none(), "{kept}");
+    assert_eq!(
+        kept["reply_question"],
+        "Should I also add paging, or stop here?"
+    );
 }
 
-/// Through the runner, the recorded question fails the attempt: the step's result doesn't pass,
-/// and the repair task names the question, so a retry or the run's report says why.
+/// Through the runner, a step with no route back fails the attempt on the recorded question: the
+/// step's result doesn't pass, and the repair task names the question, so a retry or the run's
+/// report says why.
 pub(crate) fn question_reply_fails_the_attempt() {
     let scratch = Scratch::new("question-run");
     scratch.prompt("Plan the work for `{input:scope}`.\n");

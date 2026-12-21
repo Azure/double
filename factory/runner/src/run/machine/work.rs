@@ -38,7 +38,24 @@ impl Run {
             "output": self.store.path(&output),
             "minutes": step.limits.minutes,
             "reserved": pending.reserved,
+            "route_back": self.route_backs(step),
         })
+    }
+
+    /// The step's route backs as `{"to": target, "when": pointer}`, in the workflow order of their
+    /// targets, so a dispatch program can turn a question its agent asks into a route back.
+    fn route_backs(&self, step: &Step) -> Vec<Value> {
+        let branches = &step.transitions.branches;
+        self.workflow
+            .steps
+            .iter()
+            .filter_map(|target| {
+                branches
+                    .iter()
+                    .find(|branch| branch.route_back.is_some() && branch.to == target.id)
+            })
+            .map(|branch| json!({ "to": branch.to, "when": branch.when }))
+            .collect()
     }
 
     /// The directory, relative to the run, for the step's next dispatch: its prompt, work
