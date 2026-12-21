@@ -13,7 +13,12 @@
 //!
 //! A write that the gate admitted can publish later, after a delete has started or finished. So a
 //! provider publishes each resource in a scope through [`Resources::commit`], which asks the
-//! scope again at the publish and holds it open to the write until the write has published.
+//! scope before the publish and again after it, and takes the resource back when the scope is
+//! gone by then. A scope's delete doesn't wait for writes in it.
+//!
+//! [`group_of`] and [`is_under`] read a group's identity from a path or a resource ID in one way
+//! for every check: each segment percent-decoded, and compared without regard to ASCII case, as
+//! Resource Manager treats group names.
 
 use std::fmt;
 use std::sync::Arc;
@@ -28,8 +33,8 @@ pub const RESOURCES: Handle<Resources> = Handle::new("platform.resources");
 
 /// What one provider holds: whether any of its resources has a resource ID under a scope.
 pub trait Holdings: Send + Sync {
-    /// Whether a resource this provider holds has a resource ID that starts with `scope`
-    /// followed by `/`, compared without regard to case, as Resource Manager compares IDs.
+    /// Whether a resource this provider holds, published or not yet confirmed, has a resource ID
+    /// under `scope`, as [`is_under`] compares them.
     fn any_under(&self, scope: &str) -> bool;
 }
 
@@ -40,42 +45,40 @@ pub trait Scopes: Send + Sync {
     /// is the instance's index, for a scope whose state depends on what it holds.
     fn refuse_write(&self, path: &str, resources: &Resources) -> Option<Response>;
 
-    /// Opens the scope that holds the resource at the request path `path` to one write that is
-    /// about to publish the resource, and returns the scope's key to pass to [`Scopes::leave`]
-    /// once the write has published or failed. While the scope is open to a write, it doesn't
-    /// finish anything that depends on what it holds, such as its delete.
-    ///
-    /// It returns `Ok(None)` when the path isn't in a scope this provider keeps, and the answer
-    /// to the write when the scope refuses it now, in which case nothing is open.
+    /// The answer to a write that is about to publish the resource at the request path `path`,
+    /// when the scope that holds it refuses the write now, such as a scope that is being deleted
+    /// or is gone. Nothing is published then.
     ///
     /// # Errors
     ///
-    /// Returns the answer to the write when the scope refuses it, such as a scope that is being
-    /// deleted or is gone.
+    /// Returns the answer to the write when the scope refuses it.
     ///
-    /// The default opens nothing and refuses nothing, for a provider whose scopes don't depend on
-    /// the writes in them.
-    fn enter(&self, path: &str, resources: &Resources) -> Result<Option<String>, Response> {
+    /// The default refuses nothing, for a provider whose scopes don't depend on the writes in
+    /// them.
+    fn enter(&self, path: &str, resources: &Resources) -> Result<(), Response> {
         let _ = (path, resources);
-        Ok(None)
+        Ok(())
     }
 
-    /// Closes the scope under `key` to one write that [`Scopes::enter`] opened it to. The
-    /// default does nothing, as the default [`Scopes::enter`] opens nothing.
-    fn leave(&self, key: &str) {
-        let _ = key;
+    /// The answer to a write that has just published the resource at the request path `path`,
+    /// when the scope that holds it is gone by now, so the write must take the resource back.
+    ///
+    /// # Errors
+    ///
+    /// Returns the answer to the write when the scope is gone.
+    ///
+    /// The default refuses nothing.
+    fn confirm(&self, path: &str, resources: &Resources) -> Result<(), Response> {
+        let _ = (path, resources);
+        Ok(())
     }
-}
 
-/// The scopes one write holds open while it publishes, closed when it drops, so a write that
-/// fails or panics while it publishes doesn't hold a scope open.
-struct Open(Vec<(Arc<dyn Scopes>, String)>);
-
-impl Drop for Open {
-    fn drop(&mut self) {
-        for (scopes, key) in self.0.drain(..) {
-            scopes.leave(&key);
-        }
+    /// Whether the scope that holds the resource with ID `id` still exists, so the resource may
+    /// be read. A resource that a write published into a scope that was gone by then isn't
+    /// readable while the write takes it back. The default is `true`.
+    fn reachable(&self, id: &str) -> bool {
+        let _ = id;
+        true
     }
 }
 
@@ -161,45 +164,123 @@ impl Resources {
             .find_map(|(_, scopes)| scopes.value.refuse_write(path, self))
     }
 
-    /// Runs `publish`, the step that makes the resource at the request path `path` reachable,
-    /// with every scope that holds it open to the write, and returns what `publish` returns.
+    /// Runs `publish`, the one store write that makes the resource at the request path `path`
+    /// reachable, between two questions to every registered [`Scopes`], and returns what
+    /// `publish` returns.
     ///
-    /// A provider calls this around the one store write that publishes a resource in a scope, so
-    /// the scope and the write agree without a lock: a scope that is being deleted or is gone
-    /// refuses the write before it publishes, and a scope that is open to the write doesn't
-    /// finish its delete until the write has published, when the delete sees the resource. Each
-    /// scope closes when `publish` returns or panics.
+    /// A provider calls this around the write that publishes a resource in a scope, so the scope
+    /// and the write agree without a lock. Before the publish, a scope that is being deleted or is
+    /// gone refuses the write, and nothing is published. After it, a scope that is gone by then,
+    /// because its delete finished while the write ran, refuses it too: `commit` calls `retract`
+    /// with what `publish` returned, to take the resource back, and returns the refusal. Until
+    /// then [`Resources::reachable`] hides the resource. A delete that finishes after the
+    /// publish sees the resource through the provider's [`Holdings`], so it keeps its group.
     ///
     /// # Errors
     ///
-    /// Returns the answer of the first scope that refuses the write. Nothing is published then.
-    pub fn commit<T>(&self, path: &str, publish: impl FnOnce() -> T) -> Result<T, Response> {
-        let mut open = Open(Vec::new());
-        for (_, scopes) in self.scopes.snapshot().iter() {
-            if let Some(key) = scopes.value.enter(path, self)? {
-                open.0.push((Arc::clone(&scopes.value), key));
-            }
+    /// Returns the answer of the first scope that refuses the write, before or after the publish.
+    pub fn commit<T>(
+        &self,
+        path: &str,
+        publish: impl FnOnce() -> T,
+        retract: impl FnOnce(&T),
+    ) -> Result<T, Response> {
+        let scopes = self.scopes.snapshot();
+        for (_, scope) in scopes.iter() {
+            scope.value.enter(path, self)?;
         }
         let published = publish();
-        drop(open);
+        for (_, scope) in scopes.iter() {
+            if let Err(refused) = scope.value.confirm(path, self) {
+                retract(&published);
+                return Err(refused);
+            }
+        }
         Ok(published)
+    }
+
+    /// Whether every registered [`Scopes`] still holds the scope of the resource with ID `id`, so
+    /// a provider may answer a read of it.
+    #[must_use]
+    pub fn reachable(&self, id: &str) -> bool {
+        self.scopes
+            .snapshot()
+            .iter()
+            .all(|(_, scope)| scope.value.reachable(id))
     }
 }
 
-/// Whether resource ID `id` is under `scope`: it starts with `scope` and a `/`, without regard
-/// to case.
+/// The subscription and the resource group of a resource under a resource group.
+///
+/// `path` is a request path or a resource ID. Each part is percent-decoded; compare them without
+/// regard to ASCII case, as Resource Manager does. Any other path is `None`.
+#[must_use]
+pub fn group_of(path: &str) -> Option<(String, String)> {
+    let segments: Vec<&str> = path.split('/').collect();
+    let [
+        "",
+        subscriptions,
+        subscription,
+        groups,
+        name,
+        providers,
+        _,
+        _,
+        _,
+        ..,
+    ] = segments.as_slice()
+    else {
+        return None;
+    };
+    let under_group = decode(subscriptions).eq_ignore_ascii_case("subscriptions")
+        && decode(groups).eq_ignore_ascii_case("resourceGroups")
+        && decode(providers).eq_ignore_ascii_case("providers");
+    under_group.then(|| (decode(subscription), decode(name)))
+}
+
+/// `text` with its percent-encoded bytes decoded. A `%` that doesn't start an escape stays.
+#[must_use]
+pub fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escaped = bytes
+            .get(index + 1..index + 3)
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (bytes[index], escaped) {
+            (b'%', Some(byte)) => {
+                decoded.push(byte);
+                index += 3;
+            }
+            (byte, _) => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// Whether resource ID `id` is under `scope`.
+///
+/// `scope`'s segments are the first of `id`'s, and `id` has more. Each pair of segments is compared percent-decoded and without regard to ASCII
+/// case, as [`group_of`] reads them, so `/resourceGroups/demo%2Dgroup` is under
+/// `/resourcegroups/Demo-Group`.
 #[must_use]
 pub fn is_under(id: &str, scope: &str) -> bool {
-    id.len() > scope.len()
-        && id.as_bytes()[scope.len()] == b'/'
-        && id
-            .get(..scope.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(scope))
+    let mut ids = id.split('/');
+    let covered = scope.split('/').all(|part| {
+        ids.next()
+            .is_some_and(|segment| decode(segment).eq_ignore_ascii_case(&decode(part)))
+    });
+    covered && ids.next().is_some_and(|segment| !segment.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_under;
+    use super::{group_of, is_under};
 
     #[test]
     fn a_scope_covers_only_ids_below_it() {
@@ -216,5 +297,24 @@ mod tests {
             "/subscriptions/s/resourceGroups/gx/p",
             "/subscriptions/s/resourceGroups/g"
         ));
+    }
+
+    /// An escaped group segment names the same group as the decoded one, in any letter case, in
+    /// both the holdings check and the group a write is admitted against.
+    #[test]
+    fn an_escaped_group_name_is_the_same_group() {
+        let id =
+            "/subscriptions/s/resourceGroups/demo%2Dgroup/providers/Microsoft.KeyVault/vaults/v";
+        assert!(is_under(id, "/subscriptions/s/resourceGroups/demo-group"));
+        assert!(is_under(id, "/subscriptions/S/resourcegroups/DEMO-GROUP"));
+        assert!(!is_under(id, "/subscriptions/s/resourceGroups/demo"));
+        assert_eq!(
+            group_of(id),
+            Some(("s".to_owned(), "demo-group".to_owned()))
+        );
+        // A decoded `/` stays inside its segment, so it can't make a resource look as if it were
+        // under another group.
+        let slashed = "/subscriptions/s/resourceGroups/a%2Fb/providers/P/t/n";
+        assert!(!is_under(slashed, "/subscriptions/s/resourceGroups/a"));
     }
 }
