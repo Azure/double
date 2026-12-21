@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+percent-encoding = { workspace = true }
 pulldown-cmark = { workspace = true }
 
 [lints]

@@ -4,9 +4,10 @@
 //! footnotes turned on and heading attributes off; a heading's anchor then follows GitHub's slug
 //! rule. Block structure comes from the parser; the crate's own code is the slug rule, reading
 //! HTML `id`s and link reference definitions, and decoding a fragment. [`anchors`] is the one
-//! place that finds the anchors of a page's headings and HTML `id`s, and [`decoded`] reads the
-//! `%` escapes of a link's fragment, so the checks that compare a fragment with a page's anchors
-//! find the same anchors and read a fragment the same way.
+//! place that finds the anchors of a page's headings and HTML `id`s, [`decoded`] reads the `%`
+//! escapes of a link's fragment, and [`names`] says whether a fragment names an anchor, so the
+//! checks that compare a fragment with a page's anchors find the same anchors and read a
+//! fragment the same way.
 //! [`outside_code`], [`lines`], and [`without_code`] say which text of a page is prose rather
 //! than code, and [`definition`] reads the target of a link reference definition.
 //!
@@ -34,10 +35,24 @@
 //!   from `<!--` outside a tag to the next `-->` (or `--!>`), wherever that is, and `<!-->` and
 //!   `<!--->` are whole comments. Other text after `<!` or `<?`, and after `</` and a non-letter,
 //!   runs to the next `>`. An `id` inside any of these, or on an end tag, is no anchor.
+//! - Only an element that GitHub keeps names an anchor: `a`, `b`, `blockquote`, `br`, `code`,
+//!   `dd`, `del`, `details`, `div`, `dl`, `dt`, `em`, `h1` to `h6`, `hr`, `i`, `img`, `ins`, `kbd`,
+//!   `li`, `mark`, `ol`, `p`, `picture`, `pre`, `q`, `rp`, `rt`, `ruby`, `s`, `samp`, `section`,
+//!   `source`, `span`, `strike`, `strong`, `sub`, `summary`, `sup`, `table`, `tbody`, `td`,
+//!   `tfoot`, `th`, `thead`, `tr`, `tt`, `ul`, `var`, and `video`. HTML in an image's description
+//!   is the image's text, not an element, so it names nothing; HTML in a link's text does.
+//! - An `id` or `name` has its character references decoded the way HTML decodes them in an
+//!   attribute: numeric ones with or without `;` (`&#128;` to `&#159;` as Windows-1252), named
+//!   ones with `;`, and the legacy names such as `&amp` without `;` unless a letter, a digit, or
+//!   `=` follows. It is an anchor as written and in lowercase, as GitHub writes it.
+//! - A fragment's `%` escapes are `%` and two hexadecimal digits, so `%+A` is no escape, and
+//!   bytes that aren't UTF-8 become U+FFFD. A fragment names an anchor either as written or
+//!   decoded, the two forms HTML tries.
 //!
 //! It doesn't handle a tag or comment that runs from one HTML block or paragraph into the next,
-//! character references in an `id` (GitHub decodes them), an `id` on an element that GitHub's
-//! renderer removes, such as `<abbr>`, or a footnote reference in a heading.
+//! an element that HTML moves or drops by where it sits, such as a table cell outside a table,
+//! an emoji shortcode such as `:smile:` in a heading, which GitHub shows as an emoji, or a
+//! footnote reference in a heading.
 //!
 //! ```
 //! let page = "# The _Guide_\n\nTools &amp; tips\n---\n\n```\n# Not a heading\n```\n";
@@ -49,12 +64,13 @@
 //! ```
 
 mod anchors;
+mod html;
 mod lines;
 mod percent;
 
 pub use anchors::{anchors, definition};
 pub use lines::{lines, outside_code, without_code};
-pub use percent::decoded;
+pub use percent::{decoded, names};
 
 /// Returns the events of `text` read as `CommonMark` with GitHub's tables and
 /// footnotes, as the evidence check reads a description.

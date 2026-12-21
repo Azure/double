@@ -99,6 +99,7 @@ fn problem<'p>(
         ));
     }
     let (page, text) = pages.get_key_value(&resolved)?;
+    let written = fragment;
     let fragment = decoded(fragment);
     // A query, as in `?plain=1`, shows the file's source, where a fragment
     // names lines. A browser reads `#top` as the top of any page.
@@ -106,10 +107,12 @@ fn problem<'p>(
         || fragment == "top"
         || query.is_some()
         || line_reference(&fragment)
-        || anchors
-            .entry(page)
-            .or_insert_with(|| markdown::anchors(text))
-            .contains(&fragment)
+        || markdown::names(
+            anchors
+                .entry(page)
+                .or_insert_with(|| markdown::anchors(text)),
+            written,
+        )
     {
         return None;
     }

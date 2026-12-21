@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use pulldown_cmark::{Event, Tag, TagEnd};
 
-use crate::parser;
+use crate::{html::Html, parser};
 
 /// Returns each fragment that a link can name in a Markdown file.
 ///
@@ -45,7 +45,10 @@ pub fn anchors(text: &str) -> HashSet<String> {
                     title.push_str(&text);
                 }
             }
-            Event::Html(text) | Event::InlineHtml(text) => html.read(&text, &mut found),
+            // HTML in an image's description is text in its `alt`, not an element.
+            Event::Html(text) | Event::InlineHtml(text) if images == 0 => {
+                html.read(&text, &mut found);
+            }
             Event::End(TagEnd::HtmlBlock | TagEnd::Paragraph) => html.reset(),
             _ => {}
         }
@@ -103,225 +106,6 @@ fn slug(title: &str) -> String {
     }
     slug
 }
-/// The state of the HTML tokenizer, after the WHATWG states that decide where a
-/// tag, an attribute, or a comment starts and ends.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum State {
-    #[default]
-    Data,
-    TagOpen,
-    EndTagOpen,
-    TagName,
-    BeforeAttributeName,
-    AttributeName,
-    AfterAttributeName,
-    BeforeAttributeValue,
-    Quoted(char),
-    Unquoted,
-    AfterQuoted,
-    SelfClosing,
-    Declaration,
-    DeclarationDash,
-    CommentStart,
-    CommentStartDash,
-    Comment,
-    CommentEndDash,
-    CommentEnd,
-    CommentEndBang,
-    Bogus,
-}
-
-/// Reads the HTML of a page and finds the `id` of each element and the `name`
-/// of each `<a>` element, the way an HTML tokenizer reads tags and comments.
-///
-/// The state lasts from one piece of HTML to the next, so a tag or a comment
-/// can span the lines of an HTML block, until [`Html::reset`] at the block's
-/// end. A comment opens only between tags, so `<!--` in an attribute's value
-/// opens none, while `-->` ends a comment wherever it is.
-#[derive(Default)]
-struct Html {
-    state: State,
-    end: bool,
-    name: String,
-    attributes: Vec<(String, String)>,
-}
-
-impl Html {
-    /// Reads `html` and adds each anchor of an element it completes to `found`.
-    fn read(&mut self, html: &str, found: &mut HashSet<String>) {
-        for character in html.chars() {
-            while !self.step(character, found) {}
-        }
-    }
-
-    /// Drops any tag or comment left open where an HTML block or a paragraph ends.
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Reads one character, and returns `false` when the new state must read it again.
-    fn step(&mut self, character: char, found: &mut HashSet<String>) -> bool {
-        match self.state {
-            State::Data
-            | State::TagOpen
-            | State::EndTagOpen
-            | State::Declaration
-            | State::DeclarationDash
-            | State::Bogus => self.markup(character),
-            State::CommentStart
-            | State::CommentStartDash
-            | State::Comment
-            | State::CommentEndDash
-            | State::CommentEnd
-            | State::CommentEndBang => {
-                self.state = comment(self.state, character);
-                true
-            }
-            _ => self.tag(character, found),
-        }
-    }
-
-    /// Reads a character between tags, or at the start of a tag, a comment, or
-    /// a bogus comment, which runs from `<!` or `<?` to the next `>`.
-    fn markup(&mut self, character: char) -> bool {
-        self.state = match (self.state, character) {
-            (State::Data, '<') => State::TagOpen,
-            (State::TagOpen, '!') => State::Declaration,
-            (State::TagOpen, '/') => State::EndTagOpen,
-            (State::TagOpen | State::EndTagOpen, _) if character.is_ascii_alphabetic() => {
-                self.end = self.state == State::EndTagOpen;
-                self.name.clear();
-                self.attributes.clear();
-                self.name.push(character.to_ascii_lowercase());
-                State::TagName
-            }
-            (State::EndTagOpen | State::Bogus, '>') => State::Data,
-            (State::TagOpen, '?') | (State::EndTagOpen | State::Bogus, _) => State::Bogus,
-            (State::Declaration, '-') => State::DeclarationDash,
-            (State::DeclarationDash, '-') => State::CommentStart,
-            (State::TagOpen, _) => {
-                self.state = State::Data;
-                return false;
-            }
-            (State::Declaration | State::DeclarationDash, _) => {
-                self.state = State::Bogus;
-                return false;
-            }
-            _ => State::Data,
-        };
-        true
-    }
-
-    /// Reads a character inside a tag, after its `<` and the first letter of its name.
-    fn tag(&mut self, character: char, found: &mut HashSet<String>) -> bool {
-        let space = character.is_ascii_whitespace();
-        self.state = match (self.state, character) {
-            (
-                State::BeforeAttributeName
-                | State::AfterAttributeName
-                | State::BeforeAttributeValue,
-                _,
-            ) if space => self.state,
-            (State::TagName | State::AfterAttributeName | State::AfterQuoted, '/') => {
-                State::SelfClosing
-            }
-            (
-                State::TagName
-                | State::AfterAttributeName
-                | State::BeforeAttributeValue
-                | State::Unquoted
-                | State::AfterQuoted
-                | State::SelfClosing,
-                '>',
-            ) => self.emit(found),
-            (State::TagName | State::Unquoted | State::AfterQuoted, _) if space => {
-                State::BeforeAttributeName
-            }
-            (State::TagName, _) => {
-                self.name.push(character.to_ascii_lowercase());
-                State::TagName
-            }
-            (State::AttributeName, _) if space => State::AfterAttributeName,
-            (State::BeforeAttributeName | State::AttributeName, '/' | '>') => {
-                self.state = State::AfterAttributeName;
-                return false;
-            }
-            (State::BeforeAttributeName, '=') => {
-                self.attributes.push((String::from("="), String::new()));
-                State::AttributeName
-            }
-            (State::AttributeName | State::AfterAttributeName, '=') => State::BeforeAttributeValue,
-            (State::AttributeName, _) => {
-                if let Some((name, _)) = self.attributes.last_mut() {
-                    name.push(character.to_ascii_lowercase());
-                }
-                State::AttributeName
-            }
-            (State::BeforeAttributeName | State::AfterAttributeName, _) => {
-                self.attributes.push((String::new(), String::new()));
-                self.state = State::AttributeName;
-                return false;
-            }
-            (State::BeforeAttributeValue, '"' | '\'') => State::Quoted(character),
-            (State::BeforeAttributeValue, _) => {
-                self.state = State::Unquoted;
-                return false;
-            }
-            (State::Quoted(quote), _) if character == quote => State::AfterQuoted,
-            (State::Quoted(_) | State::Unquoted, _) => {
-                if let Some((_, value)) = self.attributes.last_mut() {
-                    value.push(character);
-                }
-                self.state
-            }
-            (State::AfterQuoted | State::SelfClosing, _) => {
-                self.state = State::BeforeAttributeName;
-                return false;
-            }
-            _ => State::Data,
-        };
-        true
-    }
-    /// Adds the anchors of the tag just completed to `found`: the `id` of a
-    /// start tag, and the `name` of an `<a>` start tag. When a tag repeats an
-    /// attribute, the first one counts.
-    fn emit(&mut self, found: &mut HashSet<String>) -> State {
-        if !self.end {
-            let first = |key: &str| {
-                self.attributes
-                    .iter()
-                    .find(|(name, _)| name == key)
-                    .map(|(_, value)| value.clone())
-            };
-            found.extend(first("id").filter(|value| !value.is_empty()));
-            if self.name == "a" {
-                found.extend(first("name").filter(|value| !value.is_empty()));
-            }
-        }
-        State::Data
-    }
-}
-/// Returns the state after `character` inside a comment, which a `-->` or a
-/// `--!>` ends, and which `<!-->` and `<!--->` end as soon as they open.
-fn comment(state: State, character: char) -> State {
-    match (state, character) {
-        (
-            State::CommentStart
-            | State::CommentStartDash
-            | State::CommentEnd
-            | State::CommentEndBang,
-            '>',
-        ) => State::Data,
-        (State::CommentStart, '-') => State::CommentStartDash,
-        (State::Comment | State::CommentEndBang, '-') => State::CommentEndDash,
-        (State::CommentStartDash | State::CommentEndDash | State::CommentEnd, '-') => {
-            State::CommentEnd
-        }
-        (State::CommentEnd, '!') => State::CommentEndBang,
-        _ => State::Comment,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +342,38 @@ mod tests {
             "<div>\n<!---> <span id=\"dashed\"></span>\n<!-- x --!> <span id=\"bang\"></span>\n</span id=\"closing\">\n</ 1 <span id=\"in-end\"><span id=\"after-end\"></span>\n</div>\n",
             &["dashed", "bang", "after-end"],
             &["closing", "in-end"],
+        );
+    }
+
+    #[test]
+    fn only_html_that_renders_as_an_element_names_an_anchor() {
+        check(
+            "An ![<span id=\"ghost\">icon</span>](icon.png) and <span id=\"beside\"></span>\n\n[![<a name=\"badge\">b</a>](b.png)](x.md) [<span id=\"in-link\">t</span>](x.md) `<span id=\"in-code\">`\n",
+            &["beside", "in-link"],
+            &["ghost", "badge", "in-code"],
+        );
+        check(
+            "<div>\n<section id=\"kept\"></section><table><tr><td id=\"cell\"></td></tr></table>\n<abbr id=\"abbr\"></abbr><u id=\"underline\"></u><custom-element id=\"custom\"></custom-element><style id=\"style\"></style>\n</div>\n",
+            &["kept", "cell"],
+            &["abbr", "underline", "custom", "style"],
+        );
+    }
+
+    #[test]
+    fn an_id_is_an_anchor_decoded_and_in_lowercase() {
+        check(
+            "<div>\n<span id=\"Upper\"></span><span id=\"a&amp;b\"></span><span id=\"literal%+A\"></span><span id=\"e&ampf\"></span><a NAME=\"&Eacute;cole\"></a>\n</div>\n",
+            &[
+                "Upper",
+                "upper",
+                "a&b",
+                "literal%+A",
+                "literal%+a",
+                "e&ampf",
+                "\u{c9}cole",
+                "\u{e9}cole",
+            ],
+            &["a&amp;b", "UPPER"],
         );
     }
 

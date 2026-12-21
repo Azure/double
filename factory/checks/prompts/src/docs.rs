@@ -11,7 +11,7 @@ use crate::{
     registry::Registry,
     scope::{items, text},
 };
-use azure_double_markdown::{anchors, decoded};
+use azure_double_markdown::{anchors, decoded, names};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1205,8 +1205,8 @@ pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
             if external(target) {
                 continue;
             }
-            let (path, fragment) = target.split_once('#').unwrap_or((target, ""));
-            let fragment = decoded(fragment);
+            let (path, written) = target.split_once('#').unwrap_or((target, ""));
+            let fragment = decoded(written);
             let file = if path.is_empty() {
                 dir.join(&page)
             } else {
@@ -1217,7 +1217,7 @@ pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
             } else if !fragment.is_empty() && fragment != "top" && markdown(&file) {
                 let linked = fs::read_to_string(&file)
                     .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-                if !anchors(&linked).contains(&fragment) {
+                if !names(&anchors(&linked), written) {
                     defects.push(defect("heading-missing", format!("{page}: {target}")));
                 }
             }

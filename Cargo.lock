@@ -275,6 +275,7 @@ dependencies = [
 name = "azure-double-markdown"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "pulldown-cmark",
 ]
 
