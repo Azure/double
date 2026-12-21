@@ -453,6 +453,10 @@ const TESTS: &[harness::Test] = &[
         proof::token_validator_is_a_pinned_client,
     ),
     (
+        "issued_token_validator_is_handed_from_scope_to_build",
+        proof::issued_token_validator_is_handed_from_scope_to_build,
+    ),
+    (
         "implemented_claim_needs_its_tests_run",
         proof::implemented_claim_needs_its_tests_run,
     ),
@@ -579,6 +583,10 @@ const TESTS: &[harness::Test] = &[
     (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
+    ),
+    (
+        "fake_dependencies_are_not_clients",
+        walk::fake_dependencies_are_not_clients,
     ),
     (
         "version_update_workflow_is_valid",

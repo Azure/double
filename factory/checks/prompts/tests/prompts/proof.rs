@@ -34,7 +34,7 @@ pub(crate) fn implemented_claim_with_no_tests_is_unproven() {
     .names("run-acceptance: implemented-untested: rg-delete");
 }
 
-/// A scenario that issues or accepts a token names the library that validates the token's
+/// A scenario in which the fake issues a token names the library that validates the token's
 /// signature, pinned to one released version that discovery recorded, like any released client.
 pub(crate) fn token_validator_is_a_pinned_client() {
     let tree = Tree::new("validator");
@@ -73,6 +73,56 @@ pub(crate) fn token_validator_is_a_pinned_client() {
         &[("discover-behavior", &discovery)],
     )
     .names("build-the-fake: schema-invalid: ");
+}
+
+/// The test validator for tokens the fake issues stays a client from scope to build: scope
+/// records it, discovery analyzes it, and the build's `validator` names it. A validator that scope
+/// never recorded, and so discovery never analyzed, still fails the build.
+pub(crate) fn issued_token_validator_is_handed_from_scope_to_build() {
+    let tree = Tree::new("validator-handoff");
+    let validator = json!({
+        "language": "C#",
+        "package": "Microsoft.IdentityModel.JsonWebTokens",
+        "version": "8.25.0"
+    });
+    let mut scope = fixture("select-scope");
+    scope["clients"]
+        .as_array_mut()
+        .unwrap()
+        .push(validator.clone());
+    tree.check("select-scope", &scope).passes("select-scope");
+
+    let mut discovery = fixture("discover-behavior");
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .names(
+            "discover-behavior: client-unanalyzed: Microsoft.IdentityModel.JsonWebTokens 8.25.0",
+        );
+    let mut recorded = discovery["clients"][0].clone();
+    recorded["client"] = validator.clone();
+    recorded["repository"] = json!(
+        "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet"
+    );
+    discovery["clients"].as_array_mut().unwrap().push(recorded);
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+
+    let mut build = fixture("build-the-fake");
+    scenario(&mut build, "rg-delete")["validator"] = validator;
+    tree.check_with(
+        "build-the-fake",
+        &build,
+        &[("discover-behavior", &discovery)],
+    )
+    .passes("build-the-fake");
+    tree.check_with(
+        "build-the-fake",
+        &build,
+        &[("discover-behavior", &fixture("discover-behavior"))],
+    )
+    .names(
+        "build-the-fake: validator-unpinned: rg-delete: C# Microsoft.IdentityModel.JsonWebTokens \
+         8.25.0",
+    );
 }
 
 /// The entry for `id` in a report's list of scenario results.
