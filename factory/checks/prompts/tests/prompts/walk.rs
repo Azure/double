@@ -848,3 +848,98 @@ pub(crate) fn rerun_after_a_question_keeps_the_coverage_check() {
         "{status}"
     );
 }
+
+/// A scenarios result that asks discovery a structured question in `needs_evidence` again after
+/// discovery recorded a gap for it fails as `reply-asks-question`, so the production workflow
+/// stops naming the question instead of routing it back again.
+pub(crate) fn repeated_structured_question_stops_the_run() {
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["needs_evidence"] = json!({ "discover-behavior": [{ "question": LIST_QUESTION }] });
+    let discovery = answering(
+        "discover-behavior",
+        LIST_QUESTION,
+        &json!({
+            "gap": "No Microsoft source shows the list response for a subscription with no groups.",
+            "sources": ["https://learn.microsoft.com/rest/api/resources/resource-groups/list"]
+        }),
+    );
+    let answers = [
+        (
+            "discover-behavior",
+            vec![fixture("discover-behavior"), discovery],
+        ),
+        ("write-and-validate-scenarios", vec![scenarios]),
+    ];
+    let walk = Walk::new("walk-structured-repeat", &fixture("references"), &answers);
+    let out = checked(&walk.run_copilot("rg-structured"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(
+        blocked["blocked"]["step"], "write-and-validate-scenarios",
+        "{blocked}"
+    );
+    let status = walk.runner("rg-structured", "status", &[]);
+    assert!(
+        status.contains(&format!("reply-asks-question: {LIST_QUESTION}")),
+        "{status}"
+    );
+    assert!(status.contains("recorded a gap"), "{status}");
+    let steps = walk.steps();
+    assert_eq!(
+        steps[..4],
+        [
+            "select-scope",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "discover-behavior"
+        ]
+    );
+    assert!(
+        steps[4..]
+            .iter()
+            .all(|step| step == "write-and-validate-scenarios"),
+        "{steps:?}"
+    );
+}
+
+/// Only the steps that route back are told their questions route back. The scenarios and build
+/// prompts the runner renders say a question goes back to scope or discovery; the scope and
+/// discovery prompts say they have no route back and record a gap instead.
+pub(crate) fn only_steps_that_route_back_are_told_questions_route_back() {
+    let walk = Walk::new("walk-routing-prompts", &fixture("references"), &[]);
+    let out = checked(&walk.run("rg-routing-prompts"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let routes = [
+        (
+            "write-and-validate-scenarios",
+            "A question your reply ends with routes back the same way",
+        ),
+        (
+            "build-the-fake",
+            "The run routes such a question back to scope",
+        ),
+    ];
+    for (step, routing) in routes {
+        let prompt = rendered(&walk, step);
+        assert!(
+            prompt.contains(routing),
+            "{step} lacks `{routing}`:\n{prompt}"
+        );
+        assert!(!prompt.contains("has no route back"), "{step}:\n{prompt}");
+    }
+    for step in ["select-scope", "discover-behavior"] {
+        let prompt = rendered(&walk, step);
+        for (_, routing) in routes {
+            assert!(
+                !prompt.contains(routing),
+                "{step} is told `{routing}`:\n{prompt}"
+            );
+        }
+        for rule in [
+            "This step has no route back, so a question in your reply reaches no one",
+            "can't settle in `gaps`",
+        ] {
+            assert!(prompt.contains(rule), "{step} lacks `{rule}`:\n{prompt}");
+        }
+    }
+}

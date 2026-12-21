@@ -63,7 +63,9 @@
 //!   pointers, such as `/needs_evidence/select-scope`. Any other shape fails as
 //!   `question-unroutable`. A question that a step it routes back to already answered, or
 //!   recorded as a gap, in the input the check reads for that step fails as
-//!   `reply-asks-question`, naming the question and what that step found. Under contract 8 or
+//!   `reply-asks-question`, naming the question and what that step found. The same holds for
+//!   each structured question in a step's route-back pointers, such as a scenarios or build
+//!   result's `needs_evidence`, so a settled question isn't routed back again. Under contract 8 or
 //!   earlier every question result fails as `reply-asks-question` with the question, as the reply
 //!   failed before. The build's check reads `--input select-scope` and `--input
 //!   discover-behavior` for this rule, and the scenarios check already reads both.
@@ -354,6 +356,9 @@ fn check_step(
         return Ok(defects);
     }
     defects.extend(schema::validate(&schema, &output, contract)?);
+    defects.extend(question::repeated(
+        &output, step, workflow, contract, &input,
+    )?);
     let current = contract >= 2;
     match step {
         "select-scope" => {

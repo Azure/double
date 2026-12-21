@@ -150,6 +150,18 @@ const TESTS: &[harness::Test] = &[
         questions::repeated_question_names_the_gap,
     ),
     (
+        "repeated_structured_question_names_the_answer",
+        questions::repeated_structured_question_names_the_answer,
+    ),
+    (
+        "repeated_structured_question_stops_the_run",
+        walk::repeated_structured_question_stops_the_run,
+    ),
+    (
+        "only_steps_that_route_back_are_told_questions_route_back",
+        walk::only_steps_that_route_back_are_told_questions_route_back,
+    ),
+    (
         "scope_answers_a_scenarios_question",
         questions::scope_answers_a_scenarios_question,
     ),

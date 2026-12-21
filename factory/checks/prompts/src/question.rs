@@ -58,29 +58,74 @@ pub(crate) fn asked<'v>(
             ),
         )]));
     }
-    let known = routes.iter().filter_map(|(to, _)| {
-        let entry = items(input(to)?, "evidence_answers")
+    Ok(Some(repeats(&[question], &routes, input)))
+}
+
+/// The defects of a step's structured questions: from contract 9, each question in one of the
+/// step's route backs, such as `/needs_evidence/discover-behavior`, fails as
+/// `reply-asks-question` when the step it asks already answered it or recorded a gap for it, so a
+/// question the loop has settled is not routed back again.
+pub(crate) fn repeated<'v>(
+    output: &Value,
+    step: &str,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    if contract < 9 {
+        return Ok(Vec::new());
+    }
+    let routes = workflow::route_backs(workflow, step)?;
+    let mut defects = Vec::new();
+    for (to, when) in &routes {
+        let Some(asked) = output.pointer(when) else {
+            continue;
+        };
+        let questions: Vec<&str> = asked
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
             .iter()
-            .find(|entry| text(entry, "question") == question)?;
-        Some((to, entry))
-    });
-    let defects = known
-        .map(|(to, entry)| {
+            .map(|entry| text(entry, "question").trim())
+            .filter(|question| !question.is_empty())
+            .collect();
+        let route = [(to.clone(), when.clone())];
+        defects.extend(repeats(&questions, &route, input));
+    }
+    Ok(defects)
+}
+
+/// A `reply-asks-question` defect for each of `questions` that a step in `routes` already
+/// answered or recorded a gap for in its `evidence_answers`.
+fn repeats<'v>(
+    questions: &[&str],
+    routes: &[(String, String)],
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for question in questions {
+        for (to, _) in routes {
+            let Some(entry) = input(to).and_then(|answers| {
+                items(answers, "evidence_answers")
+                    .iter()
+                    .find(|entry| text(entry, "question") == *question)
+            }) else {
+                continue;
+            };
             let found = match entry.get("gap") {
                 Some(gap) => format!("`{to}` recorded a gap: {}", gap.as_str().unwrap_or("")),
                 None => format!("`{to}` answered it: {}", text(entry, "answer")),
             };
-            defect(
+            defects.push(defect(
                 QUESTION,
                 format!(
                     "{question}: the run routed this question back, and {found}; settle the \
                      choice from that entry, the step's inputs, and the open-choice rules, and \
                      return the step's result"
                 ),
-            )
-        })
-        .collect();
-    Ok(Some(defects))
+            ));
+        }
+    }
+    defects
 }
 
 /// The question result that asks `question` at the output pointer `when`.

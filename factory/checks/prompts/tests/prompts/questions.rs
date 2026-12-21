@@ -116,3 +116,51 @@ pub(crate) fn scope_answers_a_scenarios_question() {
     tree.check_under(Some("9"), "select-scope", &reply, &routed)
         .passes("select-scope");
 }
+
+/// From contract 9, a structured question in `needs_evidence` that repeats one the step it asks
+/// already answered, or recorded a gap for, fails as `reply-asks-question` and names the question
+/// and what that step found, for the scenarios step and the build alike. Under contract 8 the same
+/// output passes and routes back as before.
+pub(crate) fn repeated_structured_question_names_the_answer() {
+    let tree = Tree::new("question-structured");
+    let question = "Does List return deleted resource groups while they delete?";
+    let mut discovery = fixture("discover-behavior");
+    let found = [
+        (
+            json!({
+                "question": question,
+                "answer": "No: List omits a group once its delete is accepted.",
+                "sources": ["docs/design/principles.md"]
+            }),
+            "`discover-behavior` answered it: No: List omits",
+        ),
+        (
+            json!({
+                "question": question,
+                "gap": "No source shows List during a delete.",
+                "sources": ["docs/design/principles.md"]
+            }),
+            "`discover-behavior` recorded a gap: No source shows",
+        ),
+    ];
+    for step in ["write-and-validate-scenarios", "build-the-fake"] {
+        let mut output = fixture(step);
+        output["needs_evidence"] = json!({ "discover-behavior": [{ "question": question }] });
+        for (entry, named) in &found {
+            discovery["evidence_answers"] = json!([entry]);
+            let inputs = [("discover-behavior", &discovery)];
+            tree.check_under(Some("9"), step, &output, &inputs)
+                .names(&format!(
+                    "{step}: reply-asks-question: {question}: the run routed this question back, \
+                     and {named}"
+                ));
+            assert!(
+                !tree
+                    .check_under(Some("8"), step, &output, &inputs)
+                    .stderr
+                    .contains("reply-asks-question"),
+                "{step} under contract 8 reads the structured question as before"
+            );
+        }
+    }
+}
