@@ -92,63 +92,50 @@ pub fn changes(from: &str, to: &str) -> Result<Vec<Change>, String> {
 
 /// The paths a fix changed between a branch's earlier head and its later head.
 ///
-/// Each head is compared with its own merge base, so the branch's own changes are separated from
-/// changes that came from the target branch, including changes brought in by a rebase or a
-/// merge. A path is listed when the two heads differ at that path and the branch's own change to
-/// it, as a patch without line numbers, differs between the two reviews. `old_from` and
-/// `new_from` are the merge bases of the earlier and later heads.
+/// The earlier branch's own change, from `old_from` (its merge base with the target) to
+/// `old_head`, is applied to `new_from`, the later head's merge base. That is what the later head
+/// would be if the fix had changed nothing. A path is in the fix when the later head differs from
+/// that result at the path, or when applying the change conflicts there. Changes that came from
+/// the target through a rebase or a merge are in `new_from`, so they match on both sides, and
+/// the position of every changed line counts.
 pub fn fix_changes(
     old_from: &str,
     old_head: &str,
     new_from: &str,
     new_head: &str,
 ) -> Result<Vec<Change>, String> {
-    let mut fixed = Vec::new();
-    for change in changes(old_head, new_head)? {
-        if own_patch(old_from, old_head, &change.path)?
-            != own_patch(new_from, new_head, &change.path)?
-        {
-            fixed.push(change);
+    let out = Command::new("git")
+        .args(["merge-tree", "--write-tree", "--name-only", "-z"])
+        .arg(format!("--merge-base={old_from}"))
+        .args([new_from, old_head])
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    let conflict = out.status.code() == Some(1);
+    if !out.status.success() && !conflict {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("git merge-tree: {}", stderr.trim()));
+    }
+    let mut parts = out.stdout.split(|byte| *byte == 0);
+    let tree = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+    let conflicted: Vec<String> = if conflict {
+        parts
+            .take_while(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut fixed = changes(&tree, new_head)?;
+    for path in conflicted {
+        if !fixed.iter().any(|change| change.path == path) {
+            fixed.push(Change {
+                path,
+                status: "changed",
+            });
         }
     }
+    fixed.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(fixed)
-}
-
-/// What a branch changed at one path since its merge base: the added and removed lines, without
-/// line numbers or blob identifiers, so the same change at a different position or on a
-/// different base reads the same. A binary file is represented by its new blob identifier.
-fn own_patch(from: &str, head: &str, path: &str) -> Result<String, String> {
-    let literal = format!(":(literal){path}");
-    let out = git(&[
-        "diff",
-        "--no-renames",
-        "--no-relative",
-        "--no-ext-diff",
-        "--unified=0",
-        from,
-        head,
-        "--",
-        &literal,
-    ])?;
-    let text = String::from_utf8_lossy(&out);
-    let binary = text.lines().any(|line| line.starts_with("Binary files "));
-    let mut body = String::new();
-    for line in text.lines() {
-        if line.starts_with("@@") || line.starts_with("diff --git") {
-            continue;
-        }
-        if let Some(index) = line.strip_prefix("index ") {
-            if binary {
-                let blobs = index.split_whitespace().next().unwrap_or_default();
-                body.push_str(blobs.rsplit("..").next().unwrap_or_default());
-                body.push('\n');
-            }
-            continue;
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
-    Ok(body)
 }
 
 /// Every file in a commit, relative to the repository root.

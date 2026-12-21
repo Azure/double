@@ -3,11 +3,14 @@
 //! whose code changed without a test update or a documentation update. It checks that the
 //! updates are present, not that they're correct: the reviewer reads them.
 //!
-//! With `--since <previously reviewed head>`, it reports a re-review: only the fix. Each head is
-//! measured from its own merge base with base, so a rebase onto a newer base doesn't add base's
-//! changes. A file is in the fix when head and the earlier head differ at that path and the
-//! branch's own change to it, its added and removed lines without line numbers, differs between
-//! the two. Test and documentation completeness is judged on those files alone.
+//! With `--since <previously reviewed head>`, it reports a re-review. The earlier branch change,
+//! from its merge base with base to the earlier head, is applied to head's merge base with base.
+//! A file is in the fix when head differs from that result at the path, or applying the change
+//! conflicts there. Changes that came from base through a rebase or a merge are in head's merge
+//! base, so they never count, and the position of each changed line does. Test and documentation
+//! completeness is judged on the fix's files alone. Rule files are the exception: they list
+//! every rule file the branch changes from its merge base, because a maintainer approves the whole
+//! pull request in every round.
 mod classify;
 mod git;
 mod report;
@@ -96,16 +99,17 @@ fn review(base: &str, head: &str, since: Option<&str>) -> Result<(String, bool),
     let from = git::merge_base(&base.commit, &head.commit)?;
     let mut packages: BTreeSet<String> = classify::packages(&git::files(&head.commit)?);
     packages.extend(classify::packages(&git::files(&from)?));
-    let changes = match &since {
-        None => git::changes(&from, &head.commit)?,
+    let changes = git::changes(&from, &head.commit)?;
+    let review = match &since {
+        None => Review::new(&changes, &packages),
         Some(since) => {
             let old_from = git::merge_base(&base.commit, &since.commit)?;
             packages.extend(classify::packages(&git::files(&since.commit)?));
             packages.extend(classify::packages(&git::files(&old_from)?));
-            git::fix_changes(&old_from, &since.commit, &from, &head.commit)?
+            let fix = git::fix_changes(&old_from, &since.commit, &from, &head.commit)?;
+            Review::new(&fix, &packages).with_rules_of(&changes)
         }
     };
-    let review = Review::new(&changes, &packages);
     Ok((
         review.render(&base, &head, &from, since.as_ref()),
         review.complete(),

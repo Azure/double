@@ -127,6 +127,23 @@ impl Review {
         }
     }
 
+    /// Lists every rule file in `branch`, the branch's whole change from its merge base, instead
+    /// of only those in the fix. A re-review keeps asking a maintainer to approve every rule
+    /// change in the pull request, whatever the fix touched.
+    pub fn with_rules_of(mut self, branch: &[Change]) -> Self {
+        self.rules = branch
+            .iter()
+            .filter_map(|change| {
+                classify::classify(&change.path).rule.map(|kind| Rule {
+                    path: change.path.clone(),
+                    status: change.status,
+                    kind,
+                })
+            })
+            .collect();
+        self
+    }
+
     /// Whether every package with a code change also has a test update and a documentation
     /// update.
     pub fn complete(&self) -> bool {
@@ -163,15 +180,21 @@ impl Review {
             lines.extend([
                 String::new(),
                 format!(
-                    "Re-review since `{}` ({}). The report lists only the files the fix changed \
-                     since that head, without changes that came from base.",
+                    "Re-review since `{}` ({}). The code, test, and documentation sections list only \
+                     the files the fix changed since that head, without changes that came from \
+                     base. Rule files list every one the branch changes.",
                     since.name,
                     short(&since.commit)
                 ),
             ]);
         }
         if self.empty {
-            lines.extend([String::new(), "No files changed.".to_owned()]);
+            let text = if since.is_some() {
+                "The fix changed no files."
+            } else {
+                "No files changed."
+            };
+            lines.extend([String::new(), text.to_owned()]);
         }
         if !self.rules.is_empty() {
             lines.extend([

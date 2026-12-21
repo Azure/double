@@ -2,7 +2,7 @@
 
 The contribution-review check reads the commits between two revisions and reports two things a reviewer needs before reading any code. First, it lists each changed file that sets rules for agents or contributors, such as `AGENTS.md`, an agent definition, or a CI workflow. A maintainer approves those changes, because a change to a rule changes how every later change is made. Second, for each package whose code changed, it names the test and documentation updates in the same change and says which of the two is missing.
 
-The check looks only at file paths. It confirms that a test update and a documentation update are present. Whether they cover the changed behavior is for the reviewer to decide by reading them. The check is one of the [factory checks](../README.md#checks-and-required-artifacts), and its code is in [factory/checks/contribution-review](../../../factory/checks/contribution-review).
+Without `--since`, the check looks only at file paths. With `--since`, it also compares where the branch changed each file. It confirms that a test update and a documentation update are present. Whether they cover the changed behavior is for the reviewer to decide by reading them. The check is one of the [factory checks](../README.md#checks-and-required-artifacts), and its code is in [factory/checks/contribution-review](../../../factory/checks/contribution-review).
 
 ## Run the check
 
@@ -31,13 +31,14 @@ Add `--since <revision>`, the head that the previous review read, to review only
 target/debug/contribution-review --base main --head HEAD --since <previously reviewed head>
 ```
 
-The report names the earlier head in a line after the revision line, and the sections that follow cover only the fix. The rule has three parts:
+The report names the earlier head in a line after the revision line. The rule has four parts:
 
-- Each head is measured from its own merge base with base: head from the merge base of base and head, and the earlier head from the merge base of base and the earlier head. A rebase or merge that brings changes from base moves the second merge base and leaves those changes out of the fix.
-- A file is in the fix when head and the earlier head differ at that path and the branch's own change to the path, its added and removed lines without line numbers, differs between the two. A file that only base changed, and a file the branch changed identically in both, aren't in the fix. A file the fix reverts to base is.
-- Test and documentation completeness is judged on those files alone, so a fix that changes code needs its own test update and documentation update.
+- The earlier branch change, from the merge base of base and the earlier head to the earlier head, is applied to the merge base of base and head, as `git merge-tree --write-tree --merge-base=<earlier merge base> <merge base> <earlier head>` does. The result is what head would be if the fix had changed nothing. Changes that came from base through a rebase or a merge are already in head's merge base, so they match on both sides and never count.
+- A file is in the fix when head differs from that result at the path, or when applying the earlier change conflicts there, so a fix that only moves an added line is in the fix, and so is a file the fix reverts to base. A file that only base changed isn't. When a rebase or merge resolved an overlapping change by hand, Git reports a conflict and the file is listed.
+- Code, test, and documentation completeness is judged on those files alone, so a fix that changes code needs its own test update and documentation update.
+- Maintainer review required still lists every rule file the branch changes from its merge base with base, whether or not the fix touched it, because a maintainer approves the whole pull request in every round.
 
-An unknown `--since` revision fails like an unknown `--base`. A fix with no changes reports `No files changed.`
+An unknown `--since` revision fails like an unknown `--base`. A fix with no changes reports `The fix changed no files.`
 
 ## Read the report
 
