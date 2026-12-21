@@ -251,32 +251,61 @@ installed_toolchain() {
 }
 
 # Fails unless dev's Cargo settings replace crates.io, through `[source.crates-io] replace-with`,
-# with a source they define by its location, so `cargo fetch` reaches only that source and never
-# falls back to crates.io. The acceptance check reads the settings as TOML, checks the same rule,
-# and copies them in rewritten in canonical form: standard table headers with bare keys,
+# with a sparse registry they define, replace no other source, and set only [source],
+# [registries], [registry], [http] and [net], so `cargo fetch` reaches only that registry and the
+# crates it fetches stay usable once the settings are removed. A directory, local-registry, git,
+# or git-index registry source is refused: only a sparse registry's cache can be linked under
+# crates.io's name. The acceptance check reads the settings as TOML, checks the same rule, and
+# copies them in rewritten in canonical form: standard table headers with bare keys,
 # `key = value` lines, and no multi-line strings. This check reads only that form, so run
 # directly it needs settings written that way; it refuses any other form.
 configured_source() {
-    local config=$HOME/.cargo/config.toml line section="" name="" located=" "
+    local config=$HOME/.cargo/config.toml line section="" top name="" sparse=" " other=" "
     local header='^\[([A-Za-z0-9_.-]+)\]$'
+    local tables=' source registries registry http net '
     local replacement='^replace-with = "([A-Za-z0-9_-]+)"$'
+    local registry='^registry = ("sparse\+https?://([^"\\]|\\.)+"|'"'sparse\+https?://[^']+'"')$'
     local location='^(registry|directory|local-registry|git) = ("([^"\\]|\\.)+"|'"'[^']+'"')$'
+    local discarded="Use an input cache for vendored crates, or settings in the canonical form the acceptance check writes."
     if [[ -f $config ]]; then
         # Read in bash because the images have no awk.
         while IFS= read -r line || [[ -n $line ]]; do
             if [[ $line =~ $header ]]; then
                 section=${BASH_REMATCH[1]}
+                if [[ $tables != *" ${section%%.*} "* ]]; then
+                    echo "The Cargo settings set [$section], which the build image's cargo commands don't read; they may only choose where cargo fetch gets the locked crates. $discarded" >&2
+                    exit 1
+                fi
             elif [[ $line == '['* ]]; then
-                section=""
+                # A header with a quoted key, such as a source named with a space, which can't
+                # be the bare-named replacement.
+                top=${line#\[} top=${top%%[.\]]*}
+                if [[ $line == '[['* || $tables != *" $top "* ]]; then
+                    echo "The Cargo settings set $line, which the build image's cargo commands don't read; they may only choose where cargo fetch gets the locked crates. $discarded" >&2
+                    exit 1
+                fi
+                section=$top.?
+            elif [[ -z $section && -n $line ]]; then
+                echo "The Cargo settings hold $line outside the tables that choose where cargo fetch gets the locked crates. $discarded" >&2
+                exit 1
+            elif [[ $line == 'replace-with = '* && $section == source.* && $section != source.crates-io ]]; then
+                echo "The Cargo settings replace the source ${section#source.}, but provisioning keeps only the replacement of crates.io. $discarded" >&2
+                exit 1
             elif [[ $section == source.crates-io && $line =~ $replacement ]]; then
                 name=${BASH_REMATCH[1]}
+            elif [[ $section == source.* && $line =~ $registry ]]; then
+                sparse+="$section "
             elif [[ $section == source.* && $line =~ $location ]]; then
-                located+="$section "
+                other+="$section "
             fi
         done < "$config"
     fi
-    if [[ -z $name || $name == crates-io || $located != *" source.$name "* ]]; then
+    if [[ -z $name || $name == crates-io || ( $sparse != *" source.$name "* && $other != *" source.$name "* ) ]]; then
         echo "The Cargo settings don't replace crates.io with a source they define, so cargo fetch would reach crates.io. Name the source with [source.crates-io] replace-with, written in the canonical form the acceptance check writes, or use an input cache." >&2
+        exit 1
+    fi
+    if [[ $sparse != *" source.$name "* || $other == *" source.$name "* ]]; then
+        echo "The Cargo settings replace crates.io with $name, which isn't a sparse registry (registry = \"sparse+https://...\"). Provisioning removes the settings after cargo fetch, and only a sparse registry's crates stay usable offline. $discarded" >&2
         exit 1
     fi
 }

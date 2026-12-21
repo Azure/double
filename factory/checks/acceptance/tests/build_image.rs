@@ -1999,20 +1999,21 @@ fn the_crates_step_refuses_settings_that_keep_crates_io(stand_ins: &StandIns) {
     }
 }
 
-/// The check's preflight reads the Cargo settings as TOML, and `provision.sh crates` reads the
-/// copy the check gives it, so the two agree on every form TOML allows: an input either passes
-/// both and reaches only the configured registry, or the check refuses it before any engine
-/// command and the crates step, given the same text, refuses it too.
-fn both_settings_checks_agree(stand_ins: &StandIns) {
+/// The settings forms both checks read: each with whether it's accepted and, if not, a reason
+/// both checks give.
+fn settings_forms() -> Vec<(&'static str, String, bool, &'static str)> {
     let registry = format!("registry = \"sparse+https://{CONFIGURED}/index/\"");
-    let channel = stand_ins.pins.split_once('\t').unwrap().1;
-    let cases = [
+    let replace = "[source.crates-io]\nreplace-with = \"configured\"\n";
+    let vendored = "isn't a sparse registry";
+    let fetch_only = "where cargo fetch gets the locked crates";
+    let mut forms = vec![
         (
             "a bare key",
             format!(
                 "[source.crates-io]\nreplace-with = \"configured\"\n\n[source.configured]\n{registry}\n"
             ),
             true,
+            "",
         ),
         (
             "a single-quoted key",
@@ -2020,6 +2021,7 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
                 "[source.'crates-io']\nreplace-with = 'configured'\n\n[source.'configured']\n{registry}\n"
             ),
             true,
+            "",
         ),
         (
             "a double-quoted key",
@@ -2027,6 +2029,7 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
                 "[source.\"crates-io\"]\nreplace-with = \"configured\"\n\n[source.\"configured\"]\n{registry}\n"
             ),
             true,
+            "",
         ),
         (
             "dotted keys",
@@ -2034,6 +2037,7 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
                 "source.crates-io.replace-with = \"configured\"\nsource.configured.{registry}\n"
             ),
             true,
+            "",
         ),
         (
             "inline tables",
@@ -2041,11 +2045,36 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
                 "[source]\ncrates-io = {{ replace-with = \"configured\" }}\nconfigured = {{ {registry} }}\n"
             ),
             true,
+            "",
         ),
+        (
+            "fetch settings and an unused source with a quoted name",
+            format!(
+                "{replace}\n[source.configured]\n{registry}\n\n[source.\"a b\"]\n{registry}\n\n\
+                 [http]\ntimeout = 30\n\n[net]\nretry = 5\n"
+            ),
+            true,
+            "",
+        ),
+    ];
+    forms.extend(refused_settings_forms(
+        &registry, replace, vendored, fetch_only,
+    ));
+    forms
+}
+
+fn refused_settings_forms(
+    registry: &str,
+    replace: &str,
+    vendored: &'static str,
+    fetch_only: &'static str,
+) -> Vec<(&'static str, String, bool, &'static str)> {
+    vec![
         (
             "no replacement",
             format!("[source.configured]\n{registry}\n"),
             false,
+            "replace-with",
         ),
         (
             "an undefined replacement",
@@ -2053,9 +2082,77 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
                 "[source.crates-io]\nreplace-with = \"mirror\"\n\n[source.configured]\n{registry}\n"
             ),
             false,
+            "replace-with",
         ),
-    ];
-    for (case, text, accepted) in cases {
+        (
+            "a directory source",
+            format!("{replace}\n[source.configured]\ndirectory = \"vendor\"\n"),
+            false,
+            vendored,
+        ),
+        (
+            "a local registry",
+            format!("{replace}\n[source.configured]\nlocal-registry = \"registry\"\n"),
+            false,
+            vendored,
+        ),
+        (
+            "a git source",
+            format!("{replace}\n[source.configured]\ngit = \"https://{CONFIGURED}/crates\"\n"),
+            false,
+            vendored,
+        ),
+        (
+            "a git-index registry",
+            format!("{replace}\n[source.configured]\nregistry = \"https://{CONFIGURED}/index\"\n"),
+            false,
+            vendored,
+        ),
+        (
+            "a sparse registry beside a directory",
+            format!("{replace}\n[source.configured]\n{registry}\ndirectory = \"vendor\"\n"),
+            false,
+            vendored,
+        ),
+        (
+            "a second replacement",
+            format!(
+                "{replace}\n[source.configured]\n{registry}\n\n\
+                 [source.other]\nreplace-with = \"configured\"\n"
+            ),
+            false,
+            "replacement of crates.io",
+        ),
+        (
+            "a build setting",
+            format!("{replace}\n[source.configured]\n{registry}\n\n[build]\njobs = 1\n"),
+            false,
+            fetch_only,
+        ),
+        (
+            "a top-level value",
+            format!("net = 1\n{replace}\n[source.configured]\n{registry}\n"),
+            false,
+            fetch_only,
+        ),
+        (
+            "an array of tables",
+            format!("{replace}\n[source.configured]\n{registry}\n\n[[http]]\ntimeout = 30\n"),
+            false,
+            fetch_only,
+        ),
+    ]
+}
+
+/// The check's preflight reads the Cargo settings as TOML, and `provision.sh crates` reads the
+/// copy the check gives it, so the two agree on every form TOML allows: an input either passes
+/// both and reaches only the configured registry, or the check refuses it before any engine
+/// command and the crates step, given the same text, refuses it too, for the same reason. Only a
+/// sparse registry that replaces crates.io survives into the build image, and the file may set
+/// only where cargo fetch gets the locked crates.
+fn both_settings_checks_agree(stand_ins: &StandIns) {
+    let channel = stand_ins.pins.split_once('\t').unwrap().1;
+    for (case, text, accepted, reason) in settings_forms() {
         let dir = scripted(stand_ins);
         let settings = stand_ins.dir.join("forms.toml");
         fs::write(&settings, &text).unwrap();
@@ -2078,6 +2175,11 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
                 checked.commands
             );
             assert_eq!(reached, "", "{case}");
+            assert!(
+                checked.stderr.contains(reason),
+                "{case}: refused for another reason: {}",
+                checked.stderr
+            );
             text.clone()
         };
         let (code, stderr, _) =
@@ -2086,6 +2188,10 @@ fn both_settings_checks_agree(stand_ins: &StandIns) {
             code == Some(0),
             accepted,
             "{case}: the crates step disagrees with the check on {given:?}: {stderr}"
+        );
+        assert!(
+            stderr.contains(reason),
+            "{case}: the crates step refused for another reason: {stderr}"
         );
         let _ = fs::remove_dir_all(&dir);
     }

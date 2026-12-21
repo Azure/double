@@ -473,14 +473,7 @@ impl Sources {
                  DOUBLE_INPUT_CACHE to a filled input cache",
             )?);
             let text = fs::read(&config).map_err(|e| format!("{}: {e}", config.display()))?;
-            let text = canonical(&text).map_err(|why| {
-                format!(
-                    "{}: {why}, so cargo would fetch from crates.io; --build-image fetches the \
-                     locked crates only from the source that `[source.crates-io] replace-with` \
-                     names and the file defines",
-                    config.display()
-                )
-            })?;
+            let text = canonical(&text).map_err(|why| format!("{}: {why}", config.display()))?;
             return Ok(Self {
                 cache: None,
                 config: Some(text),
@@ -515,23 +508,47 @@ impl Sources {
     }
 }
 
+/// The tables a Cargo settings file for `--build-image` may set: those that choose where and how
+/// `cargo fetch` gets the locked crates. Provisioning removes the file after the fetch, and the
+/// cargo commands run with the settings CI uses, so any other table would be read and discarded.
+const FETCH_TABLES: [&str; 5] = ["source", "registries", "registry", "http", "net"];
+
+/// The schemes of the one source kind whose fetched crates survive into the build image: a sparse
+/// registry, whose cache provisioning links under crates.io's name before it removes the settings.
+const SPARSE: [&str; 2] = ["sparse+http://", "sparse+https://"];
+
 /// The Cargo settings `text` in the canonical form the check copies into the image, after
-/// checking that they replace crates.io, through `[source.crates-io] replace-with`, with a source
-/// they define by its location. The check is the one reader of the settings' TOML: it accepts
-/// any form TOML allows, quoted keys, dotted keys, and inline tables included, and writes the
-/// whole document back with bare keys where TOML allows them, standard tables, and no
-/// multi-line strings, the only form `provision.sh crates` reads.
+/// checking that they replace crates.io, through `[source.crates-io] replace-with`, with a sparse
+/// registry they define, replace no other source, and set only the tables in `FETCH_TABLES`. A
+/// directory, local-registry, git, or git-index registry source is refused: provisioning removes
+/// the settings after `cargo fetch`, and only a sparse registry's crates stay usable offline under
+/// crates.io's name. The check is the one reader of the settings' TOML: it accepts any form TOML
+/// allows, quoted keys, dotted keys, and inline tables included, and writes the whole document
+/// back with bare keys where TOML allows them, standard tables, and no multi-line strings, the
+/// only form `provision.sh crates` reads.
 fn canonical(text: &[u8]) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(text).map_err(|e| format!("it isn't text: {e}"))?;
     let table: toml::Table = text
         .parse()
         .map_err(|e| format!("it isn't Cargo settings: {e}"))?;
+    if let Some((key, _)) = table
+        .iter()
+        .find(|(key, value)| !FETCH_TABLES.contains(&key.as_str()) || !value.is_table())
+    {
+        return Err(format!(
+            "it sets `{key}`, which the build image's cargo commands don't read: the file may \
+             only choose where cargo fetch gets the locked crates, with {}",
+            FETCH_TABLES.map(|table| format!("[{table}]")).join(", ")
+        ));
+    }
     let sources = table.get("source").and_then(toml::Value::as_table);
+    let keeps = "so cargo would fetch from crates.io; --build-image fetches the locked crates only \
+                 from the source that `[source.crates-io] replace-with` names and the file defines";
     let name = sources
         .and_then(|sources| sources.get("crates-io"))
         .and_then(|crates_io| crates_io.get("replace-with"))
         .and_then(toml::Value::as_str)
-        .ok_or("it doesn't replace crates.io")?;
+        .ok_or_else(|| format!("it doesn't replace crates.io, {keeps}"))?;
     if name.is_empty()
         || !name
             .chars()
@@ -541,22 +558,51 @@ fn canonical(text: &[u8]) -> Result<Vec<u8>, String> {
             "it replaces crates.io with the source {name:?}, whose name isn't a bare TOML key"
         ));
     }
-    let defined = sources
+    if let Some(other) = sources.into_iter().flatten().find_map(|(source, value)| {
+        (source != "crates-io" && value.get("replace-with").is_some()).then_some(source)
+    }) {
+        return Err(format!(
+            "it replaces the source {other}, but provisioning keeps only the replacement of \
+             crates.io"
+        ));
+    }
+    let source = sources
         .and_then(|sources| sources.get(name))
         .and_then(toml::Value::as_table)
-        .is_some_and(|source| {
-            ["registry", "directory", "local-registry", "git"]
-                .iter()
-                .any(|key| {
-                    source
-                        .get(*key)
-                        .and_then(toml::Value::as_str)
-                        .is_some_and(|location| !location.is_empty())
-                })
-        });
-    if name == "crates-io" || !defined {
+        .filter(|_| name != "crates-io");
+    let located = |key: &str| {
+        source
+            .and_then(|source| source.get(key))
+            .and_then(toml::Value::as_str)
+            .is_some_and(|location| !location.is_empty())
+    };
+    if !["registry", "directory", "local-registry", "git"]
+        .iter()
+        .any(|key| located(key))
+    {
         return Err(format!(
-            "it replaces crates.io with the source {name}, which it doesn't define"
+            "it replaces crates.io with the source {name}, which it doesn't define, {keeps}"
+        ));
+    }
+    let sparse = source
+        .and_then(|source| source.get("registry"))
+        .and_then(toml::Value::as_str)
+        .is_some_and(|url| {
+            SPARSE
+                .iter()
+                .any(|scheme| url.len() > scheme.len() && url.starts_with(scheme))
+        });
+    if !sparse
+        || ["directory", "local-registry", "git"]
+            .iter()
+            .any(|key| located(key))
+    {
+        return Err(format!(
+            "it replaces crates.io with the source {name}, which isn't a sparse registry \
+             (`registry = \"sparse+https://...\"`): provisioning removes the settings after \
+             cargo fetch, and only a sparse registry's crates stay usable offline in the build \
+             image; for vendored crates, set DOUBLE_INPUT_CACHE to an input cache filled with \
+             cargo xtask input-cache instead"
         ));
     }
     let written = toml::to_string(&table).map_err(|e| format!("it can't be rewritten: {e}"))?;
