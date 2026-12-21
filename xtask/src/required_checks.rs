@@ -215,4 +215,56 @@ jobs:
 
         assert!(error.contains("github.ref"), "{error}");
     }
+
+    /// The portal job runs the image's checks as three groups side by side. Together the groups
+    /// run every command that the image runs by default, so a check added to the image can't go
+    /// missing from the pull request checks. `xtask/tests/portal_check_script.rs` runs the script.
+    #[test]
+    fn the_portal_job_runs_every_command_of_the_portal_check_image() {
+        let root = crate::workspace_root();
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).expect("readable");
+        let image = read("portal/Containerfile.test");
+        let command = image
+            .lines()
+            .find_map(|line| line.strip_prefix("CMD [\"sh\", \"-ec\", \""))
+            .and_then(|rest| rest.strip_suffix("\"]"))
+            .expect("the image's command is one sh -ec line");
+        assert!(
+            read(WORKFLOW).contains(
+                "run: bash xtask/ci/portal-check.sh \"$PORTAL_CHECK_IMAGE\" \"$RUNNER_TEMP\""
+            ),
+            "the portal job runs the script"
+        );
+        let script = read("xtask/ci/portal-check.sh");
+        let list = script
+            .split_once("commands=(\n")
+            .and_then(|(_, rest)| rest.split_once("\n)\n"))
+            .map(|(list, _)| list)
+            .expect("the script lists its groups in `commands`");
+        let listed: Vec<Vec<&str>> = list
+            .lines()
+            .map(|line| line.trim().trim_matches('"').split(" && ").collect())
+            .collect();
+        // The build rewrites the generated extension files, so the check of the checked-in ones
+        // has to come first in its group.
+        for group in &listed {
+            if let Some(check) = group
+                .iter()
+                .position(|run| *run == "npm run check:extensions-dist")
+            {
+                let build = group.iter().position(|run| *run == "npm run build");
+                assert!(build.is_none_or(|build| check < build), "{group:?}");
+            }
+        }
+        let groups: Vec<&str> = listed.into_iter().flatten().collect();
+
+        let steps: Vec<&str> = command.split(" && ").collect();
+        assert!(steps.len() >= 5, "{steps:?}");
+        for step in steps {
+            assert!(
+                groups.contains(&step),
+                "the portal job doesn't run `{step}`: {groups:?}"
+            );
+        }
+    }
 }

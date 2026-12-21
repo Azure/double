@@ -42,6 +42,10 @@ pub(super) const ALLOWED: &[(&str, &str)] = &[
         "It reads the base image and Rust toolchain that a Containerfile build needs, so it runs where Rust isn't installed yet: before the dev container exists, and in workflow steps that build images or pass the values to the release job.",
     ),
     (
+        "xtask/ci/portal-check.sh",
+        "It starts the portal check image's containers on the CI runner, in a job that builds no Rust, so a task would add a build of xtask to the job the script shortens.",
+    ),
+    (
         "xtask/ci/prepare.sh",
         "It installs the Rust toolchain, so it runs before Rust is installed.",
     ),
