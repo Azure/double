@@ -96,6 +96,303 @@ describe("reading a service document", () => {
     for (const entry of parsed.entries) assert.doesNotMatch(entry.reason ?? "", /Details|coverage-details/, entry.id);
   });
 
+  test("a matrix with one table per protocol is read whole, and a scenario in two tables is one record", () => {
+    const page = [
+      "<!-- coverage-matrix:start -->",
+      "Over `amqp`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `send-message` | Supported | Required. Acceptance: not run. |",
+      "| `rg-delete` | Supported | Required. Acceptance: not run. |",
+      "",
+      "Over `http`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `rg-delete` | Supported | Required. Acceptance: not run. |",
+      "| `list-queues` | Not implemented | Paging is undefined. Source: https://example.test/paging. |",
+      "",
+      "Not tied to one protocol:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| Scenarios need roles. | Unsupported | Not modeled. Sources: https://example.test/roles |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    assert.deepEqual(read.entries.map((entry) => entry.id).sort(), ["list-queues", "rg-delete", "scenarios-need-roles", "send-message"]);
+  });
+
+  test("an operation another service provides keeps a row for each protocol, while a scenario copied across tables is one record", () => {
+    const create = "| `CREATE` | Provided by [Fictional Files](../files/README.md) | Fictional Files serves this operation; this service's build doesn't implement it. |";
+    const page = [
+      "<!-- coverage-matrix:start -->",
+      "Over `http`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      create,
+      "| `open-share` | Supported | Required. Acceptance: not run. |",
+      "",
+      "Over `smb`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      create,
+      "| `open-share` | Supported | Required. Acceptance: not run. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const provided = read.entries.filter((entry) => entry.reason?.startsWith("Provided by Fictional Files."));
+    assert.deepEqual(provided.map((entry) => entry.name).sort(), ["CREATE over http", "CREATE over smb"]);
+    assert.equal(new Set(provided.map((entry) => entry.id)).size, 2);
+    assert.equal(read.entries.filter((entry) => entry.id === "open-share").length, 1);
+  });
+
+  test("an operation another service provides keeps its row when the service's own operations matrix lists the same name", () => {
+    const page = [
+      "<!-- operations-matrix:start -->",
+      "| Operation | Plane | Source | Status | Evidence |",
+      "|---|---|---|---|---|",
+      "| `PUT /shares/{share}` (`CREATE`) | Data | https://example.test/create | Implemented | Tested. |",
+      "<!-- operations-matrix:end -->",
+      "",
+      "<!-- coverage-matrix:start -->",
+      "Over `smb`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `CREATE` | Provided by [Fictional Files](../files/README.md) | Fictional Files serves this operation; this service's build doesn't implement it. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const local = read.entries.filter((entry) => entry.request === "PUT /shares/{share}");
+    assert.deepEqual(local.map((entry) => [entry.name, entry.state]), [["CREATE", "emulated"]]);
+    const provided = read.entries.filter((entry) => entry.reason?.startsWith("Provided by Fictional Files."));
+    assert.deepEqual(provided.map((entry) => [entry.name, entry.state]), [["CREATE over smb", "discovered"]]);
+    assert.notEqual(provided[0].id, local[0].id);
+  });
+
+  const sharesMatrix = (operation) => [
+    "<!-- operations-matrix:start -->",
+    "| Operation | Plane | Source | Status | Evidence |",
+    "|---|---|---|---|---|",
+    operation,
+    "<!-- operations-matrix:end -->",
+    "",
+  ];
+
+  test("an unsupported row named like a local operation keeps its own row and reason", () => {
+    const page = [
+      ...sharesMatrix("| `PUT /shares/{share}` (`create`) | Data | https://example.test/create | Implemented | Tested. |"),
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| Create | Unsupported | Creating with a template isn't modeled. Source: https://example.test/template |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const ids = read.entries.map((entry) => entry.id);
+    assert.equal(new Set(ids).size, ids.length, ids.join(", "));
+    const unsupported = read.entries.filter((entry) => entry.reason === "Creating with a template isn't modeled.");
+    assert.equal(unsupported.length, 1, ids.join(", "));
+    assert.equal(unsupported[0].state, "discovered");
+    assert.deepEqual(read.entries.filter((entry) => entry.request).map((entry) => [entry.id, entry.state]), [["create", "emulated"]]);
+  });
+
+  test("an unsupported row not tied to one protocol reads as it does in a matrix of one table, and a row under another protocol stays its own", () => {
+    const page = (coverage) => [
+      ...sharesMatrix("| `PUT /shares/{share}` (`create`) | Data | https://example.test/create | Not implemented | Out of scope. |"),
+      "<!-- coverage-matrix:start -->",
+      ...coverage,
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const row = "| `create` | Unsupported | No use case creates a share. Source: https://example.test/create |";
+    const header = ["| Behavior | Status | Evidence or reason |", "|---|---|---|"];
+    const single = parseDocument(page([...header, row]), RULES);
+    const mixed = parseDocument(page(["Over `smb`:", "", ...header, "| `open-share` | Supported | Required. Acceptance: not run. |", "", "Not tied to one protocol:", "", ...header, row]), RULES);
+    for (const read of [single, mixed]) {
+      assert.deepEqual(read.problems, []);
+      const create = read.entries.filter((entry) => entry.id.startsWith("create"));
+      assert.deepEqual(create.map((entry) => [entry.id, entry.request]), [["create", "PUT /shares/{share}"]]);
+    }
+    const other = parseDocument(page(["Over `smb`:", "", ...header, row]), RULES);
+    assert.deepEqual(other.problems, []);
+    const create = other.entries.filter((entry) => entry.id.startsWith("create"));
+    assert.equal(create.length, 2, create.map((entry) => entry.id).join(", "));
+    assert.equal(new Set(create.map((entry) => entry.id)).size, 2);
+    assert.deepEqual(create.filter((entry) => !entry.request).map((entry) => entry.reason), ["No use case creates a share."]);
+  });
+
+  test("a delegated row with the exact ID of a local operation gets an ID of its own", () => {
+    const page = [
+      ...sharesMatrix("| `PUT /shares/{share}` (`create`) | Data | https://example.test/create | Implemented | Tested. |"),
+      "<!-- coverage-matrix:start -->",
+      "Over `smb`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `create` | Provided by [Fictional Files](../files/README.md) | Fictional Files serves this operation; this service's build doesn't implement it. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const ids = read.entries.map((entry) => entry.id);
+    assert.equal(ids.length, 2);
+    assert.equal(new Set(ids).size, 2, ids.join(", "));
+    assert.equal(read.entries.find((entry) => entry.request === "PUT /shares/{share}").id, "create");
+  });
+
+  test("a scenario shown only under another protocol keeps its row and its pass, and the same-named HTTP operation keeps its own result", () => {
+    const page = [
+      ...sharesMatrix("| `PUT /shares/{share}` (`create`) | Data | https://example.test/create | Implemented | Tested. |"),
+      "<!-- coverage-matrix:start -->",
+      "Over `http`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `open-share` | Supported | Required. Acceptance: passed with http-client 1.0 on runner web. |",
+      "",
+      "Over `smb`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `create` | Supported | Required. Acceptance: passed with smb-client 2.0 on runner files. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const local = read.entries.filter((entry) => entry.request === "PUT /shares/{share}");
+    assert.deepEqual(local.map((entry) => entry.acceptance), [{ result: "not-recorded", clients: [] }]);
+    const smb = read.entries.filter((entry) => !entry.request && entry.acceptance.clients.includes("smb-client 2.0"));
+    assert.equal(smb.length, 1);
+    assert.equal(smb[0].state, "emulated");
+    assert.notEqual(smb[0].id, local[0].id);
+  });
+
+  test("a scenario in the HTTP table, or in a matrix of one table, still joins the HTTP operation it names", () => {
+    const supported = "| `create` | Supported | Required. Acceptance: passed with http-client 1.0 on runner web. |";
+    const operation = sharesMatrix("| `PUT /shares/{share}` (`create`) | Data | https://example.test/create | Implemented | Tested. |");
+    const header = ["| Behavior | Status | Evidence or reason |", "|---|---|---|"];
+    const pages = {
+      single: [...operation, "<!-- coverage-matrix:start -->", ...header, supported, "<!-- coverage-matrix:end -->"],
+      tables: [...operation, "<!-- coverage-matrix:start -->", "Over `http`:", "", ...header, supported, "", "Over `smb`:", "", ...header, supported, "<!-- coverage-matrix:end -->"],
+    };
+    for (const [label, lines] of Object.entries(pages)) {
+      const read = parseDocument(lines.join("\n"), RULES);
+      assert.deepEqual(read.problems, [], label);
+      assert.deepEqual(read.entries.map((entry) => [entry.id, entry.acceptance]), [["create", { result: "passed", clients: ["http-client 1.0"] }]], label);
+    }
+  });
+
+  test("a scenario that shares its ID with a versioned HTTP operation keeps its case versions under an ID no operation row uses", () => {
+    const page = [
+      "Serves API versions `7.4` and `7.5`.",
+      "",
+      ...sharesMatrix("| `PUT /shares/{share}` (`create`) | Data | https://example.test/create | Implemented | Tested. |"),
+      "<!-- coverage-matrix:start -->",
+      "Over `smb`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `create` | Supported | Required. Acceptance: not run. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const pack = { scenarios: [{ case: { id: "create", api_version: "7.4" } }] };
+    const entries = applyCaseVersions(parseDocument(page, RULES).entries, pack);
+    const ids = entries.map((entry) => entry.id);
+    assert.equal(new Set(ids).size, ids.length, ids.join(", "));
+    assert.deepEqual(entries.filter((entry) => entry.request).map((entry) => entry.id), ["create@7.4", "create@7.5"]);
+    const scenario = entries.filter((entry) => !entry.request);
+    assert.deepEqual(scenario.map((entry) => entry.apiVersion), ["7.4"]);
+  });
+
+  test("a delegated row named like a local scenario takes none of the scenario's case versions", () => {
+    const page = [
+      "<!-- coverage-matrix:start -->",
+      "Over `http`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `create` | Supported | Required. Acceptance: not run. |",
+      "",
+      "Over `smb`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `create` | Provided by [Fictional Files](../files/README.md) | Fictional Files serves this operation; this service's build doesn't implement it. |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const pack = { scenarios: [{ case: { id: "create", api_version: "7.4, 7.5" } }] };
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const entries = applyCaseVersions(read.entries, pack);
+    const delegated = entries.filter((entry) => entry.reason?.startsWith("Provided by Fictional Files."));
+    assert.equal(delegated.length, 1, entries.map((entry) => entry.id).join(", "));
+    assert.ok(!delegated[0].id.includes("@"), delegated[0].id);
+    assert.equal(delegated[0].apiVersion, read.entries.find((entry) => entry.reason?.startsWith("Provided by")).apiVersion);
+    assert.notEqual(delegated[0].apiVersion, "7.4");
+    const local = entries.filter((entry) => entry.state === "emulated");
+    assert.deepEqual(local.map((entry) => [entry.id, entry.apiVersion]), [["create@7.4", "7.4"], ["create@7.5", "7.5"]]);
+
+    // Alone, the delegated row gets the bare ID, and still takes no case versions.
+    const alone = page.split("\n").filter((line) => !line.includes("| `create` | Supported")).join("\n");
+    const only = applyCaseVersions(parseDocument(alone, RULES).entries, pack);
+    assert.deepEqual(only.map((entry) => [entry.id, entry.apiVersion]), [["create", null]]);
+  });
+
+  test("an unsupported row named like a scenario takes none of the scenario's case versions", () => {
+    const page = [
+      "<!-- coverage-matrix:start -->",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      "| `create` | Supported | Required. Acceptance: not run. |",
+      "| `create` | Not implemented | Planned. Source: https://example.test/create |",
+      "| Create | Unsupported | Creating with a template isn't modeled. Source: https://example.test/template |",
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    const pack = { scenarios: [{ case: { id: "create", api_version: "7.4, 7.5" } }] };
+    const read = parseDocument(page, RULES);
+    assert.deepEqual(read.problems, []);
+    const entries = applyCaseVersions(read.entries, pack);
+    const unsupported = entries.filter((entry) => entry.reason === "Creating with a template isn't modeled.");
+    assert.equal(unsupported.length, 1, entries.map((entry) => entry.id).join(", "));
+    assert.ok(!unsupported[0].id.includes("@"), unsupported[0].id);
+    assert.equal(unsupported[0].apiVersion, read.entries.find((entry) => entry.reason === unsupported[0].reason).apiVersion);
+    const scenarios = entries.filter((entry) => entry.state === "emulated" || entry.reason === "Planned.");
+    assert.deepEqual(scenarios.map((entry) => entry.apiVersion), ["7.4", "7.5", "7.4", "7.5"]);
+  });
+
+  test("rows with the same label but different reasons are kept, in one table or across protocol tables", () => {
+    const limit = "| Limits | Unsupported | Throttling isn't modeled. Source: https://example.test/limits |";
+    const quota = "| Limits | Unsupported | Quotas aren't modeled. Source: https://example.test/quotas |";
+    const single = ["<!-- coverage-matrix:start -->", "| Behavior | Status | Evidence or reason |", "|---|---|---|", limit, quota, "<!-- coverage-matrix:end -->"].join("\n");
+    const reasons = (page) => parseDocument(page, RULES).entries.map((entry) => entry.reason).sort();
+    assert.deepEqual(reasons(single), ["Quotas aren't modeled.", "Throttling isn't modeled."]);
+    const named = [
+      "<!-- coverage-matrix:start -->",
+      "Over `amqp`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      limit,
+      "",
+      "Over `http`:",
+      "",
+      "| Behavior | Status | Evidence or reason |",
+      "|---|---|---|",
+      limit,
+      quota,
+      "<!-- coverage-matrix:end -->",
+    ].join("\n");
+    assert.deepEqual(reasons(named), ["Quotas aren't modeled.", "Throttling isn't modeled."]);
+  });
+
   test("a status the generator doesn't write, or a table that isn't the generated one, is reported and not read", () => {
     const row = (status) => [
       "<!-- coverage-matrix:start -->",

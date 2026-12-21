@@ -29,9 +29,35 @@ fn scope_with_pages(pages: &[&str]) -> Value {
 
 /// The coverage matrix `prompts --coverage-matrix` prints from the fixture inputs, with each of
 /// `replaced` in place of its fixture.
-fn generated(tree: &Tree, replaced: &[(&str, &Value)]) -> (Option<i32>, String) {
+pub(crate) fn generated(tree: &Tree, replaced: &[(&str, &Value)]) -> (Option<i32>, String) {
     let result = matrix_run(tree, replaced);
     (result.code, result.stdout)
+}
+
+/// [`generated`] for a run that started under `contract`.
+pub(crate) fn generated_under(
+    tree: &Tree,
+    contract: &str,
+    replaced: &[(&str, &Value)],
+) -> (Option<i32>, String) {
+    let result = matrix_run_with(tree, replaced, &["--contract", contract]);
+    (result.code, result.stdout)
+}
+
+/// Writes `matrix` into the fixture page between its coverage markers, and returns the docs
+/// output that records its hash.
+pub(crate) fn with_matrix(tree: &Tree, matrix: &str) -> Value {
+    let page = fs::read_to_string(tree.work().join(DOC)).unwrap();
+    let start = page.find("<!-- coverage-matrix:start -->\n").unwrap() + 31;
+    let end = page.find("<!-- coverage-matrix:end -->").unwrap();
+    fs::write(
+        tree.work().join(DOC),
+        format!("{}{matrix}{}", &page[..start], &page[end..]),
+    )
+    .unwrap();
+    let mut docs = fixture(STEP);
+    docs["matrix_sha256"] = json!(sha256(matrix.as_bytes()));
+    docs
 }
 
 /// The full result of `prompts --coverage-matrix` from the fixture inputs, with each of

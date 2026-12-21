@@ -35,6 +35,13 @@
             "description": "The protocol's published contract the crate follows, or \"unknown\" when none exists.",
             "anyOf": [{ "$ref": "common.schema.json#/$defs/https_url" }, { "const": "unknown" }]
           },
+          "contracts": {
+            "description": "Every public contract the crate follows, `contract` included, when the scope gives the protocol's operations more than one.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "common.schema.json#/$defs/https_url" }
+          },
           "dependencies": {
             "description": "Each registry package this step's change adds to Cargo.lock for the crate, with its license and maintainer checked.",
             "type": "array",

@@ -243,6 +243,28 @@ fn authorized_reference_holds_until_its_result() {
     assert_eq!(reused, ["select-scope", "discover-behavior"]);
 }
 
+/// A scope the check rejects, such as one with an operation over a protocol that publishes no
+/// contract, returns to scope selection rather than discovery. The next scope, with the client's
+/// documented alternative, goes on through the build.
+#[test]
+fn rejected_scope_returns_to_scope_selection() {
+    let walk = Walk::new("service-build", "service-rescope", &[], SERVICE_INPUTS);
+    assert_eq!(walk.next()["step"], "select-scope");
+    let unpublished = json!({ "official_implementation": false, "protocol": "unpublished" });
+    walk.submit("select-scope", &unpublished, false);
+    let order = walk.dispatches(&agent_outputs());
+    assert_eq!(order.len(), SERVICE_AGENTS.len());
+    let transitions = walk.transitions();
+    assert_eq!(
+        transitions[..2],
+        [
+            edge("select-scope", "select-scope", false, false),
+            edge("select-scope", "discover-behavior", true, false),
+        ],
+        "{transitions:?}"
+    );
+}
+
 /// A builder that disputes a locked expectation holds the run for scenario review; it gets no
 /// repair task and the run doesn't go on to evaluation.
 #[test]

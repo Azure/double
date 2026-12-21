@@ -309,6 +309,36 @@ pub(crate) fn production_run_completes_without_a_reference() {
     let publish = prompt("publish-results");
     assert!(publish.contains("Record in `transports`"), "{publish}");
     assert!(!publish.contains("Leave out `transports`"), "{publish}");
+    assert!(discover.contains("Record under `left_out`"), "{discover}");
+    assert!(
+        scope.contains("give the protocol's public contract as an `https://` URL"),
+        "{scope}"
+    );
+    let docs = prompt("write-service-docs");
+    assert!(
+        docs.contains(&format!("--coverage-matrix --contract {contract} ")),
+        "{docs}"
+    );
+    // The crate step receives the scope whose public contract its builder is told to follow.
+    let crates = walk
+        .orders()
+        .into_iter()
+        .find(|order| order["step"] == "build-protocol-crates")
+        .unwrap();
+    let scope_input = crates["inputs"]["select-scope"].as_str().unwrap();
+    let crates = prompt("build-protocol-crates");
+    assert!(
+        crates.contains(&format!("The scope, with each selected operation's protocol and the public contract it follows: `{scope_input}`")),
+        "{crates}"
+    );
+    assert!(
+        crates.contains("Implement the protocol from its public contracts, every `contract` that"),
+        "{crates}"
+    );
+    assert!(
+        !crates.contains("the `contract` discovery recorded for the transport: framing"),
+        "{crates}"
+    );
     let summary = walk.runner("rg-1", "summary", &[]);
     assert!(summary.contains("Terminal state: completed."), "{summary}");
 }
@@ -356,7 +386,7 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let current = fs::read_to_string(&workflow).unwrap();
     // The first workflow passed no contract and gave select-scope no use case to check against.
     let pinned = current
-        .replace(", --contract, \"15\"", "")
+        .replace(", --contract, \"16\"", "")
         .replace(", --input, use-case, \"{input:use-case}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
@@ -481,6 +511,65 @@ pub(crate) fn pinned_publication_skips_the_inventory() {
     assert!(!prompt.contains("Record in `transports`"), "{prompt}");
     assert!(prompt.contains("Leave out `transports`"), "{prompt}");
     assert!(prompt.contains("Copy the required count"), "{prompt}");
+}
+
+/// `workflow` with every step's validation passing `contract`.
+fn pinned_to(workflow: &str, contract: u32) -> String {
+    let flag = "--contract, \"";
+    let mut pinned = String::new();
+    let mut rest = workflow;
+    while let Some(at) = rest.find(flag) {
+        let start = at + flag.len();
+        let end = start + rest[start..].find('"').unwrap();
+        pinned.push_str(&rest[..start]);
+        pinned.push_str(&contract.to_string());
+        rest = &rest[end..];
+    }
+    pinned.push_str(rest);
+    assert_ne!(pinned, workflow, "{workflow}");
+    pinned
+}
+
+/// A run pinned to the contract 15 workflow dispatches the newer prompts with that contract's
+/// instructions: the docs step runs the matrix command with the run's contract, not the one the
+/// working copy's workflow passes, and scope and discovery aren't asked for what contract 16
+/// checks.
+pub(crate) fn pinned_run_gets_its_contract_instructions() {
+    let walk = Walk::new("walk-contract-15", &fixture("references"), &[]);
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let pinned = pinned_to(&current, 15);
+    fs::write(&workflow, &pinned).unwrap();
+    walk.start_builds_at(&commit_all(
+        &walk.tree.work(),
+        "Pin the contract 15 workflow",
+    ));
+    let out = checked(&walk.run("rg-7"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    let orders = walk.orders();
+    let prompt = |step: &str| {
+        let order = orders.iter().find(|order| order["step"] == step).unwrap();
+        fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
+    };
+    let docs = prompt("write-service-docs");
+    assert!(!docs.contains("{contract"), "{docs}");
+    assert!(
+        docs.contains("prompts --coverage-matrix --contract 15 "),
+        "{docs}"
+    );
+    let scope = prompt("select-scope");
+    assert!(!scope.contains("{contract"), "{scope}");
+    assert!(!scope.contains("protocol-contract-unknown"), "{scope}");
+    let discovery = prompt("discover-behavior");
+    assert!(!discovery.contains("{contract"), "{discovery}");
+    assert!(
+        !discovery.contains("Record under `left_out`"),
+        "{discovery}"
+    );
+    assert!(
+        discovery.contains("Record under `transports`"),
+        "{discovery}"
+    );
 }
 
 /// A run pinned to a workflow without the protocol crate step dispatches the newer build prompt
@@ -610,6 +699,10 @@ pub(crate) fn finished_run_gets_its_docs_from_its_record() {
     let prompt = fs::read_to_string(docs[0]["prompt"].as_str().unwrap()).unwrap();
     assert!(prompt.contains(heading), "{prompt}");
     assert!(!prompt.contains("{input:"), "{prompt}");
+    assert!(
+        prompt.contains("prompts --coverage-matrix --contract 14 "),
+        "{prompt}"
+    );
     let status = walk.runner("rg-old-docs", "status", &[]);
     assert!(status.contains("matrix-hash"), "{status}");
 

@@ -125,6 +125,13 @@ fn row_key(behavior: &str) -> &str {
 /// Each row that `details` names, by its first cell without code marks, ends its evidence cell
 /// with [`DETAILS_LINK`].
 ///
+/// From contract 16, when a scope operation speaks a protocol other than HTTP, `by_protocol` is
+/// set and the rows are organized by protocol:
+/// one table per protocol, in name order, each after a line that names it, then one for rows no
+/// scope operation ties to a protocol. A row whose operations speak more than one protocol
+/// appears in the table of each. A matrix for HTTP alone, or one for a run that started under
+/// contract 15 or earlier, is one table without that line.
+///
 /// A provider the registry doesn't list is a `provider-unregistered` defect; its row names the
 /// provider as given, without a link. A name in `details` that no row has is a
 /// `details-row-unknown` defect.
@@ -132,34 +139,42 @@ pub(crate) fn matrix(
     registry: &Registry,
     [scope, discovery, scenarios, build, acceptance]: [&Value; 5],
     details: &[String],
+    by_protocol: bool,
 ) -> (String, Vec<Defect>) {
     let (rows, mut defects) = rows(registry, [scope, discovery, scenarios, build, acceptance]);
-    let mut out = String::from("| Behavior | Status | Evidence or reason |\n|---|---|---|\n");
-    for (behavior, status, evidence) in &rows {
+    let mut lines = Vec::new();
+    for (protocols, behavior, status, evidence) in &rows {
         let link = if details.iter().any(|name| name == row_key(behavior)) {
             format!(" {DETAILS_LINK}")
         } else {
             String::new()
         };
-        let _ = writeln!(out, "| {behavior} | {status} | {evidence}{link} |");
+        lines.push((
+            protocols.clone(),
+            format!("| {behavior} | {status} | {evidence}{link} |\n"),
+        ));
     }
     for name in details {
         if !rows
             .iter()
-            .any(|(behavior, _, _)| row_key(behavior) == name)
+            .any(|(_, behavior, _, _)| row_key(behavior) == name)
         {
             defects.push(defect("details-row-unknown", name.as_str()));
         }
     }
-    (out, defects)
+    (tables(scope, lines, by_protocol), defects)
 }
 
-/// The matrix's rows as (behavior, status, evidence or reason) cells, in the order [`matrix`]
-/// gives them, and the providers the registry doesn't list.
+/// A matrix row: the protocols its operations speak, then its behavior, status, and evidence or
+/// reason cells.
+type Row = (BTreeSet<String>, String, String, String);
+
+/// The matrix's rows, in the order [`matrix`] gives them, and the providers the registry doesn't
+/// list.
 fn rows(
     registry: &Registry,
     [scope, discovery, scenarios, build, acceptance]: [&Value; 5],
-) -> (Vec<(String, String, String)>, Vec<Defect>) {
+) -> (Vec<Row>, Vec<Defect>) {
     let cases: BTreeMap<&str, &Value> = items(scenarios, "scenarios")
         .iter()
         .map(|entry| (text(&entry["case"], "id"), entry))
@@ -174,8 +189,14 @@ fn rows(
     let mut rows = Vec::new();
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
+        let scenario = cases.get(id);
+        let spoken = spoken(
+            registry,
+            scope,
+            discovery,
+            scenario.map_or(&[][..], |scenario| items(scenario, "covers")),
+        );
         if text(entry, "status") == "implemented" {
-            let scenario = cases.get(id);
             let required = scenario.is_some_and(|entry| entry["required"].as_bool() == Some(true));
             let need = if required { "Required" } else { "Optional" };
             let client = scenario
@@ -187,17 +208,28 @@ fn rows(
                 None => "not run".to_owned(),
             };
             let evidence = cell(&format!("{need}. Acceptance: {acceptance}."));
-            rows.push((format!("`{id}`"), "Supported".to_owned(), evidence));
+            rows.push((spoken, format!("`{id}`"), "Supported".to_owned(), evidence));
         } else {
             let reason = copied(text(entry, "reason"));
-            rows.push((format!("`{id}`"), "Not implemented".to_owned(), reason));
+            rows.push((
+                spoken,
+                format!("`{id}`"),
+                "Not implemented".to_owned(),
+                reason,
+            ));
         }
     }
     for (behavior, why) in unsupported(scope, scenarios) {
-        rows.push((behavior, "Unsupported".to_owned(), why));
+        let named = [Value::String(behavior.clone())];
+        rows.push((
+            spoken(registry, scope, discovery, &named),
+            behavior,
+            "Unsupported".to_owned(),
+            why,
+        ));
     }
     let mut defects = Vec::new();
-    for (operation, given) in provided(registry, scope, discovery) {
+    for (operation, protocol, given) in provided(registry, scope, discovery) {
         let (status, service) = provider_cell(registry, &given).unwrap_or_else(|| {
             defects.push(defect(
                 "provider-unregistered",
@@ -206,12 +238,98 @@ fn rows(
             (format!("Provided by {given}"), given.clone())
         });
         rows.push((
+            BTreeSet::from([protocol]),
             format!("`{operation}`"),
             status,
             format!("{service} serves this operation; this service's build doesn't implement it."),
         ));
     }
     (rows, defects)
+}
+
+/// The header of each matrix table.
+const HEADER: &str = "| Behavior | Status | Evidence or reason |\n|---|---|---|\n";
+
+/// The protocols of the scope operations `names` names, or none when it names none. A name this
+/// service answers stays this service's, as the scenarios check holds, so an operation another
+/// service provides under the same name in another protocol doesn't add its protocol.
+fn spoken(
+    registry: &Registry,
+    scope: &Value,
+    discovery: &Value,
+    names: &[Value],
+) -> BTreeSet<String> {
+    let operations = items(scope, "operations");
+    let mut protocols = BTreeSet::new();
+    for given in names.iter().filter_map(Value::as_str) {
+        let matching: Vec<&Value> = operations
+            .iter()
+            .filter(|operation| {
+                let name = text(operation, "name");
+                given == name || given.trim_matches('`') == name || cell(name) == given
+            })
+            .collect();
+        let answered: Vec<&Value> = matching
+            .iter()
+            .copied()
+            .filter(|operation| {
+                crate::external::provider(operation, Some(discovery), registry).is_none()
+            })
+            .collect();
+        let chosen = if answered.is_empty() {
+            matching
+        } else {
+            answered
+        };
+        protocols.extend(
+            chosen
+                .into_iter()
+                .map(|operation| crate::scope::protocol(operation).to_owned()),
+        );
+    }
+    protocols
+}
+
+/// The matrix from its `(protocols, row)` pairs: one table when `by_protocol` is unset or every
+/// scope operation speaks HTTP, otherwise one table per protocol after a line that names it, holding each row whose
+/// operations speak it, and last the rows no scope operation ties to a protocol.
+fn tables(scope: &Value, rows: Vec<(BTreeSet<String>, String)>, by_protocol: bool) -> String {
+    let mut out = String::from(HEADER);
+    let only_http = items(scope, "operations")
+        .iter()
+        .all(|operation| crate::scope::protocol(operation) == "http");
+    if !by_protocol || only_http {
+        for (_, row) in rows {
+            out.push_str(&row);
+        }
+        return out;
+    }
+    let mut groups: BTreeMap<(bool, String), String> = BTreeMap::new();
+    for (protocols, row) in rows {
+        if protocols.is_empty() {
+            groups
+                .entry((true, String::new()))
+                .or_default()
+                .push_str(&row);
+        }
+        for protocol in protocols {
+            groups.entry((false, protocol)).or_default().push_str(&row);
+        }
+    }
+    out.clear();
+    for ((untied, protocol), body) in groups {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        if untied {
+            out.push_str("Not tied to one protocol:\n\n");
+        } else {
+            let _ = write!(out, "Over `{protocol}`:\n\n");
+        }
+        out.push_str(HEADER);
+        out.push_str(&body);
+    }
+    out
 }
 
 /// Credits the locked case's client release and the runner that ran it, only if that pinned runner
@@ -271,23 +389,31 @@ fn provider_cell(registry: &Registry, given: &str) -> Option<(String, String)> {
     ))
 }
 
-/// The operations another service provides, as (operation, service) cells: each scope operation
+/// The operations another service provides, as (operation, protocol, service): each scope operation
 /// that discovery records under `external_operations` or `dependencies`, named by the registered
 /// service it and the scope's `provided_by` agree on, or else as discovery gives it, then each
 /// operation discovery records there that no scope operation matches.
-fn provided(registry: &Registry, scope: &Value, discovery: &Value) -> Vec<(String, String)> {
+fn provided(
+    registry: &Registry,
+    scope: &Value,
+    discovery: &Value,
+) -> Vec<(String, String, String)> {
     let operations = items(scope, "operations");
     let recorded: Vec<&Value> = ["external_operations", "dependencies"]
         .into_iter()
         .flat_map(|list| items(discovery, list))
         .collect();
-    let mut rows: Vec<(String, String)> = operations
+    let mut rows: Vec<(String, String, String)> = operations
         .iter()
         .filter_map(|operation| {
             let entry = crate::external::entry(operation, discovery)?;
             let service = crate::external::provider(operation, Some(discovery), registry)
                 .unwrap_or_else(|| text(entry, "provided_by").trim());
-            Some((cell(text(operation, "name")), cell(service)))
+            Some((
+                cell(text(operation, "name")),
+                crate::scope::protocol(operation).to_owned(),
+                cell(service),
+            ))
         })
         .collect();
     for entry in recorded {
@@ -300,6 +426,7 @@ fn provided(registry: &Registry, scope: &Value, discovery: &Value) -> Vec<(Strin
         {
             rows.push((
                 cell(text(entry, "name")),
+                crate::scope::protocol(entry).to_owned(),
                 cell(text(entry, "provided_by").trim()),
             ));
         }
@@ -409,12 +536,13 @@ fn read(root: &Path, path: &str) -> Option<String> {
 }
 
 /// Checks the docs step's output against the repository that holds `workflow` and the step's
-/// inputs, which `input` finds by name. `cargo xtask coverage` runs in `place`, and with `lint`,
-/// so does `cargo xtask lint-content`.
+/// inputs, which `input` finds by name. The matrix is regenerated in the layout of `contract`.
+/// `cargo xtask coverage` runs in `place`, and with `lint`, so does `cargo xtask lint-content`.
 pub(crate) fn check<'v>(
     registry: &Registry,
     docs: &Value,
     workflow: &Path,
+    contract: u8,
     input: impl Fn(&str) -> Option<&'v Value>,
     place: crate::operations::Place,
     lint: bool,
@@ -443,7 +571,7 @@ pub(crate) fn check<'v>(
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect();
-            let (generated, unregistered) = matrix(registry, inputs, &details);
+            let (generated, unregistered) = matrix(registry, inputs, &details, contract >= 16);
             defects.extend(unregistered);
             defects.extend(coverage(registry, docs, doc, &page, &generated, inputs));
             defects.extend(scope_rules(&page, scope, discovery));
@@ -506,19 +634,21 @@ fn coverage(
             "the page's coverage matrix differs from `prompts --coverage-matrix` output",
         ));
     }
-    let row = |id: &str| {
-        let prefix = format!("| `{id}` |");
-        block.lines().find(|line| line.starts_with(&prefix))
+    // A provider row can share a scenario's label, so a scenario's row is the one with its ID
+    // and its status together, not the first with its ID.
+    let row = |id: &str, status: &str, reason: Option<&str>| {
+        let prefix = format!("| `{id}` | {status} |");
+        block.lines().any(|line| {
+            line.starts_with(&prefix) && reason.is_none_or(|reason| line.contains(reason))
+        })
     };
     for entry in items(build, "scenarios") {
         let id = text(entry, "id");
         if text(entry, "status") == "implemented" {
-            if !row(id).is_some_and(|line| line.contains("| Supported |")) {
+            if !row(id, "Supported", None) {
                 defects.push(defect("matrix-missing-scenario", id));
             }
-        } else if !row(id).is_some_and(|line| {
-            line.contains("| Not implemented |") && line.contains(&cell(text(entry, "reason")))
-        }) {
+        } else if !row(id, "Not implemented", Some(&cell(text(entry, "reason")))) {
             defects.push(defect("matrix-missing-reason", id));
         }
     }
@@ -530,7 +660,7 @@ fn coverage(
             defects.push(defect("matrix-missing-unsupported", behavior));
         }
     }
-    for (operation, given) in provided(registry, scope, discovery) {
+    for (operation, _, given) in provided(registry, scope, discovery) {
         let status = provider_cell(registry, &given)
             .map_or_else(|| format!("Provided by {given}"), |(status, _)| status);
         let start = format!("| `{operation}` | {status} |");
