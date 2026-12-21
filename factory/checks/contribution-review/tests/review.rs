@@ -71,9 +71,18 @@ impl Repo {
 
     /// Runs the check from the repository root.
     fn review(&self, base: &str, head: &str) -> (Output, String) {
+        self.run(&["--base", base, "--head", head])
+    }
+
+    /// Runs the check as a re-review of the fix made since an earlier head.
+    fn review_since(&self, base: &str, head: &str, since: &str) -> (Output, String) {
+        self.run(&["--base", base, "--head", head, "--since", since])
+    }
+
+    fn run(&self, args: &[&str]) -> (Output, String) {
         let out = self
             .command(Path::new(env!("CARGO_BIN_EXE_contribution-review")))
-            .args(["--base", base, "--head", head])
+            .args(args)
             .output()
             .unwrap();
         let report = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -414,10 +423,13 @@ fn fails_on_an_unknown_revision() {
 #[test]
 fn rejects_wrong_arguments() {
     let repo = project("arguments");
-    let cases: [&[&str]; 3] = [
+    let cases: [&[&str]; 4] = [
         &["--base", "base"],
         &["--base", "base", "--head", "HEAD", "--head", "HEAD"],
         &["--base", "base", "--head"],
+        &[
+            "--base", "base", "--head", "HEAD", "--since", "base", "--since", "base",
+        ],
     ];
     for args in cases {
         let out = repo
@@ -430,10 +442,143 @@ fn rejects_wrong_arguments() {
         assert!(out.stdout.is_empty(), "{args:?}");
         assert_eq!(
             stderr.trim(),
-            "usage: contribution-review --base <revision> --head <revision>",
+            "usage: contribution-review --base <revision> --head <revision> [--since <revision>]",
             "{args:?}"
         );
     }
+}
+
+/// The lines under a heading that start a list item, which name the files in that section.
+fn items<'a>(report: &'a str, heading: &str) -> Vec<&'a str> {
+    section(report, heading)
+        .into_iter()
+        .filter(|line| line.starts_with("- "))
+        .collect()
+}
+
+/// A first review covers the widget's code, test, and documentation. The fix then changes only
+/// the test, so a re-review lists that file and none of the files the first review covered.
+#[test]
+fn re_review_lists_only_the_files_the_fix_changed() {
+    let repo = project("since-fix");
+    repo.git(&["switch", "--quiet", "--create", "feature", "base"]);
+    repo.commit(&[CODE, TEST, DOCS]);
+    let reviewed = repo.git(&["rev-parse", "HEAD"]);
+    repo.commit(&[(
+        TEST.0,
+        "#[test]\nfn counts() {\n    assert_eq!(widget::count(), 2, \"two\");\n}\n",
+    )]);
+    let (out, report) = repo.review_since("base", "feature", &reviewed);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}\n{report}");
+    assert!(
+        report.contains(&format!(
+            "Re-review since `{reviewed}` ({}).",
+            &reviewed[..7]
+        )),
+        "{report}"
+    );
+    assert_eq!(sections(&report), ["Other changes"], "{report}");
+    assert_eq!(
+        items(&report, "Other changes"),
+        ["- `crates/widget/tests/count.rs` (modified)"],
+        "{report}"
+    );
+    assert!(!report.contains("src/lib.rs"), "{report}");
+    assert!(!report.contains("README.md"), "{report}");
+}
+
+/// After the branch is rebased onto a base that changed other files, the files that came from
+/// base, including a rule file, aren't part of the fix.
+#[test]
+fn re_review_leaves_out_changes_that_came_from_a_rebase() {
+    let repo = project("since-rebase");
+    repo.git(&["switch", "--quiet", "--create", "feature", "base"]);
+    repo.commit(&[CODE, TEST, DOCS]);
+    let reviewed = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.commit(&[
+        ("AGENTS.md", "Read the principles and the values first.\n"),
+        (
+            "crates/gadget/src/lib.rs",
+            "pub fn gadget() -> u8 {\n    1\n}\n",
+        ),
+    ]);
+    repo.git(&["switch", "--quiet", "feature"]);
+    repo.git(&["rebase", "--quiet", "main"]);
+    repo.commit(&[(
+        TEST.0,
+        "#[test]\nfn counts() {\n    assert_eq!(widget::count(), 2, \"two\");\n}\n",
+    )]);
+    let (out, report) = repo.review_since("main", "feature", &reviewed);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}\n{report}");
+    assert_eq!(sections(&report), ["Other changes"], "{report}");
+    assert_eq!(
+        items(&report, "Other changes"),
+        ["- `crates/widget/tests/count.rs` (modified)"],
+        "{report}"
+    );
+    assert!(!report.contains("gadget"), "{report}");
+    assert!(!report.contains("AGENTS.md"), "{report}");
+}
+
+/// A rebase with no fix leaves nothing to review, even though base changed files.
+#[test]
+fn re_review_of_a_plain_rebase_changes_nothing() {
+    let repo = project("since-plain-rebase");
+    repo.git(&["switch", "--quiet", "--create", "feature", "base"]);
+    repo.commit(&[CODE, TEST, DOCS]);
+    let reviewed = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.commit(&[(
+        "crates/gadget/src/lib.rs",
+        "pub fn gadget() -> u8 {\n    1\n}\n",
+    )]);
+    repo.git(&["switch", "--quiet", "feature"]);
+    repo.git(&["rebase", "--quiet", "main"]);
+    let (out, report) = repo.review_since("main", "feature", &reviewed);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}\n{report}");
+    assert!(report.contains("No files changed."), "{report}");
+    assert!(sections(&report).is_empty(), "{report}");
+}
+
+/// A fix that changes code is held to the same rule as any change: it needs a test and
+/// documentation of its own, whatever the first review covered.
+#[test]
+fn re_review_reports_a_fix_that_changes_code_without_a_test() {
+    let repo = project("since-incomplete");
+    repo.git(&["switch", "--quiet", "--create", "feature", "base"]);
+    repo.commit(&[CODE, TEST, DOCS]);
+    let reviewed = repo.git(&["rev-parse", "HEAD"]);
+    repo.commit(&[(CODE.0, "pub fn count() -> u32 {\n    3\n}\n")]);
+    let (out, report) = repo.review_since("base", "feature", &reviewed);
+    assert_eq!(out.status.code(), Some(1), "{report}");
+    let code = section(&report, "Code changes");
+    assert!(
+        code.contains(&"- Code: `crates/widget/src/lib.rs`"),
+        "{report}"
+    );
+    assert!(code.contains(&"- Tests: none"), "{report}");
+    assert!(
+        code.contains(&"- Result: incomplete, missing a test update and a documentation update."),
+        "{report}"
+    );
+}
+
+#[test]
+fn re_review_fails_on_an_unknown_earlier_head() {
+    let repo = project("since-unknown");
+    let (out, report) = repo.review_since("base", "HEAD", "missing");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}\n{report}");
+    assert!(report.is_empty(), "{report}");
+    assert_eq!(
+        stderr.trim(),
+        "`missing` isn't a commit in this repository",
+        "{stderr}"
+    );
 }
 
 #[test]

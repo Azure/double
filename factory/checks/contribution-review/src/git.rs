@@ -90,6 +90,67 @@ pub fn changes(from: &str, to: &str) -> Result<Vec<Change>, String> {
     Ok(changes)
 }
 
+/// The paths a fix changed between a branch's earlier head and its later head.
+///
+/// Each head is compared with its own merge base, so the branch's own changes are separated from
+/// changes that came from the target branch, including changes brought in by a rebase or a
+/// merge. A path is listed when the two heads differ at that path and the branch's own change to
+/// it, as a patch without line numbers, differs between the two reviews. `old_from` and
+/// `new_from` are the merge bases of the earlier and later heads.
+pub fn fix_changes(
+    old_from: &str,
+    old_head: &str,
+    new_from: &str,
+    new_head: &str,
+) -> Result<Vec<Change>, String> {
+    let mut fixed = Vec::new();
+    for change in changes(old_head, new_head)? {
+        if own_patch(old_from, old_head, &change.path)?
+            != own_patch(new_from, new_head, &change.path)?
+        {
+            fixed.push(change);
+        }
+    }
+    Ok(fixed)
+}
+
+/// What a branch changed at one path since its merge base: the added and removed lines, without
+/// line numbers or blob identifiers, so the same change at a different position or on a
+/// different base reads the same. A binary file is represented by its new blob identifier.
+fn own_patch(from: &str, head: &str, path: &str) -> Result<String, String> {
+    let literal = format!(":(literal){path}");
+    let out = git(&[
+        "diff",
+        "--no-renames",
+        "--no-relative",
+        "--no-ext-diff",
+        "--unified=0",
+        from,
+        head,
+        "--",
+        &literal,
+    ])?;
+    let text = String::from_utf8_lossy(&out);
+    let binary = text.lines().any(|line| line.starts_with("Binary files "));
+    let mut body = String::new();
+    for line in text.lines() {
+        if line.starts_with("@@") || line.starts_with("diff --git") {
+            continue;
+        }
+        if let Some(index) = line.strip_prefix("index ") {
+            if binary {
+                let blobs = index.split_whitespace().next().unwrap_or_default();
+                body.push_str(blobs.rsplit("..").next().unwrap_or_default());
+                body.push('\n');
+            }
+            continue;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    Ok(body)
+}
+
 /// Every file in a commit, relative to the repository root.
 pub fn files(commit: &str) -> Result<Vec<String>, String> {
     let out = git(&["ls-tree", "-r", "--full-tree", "--name-only", "-z", commit])?;

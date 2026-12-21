@@ -137,7 +137,16 @@ impl Review {
 
     /// Writes the report. Rule changes come first because a maintainer must approve them
     /// whatever else the change does.
-    pub fn render(&self, base: &Revision, head: &Revision, from: &str) -> String {
+    ///
+    /// A re-review names the earlier reviewed head in `since`, and the report then lists only
+    /// what the fix changed.
+    pub fn render(
+        &self,
+        base: &Revision,
+        head: &Revision,
+        from: &str,
+        since: Option<&Revision>,
+    ) -> String {
         let mut lines = vec![
             "# Contribution review".to_owned(),
             String::new(),
@@ -150,6 +159,17 @@ impl Review {
                 short(from)
             ),
         ];
+        if let Some(since) = since {
+            lines.extend([
+                String::new(),
+                format!(
+                    "Re-review since `{}` ({}). The report lists only the files the fix changed \
+                     since that head, without changes that came from base.",
+                    since.name,
+                    short(&since.commit)
+                ),
+            ]);
+        }
         if self.empty {
             lines.extend([String::new(), "No files changed.".to_owned()]);
         }

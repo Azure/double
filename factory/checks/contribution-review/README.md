@@ -5,4 +5,6 @@ The contribution-review check lists each changed file that sets rules for agents
 ```powershell
 cargo build --locked -p factory-contribution-review-check --bin contribution-review
 target/debug/contribution-review --base main --head HEAD
+# A re-review: only what the fix changed since the head the previous review read
+target/debug/contribution-review --base main --head HEAD --since <previously reviewed head>
 ```

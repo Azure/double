@@ -19,9 +19,25 @@ The check compares head with its *merge base*: the last commit that head and bas
 |---|---|
 | 0 | Every package with a code change also has a test update and a documentation update, or no code changed. |
 | 1 | A package's code changed without a test update, a documentation update, or both. The check also exits with 1 when Git can't resolve a revision or isn't available, and prints the reason on standard error, such as `` `main` isn't a commit in this repository ``. |
-| 2 | The arguments are wrong: `--base` or `--head` is missing, repeated, or has no value, or another argument is given. The check prints its usage line on standard error. |
+| 2 | The arguments are wrong: `--base` or `--head` is missing, repeated, or has no value, `--since` is repeated or has no value, or another argument is given. The check prints its usage line on standard error. |
 
 Rule changes don't change the exit code. They're listed for a maintainer whatever the code result is.
+
+## Review a fix
+
+Add `--since <revision>`, the head that the previous review read, to review only what the fix changed:
+
+```powershell
+target/debug/contribution-review --base main --head HEAD --since <previously reviewed head>
+```
+
+The report names the earlier head in a line after the revision line, and the sections that follow cover only the fix. The rule has three parts:
+
+- Each head is measured from its own merge base with base: head from the merge base of base and head, and the earlier head from the merge base of base and the earlier head. A rebase or merge that brings changes from base moves the second merge base and leaves those changes out of the fix.
+- A file is in the fix when head and the earlier head differ at that path and the branch's own change to the path, its added and removed lines without line numbers, differs between the two. A file that only base changed, and a file the branch changed identically in both, aren't in the fix. A file the fix reverts to base is.
+- Test and documentation completeness is judged on those files alone, so a fix that changes code needs its own test update and documentation update.
+
+An unknown `--since` revision fails like an unknown `--base`. A fix with no changes reports `No files changed.`
 
 ## Read the report
 
