@@ -419,7 +419,7 @@ fn admit(
         .map(drop)
 }
 
-/// What the token check of steps 2 and 3 of [`admit`] concludes about the request's caller in the
+/// What the token check of step 2 of [`admit`] concludes about the request's caller in the
 /// subscription the route names, as the verdict the authorization point receives, or Azure
 /// Double's `501` for a token outcome that no published Azure answer covers.
 pub(crate) fn verdict(

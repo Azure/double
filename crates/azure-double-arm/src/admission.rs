@@ -1,7 +1,7 @@
 //! Resource Manager's gateway checks once a request's `api-version` is read: the caller's token,
 //! the authorization point, a missing `api-version`, and the subscription, in that order. The
-//! resource group routes run them in `admit`, after their own `api-version` check, and a route of
-//! another service can run the same checks, so each check runs in one place.
+//! resource group routes run them in `admit`, after their own `api-version` check, and other
+//! routes in this crate can run the same checks, so each check runs in one place.
 
 use azure_double_ambient::ServiceClock;
 use azure_double_directory::Directory;
