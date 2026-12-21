@@ -341,6 +341,107 @@ fn a_created_vault_is_certified_on_a_key_vault_listener_with_a_concrete_origin()
     }
 }
 
+/// `cloud settings` reports a vault host suffix only where the provider creates vaults: a vault
+/// created there reports a `vaultUri` under that suffix, and the Key Vault listener serves that
+/// name. A wildcard Key Vault origin under another name, such as `*.keys.azure-double.localhost`, serves only
+/// the configured vault, so settings reports no suffix for created vaults, keeps the suffix a
+/// client registers, and the provider refuses to create a vault.
+#[test]
+fn settings_report_a_vault_host_suffix_only_where_a_created_vault_is_served() {
+    let state = StateHome::new("addressing-settings-vault-suffix");
+    for (key_vault_origin, creates) in [
+        ("https://localhost:0", true),
+        ("https://*.vault.azure-double.localhost:0", true),
+        ("https://*.keys.azure-double.localhost:0", false),
+    ] {
+        let server = Server::start(
+            &state,
+            &[
+                "--portal-port",
+                "0",
+                "--resource-manager-origin",
+                "https://localhost:0",
+                "--authority-origin",
+                "https://localhost:0",
+                "--graph-port",
+                "0",
+                "--key-vault-origin",
+                key_vault_origin,
+            ],
+        );
+        let (management, authority, key_vault) = (
+            port_of(&server, "resourceManager"),
+            port_of(&server, "authority"),
+            port_of(&server, "keyVault"),
+        );
+        let portal = server.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("a portal");
+        let (name, value) = state.variable();
+        let (status, printed, error) = Child::spawn(
+            unseeded::command(BIN)
+                .args(["cloud", "settings", "--portal", portal, "--output", "json"])
+                .env(name, value),
+        )
+        .exit_within(HANG_LIMIT);
+        assert!(status.success(), "{key_vault_origin}: {error}");
+        let settings: Value = serde_json::from_str(&printed).expect("the settings");
+        let trusts_root = client(&export_root(BIN, &state));
+        import_signing_client(&server);
+        let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+        if creates {
+            let suffix = settings["vaultHostSuffix"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{key_vault_origin}: a vault host suffix: {settings}"));
+            assert_eq!(suffix, format!("vault.azure-double.localhost:{key_vault}"));
+            let created = create_sample_vault(&trusts_root, "localhost", management, &arm);
+            assert_eq!(
+                created["properties"]["vaultUri"],
+                format!("https://sample-vault.{suffix}/"),
+                "{key_vault_origin}: {created}"
+            );
+            let (status, head, _) = exchange_at(
+                &trusts_root,
+                "sample-vault.vault.azure-double.localhost",
+                key_vault,
+                "/secrets/sample-secret?api-version=7.5",
+            );
+            assert_eq!(status, 401, "{key_vault_origin}: the vault answers: {head}");
+        } else {
+            assert_eq!(
+                settings["vaultHostSuffix"],
+                Value::Null,
+                "{key_vault_origin}: {settings}"
+            );
+            assert_eq!(
+                settings["cloud"]["keyVaultDnsSuffix"],
+                format!("keys.azure-double.localhost:{key_vault}"),
+                "{key_vault_origin}: a client still registers the configured vault's suffix"
+            );
+            let (name, value) = state.variable();
+            let (_, text, _) = Child::spawn(
+                unseeded::command(BIN)
+                    .args(["cloud", "settings", "--portal", portal])
+                    .env(name, value),
+            )
+            .exit_within(HANG_LIMIT);
+            assert!(
+                text.contains("Vault host suffix: none.")
+                    && text.contains("creating a vault through Resource Manager isn't available"),
+                "{key_vault_origin}: {text}"
+            );
+            let (status, head, body) =
+                put_sample_vault(&trusts_root, "localhost", management, &arm);
+            assert_eq!(
+                status,
+                400,
+                "{key_vault_origin}: {head}\n{}",
+                String::from_utf8_lossy(&body)
+            );
+        }
+    }
+}
+
 #[test]
 fn certificate_names_lists_the_names_each_addressing_serves() {
     let output = run(&["certificate", "names"]);
@@ -654,6 +755,20 @@ fn create_sample_vault(
     management: u16,
     arm: &str,
 ) -> Value {
+    let (status, head, body) = put_sample_vault(trusts_root, host, management, arm);
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 201, "{head}\n{body}");
+    serde_json::from_str(&body).expect("the created vault")
+}
+
+/// Asks the Resource Manager at `host`:`management` to create `sample-vault` with `arm`, and
+/// returns the answer's status, head and body.
+fn put_sample_vault(
+    trusts_root: &Arc<ClientConfig>,
+    host: &str,
+    management: u16,
+    arm: &str,
+) -> (u16, String, Vec<u8>) {
     let document = json!({
         "location": "eastus",
         "properties": {
@@ -665,7 +780,7 @@ fn create_sample_vault(
         }
     })
     .to_string();
-    let (status, head, body) = request_at(
+    request_at(
         trusts_root,
         host,
         management,
@@ -675,10 +790,7 @@ fn create_sample_vault(
         ),
         &[("Authorization", arm), ("Content-Type", "application/json")],
         document.as_bytes(),
-    );
-    let body = String::from_utf8_lossy(&body);
-    assert_eq!(status, 201, "{head}\n{body}");
-    serde_json::from_str(&body).expect("the created vault")
+    )
 }
 
 /// The port of the origin `server` reports for `endpoint`.

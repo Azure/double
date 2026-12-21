@@ -170,8 +170,9 @@ fn execute(options: &Options, environment: &Environment) -> Result<ExitCode, Str
             .env("AZURE_CONFIG_DIR", &profile)
             .env("AZURE_EXTENSION_DIR", profile.join("extensions"))
             .env("XDG_STATE_HOME", &profile)
-            .env("REQUESTS_CA_BUNDLE", published.file())
-            .env("AZURE_CORE_INSTANCE_DISCOVERY", "false")
+            .envs(azure_cli_environment(Some(
+                published.file().as_os_str().to_owned(),
+            )))
             .env("NO_PROXY", "*")
             .env_remove("AZURE_CLI_DISABLE_CONNECTION_VERIFICATION");
         command
@@ -220,6 +221,18 @@ fn execute(options: &Options, environment: &Environment) -> Result<ExitCode, Str
             .and_then(|code| u8::try_from(code).ok())
             .unwrap_or(1),
     ))
+}
+
+/// The environment the Azure CLI needs to sign in at a local authority: instance discovery off,
+/// which also turns off authority validation (Azure/double#389), and, given a certificate bundle,
+/// `REQUESTS_CA_BUNDLE` naming it, so the Azure CLI trusts only that bundle. `client run` sets it
+/// for its children, and `cloud settings` prints it.
+pub(super) fn azure_cli_environment<T: From<&'static str>>(
+    bundle: Option<T>,
+) -> Vec<(&'static str, T)> {
+    let mut environment = vec![("AZURE_CORE_INSTANCE_DISCOVERY", T::from("false"))];
+    environment.extend(bundle.map(|bundle| ("REQUESTS_CA_BUNDLE", bundle)));
+    environment
 }
 
 fn local_registration(portal: &str) -> Result<cloud::Registration, String> {

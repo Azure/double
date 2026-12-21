@@ -37,7 +37,7 @@ const BUILT_IN_GROUPS: [(&str, &str); 6] = [
     ),
     (
         "cloud",
-        "Register Azure Double as a cloud in the Azure CLI and Azure PowerShell.",
+        "Register Azure Double as a cloud in clients, or print client settings.",
     ),
     ("directory", "Check a tenant document."),
     (

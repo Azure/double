@@ -3,6 +3,8 @@
 //! `azure-double cloud unregister` leaves each client's list of clouds, and its selection, as
 //! it was before. Register reads the endpoints from the running instance, so the test runs it on
 //! ports other than the defaults, and register refuses, changing nothing, when no instance runs.
+//! It also shows that the settings `azure-double cloud settings --output json` prints are all
+//! each released client needs to sign in and read the subscription.
 //!
 //! The test needs the Azure CLI's `az`, and PowerShell's `pwsh` with the `Az.Accounts` module,
 //! on `PATH`, builds only with the `engine` feature, and fails when either is missing. Each
@@ -956,4 +958,142 @@ fn a_wildcard_key_vault_origin_registers_its_dns_suffix_in_both_clients() {
         "{environment}"
     );
     homes.azure_double(&["cloud", "unregister"]);
+}
+
+/// The text of `value`, a string in the settings `cloud settings` prints.
+fn setting(value: &Value) -> &str {
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("a string, not {value}"))
+}
+
+/// The names and values of a settings object such as `environment`.
+fn setting_variables(value: &Value) -> Vec<(String, String)> {
+    value
+        .as_object()
+        .unwrap_or_else(|| panic!("an object, not {value}"))
+        .iter()
+        .map(|(name, value)| (name.clone(), setting(value).to_owned()))
+        .collect()
+}
+
+/// Runs the Azure CLI with the settings' environment and commands as the settings give them,
+/// then signs in and reads the subscription.
+fn the_printed_azure_cli_settings_read_the_subscription(homes: &Homes, settings: &Value) {
+    let mut variables = setting_variables(&settings["environment"]);
+    variables.extend(setting_variables(
+        &settings["clients"]["azureCli"]["environment"],
+    ));
+    let variables: Vec<(&str, &str)> = variables
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    for command in settings["clients"]["azureCli"]["commands"]
+        .as_array()
+        .expect("commands")
+    {
+        let arguments: Vec<&str> = command
+            .as_array()
+            .expect("an argument array")
+            .iter()
+            .map(setting)
+            .collect();
+        assert_eq!(arguments[0], "az");
+        homes.checked("az", &arguments[1..], &variables);
+    }
+    assert!(
+        homes.azure_cli_clouds().contains("AzureDouble\tTrue"),
+        "the Azure CLI uses the cloud the settings register"
+    );
+    let signed_in = homes.checked(
+        "az",
+        &[
+            "login",
+            "--service-principal",
+            "--username",
+            CLIENT,
+            "--password",
+            SECRET,
+            "--tenant",
+            TENANT,
+            "--query",
+            "[].id",
+            "--output",
+            "tsv",
+        ],
+        &variables,
+    );
+    assert_eq!(signed_in.trim(), SUBSCRIPTION);
+    let resource_manager = setting(&settings["cloud"]["resourceManager"]);
+    assert_eq!(resource_manager, format!("{RESOURCE_MANAGER}/"));
+    let read = homes.checked(
+        "az",
+        &[
+            "rest",
+            "--method",
+            "get",
+            "--url",
+            &format!("{resource_manager}subscriptions/{SUBSCRIPTION}?api-version=2022-12-01"),
+            "--query",
+            "subscriptionId",
+            "--output",
+            "tsv",
+        ],
+        &variables,
+    );
+    assert_eq!(read.trim(), SUBSCRIPTION);
+}
+
+#[test]
+fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
+    let homes = Homes::new(&directory("cloud-settings-clients"));
+    let instance = start(&homes);
+    let settings: Value = serde_json::from_str(&homes.azure_double(&[
+        "cloud",
+        "settings",
+        "--portal",
+        instance.endpoint("portal"),
+        "--output",
+        "json",
+    ]))
+    .expect("the settings are JSON");
+
+    // Root trust for one shell: the command the settings name, run as they give it.
+    let trust: Vec<&str> = settings["rootTrust"]["command"]
+        .as_array()
+        .expect("an argument array")
+        .iter()
+        .map(setting)
+        .collect();
+    assert_eq!(trust[0], "azure-double");
+    let exports = homes.azure_double(&trust[1..]);
+    let directories = exported(&exports, "SSL_CERT_DIR");
+
+    the_printed_azure_cli_settings_read_the_subscription(&homes, &settings);
+
+    // Azure PowerShell: the environment it adds, the settings' sign-in line with the test's own
+    // service principal and no other switch, and the subscription list the settings print.
+    let commands: Vec<&str> = settings["clients"]["azurePowerShell"]["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .map(setting)
+        .collect();
+    let read = homes.pwsh(
+        &format!(
+            "{add} | Out-Null; $credential = [pscredential]::new('{CLIENT}', \
+             (ConvertTo-SecureString '{SECRET}' -AsPlainText -Force)); {connect} \
+             -ServicePrincipal -Credential $credential -Tenant '{TENANT}' | Out-Null; \
+             \"subscriptions: $(({list}).Id -join ',')\"",
+            add = commands[0],
+            connect = commands[1],
+            list = commands[2],
+        ),
+        &[("SSL_CERT_DIR", directories.as_str())],
+    );
+    assert_eq!(
+        read.lines().last().unwrap_or_default(),
+        format!("subscriptions: {SUBSCRIPTION}"),
+        "{read}"
+    );
 }

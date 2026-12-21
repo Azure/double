@@ -109,7 +109,7 @@ fn hosts_path(platform: Platform, environment: &Environment) -> PathBuf {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Remedy {
     /// This command.
-    Run(&'static str),
+    Run(String),
     /// [`RESOLVER_SETTING`], which only the machine's owner can set. It's Linux-only.
     Resolver,
     /// A hosts-file line for each vault name, on Windows and macOS, which have no resolver
@@ -254,7 +254,7 @@ pub(super) fn run(
         }
         checks.extend(unknown_endpoints(&report.endpoints));
         checks.extend(off_machine_addresses(&report.endpoints));
-        let fix = Remedy::Run(if report.named { LOCALHOST } else { START });
+        let fix = start_remedy(if report.named { LOCALHOST } else { START }, url);
         let vaults = vault_host(&report.cloud, "*");
         let sources = NameSources::read(platform, environment);
         let file = hosts_file(platform);
@@ -324,6 +324,16 @@ fn vault_remedy(platform: Platform, cloud: &CloudProfile) -> Remedy {
     }
 }
 
+/// `command`, which starts an instance, with `--portal-port` when the portal at `url` isn't on the
+/// default port, so the instance it starts answers where status looked.
+fn start_remedy(command: &str, url: &str) -> Remedy {
+    let default = Portal::parse(DEFAULT_PORTAL).map(|portal| portal.port);
+    Remedy::Run(match Portal::parse(url).map(|portal| portal.port) {
+        Some(port) if Some(port) != default => format!("{command} --portal-port {port}"),
+        _ => command.to_owned(),
+    })
+}
+
 /// The instance check for the portal at `url`, with the readiness report the instance gives when
 /// it answers with one.
 fn instance(url: &str) -> (Check, Option<Report>) {
@@ -375,7 +385,7 @@ fn instance(url: &str) -> (Check, Option<Report>) {
     let check = Check::gap(
         "instance",
         format!("{why} Start one, or {pass}."),
-        Remedy::Run(START),
+        start_remedy(START, url),
     );
     (check, None)
 }
@@ -580,7 +590,7 @@ fn trust_check(platform: Platform, trust: RootTrust) -> Check {
                 "The system trust store doesn't hold the installation root {fingerprint}, so \
                  clients that use it refuse Azure Double's HTTPS certificates."
             ),
-            Remedy::Run(command),
+            Remedy::Run(command.to_owned()),
         ),
         RootTrust::Untrusted(None) => Check::gap(
             name,
@@ -591,7 +601,7 @@ fn trust_check(platform: Platform, trust: RootTrust) -> Check {
                  and the next command trusts it for this user."
             }
             .to_owned(),
-            Remedy::Run(command),
+            Remedy::Run(command.to_owned()),
         ),
         RootTrust::Unchecked(fingerprint) => Check::unknown(
             name,
@@ -600,7 +610,7 @@ fn trust_check(platform: Platform, trust: RootTrust) -> Check {
                  it holds the installation root {fingerprint}. If clients refuse Azure Double's \
                  HTTPS certificates, trust it for this user."
             ),
-            Some(Remedy::Run(command)),
+            Some(Remedy::Run(command.to_owned())),
         ),
         RootTrust::Unknown(why) => Check::unknown(name, why, None),
     }
@@ -1278,6 +1288,32 @@ fn nsswitch_check(
 mod tests {
     use super::*;
 
+    /// Each command that starts an instance keeps a portal port that isn't the default, so the
+    /// instance it starts answers where status looked.
+    #[test]
+    fn a_start_remedy_keeps_a_portal_port_that_is_not_the_default() {
+        let command = |remedy: Remedy| match remedy {
+            Remedy::Run(command) => command,
+            _ => panic!("a command"),
+        };
+        for url in [
+            "http://127.0.0.1:7400/",
+            "http://localhost:7400",
+            "http://[::1]:7400/",
+        ] {
+            assert_eq!(command(start_remedy(START, url)), START);
+            assert_eq!(command(start_remedy(LOCALHOST, url)), LOCALHOST);
+        }
+        assert_eq!(
+            command(start_remedy(START, "http://127.0.0.1:17400/")),
+            "azure-double start --portal-port 17400"
+        );
+        assert_eq!(
+            command(start_remedy(LOCALHOST, "http://[::1]:17400/")),
+            "azure-double start --addressing localhost --portal-port 17400"
+        );
+    }
+
     const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
 
     #[test]
@@ -1549,7 +1585,7 @@ mod tests {
 
     #[test]
     fn on_linux_a_concrete_name_resolves_through_the_hosts_file() {
-        let fix = Remedy::Run(LOCALHOST);
+        let fix = Remedy::Run(LOCALHOST.to_owned());
         let check = |nsswitch, hosts| {
             name_check(
                 "management.team.localhost",
@@ -1580,7 +1616,7 @@ mod tests {
     /// source, which can send it off the machine.
     #[test]
     fn on_linux_a_lookup_that_continues_after_success_is_not_ended_by_it() {
-        let fix = Remedy::Run(LOCALHOST);
+        let fix = Remedy::Run(LOCALHOST.to_owned());
         let concrete = |nsswitch: &str| {
             name_check(
                 "management.team.localhost",
@@ -1769,7 +1805,7 @@ mod tests {
     #[test]
     fn a_check_that_could_not_be_made_is_counted_apart_from_gaps() {
         let ready = Check::ready("instance", String::new());
-        let gap = || Check::gap("root trust", String::new(), Remedy::Run(START));
+        let gap = || Check::gap("root trust", String::new(), Remedy::Run(START.to_owned()));
         let not_made = || Check::new("root trust", State::Unknown, String::new(), None);
         let not_needed = Check::new("root trust", State::NotNeeded, String::new(), None);
         assert_eq!(
@@ -1806,7 +1842,7 @@ mod tests {
         assert_eq!(linux.state, State::Gap);
         assert_eq!(
             linux.remedy,
-            Some(Remedy::Run("azure-double certificate trust"))
+            Some(Remedy::Run("azure-double certificate trust".to_owned()))
         );
 
         let windows = no_root(Platform::Windows);
