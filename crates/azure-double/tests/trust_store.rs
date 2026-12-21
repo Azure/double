@@ -16,6 +16,8 @@
 #[expect(dead_code, reason = "these tests use only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "../../../xtask/tests/support/executable.rs"]
+mod executable;
 #[expect(
     dead_code,
     reason = "these tests need only the process and its endpoints"
@@ -181,19 +183,16 @@ impl RefreshStandIn {
             real,
         };
         fs::rename(&stand_in.program, &stand_in.real).expect("the rebuild program moves aside");
-        fs::write(
+        executable::write_executable(
             &stand_in.program,
-            format!(
+            &format!(
                 "#!/bin/sh\necho run >> '{}'\nif [ -e '{}' ]; then\n  echo 'the rebuild fails for \
                  this test' >&2\n  exit 1\nfi\nexec '{}' \"$@\"\n",
                 stand_in.runs.display(),
                 stand_in.fail.display(),
                 stand_in.real.display()
             ),
-        )
-        .expect("the stand-in is written");
-        fs::set_permissions(&stand_in.program, fs::Permissions::from_mode(0o755))
-            .expect("mode 0755");
+        );
         stand_in
     }
 
@@ -471,12 +470,10 @@ fn unavailable_azure_linux_tool_does_not_use_a_debian_tool() {
     let created_directory = !legacy_anchors.exists();
     fs::create_dir_all(legacy_anchors).expect("the legacy anchor directory");
     let marker = claim.state_home.join("legacy-tool-ran");
-    fs::write(
+    executable::write_executable(
         legacy,
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
-    )
-    .expect("the legacy tool");
-    fs::set_permissions(legacy, fs::Permissions::from_mode(0o755)).expect("mode 0755");
+        &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    );
     let staged = trust_stores();
 
     let outputs = ["trust", "untrust", "rotate"].map(|command| claim.certificate(command));

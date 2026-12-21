@@ -14,6 +14,8 @@
 )]
 mod check_fixture;
 mod evidence;
+#[path = "../../../../xtask/tests/support/executable.rs"]
+mod executable;
 mod folder;
 #[path = "../shared/harness.rs"]
 mod harness;

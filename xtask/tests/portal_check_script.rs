@@ -6,9 +6,10 @@
 #[path = "support/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
+#[path = "support/executable.rs"]
+mod executable;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -24,7 +25,7 @@ fn run(name: &str, fail: &str) -> (Scratch, Output) {
     let bin = scratch.path("bin");
     fs::create_dir_all(&bin).expect("the stand-in folder is created");
     let podman = bin.join("podman");
-    fs::write(
+    executable::write_executable(
         &podman,
         "#!/usr/bin/env bash\n\
          set -eu\n\
@@ -33,9 +34,7 @@ fn run(name: &str, fail: &str) -> (Scratch, Output) {
          echo \"ran: $command\"\n\
          echo \"a warning from: $command\" >&2\n\
          if [[ -n $FAIL && $command == *\"$FAIL\"* ]]; then exit 7; fi\n",
-    )
-    .expect("the stand-in is written");
-    fs::set_permissions(&podman, fs::Permissions::from_mode(0o755)).expect("it is executable");
+    );
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives in the workspace");

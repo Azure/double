@@ -16,9 +16,10 @@
 #[path = "support/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
+#[path = "support/executable.rs"]
+mod executable;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -36,10 +37,7 @@ impl Scratch {
         let bin = self.path("bin");
         fs::create_dir_all(&bin).expect("the stand-in folder is created");
         let file = bin.join(name);
-        fs::write(&file, format!("#!/usr/bin/env bash\nset -eu\n{body}\n"))
-            .expect("the stand-in is written");
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
-            .expect("the stand-in is executable");
+        executable::write_executable(&file, &format!("#!/usr/bin/env bash\nset -eu\n{body}\n"));
     }
 
     /// The lines of a log file, or none when nothing wrote it.

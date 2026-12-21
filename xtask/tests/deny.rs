@@ -33,6 +33,10 @@
 //! reads the advisory database in the contributor's Cargo home. Running
 //! `cargo xtask deny` checks the workspace against that database.
 
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
+
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -693,12 +697,8 @@ fn deny_reports_missing_advisory_database() {
 /// named by `REAL_CARGO`, when it finishes.
 #[cfg(unix)]
 fn stand_in_cargo(home: &CargoHome, name: &str, script: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let cargo = home.path.join(name);
-    fs::write(&cargo, script).expect("the stand-in for Cargo is written");
-    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))
-        .expect("the stand-in for Cargo is executable");
+    executable::write_executable(&cargo, script);
     cargo
 }
 

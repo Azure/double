@@ -11,6 +11,9 @@
 mod scratch;
 #[cfg(unix)]
 use scratch::Scratch;
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -139,12 +142,8 @@ fn a_failed_check_ends_the_store_benchmark_before_it_prints_a_timing() {
 impl Scratch {
     /// Writes an executable shell script in the directory.
     fn script(&self, name: &str, text: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let path = self.0.join(name);
-        std::fs::write(&path, text).expect("the script is written");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .expect("the script is executable");
+        executable::write_executable(&path, text);
         path
     }
 }
@@ -211,24 +210,19 @@ const KEYS: &str = "/00000000-0000-4000-8000-000000000001/discovery/v2.0/keys";
 #[cfg(unix)]
 #[test]
 fn bench_requests_the_signing_keys_once_before_it_times_a_request() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let executable = azure_double();
     // The apostrophe checks that the wrapper starts from a path a shell would have to quote.
     let dir = Scratch::new("xtask-bench", "log-o'clock");
-    let (wrapper, log) = (dir.0.join("azure-double"), dir.0.join("azure-double.jsonl"));
+    let log = dir.0.join("azure-double.jsonl");
     // The wrapper runs the real executable and adds only the request log. It finds both beside
     // itself through its own path, so no path is written into the script, and a path with a
     // quote in it, as this directory's has, needs no escaping.
     std::os::unix::fs::symlink(&executable, dir.0.join("azure-double.real"))
         .expect("a link to the executable");
-    std::fs::write(
-        &wrapper,
+    let wrapper = dir.script(
+        "azure-double",
         "#!/bin/sh\nexec \"$0.real\" \"$@\" --request-log \"$0.jsonl\"\n",
-    )
-    .expect("the wrapper is written");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
-        .expect("the wrapper is executable");
+    );
 
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("bench")

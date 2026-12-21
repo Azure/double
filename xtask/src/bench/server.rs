@@ -632,6 +632,7 @@ mod tests {
 
     use super::*;
     use crate::bench::tests::{running, shell};
+    use crate::executable::write_executable;
 
     /// Starts a loopback listener that reads one request, sends `response`, and closes the
     /// connection, and returns the status the benchmark reads from it.
@@ -740,24 +741,6 @@ mod tests {
             .expect("the listener stops once the connection closes");
     }
 
-    /// Writes an executable shell script. A child process writes it, so no process that another
-    /// test thread starts holds the file open for writing when the script runs.
-    fn script(path: &Path, text: &str) {
-        let mut writer = Command::new("/bin/sh")
-            .args(["-c", r#"cat > "$0" && chmod 700 "$0""#])
-            .arg(path)
-            .stdin(Stdio::piped())
-            .spawn()
-            .expect("the shell starts");
-        writer
-            .stdin
-            .take()
-            .expect("the shell reads the script")
-            .write_all(text.as_bytes())
-            .expect("the script is sent");
-        assert!(writer.wait().expect("the shell ends").success());
-    }
-
     /// Removes a temporary directory when dropped, also when an assertion fails.
     struct TempDir(std::path::PathBuf);
 
@@ -798,7 +781,7 @@ mod tests {
             "bind": ["127.0.0.1"],
             "host": "localhost",
         }]});
-        script(
+        write_executable(
             &executable,
             &format!("#!/bin/sh\necho '{ready}'\nexec sleep 600\n"),
         );

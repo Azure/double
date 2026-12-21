@@ -4,8 +4,10 @@
 
 #![cfg(unix)]
 
+#[path = "support/executable.rs"]
+mod executable;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -201,9 +203,7 @@ esac
 "#
     );
     let podman = bin.join("podman");
-    fs::write(&podman, engine).expect("the test setup succeeds");
-    fs::set_permissions(&podman, fs::Permissions::from_mode(0o755))
-        .expect("the test setup succeeds");
+    executable::write_executable(&podman, &engine);
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").expect("the test setup succeeds"),
     )))

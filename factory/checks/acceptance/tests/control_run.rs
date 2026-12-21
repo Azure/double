@@ -11,6 +11,8 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+#[path = "../../../../xtask/tests/support/executable.rs"]
+mod executable;
 mod support;
 
 use support::DEFAULTS;
@@ -219,14 +221,7 @@ impl StandIns {
             scripts.push(("cargo", cargo));
         }
         for (name, script) in scripts {
-            let file = bin.join(name);
-            fs::write(&file, script).expect("write the stand-in");
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
-                    .expect("make the stand-in executable");
-            }
+            executable::write_executable(&bin.join(name), &script);
         }
         Self { bin, state }
     }

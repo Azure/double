@@ -8,11 +8,13 @@
 //! files through `--merge`, run only on x86-64. The tests that run `artifact-check` or a container
 //! also need Podman on `PATH`, and fail without it.
 
+#[path = "support/executable.rs"]
+mod executable;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
@@ -366,12 +368,10 @@ fn checksum_mismatch_stops_the_check_before_any_container() {
     fs::create_dir_all(&bin).expect("the stand-in directory");
     let calls = scratch.path("podman-calls");
     let podman = bin.join("podman");
-    fs::write(
+    executable::write_executable(
         &podman,
-        format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", calls.display()),
-    )
-    .expect("the stand-in Podman");
-    fs::set_permissions(&podman, fs::Permissions::from_mode(0o755)).expect("it runs");
+        &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", calls.display()),
+    );
     let path = env::join_paths(
         std::iter::once(bin).chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
     )
@@ -482,9 +482,9 @@ fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
     );
     let real = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let cargo = scratch.path("arm64-cargo");
-    fs::write(
+    executable::write_executable(
         &cargo,
-        format!(
+        &format!(
             "#!/bin/sh\n\
              if [ \"$1\" = build ]; then\n\
              \x20 echo '{message}'\n\
@@ -492,14 +492,9 @@ fn arm64_files(scratch: &Scratch, out: &Path) -> Release {
              \x20 exec '{real}' \"$@\"\n\
              fi\n"
         ),
-    )
-    .expect("the stand-in for Cargo is written");
-    let compiler = scratch.path("arm64-gcc");
-    fs::write(&compiler, "#!/bin/sh\nexit 0\n").expect("the stand-in compiler is written");
-    succeeded(
-        &run("chmod", &["755", utf8(&cargo), utf8(&compiler)], &scratch.0),
-        "chmod",
     );
+    let compiler = scratch.path("arm64-gcc");
+    executable::write_executable(&compiler, "#!/bin/sh\nexit 0\n");
     let output = Command::new(XTASK)
         .args(["package", "--target", ARM64, "--out-dir", utf8(out)])
         .env("CARGO_TARGET_DIR", build_dir())
@@ -543,9 +538,9 @@ fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Outp
     let calls = scratch.path("merge-calls");
     let cargo = bin.join("cargo");
     let podman = bin.join("podman");
-    fs::write(
+    executable::write_executable(
         &cargo,
-        format!(
+        &format!(
             "#!/bin/sh\n\
              echo \"cargo $1\" >> '{calls}'\n\
              if [ \"$1\" = metadata ]; then\n\
@@ -554,19 +549,13 @@ fn merge_without_building(scratch: &Scratch, out: &Path, dirs: &[&Path]) -> Outp
              exit 1\n",
             calls = utf8(&calls)
         ),
-    )
-    .expect("the stand-in for Cargo is written");
-    fs::write(
+    );
+    executable::write_executable(
         &podman,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"podman $1\" >> '{}'\nexit 1\n",
             utf8(&calls)
         ),
-    )
-    .expect("the stand-in for Podman is written");
-    succeeded(
-        &run("chmod", &["755", utf8(&cargo), utf8(&podman)], &scratch.0),
-        "chmod",
     );
     let mut args = vec!["package", "--out-dir", utf8(out)];
     for dir in dirs {
@@ -649,9 +638,9 @@ fn manifest_cargo(scratch: &Scratch, name: &str, version: &str) -> PathBuf {
     let real = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let manifest = manifest_version();
     let cargo = scratch.path(name);
-    fs::write(
+    executable::write_executable(
         &cargo,
-        format!(
+        &format!(
             "#!/bin/sh\n\
              if [ \"$1\" = metadata ]; then\n\
              \x20 '{real}' \"$@\" | sed 's/\"name\":\"azure-double\",\"version\":\"{manifest}\"/\"name\":\"azure-double\",\"version\":\"{version}\"/'\n\
@@ -659,9 +648,7 @@ fn manifest_cargo(scratch: &Scratch, name: &str, version: &str) -> PathBuf {
              \x20 exec '{real}' \"$@\"\n\
              fi\n"
         ),
-    )
-    .expect("the stand-in for Cargo is written");
-    succeeded(&run("chmod", &["755", utf8(&cargo)], &scratch.0), "chmod");
+    );
     cargo
 }
 

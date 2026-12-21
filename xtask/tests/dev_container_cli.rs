@@ -17,9 +17,10 @@
 #[path = "support/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
+#[path = "support/executable.rs"]
+mod executable;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -121,9 +122,7 @@ fn opens(name: &str, dev_container: &str, context: &str) {
     let record = scratch.path("record");
     fs::create_dir(&record).expect("the record folder is created");
     let engine = scratch.path("podman");
-    fs::write(&engine, ENGINE).expect("the stand-in engine is written");
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755))
-        .expect("the stand-in engine is executable");
+    executable::write_executable(&engine, ENGINE);
     let temporary = scratch.path("tmp");
     fs::create_dir(&temporary).expect("the CLI's temporary folder is created");
     let folder = checkout.join(
