@@ -86,6 +86,10 @@ const TESTS: &[harness::Test] = &[
         timeout::reported_waits_count_no_more_than_the_time_run,
     ),
     (
+        "a_malformed_wait_line_does_not_hide_valid_waits",
+        timeout::a_malformed_wait_line_does_not_hide_valid_waits,
+    ),
+    (
         "invalid_time_limit_leaves_a_new_run_id_free",
         timeout::invalid_time_limit_leaves_a_new_run_id_free,
     ),

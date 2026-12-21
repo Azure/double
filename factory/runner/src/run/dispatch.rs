@@ -27,7 +27,7 @@ use super::{
     clock,
     machine::{Recovered, Run, Stop},
     record::Block,
-    report::reported,
+    report::{Report, reported},
 };
 use serde_json::Value;
 use std::{
@@ -162,10 +162,7 @@ fn dispatch(
     }
     // Once the program and every process it started were stopped at the limit, nothing more
     // can spend, so the spending it last reported while it worked is what the work spent.
-    let spent = match &status {
-        Ended::Stopped(Ok(())) => report.spent.or(report.spending),
-        _ => report.spent,
-    };
+    let spent = charged(&status, &report);
     let failure = match status {
         Ended::Stopped { tree, waits } => Some(stopped(&shown, &order["minutes"], tree, waits)),
         Ended::Exited(status) if !status.success() => Some(format!(
@@ -236,6 +233,16 @@ enum Ended {
     },
 }
 
+/// What the work spent, when the program reported it. Once the stop reached every process,
+/// including when some had already exited, nothing more can spend, so the spending last
+/// reported while it worked counts.
+fn charged(status: &Ended, report: &Report) -> Option<u64> {
+    match status {
+        Ended::Stopped { tree: Ok(_), .. } => report.spent.or(report.spending),
+        _ => report.spent,
+    }
+}
+
 /// The waiting a dispatch program reported for shared resources, and how much of it the
 /// time limit left out.
 #[derive(Clone, Copy, Default)]
@@ -298,14 +305,20 @@ fn wait(
 }
 
 /// The total of the waits reported in `file`, one a line, each a number of seconds. A line
-/// still being written, without its line break, and a line that isn't a number of seconds
-/// count nothing.
+/// still being written, without its line break, a line that isn't valid UTF-8, and a line that
+/// isn't a number of seconds count nothing, and don't hide the other lines.
 fn reported_waits(file: &Path) -> Duration {
-    let text = fs::read_to_string(file).unwrap_or_default();
-    let complete = text.rfind('\n').map_or("", |end| &text[..end]);
+    let bytes = fs::read(file).unwrap_or_default();
+    let complete = bytes
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(&[][..], |end| &bytes[..end]);
     complete
-        .lines()
-        .filter_map(|line| Duration::try_from_secs_f64(line.trim().parse().ok()?).ok())
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            let seconds = std::str::from_utf8(line).ok()?.trim().parse().ok()?;
+            Duration::try_from_secs_f64(seconds).ok()
+        })
         .fold(Duration::ZERO, Duration::saturating_add)
 }
 
@@ -400,9 +413,29 @@ fn say(log: &mut impl Write, line: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Waits, stopped, tree};
+    use super::{Ended, Report, Waits, charged, stopped, tree};
     use serde_json::json;
     use std::time::Duration;
+
+    fn stopped_with(tree: Result<tree::Stopped, String>) -> Ended {
+        Ended::Stopped {
+            tree,
+            waits: Waits::default(),
+        }
+    }
+
+    #[test]
+    fn a_stop_that_reached_every_process_is_charged_the_spending_reported() {
+        let report = Report {
+            spending: Some(3),
+            ..Report::default()
+        };
+        for tree in [tree::Stopped::All, tree::Stopped::Exited] {
+            assert_eq!(charged(&stopped_with(Ok(tree)), &report), Some(3));
+        }
+        let still_running = stopped_with(Err("`taskkill` exited with 1".into()));
+        assert_eq!(charged(&still_running, &report), None);
+    }
 
     #[test]
     fn a_stop_that_found_exited_processes_says_so_with_the_waits_it_left_out() {

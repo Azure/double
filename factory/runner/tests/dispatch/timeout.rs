@@ -144,6 +144,23 @@ pub(crate) fn reported_waits_count_no_more_than_the_time_run() {
     assert!(counted < 4, "{actual}");
     assert!(actual.contains("of the 100 seconds"), "{actual}");
 }
+
+/// The dispatch program writes a line that isn't valid UTF-8 to the waits file, then waits six
+/// seconds in two turns, past the four-second limit. Only the bad line is skipped, so the
+/// waits still extend the limit and the step passes.
+pub(crate) fn a_malformed_wait_line_does_not_hide_valid_waits() {
+    let scratch = Scratch::new("slot-wait-garbage");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "garbage": true, "slot": [3000, 3000], "work": 500, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("garbled", "5");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("garbled");
+    assert_eq!(status["status"], "complete", "{status:#}");
+}
+
 /// The settings outside the range, each with the run it is tried on.
 const INVALID: [(&str, &str); 2] = [("0", "zero"), ("61", "sixty-one")];
 

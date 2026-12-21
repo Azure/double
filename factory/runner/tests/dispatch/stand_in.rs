@@ -31,7 +31,8 @@
 //!   shared slot, and after each wait appends its length in seconds as a line to the file
 //!   `FACTORY_RUNNER_WAITS` names, as the slot's queue reports a wait. `"work": MS` then works
 //!   that many milliseconds before the answer goes on. `"claim": [SECONDS, ...]` first appends
-//!   those lines at once, as a program that reports waiting it never did.
+//!   those lines at once, as a program that reports waiting it never did. `"garbage": true`
+//!   appends a line that isn't valid UTF-8 to that file before the waits.
 use serde_json::Value;
 use std::{
     env, fs,
@@ -93,6 +94,15 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     };
     for claim in answer["claim"].as_array().into_iter().flatten() {
         report(claim.as_f64().unwrap());
+    }
+    if answer["garbage"] == true {
+        let waits = env::var_os("FACTORY_RUNNER_WAITS").unwrap();
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(waits)
+            .unwrap();
+        file.write_all(b"\xff\xfe not UTF-8\n").unwrap();
     }
     for wait in answer["slot"].as_array().into_iter().flatten() {
         let wait = Duration::from_millis(wait.as_u64().unwrap());
