@@ -202,6 +202,7 @@ Run inspection: 6f7f65354f352eee77dac569fbb228582348f6415254f6cc23f5075ce53e021e
 ok fmt
 ==> build: cargo build --workspace --locked
 ok build
+Runs clippy, doc, lint-fixtures, lint-map, deny, portal-assets, notices beside test, and prints their output after its result.
 ==> test: cargo test --workspace --locked
 ...
 FAILED test: exit status: 1

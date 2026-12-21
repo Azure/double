@@ -4,6 +4,15 @@
 //! this task, so a new check becomes part of continuous integration by joining
 //! `STEPS`.
 //!
+//! The `test` step spends most of its time waiting, so the steps after it,
+//! which `beside_tests` marks, run one after another while it runs. A step
+//! beside the tests needs nothing from them and changes no file that they
+//! read. Cargo's lock on the build directory makes a step that compiles wait
+//! until the tests have compiled. The tests keep the terminal. The steps beside
+//! them write to files, and the task prints their output after the result of
+//! `test`, in `STEPS` order. A run that doesn't include `test`, such as
+//! `cargo xtask lint`, runs its steps in turn.
+//!
 //! `cargo xtask lint` runs the steps of `STEPS` marked `lint`, in the same order.
 //! Those steps check the code, the documentation comments, and the dependencies
 //! without building the executable or running a test, so they report sooner
@@ -17,15 +26,18 @@
 //! Plain `cargo xtask ci` ignores the variable and runs every step.
 //!
 //! Every step runs even when an earlier step fails, so one run reports every
-//! failing check. Each step inherits the terminal, so its own diagnostics,
-//! such as the name of a failing lint, appear in the output. Warnings fail
+//! failing check. Each step's own diagnostics, such as the name of a failing
+//! lint, appear in the output. Warnings fail
 //! every Cargo command because each step runs with `CARGO_BUILD_WARNINGS=deny`.
 
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
+use std::fs::{self, File};
 use std::io::{self, Write};
-use std::process::{Command, ExitCode};
+use std::path::Path;
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+use std::thread;
 
 use crate::{cargo, content, workspace_root};
 
@@ -36,6 +48,8 @@ struct Step {
     args: &'static [&'static str],
     /// Whether `cargo xtask lint` runs the step.
     lint: bool,
+    /// Whether the step runs beside the `test` step when the run has both.
+    beside_tests: bool,
 }
 
 const STEPS: [Step; 12] = [
@@ -43,16 +57,19 @@ const STEPS: [Step; 12] = [
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
         lint: true,
+        beside_tests: false,
     },
     Step {
         name: "build",
         args: &["build", "--workspace", "--locked"],
         lint: false,
+        beside_tests: false,
     },
     Step {
         name: "test",
         args: &["test", "--workspace", "--locked"],
         lint: false,
+        beside_tests: false,
     },
     Step {
         name: "clippy",
@@ -67,46 +84,55 @@ const STEPS: [Step; 12] = [
             "warnings",
         ],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "doc",
         args: &["doc", "--workspace", "--no-deps", "--locked"],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "lint-fixtures",
         args: &["xtask", "lint-fixtures"],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "lint-map",
         args: &["xtask", "lint-map"],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "content",
         args: &["xtask", "lint-content"],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "coverage",
         args: &["xtask", "coverage", "--check"],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "deny",
         args: &["xtask", "deny"],
         lint: true,
+        beside_tests: true,
     },
     Step {
         name: "portal-assets",
         args: &["xtask", "portal-assets", "--check"],
         lint: false,
+        beside_tests: true,
     },
     Step {
         name: "notices",
         args: &["xtask", "notices", "--check"],
         lint: false,
+        beside_tests: true,
     },
 ];
 
@@ -207,28 +233,124 @@ fn command(step: &Step) -> Command {
     command
 }
 
+/// The step that the steps marked `beside_tests` run beside.
+const TESTS: &str = "test";
+
+/// What a step that ran beside the tests printed, and how it ended.
+struct Captured {
+    output: Vec<u8>,
+    result: io::Result<ExitStatus>,
+}
+
+/// Runs `steps` one after another with their output in files under `logs`, so that they can run
+/// while another step owns the terminal. Each file is read back and removed.
+fn run_captured(steps: &[&Step], logs: &Path) -> Vec<Captured> {
+    steps
+        .iter()
+        .map(|step| {
+            let mut output = Vec::new();
+            let path = logs.join(format!("{}.log", step.name));
+            let result = (|| {
+                fs::create_dir_all(logs)?;
+                let file = File::create(&path)?;
+                // Both streams share the file and its offset, so their lines keep their order.
+                let status = command(step)
+                    .stdin(Stdio::null())
+                    .stdout(file.try_clone()?)
+                    .stderr(file)
+                    .status()?;
+                output = fs::read(&path)?;
+                Ok(status)
+            })();
+            let _ = fs::remove_file(&path);
+            Captured { output, result }
+        })
+        .collect()
+}
+
+/// Prints a step's result, and records its name when it failed.
+fn record<'a>(
+    report: &mut impl Write,
+    name: &'a str,
+    result: io::Result<ExitStatus>,
+    failed: &mut Vec<&'a str>,
+) -> io::Result<()> {
+    match result {
+        Ok(status) if status.success() => writeln!(report, "ok {name}"),
+        Ok(status) => {
+            failed.push(name);
+            writeln!(report, "FAILED {name}: {status}")
+        }
+        Err(error) => {
+            failed.push(name);
+            writeln!(report, "FAILED {name}: {error}")
+        }
+    }
+}
+
 fn run_steps<'a>(
     steps: impl IntoIterator<Item = &'a Step>,
     report: &mut impl Write,
 ) -> Result<(), Box<dyn Error>> {
+    // A test of the workspace can run `cargo xtask ci` itself while this run's steps write their
+    // files, so each process has a folder of its own.
+    let logs = workspace_root()
+        .join("target/xtask-ci")
+        .join(std::process::id().to_string());
+    let result = run_steps_beside(steps, TESTS, &logs, report);
+    let _ = fs::remove_dir(&logs);
+    result
+}
+
+/// Runs the steps in order. When the run has the step `anchor`, the steps marked `beside_tests`
+/// leave the order: they run one after another while `anchor` runs, and their output follows
+/// its result, in the order of `steps`. The anchor keeps the terminal, so its output appears as
+/// it is written.
+fn run_steps_beside<'a>(
+    steps: impl IntoIterator<Item = &'a Step>,
+    anchor: &str,
+    logs: &Path,
+    report: &mut impl Write,
+) -> Result<(), Box<dyn Error>> {
+    let steps: Vec<&Step> = steps.into_iter().collect();
+    let anchored = steps.iter().any(|step| step.name == anchor);
+    let (lane, sequence): (Vec<&Step>, Vec<&Step>) = steps
+        .iter()
+        .copied()
+        .partition(|step| anchored && step.beside_tests);
     let mut failed = Vec::new();
-    let mut count = 0;
-    for step in steps {
-        count += 1;
-        writeln!(report, "==> {}: cargo {}", step.name, step.args.join(" "))?;
-        report.flush()?;
-        match command(step).status() {
-            Ok(status) if status.success() => writeln!(report, "ok {}", step.name)?,
-            Ok(status) => {
-                writeln!(report, "FAILED {}: {status}", step.name)?;
-                failed.push(step.name);
+    let mut count = lane.len();
+    thread::scope(|scope| -> Result<(), Box<dyn Error>> {
+        let mut beside = None;
+        for step in sequence {
+            count += 1;
+            if step.name == anchor && !lane.is_empty() {
+                let names: Vec<&str> = lane.iter().map(|step| step.name).collect();
+                writeln!(
+                    report,
+                    "Runs {} beside {anchor}, and prints their output after its result.",
+                    names.join(", ")
+                )?;
+                beside = Some(scope.spawn(|| run_captured(&lane, logs)));
             }
-            Err(error) => {
-                writeln!(report, "FAILED {}: {error}", step.name)?;
-                failed.push(step.name);
+            writeln!(report, "==> {}: cargo {}", step.name, step.args.join(" "))?;
+            report.flush()?;
+            record(report, step.name, command(step).status(), &mut failed)?;
+            if step.name == anchor
+                && let Some(beside) = beside.take()
+            {
+                let captured = beside
+                    .join()
+                    .map_err(|_panic| format!("a step beside {anchor} panicked"))?;
+                for (step, captured) in lane.iter().zip(captured) {
+                    writeln!(report, "==> {}: cargo {}", step.name, step.args.join(" "))?;
+                    report.write_all(&captured.output)?;
+                    record(report, step.name, captured.result, &mut failed)?;
+                }
             }
         }
-    }
+        Ok(())
+    })?;
     if failed.is_empty() {
         if count == 1 {
             writeln!(report, "the 1 step passed")?;
@@ -249,8 +371,28 @@ fn run_steps<'a>(
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+    use std::path::PathBuf;
 
     use super::*;
+
+    /// A folder for a test's logs, in the workspace's `target` folder, that the test removes.
+    fn logs(name: &str) -> PathBuf {
+        let logs = workspace_root().join("target/xtask-ci-tests").join(name);
+        let _ = fs::remove_dir_all(&logs);
+        logs
+    }
+
+    const VERSION: &[&str] = &["--version"];
+    const NO_SUCH_COMMAND: &[&str] = &["no-such-command"];
+
+    fn step(name: &'static str, args: &'static [&'static str], beside_tests: bool) -> Step {
+        Step {
+            name,
+            args,
+            lint: false,
+            beside_tests,
+        }
+    }
 
     #[test]
     fn every_step_denies_warnings() {
@@ -272,16 +414,19 @@ mod tests {
                 name: "rejected-option",
                 args: &["--no-such-option"],
                 lint: false,
+                beside_tests: false,
             },
             Step {
                 name: "version",
                 args: &["--version"],
                 lint: false,
+                beside_tests: false,
             },
             Step {
                 name: "unknown-command",
                 args: &["no-such-command"],
                 lint: false,
+                beside_tests: false,
             },
         ];
         let mut report = Vec::new();
@@ -329,6 +474,7 @@ mod tests {
             name: "version",
             args: &["--version"],
             lint: false,
+            beside_tests: false,
         }];
         let mut report = Vec::new();
 
@@ -347,6 +493,7 @@ mod tests {
             name: "version",
             args: &["--version"],
             lint: false,
+            beside_tests: false,
         }];
         let mut report = Vec::new();
 
@@ -355,5 +502,113 @@ mod tests {
         let report = String::from_utf8(report).unwrap();
         assert!(report.contains("==> version: cargo --version"), "{report}");
         assert!(report.contains("ok version"), "{report}");
+    }
+
+    #[test]
+    fn steps_beside_the_anchor_print_after_it_in_suite_order() {
+        let steps = [
+            step("first", VERSION, false),
+            step("second", VERSION, true),
+            step("third", NO_SUCH_COMMAND, true),
+            step("fourth", VERSION, true),
+        ];
+        let logs = logs("beside");
+        let mut report = Vec::new();
+
+        let error = run_steps_beside(&steps, "first", &logs, &mut report)
+            .unwrap_err()
+            .to_string();
+        let report = String::from_utf8(report).unwrap();
+
+        let at = |text: &str| {
+            report
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {report}"))
+        };
+        assert!(
+            report.starts_with(
+                "Runs second, third, fourth beside first, and prints their output after its result.\n==> first: cargo --version\n"
+            ),
+            "{report}"
+        );
+        assert!(at("ok first") < at("==> second"), "{report}");
+        assert!(at("ok second") < at("==> third"), "{report}");
+        assert!(at("FAILED third") < at("==> fourth"), "{report}");
+        assert!(at("ok fourth") > at("FAILED third"), "{report}");
+        // The captured diagnostics of the failed step sit between its header and its result.
+        let diagnostics = &report[at("==> third")..at("FAILED third")];
+        assert!(diagnostics.contains("no such command"), "{report}");
+        assert_eq!(error, "1 of 4 steps failed: third", "{report}");
+        assert_eq!(
+            fs::read_dir(&logs).unwrap().count(),
+            0,
+            "the logs are removed"
+        );
+        fs::remove_dir_all(&logs).unwrap();
+    }
+
+    #[test]
+    fn steps_marked_beside_run_in_their_turn_without_the_anchor() {
+        let steps = [
+            step("first", VERSION, false),
+            step("second", VERSION, true),
+            step("third", VERSION, true),
+        ];
+        let logs = logs("no-anchor");
+        let mut report = Vec::new();
+
+        run_steps_beside(&steps, "missing", &logs, &mut report).unwrap();
+        let report = String::from_utf8(report).unwrap();
+
+        assert!(!report.contains("Runs "), "{report}");
+        let order: Vec<usize> = [
+            "==> first",
+            "ok first",
+            "==> second",
+            "ok second",
+            "==> third",
+        ]
+        .iter()
+        .map(|text| {
+            report
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {report}"))
+        })
+        .collect();
+        assert!(order.is_sorted(), "{report}");
+        assert!(report.ends_with("all 3 steps passed\n"), "{report}");
+        assert!(!logs.exists(), "no log folder is made");
+    }
+
+    #[test]
+    fn a_step_beside_the_anchor_that_cant_keep_its_output_fails_and_the_rest_still_run() {
+        let steps = [
+            step("first", VERSION, false),
+            step("second", VERSION, true),
+            step("third", VERSION, true),
+        ];
+        // `Cargo.toml` is a file, so no folder can be made under it.
+        let logs = workspace_root().join("Cargo.toml/logs");
+        let mut report = Vec::new();
+
+        let error = run_steps_beside(&steps, "first", &logs, &mut report)
+            .unwrap_err()
+            .to_string();
+        let report = String::from_utf8(report).unwrap();
+
+        assert!(report.contains("ok first"), "{report}");
+        assert!(report.contains("FAILED second: "), "{report}");
+        assert!(report.contains("FAILED third: "), "{report}");
+        assert_eq!(error, "2 of 3 steps failed: second, third", "{report}");
+    }
+
+    #[test]
+    fn the_tests_and_the_steps_before_them_run_in_turn() {
+        let position = STEPS
+            .iter()
+            .position(|step| step.name == TESTS)
+            .expect("the suite has the test step");
+        assert!(STEPS[..=position].iter().all(|step| !step.beside_tests));
+        assert!(STEPS[position + 1..].iter().all(|step| step.beside_tests));
     }
 }

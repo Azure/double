@@ -77,7 +77,8 @@ fn a_plain_run_ignores_the_test_variable_and_runs_every_step() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
-    assert!(!stdout.contains("Runs "), "{stdout}");
+    // `--steps` prints how many steps it runs; a plain run runs them all and says nothing.
+    assert!(!stdout.contains(" of 12 steps."), "{stdout}");
     assert_eq!(
         stdout
             .lines()
@@ -156,4 +157,89 @@ fn a_step_list_that_isnt_unicode_is_refused() {
         "{stderr}"
     );
     assert_eq!(out.stdout, Vec::<u8>::new());
+}
+
+/// A Cargo that stands in for the real one: `test` waits until `clippy` has run, and `clippy`
+/// waits until `test` has started, and each fails after ten seconds. Both succeed only when the
+/// two run at the same time. `FAKE_CLIPPY_SECONDS` makes `clippy` last longer.
+#[cfg(unix)]
+fn overlapping_cargo(name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).expect("create the scratch directory");
+    let cargo = scratch.join("cargo");
+    fs::write(
+        &cargo,
+        "#!/bin/sh\n\
+         dir=$(dirname \"$0\")\n\
+         wait_for() {\n  \
+           i=0\n  \
+           while [ ! -e \"$dir/$1\" ]; do\n    \
+             i=$((i + 1))\n    \
+             [ $i -gt 100 ] && echo \"no $1 beside this step\" >&2 && exit 1\n    \
+             sleep 0.1\n  \
+           done\n\
+         }\n\
+         case \"$1\" in\n  \
+           test) : > \"$dir/test-started\"; wait_for clippy-ran ;;\n  \
+           clippy) wait_for test-started; sleep \"${FAKE_CLIPPY_SECONDS:-0}\"; : > \"$dir/clippy-ran\" ;;\n\
+         esac\n\
+         exit 0\n",
+    )
+    .expect("write the stand-in Cargo");
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))
+        .expect("make the stand-in Cargo executable");
+    cargo
+}
+
+/// The steps after `test` run while it runs. With a Cargo whose `test` can only finish after
+/// `clippy` has run, the suite passes only when the two overlap.
+#[cfg(unix)]
+#[test]
+fn the_steps_after_the_tests_run_while_the_tests_run() {
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("ci")
+        .env("CARGO", overlapping_cargo("overlap"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(
+            "Runs clippy, doc, lint-fixtures, lint-map, content, coverage, deny, portal-assets, notices beside test, and prints their output after its result.\n==> test: "
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with("all 12 steps passed\n"), "{stdout}");
+}
+
+/// A test of the workspace can run `cargo xtask ci` while an outer run's steps beside the tests
+/// write their files. The runs don't share files: the run whose `clippy` ends first doesn't
+/// take away the output of the other.
+#[cfg(unix)]
+#[test]
+fn two_runs_at_once_keep_their_own_output() {
+    let cargo = overlapping_cargo("two-runs");
+    let start = |seconds: &str| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("ci")
+            .env("CARGO", &cargo)
+            .env("FAKE_CLIPPY_SECONDS", seconds)
+            .output()
+            .unwrap()
+    };
+    let (short, long) = std::thread::scope(|scope| {
+        let short = scope.spawn(|| start("0.3"));
+        let long = scope.spawn(|| start("1.5"));
+        (short.join().unwrap(), long.join().unwrap())
+    });
+    for out in [short, long] {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{stdout}");
+        assert!(stdout.ends_with("all 12 steps passed\n"), "{stdout}");
+    }
 }
