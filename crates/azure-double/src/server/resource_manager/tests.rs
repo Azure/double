@@ -33,6 +33,8 @@ const STEP_LIMIT: Duration = Duration::from_secs(10);
 const TENANT: &str = "11111111-1111-4111-8111-111111111111";
 const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const UNKNOWN_SUBSCRIPTION: &str = "cccccccc-0000-4000-8000-000000000004";
+/// A subscription of [`TENANT`] in the `Disabled` state, which refuses writes.
+const DISABLED_SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000002";
 /// The object ID of the caller the relay dispatches as.
 const CALLER: &str = "99999999-9999-4999-8999-999999999999";
 /// The one api-version the widget routes serve.
@@ -289,39 +291,51 @@ struct Server {
 impl Server {
     /// Starts the server with the Resource Manager service, the widget and gadget types, the relay
     /// and the fault rule on plain-HTTP Resource Manager and authority listeners, with `authorizer`
-    /// as its authorization point, a tenant that holds [`SUBSCRIPTION`], and the scope of
-    /// [`CLOSING`] in its resource index.
+    /// as its authorization point, a tenant that holds [`SUBSCRIPTION`] and
+    /// [`DISABLED_SUBSCRIPTION`], and the scope of [`CLOSING`] in its resource index.
     fn start(authorizer: Arc<dyn Authorizer>) -> Self {
+        Self::with_tenant(authorizer, true)
+    }
+
+    /// Starts the server as [`Server::start`] does, without the Resource Manager service.
+    fn without_resource_manager() -> Self {
+        Self::with_tenant(Arc::new(LetsRefusalsThrough), false)
+    }
+
+    /// Starts the server with the widget and gadget types, the relay, the fault rule and
+    /// `authorizer`, and with the Resource Manager service and its checks when `resource_manager`
+    /// is set.
+    fn with_tenant(authorizer: Arc<dyn Authorizer>, resource_manager: bool) -> Self {
         let directory = Directory::new();
         let tenant = value!({
             "organization": {"id": TENANT, "displayName": "Contoso",
                 "verifiedDomains": [{"name": "contoso.example"}]},
             "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First",
-                "state": "Enabled"}]
+                "state": "Enabled"},
+                {"subscriptionId": DISABLED_SUBSCRIPTION, "displayName": "Disabled",
+                "state": "Disabled"}]
         });
         directory
             .import(tenant.as_object().expect("an object"), None)
             .expect("the tenant imports");
         let resources = Resources::default();
-        let clock = ServiceClock::new();
-        let arm = Arm::new(Arc::new(directory), clock).with_resources(resources.clone());
-        let admission = arm.admission();
         let widgets = Arc::new(Widgets::default());
-        let providers: Vec<Arc<dyn Provider>> = vec![
+        let mut providers: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Faulty),
-            Arc::new(arm),
             Arc::clone(&widgets) as Arc<dyn Provider>,
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
         ];
+        let mut admission = None;
+        if resource_manager {
+            let clock = ServiceClock::new();
+            let arm = Arm::new(Arc::new(directory), clock).with_resources(resources.clone());
+            admission = Some(arm.admission());
+            providers.insert(1, Arc::new(arm));
+        }
         let catalog = Catalog::new(&providers).expect("the providers declare no operations");
         Self::serving(
-            providers,
-            catalog,
-            widgets,
-            authorizer,
-            Some(admission),
-            resources,
+            providers, catalog, widgets, authorizer, admission, resources,
         )
     }
 
@@ -357,6 +371,9 @@ impl Server {
         )
     }
 
+    /// Starts the listeners for `providers`, `catalog` and `authorizer`, with `admission` as
+    /// Resource Manager's checks when the Resource Manager service runs, and `resources` as the
+    /// instance's resource index, with the scope of [`CLOSING`] in it.
     fn serving(
         providers: Vec<Arc<dyn Provider>>,
         catalog: Catalog,
@@ -614,6 +631,63 @@ fn authorization_comes_before_the_scope_and_reveals_nothing_about_it() {
     assert_eq!(allowed.handled(), 0);
 }
 
+/// Without the Resource Manager service, a route that declares access gets Azure Double's `501`
+/// naming the request, from a listener and from a dispatch, and its handler never runs: no
+/// service is there to run the checks the route asks for.
+#[test]
+fn a_route_that_declares_access_answers_501_without_resource_manager() {
+    let server = Server::without_resource_manager();
+    let path = widget(SUBSCRIPTION, "g", "w", "");
+    let query = format!("?api-version={WIDGET_VERSION}");
+    let expected = value!({"error": {"code": "NotImplemented", "message": format!(
+        "Azure Double serves PUT {path} only with the arm service, which isn't running."
+    )}});
+    let direct = server.send("PUT", &format!("{path}{query}"), "{}");
+    assert_eq!(direct.status, 501, "{}", direct.body);
+    assert_eq!(direct.json(), expected);
+    let dispatched = server.dispatch("PUT", &format!("{path}{query}"), "{}", None);
+    assert_eq!(dispatched.status, 501, "{}", dispatched.body);
+    assert_eq!(dispatched.json(), expected);
+    assert_eq!(server.handled(), 0);
+}
+
+/// Resource Manager's checks treat `PUT` and `DELETE` as writes: in a subscription whose state
+/// refuses writes, each gets `409 ReadOnlyDisabledSubscription`, from a listener and from a
+/// dispatch, while a `GET` passes the state check and reaches the group check. No handler runs.
+#[test]
+fn a_disabled_subscription_refuses_a_widget_write_and_lets_a_read_pass() {
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    let path = widget(
+        DISABLED_SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let read_only = value!({"error": {"code": "ReadOnlyDisabledSubscription", "message": format!(
+        "The subscription '{DISABLED_SUBSCRIPTION}' is disabled and therefore marked as read \
+         only. You cannot perform any write actions on this subscription until it is re-enabled."
+    )}});
+    for method in ["PUT", "DELETE"] {
+        for answer in [
+            server.send(method, &path, "{}"),
+            server.dispatch(method, &path, "{}", None),
+        ] {
+            assert_eq!(answer.status, 409, "{method}: {}", answer.body);
+            assert_eq!(answer.json(), read_only, "{method}");
+        }
+    }
+    let group_not_found = value!({"error": {"code": "ResourceGroupNotFound",
+        "message": "Resource group 'g' could not be found."}});
+    for answer in [
+        server.send("GET", &path, ""),
+        server.dispatch("GET", &path, "", None),
+    ] {
+        assert_eq!(answer.status, 404, "{}", answer.body);
+        assert_eq!(answer.json(), group_not_found);
+    }
+    assert_eq!(server.handled(), 0);
+}
+
 /// An api-version the route doesn't declare, a repeated one, or none gets the route's declared
 /// refusal, with every version sent, before the token check, the authorization point and the
 /// handler. A request with neither a token nor a version gets Azure Double's `501`, as the
@@ -740,7 +814,12 @@ fn a_dispatch_gets_the_listeners_503_when_no_service_serves_the_host() {
 #[test]
 fn a_dispatch_that_cant_form_a_request_gets_400_invalid_dispatch() {
     let server = Server::start(Arc::new(Standard));
-    let path = widget(SUBSCRIPTION, "g", "w", &format!("?api-version={WIDGET_VERSION}"));
+    let path = widget(
+        SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
     let answer = server.dispatch("PUT", &path, "{}", Some("\"v1\"\r\nX-Injected: 1"));
     assert_eq!(answer.status, 400, "{}", answer.body);
     assert_eq!(
