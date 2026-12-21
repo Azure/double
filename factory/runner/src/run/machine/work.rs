@@ -78,12 +78,13 @@ impl Run {
         });
         // A step reads the output of a step that routes back to it, and its own earlier output,
         // only during a route back, or, with `reads_own_output`, once it has an earlier output.
+        // Its own placeholder reads `none` otherwise, also in a newer prompt that a run pinned to
+        // a workflow without `reads_own_output` dispatches.
         let routed = self
             .workflow
             .routed_from(id)
             .map(|source| source.id.as_str());
-        let own = (self.workflow.routed_to(id) || self.workflow.reads_own_output(id)).then_some(id);
-        for name in routed.chain(own) {
+        for name in routed.chain([id]) {
             expanded = expanded.replace(&format!("{{input:{name}}}"), "none");
         }
         expanded.push_str(&self.repair_section(id, inputs));

@@ -1933,6 +1933,36 @@ fn rerun_reads_its_own_earlier_output() {
     assert_eq!(results[1]["inputs"]["scenarios"], results[0]["output"]);
 }
 
+/// A run pinned to a workflow whose step doesn't read its own output, dispatching a newer prompt
+/// that names that output, reads `none` for it rather than the placeholder.
+#[test]
+fn pinned_step_reads_none_for_its_own_output() {
+    let s = Scratch::new("own-output-pinned");
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let build = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("build.schema.json"), build).unwrap();
+    fs::write(s.work.join("references.txt"), "none recorded\n").unwrap();
+    s.start(
+        "r",
+        ROUTED,
+        "100",
+        &["scope=scope.txt", "references=references.txt"],
+    );
+    s.next("r");
+    s.submit("r", "discover", r#"{"found": 0}"#, "1");
+    let prompts = s.work.join("factory/prompts/routed");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(
+        prompts.join("scenarios.md"),
+        "Replace `{input:scenarios}`.\n",
+    )
+    .unwrap();
+    let next = s.next("r");
+    assert_eq!(next["step"], "scenarios", "{next}");
+    let prompt = fs::read_to_string(next["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with("Replace `none`."), "{prompt}");
+}
+
 /// A build whose ordinary success goes to discovery, the same step its route back goes to.
 /// Discovery finishes the run when it reports `done`.
 const SHARED: &str = r#"
