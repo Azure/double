@@ -190,7 +190,7 @@ The comparison doesn't check a timing against a budget.
 
 To run only the CLI and directory suites, see [Test the CLI](test-cli.md).
 
-This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Set the step's `lint` field to `true` only when the step builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the [state store proof](#cargo-xtask-verus) in a separate job. To add a check to the standard suite, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Set the step's `lint` field to `true` only when the step builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `bash xtask/ci/prepare.sh portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
 
