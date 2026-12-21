@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 17` to every step, and the version-update
+//!   The service-build workflow passes `--contract 18` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -128,6 +128,12 @@
 //!   system or a block device. A run that started under contract 16 or earlier is not asked for
 //!   them.
 //!
+//!   From contract 18, build-the-fake fails `commit-trailers-split` for each non-merge commit
+//!   from `base` to `commit` whose message names a co-author in a `Co-authored-by` line that
+//!   `git interpret-trailers --parse` doesn't read as a trailer, as when a blank line splits the
+//!   lines into two paragraphs. A co-author that the body repeats and the final block lists
+//!   passes.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -196,6 +202,7 @@ mod setup;
 #[path = "../../../../xtask/src/guide_check/shown.rs"]
 mod shown;
 mod sources;
+mod trailers;
 mod transports;
 mod usecase;
 mod version;
@@ -237,7 +244,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 17;
+const CURRENT: u8 = trailers::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -707,6 +714,9 @@ fn build_the_fake<'v>(
             shared,
             operations::place(contract)?,
         ));
+    }
+    if contract >= trailers::FROM {
+        defects.extend(trailers::check(output, &workflow::root(workflow)));
     }
     Ok(defects)
 }

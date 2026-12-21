@@ -342,6 +342,78 @@ pub(crate) fn unlisted_build_with_another_defect_fails() {
     );
 }
 
+/// Commits a change to Graph's routes with `message` on top of the history, and returns the
+/// recorded build that names that commit, with the repository's trailers as real Git parses them.
+fn trailer_build(tree: &Tree, message: &str) -> (Value, String) {
+    let (base, _) = history(tree, &within());
+    let work = tree.work();
+    fs::write(work.join("crates/azure-double/src/graph.rs"), "trailers\n").unwrap();
+    let head = commit(&work, message);
+    let mut build = recorded();
+    build["commit"] = json!(head);
+    build["base"] = json!(base);
+    let mut parse = Command::new("git")
+        .args(["interpret-trailers", "--parse"])
+        .current_dir(&work)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut parse.stdin.take().unwrap(), message.as_bytes()).unwrap();
+    let parsed = parse.wait_with_output().unwrap();
+    (build, String::from_utf8_lossy(&parsed.stdout).into_owned())
+}
+
+const COPILOT: &str = "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>";
+const SECOND: &str = "Co-authored-by: Second <second@example.com>";
+
+/// A commit that ends in one trailer block passes, and Git reads both co-authors from it.
+pub(crate) fn contiguous_trailers_pass() {
+    let tree = Tree::new("owned-trailers-block");
+    let (build, parsed) = trailer_build(&tree, &format!("Build\n\nBody\n\n{COPILOT}\n{SECOND}\n"));
+    assert_eq!(parsed.lines().collect::<Vec<_>>(), [COPILOT, SECOND]);
+    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+}
+
+/// A blank line between two `Co-authored-by` lines leaves Git only the last one, and the check
+/// names the commit. A run pinned to an earlier contract keeps accepting it.
+pub(crate) fn split_trailers_fail() {
+    let tree = Tree::new("owned-trailers-split");
+    let (build, parsed) = trailer_build(&tree, &format!("Build\n\n{COPILOT}\n\n{SECOND}\n"));
+    assert_eq!(parsed.lines().collect::<Vec<_>>(), [SECOND]);
+    let id = build["commit"].as_str().unwrap()[..12].to_owned();
+    let checked = validate(&tree, &build, &current(&tree), "graph");
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    assert!(
+        checked
+            .stderr
+            .contains(&format!("build-the-fake: commit-trailers-split: {id}: ")),
+        "{}",
+        checked.stderr
+    );
+    assert!(
+        checked
+            .stderr
+            .contains("Copilot <223556219+Copilot@users.noreply.github.com>"),
+        "{}",
+        checked.stderr
+    );
+    assert!(!checked.stderr.contains("Second <"), "{}", checked.stderr);
+    validate(&tree, &build, "17", "graph").passes("build-the-fake");
+}
+
+/// A body that repeats a co-author, as a squash merge's message does, passes when the final
+/// block lists every co-author, because Git still reads each one.
+pub(crate) fn repeated_trailers_pass() {
+    let tree = Tree::new("owned-trailers-repeated");
+    let message = format!(
+        "Build\n\n* First\n\n{COPILOT}\n\n* Second\n\n{SECOND}\n\n---------\n\n{COPILOT}\n{SECOND}\n"
+    );
+    let (build, parsed) = trailer_build(&tree, &message);
+    assert_eq!(parsed.lines().collect::<Vec<_>>(), [COPILOT, SECOND]);
+    validate(&tree, &build, &current(&tree), "graph").passes("build-the-fake");
+}
+
 /// A build whose commit changes only Graph's own files and the shared files passes.
 pub(crate) fn build_within_its_service_files_passes() {
     let tree = Tree::new("owned-within");
