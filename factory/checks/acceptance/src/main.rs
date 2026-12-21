@@ -76,6 +76,14 @@ fn check() -> Result<bool, String> {
     let text =
         fs::read_to_string(&args.suite).map_err(|e| format!("{}: {e}", args.suite.display()))?;
     let suite = suite::parse(&text)?;
+    // A replay's plan is read and its setup checked before anything is provisioned, so a setup
+    // the replay refuses gives its transcript without any engine command.
+    let plan = args.replay.as_deref().map(read_plan).transpose()?;
+    if let Some(plan) = &plan
+        && let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations)
+    {
+        return refused_setup(&args, &suite, plan, &refused);
+    }
     // What the check created for its build image is removed when the check returns.
     let (cargo, build) = if args.build_image {
         let kept = args
@@ -88,7 +96,7 @@ fn check() -> Result<bool, String> {
         (Cargo::Host, None)
     };
     let log = build.as_ref().and_then(toolchain::Build::log);
-    if let Some(plan) = &args.replay {
+    if let Some(plan) = &plan {
         return replayed(&args, &suite, plan, &cargo, log);
     }
     let pack = args
@@ -165,26 +173,37 @@ fn check() -> Result<bool, String> {
     finish(&args, report, &reasons, &summary, ("accepted", log))
 }
 
-/// Replays the demonstrations in the `plan` file on the product, under its setup, and reports the
-/// transcript. The verdict says only whether the replay ran inside the boundary.
+/// The replay plan in the file at `path`.
+fn read_plan(path: &Path) -> Result<replay::Plan, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Reports a replay whose setup the replay refuses: setup status 2 with the reasons, and no
+/// demonstration run.
+fn refused_setup(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: &replay::Plan,
+    refused: &[String],
+) -> Result<bool, String> {
+    let report = json!({"suite": {"name": suite.name, "version": suite.version,
+        "file": args.suite}, "product": args.image,
+        "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
+        "demonstrations": replay::transcript(plan, "", "")});
+    let summary = "replayed no command, because the setup isn't one the replay runs";
+    finish(args, report, &[], summary, ("replayed", None))
+}
+
+/// Replays the demonstrations in `plan`, whose setup the replay runs, on the product, and reports
+/// the transcript. The verdict says only whether the replay ran inside the boundary.
 fn replayed(
     args: &Args,
     suite: &suite::Suite,
-    plan: &Path,
+    plan: &replay::Plan,
     cargo: &Cargo,
     log: Option<&Path>,
 ) -> Result<bool, String> {
-    let text = fs::read_to_string(plan).map_err(|e| format!("{}: {e}", plan.display()))?;
-    let plan: replay::Plan =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", plan.display()))?;
-    if let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations) {
-        let report = json!({"suite": {"name": suite.name, "version": suite.version,
-            "file": args.suite}, "product": args.image,
-            "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
-            "demonstrations": replay::transcript(&plan, "", "")});
-        let summary = "replayed no command, because the setup isn't one the replay runs";
-        return finish(args, report, &[], summary, ("replayed", log));
-    }
     suite.approved(args.tools.as_deref())?;
     if !suite.link_local().is_empty() {
         session::rootless()?;
@@ -203,7 +222,7 @@ fn replayed(
         env: &suite.product.env,
     };
     let replayed = replay::replay(
-        &plan,
+        plan,
         &product,
         suite,
         &args.timeout,

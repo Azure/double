@@ -15,7 +15,12 @@
 //! label when that is set. Its `image inspect` fails for [`ABSENT`], reports the layers
 //! `BUILD_IMAGE_TEST_LAYERS` names, and the labels `BUILD_IMAGE_TEST_LABELS` names, for any other
 //! local toolchain image, and knows only the base image `BUILD_IMAGE_TEST_PINS` names, and the
-//! toolchain image's `rustc` reports the version it names. Copied as `cargo`
+//! toolchain image's `rustc` reports the version it names. With `BUILD_IMAGE_TEST_MOVE` set, the
+//! toolchain image's tag moves to another image once its `rustc` ran, and the stand-in keeps the
+//! image each provisioning container really started from. With `BUILD_IMAGE_TEST_EDIT` set, the
+//! `system` step rewrites the Cargo settings file it names, as an edit during provisioning would.
+//! It keeps the text of the Cargo settings copied into the provisioning container, and `commit`
+//! prints [`PROVISIONED`] as the committed image's ID. Copied as `cargo`
 //! ahead of every other directory on `PATH`, it records that the host's cargo ran and fails.
 #![expect(
     clippy::unwrap_used,
@@ -39,6 +44,13 @@ use serde_json::Value;
 
 /// A test's name and body.
 type Test = (&'static str, fn(&StandIns));
+
+/// The tests the functions `$name` are, each named after its function.
+macro_rules! tests {
+    ($($name:ident),* $(,)?) => {
+        vec![$((stringify!($name), $name as fn(&StandIns))),*]
+    };
+}
 
 /// Where the stand-ins record their commands, one JSON array of arguments per line.
 const LOG: &str = "BUILD_IMAGE_TEST_LOG";
@@ -82,6 +94,16 @@ const LABELS: &str = "BUILD_IMAGE_TEST_LABELS";
 const BASE_LAYERS: [&str; 2] = ["sha256:base-1", "sha256:base-2"];
 /// The label that marks each engine resource with the check's run ID.
 const LABEL: &str = "org.azure.double.acceptance";
+/// Set, the toolchain image's tag moves to [`MOVED`] once its `rustc` ran.
+const MOVE: &str = "BUILD_IMAGE_TEST_MOVE";
+/// The ID the stand-in toolchain image has.
+const CHECKED: &str = "sha256:stand-in";
+/// The ID of the image the moved tag names.
+const MOVED: &str = "sha256:moved";
+/// The Cargo settings file the `system` step rewrites.
+const EDIT: &str = "BUILD_IMAGE_TEST_EDIT";
+/// The ID the stand-in engine gives the committed image.
+const PROVISIONED: &str = "sha256:provisioned";
 
 #[expect(
     clippy::disallowed_methods,
@@ -99,71 +121,29 @@ fn main() -> ExitCode {
         _ => {}
     }
     let stand_ins = StandIns::new();
-    let mut tests: Vec<Test> = vec![
-        (
-            "cargo_commands_run_in_the_provisioned_image",
-            cargo_commands_run_in_the_provisioned_image,
-        ),
-        (
-            "a_local_engine_without_a_socket_gets_a_service",
-            a_local_engine_without_a_socket_gets_a_service,
-        ),
-        (
-            "a_service_that_cannot_start_fails_the_check",
-            a_service_that_cannot_start_fails_the_check,
-        ),
-        (
-            "provisioning_reads_the_configured_package_source",
-            provisioning_reads_the_configured_package_source,
-        ),
-        (
-            "provisioning_needs_a_local_toolchain_image",
-            provisioning_needs_a_local_toolchain_image,
-        ),
-        (
-            "provisioning_reaches_only_the_configured_sources",
-            provisioning_reaches_only_the_configured_sources,
-        ),
-        (
-            "the_engine_client_installs_from_the_input_cache",
-            the_engine_client_installs_from_the_input_cache,
-        ),
-        (
-            "a_client_never_removes_another_clients_resources",
-            a_client_never_removes_another_clients_resources,
-        ),
-        (
-            "redirected_run_storage_is_rejected",
-            redirected_run_storage_is_rejected,
-        ),
-        (
-            "the_committed_pins_are_checked_not_the_worktree",
-            the_committed_pins_are_checked_not_the_worktree,
-        ),
-        (
-            "the_image_tag_follows_the_provisioning_inputs",
-            the_image_tag_follows_the_provisioning_inputs,
-        ),
-        (
-            "an_unlabelled_image_with_the_pinned_facts_is_accepted",
-            an_unlabelled_image_with_the_pinned_facts_is_accepted,
-        ),
-        (
-            "a_labelled_image_on_another_base_is_rejected",
-            a_labelled_image_on_another_base_is_rejected,
-        ),
-        (
-            "a_labelled_image_with_another_rustc_is_rejected",
-            a_labelled_image_with_another_rustc_is_rejected,
-        ),
-        (
-            "a_missing_base_image_fails_with_its_name",
-            a_missing_base_image_fails_with_its_name,
-        ),
-        (
-            "the_provisioning_log_keeps_each_steps_output",
-            the_provisioning_log_keeps_each_steps_output,
-        ),
+    let mut tests: Vec<Test> = tests![
+        cargo_commands_run_in_the_provisioned_image,
+        a_local_engine_without_a_socket_gets_a_service,
+        a_service_that_cannot_start_fails_the_check,
+        provisioning_reads_the_configured_package_source,
+        provisioning_needs_a_local_toolchain_image,
+        provisioning_reaches_only_the_configured_sources,
+        the_engine_client_installs_from_the_input_cache,
+        a_client_never_removes_another_clients_resources,
+        redirected_run_storage_is_rejected,
+        the_committed_pins_are_checked_not_the_worktree,
+        the_image_tag_follows_the_provisioning_inputs,
+        an_unlabelled_image_with_the_pinned_facts_is_accepted,
+        a_labelled_image_on_another_base_is_rejected,
+        a_labelled_image_with_another_rustc_is_rejected,
+        a_missing_base_image_fails_with_its_name,
+        the_provisioning_log_keeps_each_steps_output,
+        the_cargo_commands_use_the_committed_rust_channel,
+        provisioning_starts_from_the_checked_image,
+        two_reports_in_one_folder_keep_their_own_logs,
+        a_refused_replay_setup_runs_no_engine_command,
+        the_log_shows_the_mounts_socket_and_cleanup,
+        settings_edited_during_provisioning_dont_reach_the_image,
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -227,6 +207,9 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => {
+            if env::var_os(MOVE).is_some() {
+                fs::write(state("record", "moved"), MOVED).unwrap();
+            }
             let pins = env::var(PINS).unwrap();
             println!(
                 "rustc {} (stand-in 2026-01-01)",
@@ -265,32 +248,27 @@ fn podman(args: &[String]) -> ExitCode {
             let _ = fs::remove_file(state("image", name));
             ExitCode::SUCCESS
         }
-        ["run", "--pull=never", "--detach", ..] => {
-            created(
-                "container",
-                &options(args, "--name")[0],
-                &options(args, "--label")[0],
-            );
-            if let Some(dir) = env::var_os(SCRIPTS) {
-                let cache = options(args, "--volume");
-                if let Some(cache) = cache.first() {
-                    let cache = cache.strip_suffix(":/input-cache:ro").unwrap();
-                    fs::write(Path::new(&dir).join("cache"), cache).unwrap();
-                }
-            }
-            ExitCode::SUCCESS
-        }
+        ["run", "--pull=never", "--detach", ..] => provisioning(args, &words),
         ["volume", "create", "--label", label, name] => {
             created("volume", name, label);
             ExitCode::SUCCESS
         }
         ["commit", "--change", change, _, tag] => {
             created("image", tag, change.strip_prefix("LABEL ").unwrap());
+            println!("{PROVISIONED}");
             ExitCode::SUCCESS
         }
         ["exec", ..] if env::var_os(SCRIPTS).is_some() => contained(&words),
         ["cp", source, target] if env::var_os(SCRIPTS).is_some() => {
             copy_in(source, target);
+            ExitCode::SUCCESS
+        }
+        ["exec", .., "system"] if env::var_os(EDIT).is_some() => {
+            fs::write(env::var_os(EDIT).unwrap(), "[net]\nretry = 9\n").unwrap();
+            ExitCode::SUCCESS
+        }
+        ["cp", source, target] if target.ends_with("/.cargo/config.toml") => {
+            fs::copy(source, state("record", "config")).unwrap();
             ExitCode::SUCCESS
         }
         ["cp" | "exec", ..] => ExitCode::SUCCESS,
@@ -299,6 +277,35 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+/// Starts the stand-in provisioning container that `args`, `words` as text, describe, and keeps
+/// the image it really started from, which is another when the tag it names has moved.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn provisioning(args: &[String], words: &[&str]) -> ExitCode {
+    created(
+        "container",
+        &options(args, "--name")[0],
+        &options(args, "--label")[0],
+    );
+    let at = words.iter().position(|word| *word == "sleep").unwrap();
+    let image = match words[at - 1] {
+        STAND_IN_IMAGE if state("record", "moved").exists() => MOVED,
+        STAND_IN_IMAGE => CHECKED,
+        image => image,
+    };
+    fs::write(state("record", "provisioned-from"), image).unwrap();
+    if let Some(dir) = env::var_os(SCRIPTS) {
+        let cache = options(args, "--volume");
+        if let Some(cache) = cache.first() {
+            let cache = cache.strip_suffix(":/input-cache:ro").unwrap();
+            fs::write(Path::new(&dir).join("cache"), cache).unwrap();
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 /// The file where the stand-in engine keeps the label of its `kind` resource `name`.
@@ -367,7 +374,7 @@ fn toolchain(image: &str) -> ExitCode {
             })
         });
         serde_json::json!([{
-            "Id": "sha256:stand-in",
+            "Id": CHECKED,
             "RootFS": { "Layers": layers },
             "Config": { "Labels": labels },
         }])
@@ -665,6 +672,8 @@ impl StandIns {
             .env_remove(OWNER)
             .env_remove(LAYERS)
             .env_remove(LABELS)
+            .env_remove(MOVE)
+            .env_remove(EDIT)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove(TOOLCHAIN)
@@ -788,10 +797,7 @@ fn cargo_commands_run_in_the_provisioned_image(stand_ins: &StandIns) {
     let checked = stand_ins.check("remote", "");
     checked.reached_the_harness();
     let provision = checked.starting(&["run", "--pull=never", "--detach"]);
-    assert!(
-        provision[0].contains(&STAND_IN_IMAGE.to_owned()),
-        "{provision:?}"
-    );
+    assert!(provision[0].contains(&CHECKED.to_owned()), "{provision:?}");
     assert_eq!(options(provision[0], "--user"), ["root"], "{provision:?}");
     assert!(
         checked.starting(&["pull"]).is_empty(),
@@ -848,7 +854,10 @@ fn cargo_commands_run_in_the_provisioned_image(stand_ins: &StandIns) {
         .collect();
     let expected: Vec<(String, Vec<String>)> = [&validate[..], &start[..]]
         .iter()
-        .map(|args| (tag.clone(), args.iter().map(|&a| a.to_owned()).collect()))
+        .map(|args| {
+            let args = args.iter().map(|&a| a.to_owned()).collect();
+            (PROVISIONED.to_owned(), args)
+        })
         .collect();
     assert_eq!(ran, expected);
     for args in &containers {
@@ -988,13 +997,12 @@ fn a_service_that_cannot_start_fails_the_check(stand_ins: &StandIns) {
         checked.stderr
     );
     assert!(checked.containers().is_empty(), "{:?}", checked.commands);
-    let tag = checked.starting(&["commit"])[0].last().unwrap().clone();
     assert!(
         checked
-            .starting(&["image", "rm"])
-            .iter()
-            .any(|args| args.last() == Some(&tag)),
-        "the image is kept: {:?}",
+            .starting(&["run", "--pull=never", "--detach"])
+            .is_empty()
+            && checked.starting(&["commit"]).is_empty(),
+        "the check provisioned for an engine it can't reach: {:?}",
         checked.commands
     );
 }
@@ -1011,13 +1019,7 @@ fn provisioning_reads_the_configured_package_source(stand_ins: &StandIns) {
     let copied = format!("{name}:/home/dev/.cargo/config.toml");
     let at =
         |found: &dyn Fn(&[String]) -> bool| checked.commands.iter().position(|args| found(args));
-    let copy = at(&|args| {
-        args == [
-            "cp".to_owned(),
-            settings.display().to_string(),
-            copied.clone(),
-        ]
-    });
+    let copy = at(&|args| args.len() == 3 && args[0] == "cp" && args[2] == copied);
     let owned = at(&|args| {
         args.ends_with(&[
             "chown".to_owned(),
@@ -1038,6 +1040,11 @@ fn provisioning_reads_the_configured_package_source(stand_ins: &StandIns) {
         system < copy && copy < owned && owned < packages,
         "{:?}",
         checked.commands
+    );
+    let record = stand_ins.dir.join("engine").join("record");
+    assert_eq!(
+        fs::read_to_string(record.join("config")).unwrap(),
+        fs::read_to_string(&settings).unwrap()
     );
 
     let cache = stand_ins.dir.join("input-cache");
@@ -1412,7 +1419,7 @@ fn an_unlabelled_image_with_the_pinned_facts_is_accepted(stand_ins: &StandIns) {
     let rustc = checked.starting(&["run", "--pull=never", "--rm", "--network=none"]);
     assert_eq!(rustc.len(), 1, "{:?}", checked.commands);
     assert!(
-        rustc[0].ends_with(&["sha256:stand-in", "rustc", "--version"].map(str::to_owned)),
+        rustc[0].ends_with(&[CHECKED, "rustc", "--version"].map(str::to_owned)),
         "{:?}",
         rustc[0]
     );
@@ -1479,19 +1486,8 @@ fn a_missing_base_image_fails_with_its_name(stand_ins: &StandIns) {
 /// suite's one untraced scenario ends the check with a report before any client runs.
 fn the_provisioning_log_keeps_each_steps_output(stand_ins: &StandIns) {
     let dir = scripted(stand_ins);
-    let pass = fs::read_to_string(&stand_ins.suite).unwrap();
-    let pack = stand_ins.suite.with_file_name("pass-pack.json");
-    let suite = stand_ins.dir.join("untraced.toml");
-    let text = pass
-        .replace(
-            "pack = \"pass-pack.json\"",
-            &format!("pack = '{}'", pack.display()),
-        )
-        .replace("required = [", "required = [\"untraced\", ");
-    fs::write(&suite, text).unwrap();
-    let kept = stand_ins.dir.join("kept");
-    let _ = fs::remove_dir_all(&kept);
-    fs::create_dir_all(&kept).unwrap();
+    let suite = untraced(stand_ins);
+    let kept = fresh(stand_ins, "kept");
     let report = kept.join("report.json");
     let settings = stand_ins.settings();
     let bash = bash();
@@ -1505,13 +1501,7 @@ fn the_provisioning_log_keeps_each_steps_output(stand_ins: &StandIns) {
     ];
     let checked = stand_ins.run_suite(command, &vars, &suite, report.as_os_str());
     assert_eq!(checked.code, Some(1), "{}", checked.stderr);
-    let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
-    let log = kept.join("provision.log");
-    assert_eq!(
-        Path::new(report["provision_log"].as_str().unwrap()),
-        log,
-        "{report}"
-    );
+    let log = kept_log(&report, &kept);
     let text = fs::read_to_string(&log).unwrap();
     let steps: Vec<&str> = text.split("\n$ ").collect();
     for (step, source) in [
@@ -1567,4 +1557,216 @@ fn a_local_engine_serving_its_socket_is_reused(stand_ins: &StandIns) {
         checked.commands
     );
     assert_eq!(checked.harness_socket(), live.display().to_string());
+}
+
+/// A suite whose one untraced scenario ends the check with a report before any client runs.
+fn untraced(stand_ins: &StandIns) -> PathBuf {
+    let pass = fs::read_to_string(&stand_ins.suite).unwrap();
+    let pack = stand_ins.suite.with_file_name("pass-pack.json");
+    let suite = stand_ins.dir.join("untraced.toml");
+    let text = pass
+        .replace(
+            "pack = \"pass-pack.json\"",
+            &format!("pack = '{}'", pack.display()),
+        )
+        .replace("required = [", "required = [\"untraced\", ");
+    fs::write(&suite, text).unwrap();
+    suite
+}
+
+/// A new empty folder `name` in the scratch folder.
+fn fresh(stand_ins: &StandIns, name: &str) -> PathBuf {
+    let dir = stand_ins.dir.join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The provisioning log the report at `report` names, after asserting that it is a log of its
+/// run's own in the folder `kept`.
+fn kept_log(report: &Path, kept: &Path) -> PathBuf {
+    let report: Value = serde_json::from_str(&fs::read_to_string(report).unwrap()).unwrap();
+    let log = PathBuf::from(report["provision_log"].as_str().unwrap());
+    assert_eq!(log.parent(), Some(kept), "{report}");
+    let name = log.file_name().unwrap().to_string_lossy();
+    let id = report["run"].as_str().unwrap_or_default();
+    assert!(
+        name.starts_with("provision-") && name.ends_with(".log") && !name.contains(id)
+            || id.is_empty(),
+        "{report}"
+    );
+    log
+}
+
+/// Runs the check with the stand-in toolchain image and Cargo settings on the untraced suite, so
+/// it writes the report at `report`, and returns what it printed and ran.
+fn reported(stand_ins: &StandIns, report: &Path) -> Checked {
+    let settings = stand_ins.settings();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command.env(ENGINE, "remote").env(SERVICE, "");
+    let vars = [
+        (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+        ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+    ];
+    let suite = untraced(stand_ins);
+    let checked = stand_ins.run_suite(command, &vars, &suite, report.as_os_str());
+    assert_eq!(checked.code, Some(1), "{}", checked.stderr);
+    checked
+}
+
+/// An uncommitted `rust-toolchain.toml` in the worktree the cargo commands run in doesn't choose
+/// their toolchain: each cargo container gets the committed channel, with no automatic install.
+fn the_cargo_commands_use_the_committed_rust_channel(stand_ins: &StandIns) {
+    let repo = scratch_repo(stand_ins, "dirty-channel");
+    fs::write(
+        repo.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.0.0\"\n",
+    )
+    .unwrap();
+    let checked = stand_ins.check_in(&repo, &[]);
+    let containers = checked.containers();
+    assert!(!containers.is_empty(), "{}", checked.stderr);
+    let channel = stand_ins.pins.split_once('\t').unwrap().1;
+    for args in containers {
+        let env = options(args, "--env");
+        assert!(
+            env.contains(&format!("RUSTUP_TOOLCHAIN={channel}"))
+                && env.contains(&"RUSTUP_AUTO_INSTALL=0".to_owned()),
+            "the cargo container doesn't pin the committed channel: {args:?}"
+        );
+    }
+}
+
+/// A local build that moves the toolchain image's tag after the check verified it doesn't change
+/// what is provisioned: the provisioning container starts from the image the facts were checked
+/// on.
+fn provisioning_starts_from_the_checked_image(stand_ins: &StandIns) {
+    let settings = stand_ins.settings();
+    let checked = stand_ins.check_with(
+        "remote",
+        "",
+        &[
+            (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+            ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+            (MOVE, OsStr::new("1")),
+        ],
+    );
+    checked.reached_the_harness();
+    let rustc = checked.starting(&["run", "--pull=never", "--rm", "--network=none"]);
+    let probed = &rustc[0][rustc[0].len() - 3];
+    let record = stand_ins.dir.join("engine").join("record");
+    let started = fs::read_to_string(record.join("provisioned_from")).unwrap();
+    assert_eq!(&started, probed, "{:?}", checked.commands);
+    assert_eq!(started, CHECKED);
+}
+
+/// Two reports in one folder each name a provisioning log of their own, and the second run leaves
+/// the first run's log as it was.
+fn two_reports_in_one_folder_keep_their_own_logs(stand_ins: &StandIns) {
+    let kept = fresh(stand_ins, "shared");
+    let first = kept.join("acceptance.json");
+    reported(stand_ins, &first);
+    let first_log = kept_log(&first, &kept);
+    let before = fs::read_to_string(&first_log).unwrap();
+    let second = kept.join("replay.json");
+    reported(stand_ins, &second);
+    let second_log = kept_log(&second, &kept);
+    assert_ne!(first_log, second_log);
+    assert_eq!(fs::read_to_string(&first_log).unwrap(), before);
+    assert!(fs::read_to_string(&second_log).unwrap().contains("$ "));
+}
+
+/// A replay whose setup the replay refuses reports setup status 2 and its reasons without any
+/// engine command, so a build image is never provisioned for it.
+fn a_refused_replay_setup_runs_no_engine_command(stand_ins: &StandIns) {
+    let kept = fresh(stand_ins, "replay");
+    let plan = kept.join("plan.json");
+    fs::write(
+        &plan,
+        r#"{"setup": ["touch ~/.curlrc"], "demonstrations": ["echo $ENDPOINT"]}"#,
+    )
+    .unwrap();
+    let report = kept.join("report.json");
+    let settings = stand_ins.settings();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command
+        .env(ENGINE, "remote")
+        .env(SERVICE, "")
+        .arg("--replay")
+        .arg(&plan);
+    let vars = [
+        (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+        ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+    ];
+    let checked = stand_ins.run_suite(command, &vars, &stand_ins.suite, report.as_os_str());
+    assert_eq!(checked.code, Some(0), "{}", checked.stderr);
+    assert!(checked.commands.is_empty(), "{:?}", checked.commands);
+    let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(report["setup"]["status"], 2, "{report}");
+    assert!(report.get("provision_log").is_none(), "{report}");
+}
+
+/// The provisioning log and standard error show the worktree's bind mounts and the engine socket
+/// the cargo containers use, and the log records what cleanup removed.
+fn the_log_shows_the_mounts_socket_and_cleanup(stand_ins: &StandIns) {
+    let kept = fresh(stand_ins, "evidence");
+    let report = kept.join("report.json");
+    let checked = reported(stand_ins, &report);
+    let text = fs::read_to_string(kept_log(&report, &kept)).unwrap();
+    let root = stand_ins.root.display().to_string();
+    for line in [
+        format!("Worktree mount: {root} at "),
+        "Run storage mount: ".to_owned(),
+        format!("Engine socket: {REMOTE}, the remote engine's socket"),
+        "The run harness runs: ".to_owned(),
+        "The pack validator runs: ".to_owned(),
+    ] {
+        assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
+        assert!(
+            checked.stderr.contains(&line),
+            "standard error lacks {line:?}:\n{}",
+            checked.stderr
+        );
+    }
+    let harness = text
+        .lines()
+        .find(|line| line.starts_with("The run harness runs: "))
+        .unwrap();
+    assert!(
+        harness.contains(&format!("{REMOTE}:/run/podman/podman.sock")),
+        "{harness}"
+    );
+    let tag = checked.starting(&["commit"])[0].last().unwrap().clone();
+    let volume = checked.starting(&["volume", "create"])[0]
+        .last()
+        .unwrap()
+        .clone();
+    for line in [
+        format!("cleanup: removed the image {tag}"),
+        format!("cleanup: removed the volume {volume}"),
+        "cleanup: removed the scratch folder ".to_owned(),
+    ] {
+        assert!(text.contains(&line), "the log lacks {line:?}:\n{text}");
+    }
+}
+
+/// The Cargo settings copied into the provisioning container are the text the check read and
+/// keyed the image by, even when the file changes while provisioning runs.
+fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns) {
+    let settings = stand_ins.dir.join("edited.toml");
+    let original = "[net]\nretry = 3\n";
+    fs::write(&settings, original).unwrap();
+    let checked = stand_ins.check_with(
+        "remote",
+        "",
+        &[
+            (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+            ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+            (EDIT, settings.as_os_str()),
+        ],
+    );
+    checked.reached_the_harness();
+    assert_ne!(fs::read_to_string(&settings).unwrap(), original);
+    let record = stand_ins.dir.join("engine").join("record");
+    assert_eq!(fs::read_to_string(record.join("config")).unwrap(), original);
 }
