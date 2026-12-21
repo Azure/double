@@ -38,6 +38,7 @@ pub(crate) fn check<'v>(
     let scope = input("select-scope").unwrap_or(&none);
     let package = input("select-package").unwrap_or(&none);
     let controls = input("expose-controls").unwrap_or(&none);
+    let routing = contract >= crate::ROUTING;
     Ok(match step {
         "select-package" => {
             let decisions = input("package-decisions").unwrap_or(&none);
@@ -49,7 +50,9 @@ pub(crate) fn check<'v>(
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
             let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
-            defects.extend(client_view(output, scope, package, controls, decisions));
+            defects.extend(client_view(
+                output, scope, package, controls, decisions, routing,
+            ));
             defects
         }
         "return-result" | "official-integration" | "integrate-before-double" => returned(
@@ -58,6 +61,7 @@ pub(crate) fn check<'v>(
             package,
             controls,
             input("test-client-view").unwrap_or(&none),
+            routing,
         ),
         _ => Vec::new(),
     })
@@ -321,15 +325,17 @@ fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
 /// test-client-view ran every command and every scope operation with a pinned released client,
 /// tells limitations from defects, and holds the run for each required limitation no decision
 /// settles. A released-client operation outside the scope is a limitation outside the required
-/// set: it is reported and never holds the run. Each operation select-package marks
-/// unsupported is a cited limitation. A scenario that passed is no limitation and covers none.
-/// Under the `both` outcome a limitation holds nothing, but it is still cited.
+/// set: it is reported and never holds the run. From [`crate::ROUTING`] (`routing`), each
+/// operation select-package marks unsupported is a cited limitation, and a scenario that passed
+/// is no limitation and covers none. Under the `both` outcome a limitation holds nothing, but it
+/// is still cited.
 fn client_view(
     output: &Value,
     scope: &Value,
     package: &Value,
     controls: &Value,
     decisions: &Value,
+    routing: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     same_digest(output, package, &mut defects);
@@ -364,7 +370,9 @@ fn client_view(
             defects.push(defect("scenario-failed", format!("{id}: {outcome}")));
         }
     }
-    passed_unlimited(output, &limited, &mut defects);
+    if routing {
+        passed_unlimited(output, &limited, &mut defects);
+    }
     let operations = names(scope, "operations", "name");
     if !scope.is_null() {
         client_scope(output, scope, &operations, &limited, &mut defects);
@@ -393,7 +401,8 @@ fn client_view(
         }
     }
     let unsupported = package_unsupported(package);
-    for name in unsupported.iter().filter(|name| !limited.contains(*name)) {
+    let unlisted = unsupported.iter().filter(|name| !limited.contains(*name));
+    for name in unlisted.filter(|_| routing) {
         defects.push(defect(
             "package-unsupported",
             format!(
@@ -490,17 +499,19 @@ fn client_scope(
 }
 
 /// return-result reports exactly what the client test established, in the service-result
-/// format, with the case of each required scenario that didn't pass, and reports a missing
-/// required behavior as a gap: a required scenario that didn't pass, a required limitation, or a
-/// selected operation listed as unsupported. Each operation select-package marks unsupported is
-/// in `unsupported`. The service build's call step passes only the scope, so the check compares
-/// the result with the scope and with itself.
+/// format, and reports a missing required behavior as a gap: a required scenario that didn't
+/// pass, a required limitation, or a selected operation listed as unsupported. From
+/// [`crate::ROUTING`] (`routing`), it holds the case of each required scenario that didn't pass,
+/// and lists each operation select-package marks unsupported in `unsupported`. The service
+/// build's call step passes only the scope, so the check compares the result with the scope and
+/// with itself.
 fn returned(
     output: &Value,
     scope: &Value,
     package: &Value,
     controls: &Value,
     view: &Value,
+    routing: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     if !package.is_null() && output["package"] != package["package"] {
@@ -563,7 +574,9 @@ fn returned(
     }
     returned_levels(output, outcomes, &mut defects);
     returned_matrix(output, outcomes, view, &mut defects);
-    returned_cases(output, outcomes, view, &mut defects);
+    if routing {
+        returned_cases(output, outcomes, view, &mut defects);
+    }
     let limitations = items(view, "limitations");
     let unsupported = names(output, "unsupported", "item");
     for item in limitations.iter().map(|l| text(l, "item")) {
@@ -571,7 +584,8 @@ fn returned(
             defects.push(defect("limitation-unreported", item));
         }
     }
-    for name in package_unsupported(package).difference(&unsupported) {
+    let unlisted = package_unsupported(package);
+    for name in unlisted.difference(&unsupported).filter(|_| routing) {
         defects.push(defect(
             "package-unsupported",
             format!("{name}: select-package marks it unsupported, so list it in unsupported"),

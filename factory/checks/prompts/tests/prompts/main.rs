@@ -175,6 +175,10 @@ const TESTS: &[harness::Test] = &[
         early::a_passing_reference_without_an_answer_leaves_the_case_open,
     ),
     (
+        "reference_answers_keep_their_contract",
+        early::reference_answers_keep_their_contract,
+    ),
+    (
         "azure_validation_locks_only_the_answer_the_reference_records",
         early::azure_validation_locks_only_the_answer_the_reference_records,
     ),
@@ -391,6 +395,10 @@ const TESTS: &[harness::Test] = &[
     (
         "a_number_the_check_cant_read_exactly_is_refused",
         early::a_number_the_check_cant_read_exactly_is_refused,
+    ),
+    (
+        "inexact_numbers_keep_their_contract",
+        early::inexact_numbers_keep_their_contract,
     ),
     (
         "missing_field_is_missing_evidence",
@@ -1327,6 +1335,14 @@ const TESTS: &[harness::Test] = &[
     (
         "passing_scenario_is_no_limitation",
         official::passing_scenario_is_no_limitation,
+    ),
+    (
+        "official_results_keep_their_contract",
+        official::official_results_keep_their_contract,
+    ),
+    (
+        "official_limitation_rules_keep_their_contract",
+        official::official_limitation_rules_keep_their_contract,
     ),
 ];
 

@@ -1,7 +1,10 @@
 //! Scope, discovery, and scenario outputs: what the first three steps must show.
 use crate::{
     owned::{commit, git},
-    support::{Tree, WORKFLOW, authorized, both_scope, fixture, inputs_of, official_scope, scenario},
+    support::{
+        ROUTING, Tree, WORKFLOW, authorized, both_scope, fixture, inputs_of, official_scope,
+        scenario,
+    },
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -648,6 +651,24 @@ pub(crate) fn a_passing_reference_without_an_answer_leaves_the_case_open() {
         let checked = tree.check_with(step, &kept, inputs);
         assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
     }
+}
+
+/// A run keeps the reference rule of the contract it started under. Before contract 22 a result
+/// recorded no answers, so an `azure` validation that cites the authorized run that passed the
+/// case passes, as it did when the run saved it; from contract 22 the case expects the answer
+/// the run records, and with none recorded the same scenarios fail.
+pub(crate) fn reference_answers_keep_their_contract() {
+    let tree = Tree::new("reference-answers-contract");
+    let step = "write-and-validate-scenarios";
+    let passed = passing_reference(None);
+    let mut recorded = fixture(step);
+    let expected = scenario(&mut recorded, "rg-delete")["case"]["expected_result"].clone();
+    let saved = written_with(&expected, &azure_validation());
+    let inputs = [("references", &passed)];
+    tree.check_under(Some("12"), step, &saved, &inputs)
+        .passes(step);
+    tree.check_under(Some(ROUTING), step, &saved, &inputs)
+        .names(&format!("{step}: validation-mismatch: rg-delete: "));
 }
 
 /// An `azure` validation locks only the expected result the passing reference run records for
@@ -1412,7 +1433,7 @@ pub(crate) fn a_number_the_check_cant_read_exactly_is_refused() {
             "--output",
             output.to_str().unwrap(),
             "--contract",
-            "5",
+            ROUTING,
         ];
         for (name, path) in &paths {
             args.extend(["--input", *name, path.to_str().unwrap()]);
@@ -1435,6 +1456,44 @@ pub(crate) fn a_number_the_check_cant_read_exactly_is_refused() {
         let checked = check("424242", written);
         assert!(!checked.stderr.contains("inexact"), "{}", checked.stderr);
     }
+}
+
+/// A run keeps the number rule of the contract it started under. Before contract 22 the check
+/// reads an output's numbers as its JSON parser does, so a port written with a fraction past
+/// 64-bit precision passes, as it did when the run saved it; from contract 22 the same output is
+/// refused as inexact.
+pub(crate) fn inexact_numbers_keep_their_contract() {
+    let tree = Tree::new("inexact-number-contract");
+    let step = "discover-behavior";
+    let written = fixture(step)
+        .to_string()
+        .replace("\"ports\":[443]", "\"ports\":[443.0000000000000000001]");
+    assert!(written.contains("443.0000000000000000001"), "{written}");
+    let output = tree.root.join("files").join(format!("{step}.json"));
+    fs::write(&output, &written).unwrap();
+    let inputs: Vec<_> = inputs_of(step)
+        .iter()
+        .map(|&name| (name, tree.write(&format!("input-{name}"), &fixture(name))))
+        .collect();
+    let check = |contract: &str| {
+        let mut args = vec![
+            "--workflow",
+            WORKFLOW,
+            "--step",
+            step,
+            "--output",
+            output.to_str().unwrap(),
+            "--contract",
+            contract,
+        ];
+        for (name, path) in &inputs {
+            args.extend(["--input", *name, path.to_str().unwrap()]);
+        }
+        tree.prompts(&args)
+    };
+    check("12").passes(step);
+    check(ROUTING)
+        .names("discover-behavior: output-inexact-number: `443.0000000000000000001` reads as ");
 }
 
 /// A required field the output leaves out is missing evidence.

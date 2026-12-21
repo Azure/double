@@ -4,19 +4,18 @@
 //! - `prompts --workflow FILE --step ID --output FILE [--contract N] [--input NAME FILE]...
 //!   [--shared PATH]... [--draft]` checks one step's output. It validates the output against the schema
 //!   the workflow gives for the step, then applies the rules a schema can't state, which compare
-//!   the output with the inputs it was built from. Because those rules compare values, every
-//!   number in the output must read exactly: an integer within 64 bits, or a decimal equal to the
-//!   shortest form of the 64-bit floating-point value it reads as. Exit status 0 prints
-//!   ``step `ID` output passed its checks``. Exit status 1 prints one `ID: CODE: DETAIL` line per
-//!   defect on standard error. Exit status 3 prints the same lines when a build's only defects
-//!   come from an empty scenario list for committed work, as described under contract 10. Exit
-//!   status 2 is a usage or file error.
+//!   the output with the inputs it was built from. Because those rules compare values, from
+//!   contract 22 every number in the output must read exactly: an integer within 64 bits, or a
+//!   decimal equal to the shortest form of the 64-bit floating-point value it reads as. Exit
+//!   status 0 prints ``step `ID` output passed its checks``. Exit status 1 prints one
+//!   `ID: CODE: DETAIL` line per defect on standard error. Exit status 3 prints the same lines
+//!   when a build's only defects come from an empty scenario list for committed work, as
+//!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 21` to every step, and the version-update
-//!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
-//!   holds a step to the base fields and rules and not to the fields and rules a later contract
-//!   adds.
+//!   The service-build and version-update workflows pass `--contract 22` to every step. A
+//!   validation that passes none is checked under contract 1, which holds a step to the base
+//!   fields and rules and not to the fields and rules a later contract adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
@@ -152,6 +151,18 @@
 //!   rather than the protocol crates' commit, failing `input-missing` without it. A run that
 //!   started under contract 20 or earlier has no registration step and keeps the protocol
 //!   crates' commit as its base.
+//!
+//!   From contract 22, the contract that routes the service build by the recorded outcome, the
+//!   check refuses a number in the output that doesn't read exactly. A written scenario locks
+//!   from an authorized reference run only with the expected result the passing runs record for
+//!   it in `answers`, every run counted whatever its order, and cites that run's ID, date, and
+//!   artifact. The official result holds the case of each required scenario that didn't pass in
+//!   `cases`; the client test lists each operation select-package marks unsupported as a
+//!   limitation, and never lists a scenario that passed or an item one covers; and the returned
+//!   result lists each such operation in `unsupported`. A run on an earlier contract keeps the
+//!   outputs its check accepted: the first authorized run that passed a case locks it as `azure`
+//!   citing that authorization, else the first run with no result holds it, an official result
+//!   needs no `cases`, and the check compares numbers as they read.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text; every other input is
@@ -292,11 +303,14 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
     }
 }
 
-/// The newest step contract this check knows. Contract 19 adds the list of provided operations
-/// The newest step contract this check knows. Contract 19 adds the list of provided operations
-/// to discovery's prompt, contract 20 adds the step check to the prompts of the agent steps,
-/// and contract 21 registers a new service before its build.
-const CURRENT: u8 = register::FROM;
+/// The step contract that routes the service build by the recorded outcome, and from which the
+/// check holds the official result's cases, reference answers, and exact numbers.
+pub(crate) const ROUTING: u8 = 22;
+
+/// The newest step contract this check knows, [`ROUTING`]. Contract 19 adds the list of provided
+/// operations to discovery's prompt, contract 20 adds the step check to the prompts of the agent
+/// steps, and contract 21 registers a new service before its build.
+const CURRENT: u8 = ROUTING;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -563,9 +577,11 @@ fn check_step(
         Ok(value) => value,
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
     };
-    let text = fs::read_to_string(retained)
-        .map_err(|error| format!("cannot read {}: {error}", retained.display()))?;
-    defects.extend(numbers::exact(&text));
+    if contract >= ROUTING {
+        let text = fs::read_to_string(retained)
+            .map_err(|error| format!("cannot read {}: {error}", retained.display()))?;
+        defects.extend(numbers::exact(&text));
+    }
     let read = read_inputs(inputs, &mut defects)?;
     let input = |name: &str| {
         read.iter()
@@ -719,6 +735,7 @@ fn write_scenarios<'v>(
         input("discover-behavior"),
         input("select-scope").filter(|_| contract >= 7),
         input("integrate-before-double"),
+        contract >= ROUTING,
     );
     if contract >= 7 && input("select-scope").is_none() {
         defects.push(defect("input-missing", "select-scope"));

@@ -86,11 +86,20 @@ The build implements only locked scenarios, so it leaves an open taken-over case
 
 Choose exactly one validation for each case, in this order:
 
+<!-- if input integrate-before-double -->
 1. `azure`: an authorization in `{input:references}` covers the case, its result lists the case as passed, and its `answers` record an expected result for the case. Read every authorization that covers the case, whatever order they're listed in: every answer a passing run records for the case must be the same one, also when one run records more than one, and a passing run without an answer doesn't hide another run's answer. Write that answer as the case's `expected_result`, and record the ID of an authorization whose run records it, with the run ID, execution date, and artifact exactly as its result records them. A pass alone doesn't say what the case expects.
 2. `awaiting-reference`: no passing run records an answer for the case, and an authorization that covers it has no result yet. Record that authorization's ID and set `awaiting_reference` to `true`. The run holds here until the reference result arrives.
+<!-- else -->
+1. `azure`: an authorization in `{input:references}` covers the case and its result lists the case as passed. Record the authorization ID, run ID, execution date, and artifact.
+2. `awaiting-reference`: an authorization covers the case and has no result yet. Record the authorization ID and set `awaiting_reference` to `true`. The run holds here until the reference result arrives.
+<!-- end if -->
 3. `recorded`: a recorded successful Azure run covers the same behavior, client versions, and conditions. Record the recording's URL with its 40-character commit SHA, the client and version, the API version, and the conditions. Documentation pages and test doubles written by client authors are not recorded Azure runs.
 4. `contract`: no authorization covers the case. Lock it from the service contract, the documentation, and the released-client analysis. List that basis, and cite where `{input:references}` records that no reference run covers it. Documentation alone is not enough; cite the specification or the client source as well.
+<!-- if input integrate-before-double -->
 5. `open`: the sources disagree or don't determine the expected result, the answers passing reference runs record for the case differ, in one run or across runs, or the only passing runs record no answer and no covering run is still to come. Give the expected result as a question (`undetermined` or `disputed`), and record the investigation and the reason. A `disputed` question lists in `conflicting_sources` the sources that disagree with `case.source`, never `case.source` itself. Never turn a guess into an expectation.
+<!-- else -->
+5. `open`: the sources disagree or don't determine the expected result. Give the expected result as a question (`undetermined` or `disputed`), and record the investigation and the reason. A `disputed` question lists in `conflicting_sources` the sources that disagree with `case.source`, never `case.source` itself. Never turn a guess into an expectation.
+<!-- end if -->
 
 Never run a reference check yourself, and never record `azure` without an authorization in `{input:references}`.
 

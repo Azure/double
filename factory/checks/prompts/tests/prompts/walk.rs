@@ -708,7 +708,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             "--input, register-service, \"{input:register-service}\", ",
             "",
         )
-        .replace("--contract, \"21\"", "--contract, \"19\"");
+        .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
     assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();
@@ -1043,7 +1043,9 @@ pub(crate) fn pinned_run_takes_only_the_outcome_its_route_honors() {
 /// to record `official` and not to hold the run, and the scope it describes passes that run's
 /// check and goes to official integration. A run of the current workflow gets the outcome table
 /// and the hold instead. On the route to the double, the pinned run's scenarios and publish
-/// prompts name no official result, which its steps don't read.
+/// prompts name no official result, which its steps don't read, and its scenarios prompt locks a
+/// case from the reference run that passed it, which its check accepts, rather than from the
+/// answer a passing run records, which the current workflow's check requires.
 pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
     let walk = Walk::requesting("walk-pinned-prompt", SERVICE, &fixture("references"), &[]);
     walk.start("old", true);
@@ -1109,6 +1111,13 @@ pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
         }
         assert!(!new.contains("{input:"), "{step}: {new}");
         assert!(new.contains("official implementation"), "{step}: {new}");
+        if step == "write-and-validate-scenarios" {
+            let passed = "covers the case and its result lists the case as passed. Record the \
+                          authorization ID";
+            let answered = "and its `answers` record an expected result for the case";
+            assert!(old.contains(passed) && !old.contains(answered), "{old}");
+            assert!(new.contains(answered) && !new.contains(passed), "{new}");
+        }
     }
 }
 

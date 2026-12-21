@@ -36,8 +36,12 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 /// The pages and images the docs fixture names, copied to the same paths under the copy's root.
 const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 
+/// The step contract that routes the service build by the recorded outcome, and from which the
+/// official result's cases, reference answers, and exact numbers are checked.
+pub(crate) const ROUTING: &str = "22";
+
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "21";
+pub(crate) const CONTRACT: &str = ROUTING;
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";

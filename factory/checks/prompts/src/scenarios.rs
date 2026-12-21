@@ -39,25 +39,32 @@ enum Expected<'r> {
     Uncovered,
 }
 
+/// The authorizations in the references input that cover case `id`, in the order it lists them.
+fn covering<'r>(id: &str, references: Option<&'r Value>) -> Vec<&'r Value> {
+    references
+        .map(|references| items(references, "authorizations"))
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| items(entry, "cases").iter().any(|case| case == id))
+        .collect()
+}
+
+/// Whether the reference run `entry` passed case `id`.
+fn passed(entry: &Value, id: &str) -> bool {
+    items(&entry["result"], "passed")
+        .iter()
+        .any(|case| case == id)
+}
+
 /// What the references input requires of case `id`, whatever order it lists the authorizations
 /// in. Every answer a passing run records for the case counts, each of several one run records
 /// included: one value settles the case, and answers that differ settle nothing, so it stays
 /// open. A passing run without an answer settles nothing either.
 fn expected<'r>(id: &str, references: Option<&'r Value>) -> Expected<'r> {
-    let covering: Vec<&Value> = references
-        .map(|references| items(references, "authorizations"))
-        .unwrap_or_default()
-        .iter()
-        .filter(|entry| items(entry, "cases").iter().any(|case| case == id))
-        .collect();
-    let passed = |entry: &Value| {
-        items(&entry["result"], "passed")
-            .iter()
-            .any(|case| case == id)
-    };
+    let covering = covering(id, references);
     let answered: Vec<(&Value, &Value)> = covering
         .iter()
-        .filter(|entry| passed(entry))
+        .filter(|entry| passed(entry, id))
         .flat_map(|entry| {
             answers(&entry["result"], id)
                 .into_iter()
@@ -111,17 +118,38 @@ fn cites(validation: &Value, entry: &Value) -> bool {
             .all(|field| validation[*field] == result[*field])
 }
 
+/// Whether case `id`'s validation `kind` and `authorization` follow the references input as the
+/// check reads it before [`crate::ROUTING`]: the first authorized run that passed the case locks
+/// it as `azure` citing that authorization, else the first run with no result holds it, whatever
+/// the runs record in `answers`.
+fn follows_first(id: &str, references: Option<&Value>, kind: &str, authorization: &str) -> bool {
+    let covering = covering(id, references);
+    if let Some(entry) = covering.iter().find(|entry| passed(entry, id)) {
+        return kind == "azure" && authorization == text(entry, "id");
+    }
+    if let Some(entry) = covering.iter().find(|entry| entry["result"].is_null()) {
+        return kind == "awaiting-reference" && authorization == text(entry, "id");
+    }
+    if covering.is_empty() {
+        matches!(kind, "recorded" | "contract" | "open")
+    } else {
+        kind == "open"
+    }
+}
+
 /// The scenarios follow the references input, every case cites a location discovery read or,
 /// copied from the `official` result, the source that result records for the same case ID, and
 /// every locked or required case names the client release that sends its request, one the scope
 /// selected. The check passes `scope` from contract 7, so a run pinned to an earlier contract
-/// keeps the senders it accepted.
+/// keeps the senders it accepted, and `answered` from [`crate::ROUTING`], so such a run keeps the
+/// validations it accepted from the first passing reference run.
 pub(crate) fn check(
     scenarios: &Value,
     references: Option<&Value>,
     discovery: Option<&Value>,
     scope: Option<&Value>,
     official: Option<&Value>,
+    answered: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let read = discovery.map(sources::read).unwrap_or_default();
@@ -136,15 +164,21 @@ pub(crate) fn check(
         let validation = &entry["validation"];
         let kind = text(validation, "kind");
         let authorization = text(validation, "authorization");
-        let fits = match expected(id, references) {
-            Expected::Azure(by, answer) => {
-                let cited = by.iter().any(|entry| cites(validation, entry));
-                (kind == "azure" && cited && case["expected_result"] == *answer)
-                    || (kind == "open" && disputes(official, id, answer))
+        let fits = if answered {
+            match expected(id, references) {
+                Expected::Azure(by, answer) => {
+                    let cited = by.iter().any(|entry| cites(validation, entry));
+                    (kind == "azure" && cited && case["expected_result"] == *answer)
+                        || (kind == "open" && disputes(official, id, answer))
+                }
+                Expected::Open => kind == "open",
+                Expected::Awaiting(by) => {
+                    kind == "awaiting-reference" && by.contains(&authorization)
+                }
+                Expected::Uncovered => matches!(kind, "recorded" | "contract" | "open"),
             }
-            Expected::Open => kind == "open",
-            Expected::Awaiting(by) => kind == "awaiting-reference" && by.contains(&authorization),
-            Expected::Uncovered => matches!(kind, "recorded" | "contract" | "open"),
+        } else {
+            follows_first(id, references, kind, authorization)
         };
         if !fits {
             defects.push(defect(

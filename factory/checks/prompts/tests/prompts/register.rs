@@ -362,7 +362,7 @@ fn refuses(tree: &Tree, service: &str, base: &str, code: &str, (at, status): (&s
     assert_eq!(git(&tree.work(), &["status", "--porcelain"]), status);
 }
 
-/// Under contract 21 the build starts from the registration's commit, not the protocol crates':
+/// From contract 21 the build starts from the registration's commit, not the protocol crates':
 /// a build from the protocol crates' commit fails `base-mismatch`, and a build with no
 /// registration fails `input-missing`.
 pub(crate) fn contract_21_build_starts_from_the_registration() {
@@ -377,7 +377,7 @@ pub(crate) fn contract_21_build_starts_from_the_registration() {
     );
     let build = commit(&tree.work(), "Build");
     let current = contract(&tree);
-    assert_eq!(current, "21");
+    assert!(current.parse::<u8>().unwrap() >= 21, "{current}");
     let from = |registration| Based {
         crates: &base,
         registration,

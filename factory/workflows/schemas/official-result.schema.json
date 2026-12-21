@@ -5,6 +5,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["service", "commit", "base", "versions", "required", "passed", "outcomes", "cases", "azure_validated_open", "excluded", "gaps", "gap", "pull_request", "package", "command_group", "commands", "omitted", "tests", "documentation", "matrix", "unsupported"],
+  "x-required-from-contract": { "22": ["cases"] },
   "properties": {
     "service": { "$ref": "service-result.schema.json#/properties/service" },
     "commit": { "$ref": "service-result.schema.json#/properties/commit" },
