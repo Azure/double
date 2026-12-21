@@ -104,6 +104,10 @@ const TESTS: &[harness::Test] = &[
         early::scenario_sender_rule_starts_at_contract_7,
     ),
     (
+        "scenarios_need_the_scope_from_contract_7",
+        early::scenarios_need_the_scope_from_contract_7,
+    ),
+    (
         "locked_scenario_names_its_client",
         early::locked_scenario_names_its_client,
     ),

@@ -33,6 +33,7 @@
 //!   contract 5 or earlier has no replay step.
 //!
 //!   From contract 7, each locked or required scenario's client is a release the scope selected,
+//!   so the scenarios check needs `--input select-scope` and reports `input-missing` without it,
 //!   and each source of an answer to the build's route back is an `https://` URL or a file in
 //!   the repository. A run that started under contract 6 or earlier keeps the senders and answer
 //!   sources its check accepted.
@@ -410,6 +411,8 @@ fn replay<'v>(
 }
 
 /// The `write-and-validate-scenarios` rules, which read the scope and discovery they build on.
+/// From contract 7 the selected-sender rule needs the scope, so an absent scope is a defect
+/// rather than a skipped rule.
 fn write_scenarios<'v>(
     output: &Value,
     workflow: &Path,
@@ -423,6 +426,9 @@ fn write_scenarios<'v>(
         input("discover-behavior"),
         input("select-scope").filter(|_| contract >= 7),
     );
+    if contract >= 7 && input("select-scope").is_none() {
+        defects.push(defect("input-missing", "select-scope"));
+    }
     if contract >= 5 {
         defects.extend(scenarios::pack(output));
         defects.extend(forms::covered(output, input("discover-behavior")));

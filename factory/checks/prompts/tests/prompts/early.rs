@@ -308,6 +308,46 @@ pub(crate) fn scenario_sender_rule_starts_at_contract_7() {
         .names("write-and-validate-scenarios: client-unselected: rg-delete-raw");
 }
 
+/// From contract 7 the scenarios check needs the scope, because the selected-sender rule reads
+/// it: a missing `select-scope` input, or one the runner passes as `none`, fails as
+/// `input-missing` instead of skipping the rule. Contract 6 checks without it, as before.
+pub(crate) fn scenarios_need_the_scope_from_contract_7() {
+    let tree = Tree::new("scope-required");
+    let step = "write-and-validate-scenarios";
+    let output = tree.write(step, &fixture(step));
+    let references = tree.write("input-references", &fixture("references"));
+    let discovery = tree.write("input-discover-behavior", &fixture("discover-behavior"));
+    for contract in ["6", "7"] {
+        for scope in [None, Some("none")] {
+            let mut args = vec![
+                "--workflow",
+                WORKFLOW,
+                "--step",
+                step,
+                "--output",
+                output.to_str().unwrap(),
+                "--contract",
+                contract,
+                "--input",
+                "references",
+                references.to_str().unwrap(),
+                "--input",
+                "discover-behavior",
+                discovery.to_str().unwrap(),
+            ];
+            if let Some(scope) = scope {
+                args.extend(["--input", "select-scope", scope]);
+            }
+            let checked = tree.prompts(&args);
+            if contract == "6" {
+                checked.passes(step);
+            } else {
+                checked.names("write-and-validate-scenarios: input-missing: select-scope");
+            }
+        }
+    }
+}
+
 /// A locked or required scenario names the client release that sends its request, under any
 /// contract. Only a case that is neither locked nor required can leave the client out.
 pub(crate) fn locked_scenario_names_its_client() {

@@ -365,7 +365,7 @@ Prompt inspection alone cannot establish that a workflow works. Generated workfl
 - Every ambient condition in [Ambient conditions](../design/ambient-conditions.md) has a source.
 - The clients and operations are analyzed, and the experiences are discovered.
 - A reply to the build's route back answers each question or records a gap and keeps every other field of the step's earlier result. From contract 7, it cites each source as an `https://` URL or a file in this repository, such as an acceptance suite's recipe for running a released client offline.
-- Scenarios are validated and locked, and their expectations stay unchanged. From contract 7, each locked or required scenario's client is a released client the scope selected, at the selected version.
+- Scenarios are validated and locked, and their expectations stay unchanged. From contract 7, each locked or required scenario's client is a released client the scope selected, at the selected version. The scenarios check then needs the `select-scope` input, and reports `input-missing` when it is absent or `none`.
 - Every in-scope item has a scenario or a sourced `unsupported` entry.
 - From contract 5, each credential form the pinned clients send is recorded from the client source that builds it, and sent by a locked or required scenario that names it or listed in a sourced `unsupported` entry. The scenarios pass the pack validator acceptance runs.
 - Every use-case block is quoted as a requirement or set aside. Each requirement, and each name it lists, is covered by a required scenario or a sourced `unsupported` entry.
