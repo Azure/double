@@ -16,19 +16,17 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Weak};
 
 use azure_double_ambient::Randomness;
-use azure_double_directory::Collection;
 use azure_double_provider::authority::target_name;
 use azure_double_provider::resources::{self, Admission, Holdings, Resources};
 use azure_double_provider::{
-    Ask, Bytes, Call, Decision, Host, Origins, Plane, Principal, Refusal, Response, Route, Stage,
-    Verdict,
+    Access, Bytes, Call, Host, Origins, Response, Route,
     cloud::CloudProfile,
     http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE},
 };
 use azure_double_state::{Precondition, Store, Version, Versioned};
 use serde_json::{Map, Value, json};
 
-use crate::{KeyVault, authentication, vault_origin};
+use crate::{KeyVault, vault_origin};
 
 /// The resource type of a vault.
 const TYPE: &str = "Microsoft.KeyVault/vaults";
@@ -181,80 +179,55 @@ pub(crate) fn routes() -> Vec<Route> {
     ]
 }
 
-/// Answers a vault request on the Resource Manager. The caller needs a token for the Resource
-/// Manager from a tenant that owns the subscription, at the one supported api-version.
-pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
-    let action = match call.route {
+/// The access each vault route declares, which puts it behind Resource Manager's checks: the
+/// route's action, the one api-version it serves, and the refusal of any other.
+pub(crate) fn access(route: &str) -> Option<Access> {
+    let action = match route {
         "vault-create-or-update" => "Microsoft.KeyVault/vaults/write",
+        "vault-get" => "Microsoft.KeyVault/vaults/read",
         "vault-delete" => "Microsoft.KeyVault/vaults/delete",
-        _ => "Microsoft.KeyVault/vaults/read",
+        _ => return None,
     };
-    let verdict = match authentication::resource_manager_caller(vault, call, vault.now()) {
-        Some(caller) => Verdict::Accepted(Principal::verified(
-            caller.object_id,
-            Some(caller.tenant_id),
-        )),
-        None => Verdict::Refused(Refusal {
-            response: Answer::error(
-                StatusCode::UNAUTHORIZED,
-                "InvalidAuthenticationToken",
-                "The access token is missing or invalid. Supply a token for the Resource Manager from the local sign-in authority.",
-            )
-            .response(),
-            stage: Stage::Authentication,
-            accept_all: None,
-        }),
-    };
-    let principal = match call.gate.decide(Ask {
-        plane: Plane::Control,
-        host: Host::ResourceManager,
-        request: call.request,
+    Some(Access {
         action,
-        scope: call.request.uri().path(),
-        verdict,
-    }) {
-        Decision::Allow { principal, .. } => principal,
-        Decision::Deny { response, .. } => return response,
-    };
-    if !api_version_is(call, API_VERSION) {
+        api_versions: &[API_VERSION],
+        unsupported_version,
+    })
+}
+
+/// The answer to a vault request whose api-version isn't [`API_VERSION`] sent once.
+fn unsupported_version(_sent: &[&str]) -> Response {
+    Answer::error(
+        StatusCode::BAD_REQUEST,
+        "UnsupportedApiVersion",
+        &format!("Azure Double requires api-version={API_VERSION} exactly once for {TYPE}."),
+    )
+    .response()
+}
+
+/// Answers a vault request on the Resource Manager, as the caller Resource Manager's checks
+/// admitted: they have checked the api-version, the caller's token, the authorization point, the
+/// subscription and the resource group, so the caller's tenant holds the subscription.
+pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
+    let Some(tenant) = call
+        .admitted
+        .as_ref()
+        .and_then(|principal| principal.tenant_id.as_deref())
+    else {
         return Answer::error(
-            StatusCode::BAD_REQUEST,
-            "UnsupportedApiVersion",
-            &format!("Azure Double requires api-version={API_VERSION} exactly once for {TYPE}."),
+            StatusCode::NOT_IMPLEMENTED,
+            "NotImplemented",
+            "Azure Double answers a vault request only after Resource Manager's checks admit a caller in a tenant.",
         )
         .response();
-    }
+    };
     let subscription = call.param("subscriptionId").unwrap_or_default();
     let group = call.param("resourceGroupName").unwrap_or_default();
     let name = call.param("vaultName").unwrap_or_default();
-    let tenant = principal
-        .tenant_id
-        .as_deref()
-        .and_then(|tenant| vault.directory.tenant(tenant))
-        .filter(|tenant| {
-            tenant
-                .resource(Collection::Subscriptions, subscription)
-                .is_some()
-        });
-    let Some(tenant) = tenant else {
-        return Answer::error(
-            StatusCode::NOT_FOUND,
-            "SubscriptionNotFound",
-            &format!("The subscription '{subscription}' could not be found."),
-        )
-        .response();
-    };
     let id =
         format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{TYPE}/{name}");
     let answer = match *call.request.method() {
-        Method::PUT => match put(
-            vault,
-            call.origins,
-            &id,
-            tenant.id(),
-            name,
-            call.request.body(),
-        ) {
+        Method::PUT => match put(vault, call.origins, &id, tenant, name, call.request.body()) {
             Ok(answer) => answer,
             Err(refused) => return refused,
         },
@@ -262,14 +235,6 @@ pub(crate) fn handle(vault: &KeyVault, call: &Call<'_>) -> Response {
         _ => get(vault, &id, name),
     };
     answer.response()
-}
-
-fn api_version_is(call: &Call<'_>, version: &str) -> bool {
-    let query = call.request.uri().query().unwrap_or_default();
-    let mut versions = query
-        .split('&')
-        .filter(|field| field.split('=').next() == Some("api-version"));
-    versions.next() == Some(&format!("api-version={version}")) && versions.next().is_none()
 }
 
 /// A request for a vault, checked and ready to write.
