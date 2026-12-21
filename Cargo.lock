@@ -770,6 +770,7 @@ dependencies = [
  "boon",
  "factory-build-image",
  "factory-schemas",
+ "pulldown-cmark",
  "serde_json",
  "toml",
  "yaml-rust2",

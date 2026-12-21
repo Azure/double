@@ -5,6 +5,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 ## Inputs
 
 - The selected scope, with API versions and pinned clients: `{input:select-scope}`
+- The discovered behavior, with each analyzed client's transports: `{input:discover-behavior}`
 - The locked scenarios and their validation: `{input:write-and-validate-scenarios}`
 - The build, with each stated requirement no source settles in `unresolved`: `{input:build-the-fake}`
 - The independent evaluation, with the tested commit: `{input:check-and-repair}`
@@ -15,6 +16,7 @@ You are Sage. This step records the build's checked results for the caller. It r
 ## What to do
 
 1. Record the service, the tested commit from `{input:check-and-repair}`, the base `{input:target-base}`, and the exact API and client versions from `{input:select-scope}`.
+   - {contract:15}Record in `transports` each analyzed client from `{input:discover-behavior}` with its `transports`, exactly as discovered and once per published client, so a later update run compares the candidate's transports with them.
 2. Copy the required count and passed count from `{input:run-acceptance}`. Don't recompute them, and don't drop a case to make them agree.
 3. For each scenario, record whether it is required, its acceptance outcome (`open` when it wasn't run), its evidence level (`implemented` or `released-client passed`; `reference-compared` only with an Azure reference result), and whether it is Azure-validated.
 4. Build `azure_validated_open` from `{input:write-and-validate-scenarios}`, not the acceptance report or your `outcomes` list. Include each scenario ID whose `azure_validated` isn't `true`, even if the scenario wasn't run offline or appears in `excluded`. An offline pass or exclusion doesn't establish Azure validation.
@@ -48,3 +50,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 ## Output
 
 Return one JSON object that matches `factory/workflows/schemas/service-result.schema.json`, including `pull_request`.
+- {contract:<15}Leave out `transports`: this run's contract doesn't publish them, though the schema lists them as required.

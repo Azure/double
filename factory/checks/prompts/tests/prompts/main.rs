@@ -337,6 +337,14 @@ const TESTS: &[harness::Test] = &[
         "published_counts_match_acceptance",
         late::published_counts_match_acceptance,
     ),
+    (
+        "published_transports_match_discovery",
+        late::published_transports_match_discovery,
+    ),
+    (
+        "published_inventory_lists_each_client_once",
+        late::published_inventory_lists_each_client_once,
+    ),
     ("output_not_json_is_named", early::output_not_json_is_named),
     ("input_not_json_is_named", early::input_not_json_is_named),
     (
@@ -842,6 +850,10 @@ const TESTS: &[harness::Test] = &[
         walk::in_flight_run_takes_newer_files_but_keeps_its_contract,
     ),
     (
+        "pinned_publication_skips_the_inventory",
+        walk::pinned_publication_skips_the_inventory,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),
@@ -860,6 +872,54 @@ const TESTS: &[harness::Test] = &[
     (
         "comparison_matches_the_versions_given",
         version::comparison_matches_the_versions_given,
+    ),
+    (
+        "added_transport_becomes_a_scoped_item",
+        version::added_transport_becomes_a_scoped_item,
+    ),
+    (
+        "inventory_lists_each_client_once",
+        version::inventory_lists_each_client_once,
+    ),
+    (
+        "each_transport_change_is_scoped_on_its_own",
+        version::each_transport_change_is_scoped_on_its_own,
+    ),
+    (
+        "transport_change_matches_a_difference",
+        version::transport_change_matches_a_difference,
+    ),
+    (
+        "each_port_variant_reaches_the_child",
+        version::each_port_variant_reaches_the_child,
+    ),
+    (
+        "transport_requirement_names_what_changed",
+        version::transport_requirement_names_what_changed,
+    ),
+    (
+        "transport_requirement_pairs_each_fact_with_its_value",
+        version::transport_requirement_pairs_each_fact_with_its_value,
+    ),
+    (
+        "transport_change_compares_with_its_own_variant",
+        version::transport_change_compares_with_its_own_variant,
+    ),
+    (
+        "moved_variants_pair_one_for_one",
+        version::moved_variants_pair_one_for_one,
+    ),
+    (
+        "same_port_sibling_change_names_its_own_fact",
+        version::same_port_sibling_change_names_its_own_fact,
+    ),
+    (
+        "protocol_variants_compare_one_for_one",
+        version::protocol_variants_compare_one_for_one,
+    ),
+    (
+        "transports_compare_by_structured_facts",
+        version::transports_compare_by_structured_facts,
     ),
     (
         "comparison_cites_both_sides",
@@ -912,6 +972,14 @@ const TESTS: &[harness::Test] = &[
     (
         "resolution_gap_blocks_the_update",
         version_walk::resolution_gap_blocks_the_update,
+    ),
+    (
+        "child_receives_every_port_variant",
+        version_walk::child_receives_every_port_variant,
+    ),
+    (
+        "pinned_comparison_skips_the_inventory",
+        version_walk::pinned_comparison_skips_the_inventory,
     ),
     (
         "official_integration_workflow_is_valid",

@@ -252,6 +252,80 @@ pub(crate) fn published_counts_match_acceptance() {
         .names("publish-results: count-mismatch: passed");
 }
 
+/// The published result records the transport inventory discovery recorded, so the next update
+/// run compares against what this build analyzed. A run pinned to a workflow from before
+/// contract 15 passes publication no discovery and publishes no inventory.
+pub(crate) fn published_transports_match_discovery() {
+    let tree = Tree::new("published-transports");
+    let step = "publish-results";
+    tree.check(step, &fixture(step)).passes(step);
+
+    let mut missing = fixture(step);
+    missing.as_object_mut().unwrap().remove("transports");
+    let checked = tree.check(step, &missing);
+    checked.names("publish-results: transports-mismatch: ");
+    tree.check_under(Some("5"), step, &missing, &[])
+        .passes(step);
+    tree.check_lacking(Some("14"), step, &missing, &[], &["discover-behavior"])
+        .passes(step);
+    tree.check_lacking(
+        Some("15"),
+        step,
+        &fixture(step),
+        &[],
+        &["discover-behavior"],
+    )
+    .names("publish-results: input-missing: discover-behavior");
+
+    let mut moved = fixture(step);
+    moved["transports"][0]["transports"][0]["ports"] = json!([8443]);
+    tree.check(step, &moved)
+        .names("publish-results: transports-mismatch: ");
+}
+
+/// The published inventory lists each published client exactly once, so the next update run
+/// accepts it as its tested inventory.
+pub(crate) fn published_inventory_lists_each_client_once() {
+    let tree = Tree::new("published-inventory-clients");
+    let step = "publish-results";
+    let mut repeated = fixture(step);
+    let entry = repeated["transports"][0].clone();
+    repeated["transports"].as_array_mut().unwrap().push(entry);
+    tree.check(step, &repeated).names(
+        "publish-results: transport-inventory-duplicate: published azure-mgmt-resource 23.1.1",
+    );
+
+    let mut repeated_discovery = fixture("discover-behavior");
+    let client = repeated_discovery["clients"][0].clone();
+    repeated_discovery["clients"]
+        .as_array_mut()
+        .unwrap()
+        .push(client);
+    tree.check_with(
+        step,
+        &repeated,
+        &[("discover-behavior", &repeated_discovery)],
+    )
+    .names("publish-results: transport-inventory-duplicate: published azure-mgmt-resource 23.1.1");
+
+    // Discovery recorded client A twice and never client B, so publishing A and B would make B's
+    // unverified inventory the next update's baseline.
+    let second = json!({ "language": "Python", "package": "azure-identity", "version": "1.19.0" });
+    let mut both = fixture(step);
+    both["versions"]["clients"]
+        .as_array_mut()
+        .unwrap()
+        .push(second.clone());
+    let mut other = both["transports"][0].clone();
+    other["client"] = second;
+    both["transports"].as_array_mut().unwrap().push(other);
+    let checked = tree.check_with(step, &both, &[("discover-behavior", &repeated_discovery)]);
+    checked.names(
+        "publish-results: transport-inventory-duplicate: discovered azure-mgmt-resource 23.1.1",
+    );
+    checked.names("publish-results: transports-mismatch: ");
+}
+
 /// A scenario id that the locked scenarios don't define is named in the build, the evaluation,
 /// and the published result.
 pub(crate) fn unknown_scenario_is_named() {

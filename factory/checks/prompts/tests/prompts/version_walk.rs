@@ -3,7 +3,7 @@
 use crate::{
     stand_in,
     support::{Tree, checked},
-    version::{RESOLVED_COMMIT, WORKFLOW, changed, fixture, tree},
+    version::{RESOLVED_COMMIT, WORKFLOW, changed, fixture, requirement, tree, two_amqp_variants},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -151,6 +151,13 @@ pub(crate) fn unchanged_candidate_records_support() {
         ["compare-versions", "prepare-candidate", "record-coverage"]
     );
     let record = &walk.orders()[2];
+    let compare = fs::read_to_string(walk.orders()[0]["prompt"].as_str().unwrap()).unwrap();
+    assert!(compare.contains("Find the candidate clients"), "{compare}");
+    assert!(compare.contains("`resolve-transport-missing`"), "{compare}");
+    assert!(
+        !compare.contains("Leave out `tested.transports`"),
+        "{compare}"
+    );
     let prompt = fs::read_to_string(record["prompt"].as_str().unwrap()).unwrap();
     assert!(!prompt.contains("{input:"), "unexpanded input in {record}");
     let inputs = record["inputs"].as_object().unwrap();
@@ -260,4 +267,95 @@ pub(crate) fn resolution_gap_blocks_the_update() {
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
     assert_eq!(blocked["blocked"]["step"], "resolve-difference");
     assert_eq!(walk.steps(), ["compare-versions", "resolve-difference"]);
+}
+
+/// A comparison whose use case states the AMQP variant on 5671 but not the one on 443 goes back
+/// to the comparison, so the service build the update calls receives a requirement for each.
+pub(crate) fn child_receives_every_port_variant() {
+    let both = two_amqp_variants();
+    let changes = both["changes"].as_array().unwrap();
+    let (first, second) = (
+        requirement(&changes[changes.len() - 2]),
+        requirement(&changes[changes.len() - 1]),
+    );
+    let stated = |items: &[&str]| {
+        let mut comparison = both.clone();
+        let use_case = format!(
+            "{}\n{}",
+            comparison["resolve"]["use_case"].as_str().unwrap(),
+            items.concat()
+        );
+        comparison["resolve"]["use_case"] = json!(use_case);
+        comparison
+    };
+    let mut gap = fixture("resolve-difference");
+    gap["gap"] = json!(true);
+    gap["passed"] = json!(4);
+    gap["gaps"] = json!(["No recorded Azure session shows the AMQP transport."]);
+    let answers = [
+        (
+            "compare-versions",
+            vec![stated(&[&first]), stated(&[&first, &second])],
+        ),
+        ("resolve-difference", vec![gap]),
+    ];
+    let walk = Walk::new("version-walk-ports", &answers);
+    let out = checked(&walk.run("rg-v4"));
+    assert_eq!(out.code, Some(3), "{}", out.stderr);
+    assert_eq!(
+        walk.steps(),
+        ["compare-versions", "compare-versions", "resolve-difference"]
+    );
+    let resolve = &walk.orders()[2];
+    assert_eq!(resolve["workflow"], "service-build");
+    let given = resolve["inputs"]["compare-versions"].as_str().unwrap();
+    let given: Value = serde_json::from_slice(&fs::read(given).unwrap()).unwrap();
+    let use_case = given["resolve"]["use_case"].as_str().unwrap();
+    for item in [&first, &second] {
+        assert!(use_case.contains(item.trim()), "{item} missing: {use_case}");
+    }
+}
+
+/// A run pinned to the contract 3 workflow, which passes the comparison the same inputs as the
+/// current one, dispatches the comparison prompt without the transport inventory instructions,
+/// and tells the agent to leave out the inventories the current schema lists as required.
+pub(crate) fn pinned_comparison_skips_the_inventory() {
+    let mut comparison = fixture("compare-versions");
+    for side in ["tested", "candidate"] {
+        comparison[side]
+            .as_object_mut()
+            .unwrap()
+            .remove("transports");
+    }
+    let walk = Walk::new(
+        "version-walk-pinned",
+        &[("compare-versions", vec![comparison])],
+    );
+    let workflow = walk.tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let at = current.find("--contract, \"").unwrap() + "--contract, \"".len();
+    let contract = &current[at..at + current[at..].find('"').unwrap()];
+    let pinned = current.replace(&format!("--contract, \"{contract}\""), "--contract, \"3\"");
+    assert_ne!(pinned, current);
+    fs::write(&workflow, &pinned).unwrap();
+    let prepared = fixture("prepare-candidate");
+    walk.suite(
+        prepared["package"]["suite"].as_str().unwrap(),
+        0,
+        &fixture("exercise-candidate"),
+    );
+    let out = checked(&walk.run("rg-v3-pinned"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let compare = &walk.orders()[0];
+    assert_eq!(compare["step"], "compare-versions");
+    let prompt = fs::read_to_string(compare["prompt"].as_str().unwrap()).unwrap();
+    assert!(!prompt.contains("{input:"), "{prompt}");
+    assert!(!prompt.contains("{contract"), "{prompt}");
+    assert!(!prompt.contains("Find the candidate clients"), "{prompt}");
+    assert!(!prompt.contains("`resolve-transport-missing`"), "{prompt}");
+    assert!(
+        prompt.contains("Leave out `tested.transports` and `candidate.transports`"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Copy the tested API versions"), "{prompt}");
 }

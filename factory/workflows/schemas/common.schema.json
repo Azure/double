@@ -122,6 +122,20 @@
       "if": { "properties": { "default": { "const": false } } },
       "then": { "required": ["switch"] }
     },
+    "inventory": {
+      "description": "The transports each released client can use, by client.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["client", "transports"],
+        "properties": {
+          "client": { "$ref": "#/$defs/client" },
+          "transports": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/transport" } }
+        }
+      }
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,

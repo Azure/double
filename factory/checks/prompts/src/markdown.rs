@@ -1,14 +1,34 @@
 //! The blocks of a markdown use case that can put something in scope: each paragraph, list item,
-//! table row, and fenced code block, with the headings it sits under.
+//! table row, code block and HTML block, with the headings it sits under. The Markdown parser
+//! with GitHub tables decides where each block starts and ends, so a fence, list, quote or table
+//! is read the way GitHub renders it.
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use std::ops::Range;
 
 /// One block of the use case.
 #[derive(Debug)]
 pub(crate) struct Block {
-    /// The block's text with its line breaks and runs of spaces as single spaces. A list item
-    /// drops its marker; a table row keeps its pipes; a code block drops its fences.
+    /// The block's source text with its line breaks and runs of spaces as single spaces. A list
+    /// item drops its marker and a quote its `>` marks; a table row keeps its pipes; a code
+    /// block drops its fences.
     pub(crate) text: String,
+    /// The inline code a paragraph or list item renders, in order. Backticks inside an HTML
+    /// comment or escaped with a backslash don't render as code, so they aren't here.
+    pub(crate) code: Vec<String>,
     /// The headings the block sits under, outermost first.
     pub(crate) headings: Vec<String>,
+    /// What kind of block it is.
+    pub(crate) kind: Kind,
+}
+
+/// The kinds of block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Paragraph,
+    Item,
+    Row,
+    Code,
+    Html,
 }
 
 /// A parsed use case: its blocks, and every heading it has.
@@ -22,130 +42,195 @@ pub(crate) fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The heading level and text of an ATX heading line.
-fn heading(line: &str) -> Option<(usize, String)> {
-    let trimmed = line.trim_start();
-    let level = trimmed.chars().take_while(|&c| c == '#').count();
-    let rest = &trimmed[level..];
-    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with(' ')) {
-        return None;
-    }
-    Some((level, collapse(rest.trim().trim_end_matches('#'))))
-}
-
-/// The text after a list item's marker: `-`, `*`, `+`, or a number with `.` or `)`.
-fn list_item(line: &str) -> Option<&str> {
-    let trimmed = line.trim_start();
-    for marker in ["- ", "* ", "+ "] {
-        if let Some(rest) = trimmed.strip_prefix(marker) {
-            return Some(rest);
+/// The source text of `range`, without the quote marks that start its later lines, collapsed.
+fn source(text: &str, range: Range<usize>) -> String {
+    let mut lines = text[range].lines();
+    let mut out = lines.next().unwrap_or_default().to_owned();
+    for line in lines {
+        let mut line = line.trim_start();
+        while let Some(rest) = line.strip_prefix('>') {
+            line = rest.trim_start();
         }
+        out.push(' ');
+        out.push_str(line);
     }
-    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-    let rest = &trimmed[digits..];
-    (digits > 0)
-        .then(|| rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")))
-        .flatten()
+    collapse(&out)
 }
 
-/// A table row: a line that starts with a pipe.
-fn table_row(line: &str) -> bool {
-    line.trim_start().starts_with('|')
-}
-
-/// A table's separator row, such as `|---|:---:|`.
-fn separator(line: &str) -> bool {
-    table_row(line)
-        && line.contains('-')
-        && line
-            .trim()
-            .chars()
-            .all(|c| matches!(c, '|' | '-' | ':' | ' '))
-}
-
-/// A code fence: three or more backticks or tildes.
-fn fence(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed.starts_with("```") || trimmed.starts_with("~~~")
-}
-
-/// What kind of block is open while lines accumulate.
-#[derive(PartialEq)]
-enum Open {
+/// The block being read.
+enum Reading {
     None,
-    Paragraph,
-    Item,
-    Code,
+    /// Inline text of a paragraph or list item, from the start of its first inline to the end of
+    /// its last, and the inline code it renders.
+    Inline(Kind, Option<Range<usize>>, Vec<String>),
+    Heading(usize, Option<Range<usize>>),
+    Code(String),
+    Html(String),
+    Table,
 }
 
-/// Ends the open block, if it has text, under the headings on `stack`.
-fn close(current: &mut String, stack: &[(usize, String)], blocks: &mut Vec<Block>) {
-    let text = collapse(current);
-    if !text.is_empty() {
-        blocks.push(Block {
-            text,
-            headings: stack.iter().map(|(_, text)| text.clone()).collect(),
-        });
-    }
-    current.clear();
-}
-
-/// Splits a use case into its blocks. A table's header row names columns, so it isn't a block.
+/// Splits a use case into its blocks, as a Markdown parser with GitHub tables reads it. A list
+/// item's first paragraph is the item; a later paragraph in it, or text after a nested list, is a
+/// paragraph. A table's header row names columns, so it isn't a block; each other row is. A
+/// heading isn't a block, but every block under it records it.
 pub(crate) fn parse(text: &str) -> Document {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut document = Document {
-        blocks: Vec::new(),
-        headings: Vec::new(),
+    let mut reader = Reader {
+        text,
+        document: Document {
+            blocks: Vec::new(),
+            headings: Vec::new(),
+        },
+        stack: Vec::new(),
+        items: Vec::new(),
+        reading: Reading::None,
     };
-    let mut stack: Vec<(usize, String)> = Vec::new();
-    let mut open = Open::None;
-    let mut current = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if open == Open::Code {
-            if fence(line) {
-                close(&mut current, &stack, &mut document.blocks);
-                open = Open::None;
-            } else {
-                current.push(' ');
-                current.push_str(line);
-            }
-            continue;
-        }
-        if line.trim().is_empty() {
-            close(&mut current, &stack, &mut document.blocks);
-            open = Open::None;
-        } else if fence(line) {
-            close(&mut current, &stack, &mut document.blocks);
-            open = Open::Code;
-        } else if let Some((level, text)) = heading(line) {
-            close(&mut current, &stack, &mut document.blocks);
-            open = Open::None;
-            stack.retain(|(above, _)| *above < level);
-            stack.push((level, text.clone()));
-            document.headings.push(text);
-        } else if table_row(line) {
-            close(&mut current, &stack, &mut document.blocks);
-            open = Open::None;
-            let header = lines.get(index + 1).is_some_and(|next| separator(next));
-            if !separator(line) && !header {
-                current.push_str(line);
-                close(&mut current, &stack, &mut document.blocks);
-            }
-        } else if let Some(rest) = list_item(line) {
-            close(&mut current, &stack, &mut document.blocks);
-            open = Open::Item;
-            current.push_str(rest);
-        } else {
-            let line = line.trim_start().strip_prefix('>').unwrap_or(line);
-            if open == Open::None {
-                open = Open::Paragraph;
-            }
-            current.push(' ');
-            current.push_str(line);
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
+        if !reader.inside(&event, &range) {
+            reader.next(&event, range);
         }
     }
-    close(&mut current, &stack, &mut document.blocks);
-    document
+    reader.flush();
+    reader.document
+}
+
+/// The state of [`parse`] between events.
+struct Reader<'t> {
+    text: &'t str,
+    document: Document,
+    /// The headings the next block sits under, with their levels.
+    stack: Vec<(usize, String)>,
+    /// For each open list item, whether a block of its own text has started.
+    items: Vec<bool>,
+    reading: Reading,
+}
+
+impl Reader<'_> {
+    /// Adds a block of `kind` under the current headings, if it has text.
+    fn push(&mut self, kind: Kind, text: String, code: Vec<String>) {
+        if !text.is_empty() {
+            self.document.blocks.push(Block {
+                text,
+                code,
+                headings: self.stack.iter().map(|(_, text)| text.clone()).collect(),
+                kind,
+            });
+        }
+    }
+
+    /// Ends the paragraph or list item being read.
+    fn flush(&mut self) {
+        if let Reading::Inline(kind, Some(range), code) =
+            std::mem::replace(&mut self.reading, Reading::None)
+        {
+            self.push(kind, source(self.text, range), code);
+        }
+    }
+
+    /// The kind of the text block that starts now: the innermost open list item's first, or a
+    /// paragraph.
+    fn opened(&mut self) -> Kind {
+        match self.items.last_mut() {
+            Some(started) if !*started => {
+                *started = true;
+                Kind::Item
+            }
+            _ => Kind::Paragraph,
+        }
+    }
+
+    /// Reads `event` into an open code block, HTML block, table or heading, and says whether it
+    /// did.
+    fn inside(&mut self, event: &Event<'_>, range: &Range<usize>) -> bool {
+        match (&mut self.reading, event) {
+            (Reading::Code(code), Event::Text(more)) => code.push_str(more),
+            (Reading::Html(html), Event::Html(more)) => html.push_str(more),
+            (Reading::Code(code), Event::End(TagEnd::CodeBlock)) => {
+                let code = collapse(code);
+                self.reading = Reading::None;
+                self.push(Kind::Code, code, Vec::new());
+            }
+            (Reading::Html(html), Event::End(TagEnd::HtmlBlock)) => {
+                let html = collapse(html);
+                self.reading = Reading::None;
+                self.push(Kind::Html, html, Vec::new());
+            }
+            (Reading::Table, Event::Start(Tag::TableRow)) => {
+                self.push(Kind::Row, source(self.text, range.clone()), Vec::new());
+            }
+            (Reading::Table, Event::End(TagEnd::Table)) => self.reading = Reading::None,
+            (Reading::Heading(level, span), Event::End(TagEnd::Heading(_))) => {
+                let level = *level;
+                let heading = span
+                    .take()
+                    .map(|span| source(self.text, span))
+                    .unwrap_or_default();
+                self.reading = Reading::None;
+                self.stack.retain(|(above, _)| *above < level);
+                self.stack.push((level, heading.clone()));
+                self.document.headings.push(heading);
+            }
+            (Reading::Heading(_, span), _) => widen(span, range.clone()),
+            (Reading::Code(_) | Reading::Html(_) | Reading::Table, _) => {}
+            (Reading::None | Reading::Inline(..), _) => return false,
+        }
+        true
+    }
+
+    /// Reads `event` outside any code block, HTML block, table or heading.
+    fn next(&mut self, event: &Event<'_>, range: Range<usize>) {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => {
+                self.flush();
+                self.reading = Reading::Heading(*level as usize, None);
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                self.flush();
+                self.reading = Reading::Code(String::new());
+            }
+            Event::Start(Tag::HtmlBlock) => {
+                self.flush();
+                self.reading = Reading::Html(String::new());
+            }
+            Event::Start(Tag::Table(_)) => {
+                self.flush();
+                self.reading = Reading::Table;
+            }
+            Event::Start(Tag::Paragraph) => {
+                self.flush();
+                self.reading = Reading::Inline(self.opened(), None, Vec::new());
+            }
+            Event::Start(Tag::Item) => {
+                self.flush();
+                self.items.push(false);
+            }
+            Event::End(TagEnd::Item) => {
+                self.flush();
+                self.items.pop();
+            }
+            Event::End(TagEnd::Paragraph | TagEnd::List(_) | TagEnd::BlockQuote(_))
+            | Event::Start(Tag::List(_) | Tag::BlockQuote(_))
+            | Event::Rule => self.flush(),
+            _ => {
+                if matches!(self.reading, Reading::None) {
+                    self.reading = Reading::Inline(self.opened(), None, Vec::new());
+                }
+                if let Reading::Inline(_, span, code) = &mut self.reading {
+                    widen(span, range);
+                    if let Event::Code(inline) = event {
+                        code.push(collapse(inline));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Widens `span` to cover `range`.
+fn widen(span: &mut Option<Range<usize>>, range: Range<usize>) {
+    *span = Some(match span.take() {
+        Some(span) => span.start.min(range.start)..span.end.max(range.end),
+        None => range,
+    });
 }
 
 /// The code spans in `text`: each run of backticks up to the next run of the same length.
