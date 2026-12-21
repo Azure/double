@@ -1,4 +1,8 @@
 //! Behavior of the run lifecycle across independent xtask processes.
+#[expect(dead_code, reason = "these tests need no path helper")]
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::fs;
 use std::path::Path;
@@ -433,40 +437,9 @@ fn non_utf8_run_argument_reports_an_error() {
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
 
-/// A new, empty directory that the test owns. Dropping it removes the directory, also when an
-/// assertion fails.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        for index in 0.. {
-            let dir = std::env::temp_dir().join(format!(
-                "xtask-hermetic-{}-{name}-{index}",
-                std::process::id()
-            ));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("could not create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("an unused directory name")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn the_newest_manifest_is_the_highest_numbered_version() {
-    let scratch = Scratch::new("versions");
+    let scratch = Scratch::new("xtask-hermetic", "versions");
     let dir = &scratch.0;
     assert_eq!(support::manifests::newest(dir).unwrap(), None);
     for name in [

@@ -10,49 +10,19 @@
 //!
 //! Every process starts with a cleared environment that holds only `PATH`, `HOME`, and the test's
 //! own variables.
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output};
+use std::process::{Command, Output};
 
 use yaml_rust2::{Yaml, YamlLoader};
 
 const SCRIPT: &str = "xtask/ci/build-args.sh";
 const IMAGE: &str = "example.invalid/azurelinux/core:4@sha256:0123456789abcdef";
-
-/// A folder this test run created, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        let base = std::env::temp_dir();
-        for attempt in 0.. {
-            let dir = base.join(format!("build-args-{name}-{}-{attempt}", process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("some attempt finds a free name")
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -97,7 +67,7 @@ fn read(scratch: &Scratch, dir: &Path) -> Output {
 
 #[test]
 fn reads_a_channel_written_any_way_rust_toolchain_toml_allows_for_one_line() {
-    let scratch = Scratch::new("forms");
+    let scratch = Scratch::new("build-args", "forms");
     let checkout = scratch.path("checkout");
     for toolchain in [
         "[toolchain]\nchannel = \"1.2.3\" # pinned\ncomponents = [\"clippy\"]\n",
@@ -127,7 +97,7 @@ fn reads_a_channel_written_any_way_rust_toolchain_toml_allows_for_one_line() {
 
 #[test]
 fn fails_without_a_channel_or_an_image() {
-    let scratch = Scratch::new("missing");
+    let scratch = Scratch::new("build-args", "missing");
     let checkout = scratch.path("checkout");
     for (toolchain, image, error) in [
         (
@@ -172,7 +142,7 @@ fn fails_without_a_channel_or_an_image() {
 /// Without an argument, the script reads the checkout that holds it, from any folder.
 #[test]
 fn reads_the_repository_pins() {
-    let scratch = Scratch::new("repository");
+    let scratch = Scratch::new("build-args", "repository");
     fs::create_dir_all(scratch.path("home")).expect("the home folder is created");
     let output = command("sh", &scratch)
         .current_dir(scratch.path("home"))
@@ -303,7 +273,7 @@ fn older_build_checkout(scratch: &Scratch) -> (PathBuf, String) {
 /// job still gets that commit's own toolchain and image.
 #[test]
 fn the_release_job_reads_the_pins_of_a_build_commit_that_has_no_script() {
-    let scratch = Scratch::new("release");
+    let scratch = Scratch::new("build-args", "release");
     fs::create_dir_all(scratch.path("home")).expect("the home folder is created");
     let (workspace, workflow_sha) = older_build_checkout(&scratch);
 

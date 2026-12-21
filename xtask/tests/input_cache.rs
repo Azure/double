@@ -4,42 +4,20 @@
 //! Each test builds a workspace in a scratch folder whose one dependency, `tiny 1.0.0`, exists
 //! only as a `.crate` file the test packs. Cargo runs with its home in the scratch folder, so no
 //! test reads the account's Cargo settings or uses a network.
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output};
+use std::process::{Command, Output};
 
 use sha2::{Digest, Sha256};
 
 const SCRIPT: &str = "xtask/ci/provision.sh";
 
-/// A folder this test run created, removed when dropped.
-struct Scratch(PathBuf);
-
 impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        let base = std::env::temp_dir();
-        for attempt in 0.. {
-            let dir = base.join(format!("input-cache-{name}-{}-{attempt}", process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("some attempt finds a free name")
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-
     fn write(&self, name: &str, text: &str) {
         self.write_bytes(name, text.as_bytes());
     }
@@ -48,12 +26,6 @@ impl Scratch {
         let file = self.path(name);
         fs::create_dir_all(file.parent().expect("a file has a folder")).expect("folder");
         fs::write(&file, bytes).expect("the file is written");
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -151,7 +123,7 @@ fn provision(scratch: &Scratch, body: &str) -> Output {
 
 #[test]
 fn cargo_builds_offline_from_the_crates_the_cache_restores() {
-    let scratch = Scratch::new("restore");
+    let scratch = Scratch::new("input-cache", "restore");
     let sum = pack_tiny(&scratch);
     workspace(&scratch, &sum);
     fs::create_dir_all(scratch.path("cache/sha256")).expect("the cache folder");
@@ -172,7 +144,7 @@ fn cargo_builds_offline_from_the_crates_the_cache_restores() {
 /// An archive whose bytes don't match Cargo.lock is refused, by name, before any crate is unpacked.
 #[test]
 fn restoring_refuses_an_archive_that_doesnt_match_cargo_lock() {
-    let scratch = Scratch::new("restore-corrupt");
+    let scratch = Scratch::new("input-cache", "restore-corrupt");
     let sum = pack_tiny(&scratch);
     workspace(&scratch, &sum);
     let mut bytes = fs::read(scratch.path("tiny-1.0.0.crate")).expect("the crate");
@@ -197,7 +169,7 @@ fn restoring_refuses_an_archive_that_doesnt_match_cargo_lock() {
 /// The restored crate lists each file's checksum, so Cargo refuses a file changed after unpacking.
 #[test]
 fn cargo_refuses_a_restored_crate_whose_files_changed() {
-    let scratch = Scratch::new("restore-changed");
+    let scratch = Scratch::new("input-cache", "restore-changed");
     let sum = pack_tiny(&scratch);
     workspace(&scratch, &sum);
     fs::create_dir_all(scratch.path("cache/sha256")).expect("the cache folder");
@@ -223,7 +195,7 @@ fn cargo_refuses_a_restored_crate_whose_files_changed() {
 
 #[test]
 fn restoring_names_the_crate_the_cache_lacks() {
-    let scratch = Scratch::new("restore-missing");
+    let scratch = Scratch::new("input-cache", "restore-missing");
     workspace(&scratch, &"0".repeat(64));
     fs::create_dir_all(scratch.path("cache/sha256")).expect("the cache folder");
     let output = provision(&scratch, "restore_crates");
@@ -237,7 +209,7 @@ fn restoring_names_the_crate_the_cache_lacks() {
 
 #[test]
 fn filling_names_the_crate_the_configured_source_lacks_and_asks_no_other_registry() {
-    let scratch = Scratch::new("fill-missing");
+    let scratch = Scratch::new("input-cache", "fill-missing");
     workspace(&scratch, &"0".repeat(64));
     fs::create_dir_all(scratch.path("mirror")).expect("the mirror folder");
     scratch.write(
@@ -307,7 +279,7 @@ fn npm_lock(scratch: &Scratch) {
 /// The cache restores the npm packages that install on Linux and names each one it lacks.
 #[test]
 fn restoring_npm_packages_names_the_package_the_cache_lacks() {
-    let scratch = Scratch::new("npm");
+    let scratch = Scratch::new("input-cache", "npm");
     scratch.write(&format!("cache/sha512/{PRESENT_HEX}"), "present tarball");
     npm_lock(&scratch);
     let output = provision(&scratch, "restore_npm");
@@ -344,7 +316,7 @@ fn restoring_npm_packages_names_the_package_the_cache_lacks() {
 /// lockfile keeps its registry URLs.
 #[test]
 fn restoring_npm_packages_refuses_a_tarball_that_doesnt_match_the_lockfile() {
-    let scratch = Scratch::new("npm-corrupt");
+    let scratch = Scratch::new("input-cache", "npm-corrupt");
     scratch.write(&format!("cache/sha512/{PRESENT_HEX}"), "present tarball");
     scratch.write(&format!("cache/sha512/{ABSENT_HEX}"), "corrupt tarball");
     npm_lock(&scratch);

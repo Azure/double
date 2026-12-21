@@ -13,12 +13,14 @@
 //! Every Bash process starts with a cleared environment that holds only `PATH`,
 //! `HOME`, `CARGO_HOME`, and the test's own variables, so no startup file such
 //! as `BASH_ENV` runs. Paths reach Bash as arguments, never as code.
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::fs;
-use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output};
+use std::process::{Command, Output};
 
 const SCRIPT: &str = "xtask/ci/prepare.sh";
 
@@ -28,31 +30,7 @@ const BODY: &str = "downloaded\n";
 /// The SHA-256 of [`BODY`].
 const BODY_SHA256: &str = "30031a9831674dd684c3817399acebc88a116ce5a7a3fbc0cf34d92521a534e6";
 
-/// A folder this test run created, removed when dropped.
-struct Scratch(PathBuf);
-
 impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        let base = std::env::temp_dir();
-        for attempt in 0.. {
-            let dir = base.join(format!("prepare-script-{name}-{}-{attempt}", process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("some attempt finds a free name")
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-
     /// Writes an executable stand-in called `name` into the `bin` folder.
     fn stand_in(&self, name: &str, body: &str) {
         let bin = self.path("bin");
@@ -69,12 +47,6 @@ impl Scratch {
         fs::read_to_string(self.path(name))
             .map(|text| text.lines().map(str::to_owned).collect())
             .unwrap_or_default()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -190,7 +162,7 @@ fn advisory_fetches(calls: &[String]) -> usize {
 
 #[test]
 fn tools_retries_an_advisory_fetch_that_fails_once() {
-    let scratch = Scratch::new("advisory-once");
+    let scratch = Scratch::new("prepare-script", "advisory-once");
     stand_in_tools(&scratch, 1);
     let output = run_tools(&scratch);
     assert!(
@@ -224,7 +196,7 @@ fn tools_downloads_the_tools_for_the_machine_architecture() {
             "7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d",
         ),
     ] {
-        let scratch = Scratch::new(&format!("tools-{arch}"));
+        let scratch = Scratch::new("prepare-script", &format!("tools-{arch}"));
         stand_in_tools(&scratch, 0);
         stand_in_uname(&scratch, arch);
         let output = run_tools(&scratch);
@@ -252,7 +224,7 @@ fn tools_downloads_the_tools_for_the_machine_architecture() {
         );
         assert!(checked[1].starts_with(&format!("{deny}  ")), "{checked:?}");
     }
-    let scratch = Scratch::new("tools-riscv64");
+    let scratch = Scratch::new("prepare-script", "tools-riscv64");
     stand_in_tools(&scratch, 0);
     stand_in_uname(&scratch, "riscv64");
     let output = run_tools(&scratch);
@@ -273,7 +245,7 @@ fn tools_downloads_the_tools_for_the_machine_architecture() {
 
 #[test]
 fn tools_stops_after_three_failed_advisory_fetches() {
-    let scratch = Scratch::new("advisory-always");
+    let scratch = Scratch::new("prepare-script", "advisory-always");
     stand_in_tools(&scratch, 3);
     let output = run_tools(&scratch);
     let stderr = text(&output.stderr);
@@ -293,7 +265,7 @@ fn tools_stops_after_three_failed_advisory_fetches() {
 
 #[test]
 fn download_passes_its_limits_to_curl_and_checks_the_file() {
-    let scratch = Scratch::new("download");
+    let scratch = Scratch::new("prepare-script", "download");
     stand_in_curl(&scratch);
     let file = scratch.path("downloaded file");
     let output = source(
@@ -332,7 +304,7 @@ fn download_passes_its_limits_to_curl_and_checks_the_file() {
 
 #[test]
 fn download_fails_when_the_checksum_differs() {
-    let scratch = Scratch::new("checksum");
+    let scratch = Scratch::new("prepare-script", "checksum");
     stand_in_curl(&scratch);
     let other = "0".repeat(64);
     let output = source(
@@ -347,7 +319,7 @@ fn download_fails_when_the_checksum_differs() {
 /// script from standard input, with a stand-in `tdnf` that logs its arguments.
 #[test]
 fn the_system_step_runs_from_standard_input() {
-    let scratch = Scratch::new("system");
+    let scratch = Scratch::new("prepare-script", "system");
     scratch.stand_in("tdnf", "echo \"$*\" >> \"$SCRATCH/tdnf-calls\"");
     let output = bash(&scratch)
         .args(["-s", "system"])
@@ -375,7 +347,7 @@ fn the_system_step_runs_from_standard_input() {
 
 #[test]
 fn without_a_step_the_script_prints_its_usage() {
-    let scratch = Scratch::new("usage");
+    let scratch = Scratch::new("prepare-script", "usage");
     for from_standard_input in [false, true] {
         let mut command = bash(&scratch);
         if from_standard_input {
@@ -416,7 +388,7 @@ fn the_musl_step_downloads_from_debian_when_musl_libc_org_fails() {
 /// When neither host answers, the musl step fails before it unpacks anything.
 #[test]
 fn the_musl_step_fails_when_both_hosts_fail() {
-    let scratch = Scratch::new("musl-no-host");
+    let scratch = Scratch::new("prepare-script", "musl-no-host");
     stand_in_uname(&scratch, "x86_64");
     stand_in_failing_curl(&scratch, &["musl.libc.org", "deb.debian.org"]);
     scratch.stand_in("sha256sum", "cat >> \"$SCRATCH/checked\"");
@@ -463,7 +435,7 @@ fn stand_in_failing_curl(scratch: &Scratch, failing: &[&str]) {
 }
 
 fn musl_step(arch: &str, failing: &[&str]) {
-    let scratch = Scratch::new(&format!("musl-{arch}-{}", failing.len()));
+    let scratch = Scratch::new("prepare-script", &format!("musl-{arch}-{}", failing.len()));
     stand_in_uname(&scratch, arch);
     stand_in_failing_curl(&scratch, failing);
     scratch.stand_in("sha256sum", "cat > \"$SCRATCH/checked\"");
@@ -568,7 +540,7 @@ fn the_portal_step_restores_from_the_public_registry_or_npm_registry() {
             "https://example.invalid/npm/",
         ),
     ] {
-        let scratch = Scratch::new("portal");
+        let scratch = Scratch::new("prepare-script", "portal");
         stand_in_npm(&scratch);
         let mut command = bash(&scratch);
         command.args([SCRIPT, "portal"]);
@@ -593,7 +565,7 @@ fn tools_restores_the_portal_packages_through_the_portal_step() {
         ("true", portal_restore("https://example.invalid/npm/")),
         ("false", Vec::new()),
     ] {
-        let scratch = Scratch::new(&format!("tools-portal-{portal}"));
+        let scratch = Scratch::new("prepare-script", &format!("tools-portal-{portal}"));
         stand_in_tools(&scratch, 0);
         stand_in_npm(&scratch);
         let output = bash(&scratch)
@@ -699,7 +671,7 @@ fn workflow_run_scripts(folder: &Path) -> Vec<(PathBuf, Vec<String>)> {
 
 #[test]
 fn the_restore_check_reads_only_yaml_workflows() {
-    let scratch = Scratch::new("workflow-files");
+    let scratch = Scratch::new("prepare-script", "workflow-files");
     fs::write(
         scratch.path("command.md"),
         "---\non: issue_comment\n---\n\n# Review\n\n`npm ci` restores packages.\n",

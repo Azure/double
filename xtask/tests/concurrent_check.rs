@@ -1,6 +1,10 @@
 //! The parts of the concurrent engine-host check that need no engine: reading each side's log,
 //! manifest, and inspections, the host digest, and the engine stand-in.
 #![cfg(unix)]
+#[expect(dead_code, reason = "these tests need no path helper")]
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 #[path = "support/concurrent.rs"]
 mod concurrent;
@@ -13,36 +17,6 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    /// Creates a new directory, so the test removes only what it created.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its process's environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        for index in 0.. {
-            let dir = std::env::temp_dir().join(format!(
-                "xtask-concurrent-{}-{name}-{index}",
-                std::process::id()
-            ));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("could not create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("an unused directory name")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn the_run_id_comes_from_the_first_run_id_line() {
@@ -299,7 +273,7 @@ fn an_overlap_holds_when_a_second_inspection_shows_the_same_runs() {
 
 #[test]
 fn a_worktree_lists_each_run_with_a_manifest() {
-    let scratch = Scratch::new("runs");
+    let scratch = Scratch::new("xtask-concurrent", "runs");
     assert_eq!(concurrent::runs(&scratch.0).unwrap(), Vec::<String>::new());
     let hermetic = scratch.0.join("target/hermetic");
     fs::create_dir_all(hermetic.join("run-b/manifest")).unwrap();
@@ -462,7 +436,7 @@ fn tree(root: &Path) {
 
 #[test]
 fn the_host_digest_changes_with_any_path_contents_mode_or_link() {
-    let scratch = Scratch::new("digest");
+    let scratch = Scratch::new("xtask-concurrent", "digest");
     let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
     tree(&left);
     tree(&right);
@@ -528,7 +502,7 @@ fn finished(mut running: Running) -> Output {
 
 #[test]
 fn the_engine_stand_in_records_inspections_and_holds_the_acceptance_run() {
-    let scratch = Scratch::new("engine");
+    let scratch = Scratch::new("xtask-concurrent", "engine");
     let engine = concurrent::compile_engine(&scratch.0).expect("compile the engine stand-in");
     let run = |args: &[&str]| {
         let mut command = Command::new(&engine);
@@ -631,7 +605,7 @@ fn the_host_digest_tells_apart_names_that_are_not_utf8() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
 
-    let scratch = Scratch::new("bytes");
+    let scratch = Scratch::new("xtask-concurrent", "bytes");
     let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
     fs::create_dir(&left).unwrap();
     fs::create_dir(&right).unwrap();
@@ -645,7 +619,7 @@ fn the_host_digest_tells_apart_names_that_are_not_utf8() {
 
 #[test]
 fn the_host_digest_keeps_a_link_target_apart_from_the_next_name() {
-    let scratch = Scratch::new("framing");
+    let scratch = Scratch::new("xtask-concurrent", "framing");
     let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
     for (root, target, name) in [(&left, "ab", "c"), (&right, "a", "bc")] {
         fs::create_dir(root).unwrap();
@@ -661,7 +635,7 @@ fn the_host_digest_keeps_a_link_target_apart_from_the_next_name() {
 
 #[test]
 fn the_host_digest_tells_a_pipe_from_a_socket_without_opening_either() {
-    let scratch = Scratch::new("special");
+    let scratch = Scratch::new("xtask-concurrent", "special");
     let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
     fs::create_dir(&left).unwrap();
     fs::create_dir(&right).unwrap();
@@ -682,7 +656,7 @@ fn the_host_digest_tells_a_pipe_from_a_socket_without_opening_either() {
 
 #[test]
 fn the_host_digest_tells_a_hard_link_from_a_copy() {
-    let scratch = Scratch::new("hard");
+    let scratch = Scratch::new("xtask-concurrent", "hard");
     let (left, right) = (scratch.0.join("left"), scratch.0.join("right"));
     for dir in [&left, &right] {
         fs::create_dir(dir).unwrap();
@@ -728,7 +702,7 @@ fn a_group_member_counts_until_it_is_a_zombie() {
 
 #[test]
 fn stopping_the_group_kills_a_descendant_that_ignored_term() {
-    let scratch = Scratch::new("group");
+    let scratch = Scratch::new("xtask-concurrent", "group");
     let beat = scratch.0.join("beat");
     // The leader exits on `TERM`. Its descendant ignores `TERM`, outlives `timeout`, and counts
     // in `beat` for as long as it runs, which is 30 seconds at most, also when the test fails.
@@ -855,7 +829,7 @@ fn saved_run(side: &Path, id: &str) -> PathBuf {
 
 #[test]
 fn a_failed_cleanup_keeps_the_worktree_and_its_manifest() {
-    let scratch = Scratch::new("settle-kept");
+    let scratch = Scratch::new("xtask-concurrent", "settle-kept");
     let (root, side) = checkout(&scratch);
     let manifest = saved_run(&side, "run-a");
     let mut cleaned = Vec::new();
@@ -875,7 +849,7 @@ fn a_failed_cleanup_keeps_the_worktree_and_its_manifest() {
 
 #[test]
 fn a_cleaned_up_run_lets_the_worktree_go() {
-    let scratch = Scratch::new("settle-removed");
+    let scratch = Scratch::new("xtask-concurrent", "settle-removed");
     let (root, side) = checkout(&scratch);
     saved_run(&side, "run-a");
     let mut cleaned = Vec::new();
@@ -900,7 +874,7 @@ fn a_cleaned_up_run_lets_the_worktree_go() {
 
 #[test]
 fn a_passing_side_goes_without_a_cleanup() {
-    let scratch = Scratch::new("settle-passed");
+    let scratch = Scratch::new("xtask-concurrent", "settle-passed");
     let (root, side) = checkout(&scratch);
     saved_run(&side, "run-a");
     concurrent::settle(&root, &side, false, None, |_| {
@@ -912,7 +886,7 @@ fn a_passing_side_goes_without_a_cleanup() {
 
 #[test]
 fn an_interrupted_add_is_cleaned_up_or_kept_by_whether_git_registered_it() {
-    let scratch = Scratch::new("settle-partial");
+    let scratch = Scratch::new("xtask-concurrent", "settle-partial");
     let (root, side) = checkout(&scratch);
     // An add that stopped before Git registered the worktree leaves a plain directory.
     let unregistered = side.with_file_name("b");
@@ -932,7 +906,7 @@ fn an_interrupted_add_is_cleaned_up_or_kept_by_whether_git_registered_it() {
 
 #[test]
 fn a_worktree_that_was_never_added_needs_nothing() {
-    let scratch = Scratch::new("settle-missing");
+    let scratch = Scratch::new("xtask-concurrent", "settle-missing");
     let (root, side) = checkout(&scratch);
     let missing = side.with_file_name("c");
     concurrent::settle(&root, &missing, true, None, |_| {

@@ -14,12 +14,14 @@
 //! `npm ci --prefix xtask/tests/dev-container-cli` installs the locked CLI, at
 //! `xtask/tests/dev-container-cli/node_modules/.bin/devcontainer`.
 #![cfg(unix)]
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::fs;
-use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::Command;
 
 const CLI_VARIABLE: &str = "DOUBLE_TEST_DEVCONTAINER_CLI";
 const IMAGE: &str = "example.invalid/azurelinux/core:4@sha256:0123456789abcdef";
@@ -46,41 +48,6 @@ case $1 in
 esac
 exit 0
 "#;
-
-/// A folder this test run created, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        let base = std::env::temp_dir();
-        for attempt in 0.. {
-            let dir = base.join(format!(
-                "dev-container-cli-{name}-{}-{attempt}",
-                process::id()
-            ));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("some attempt finds a free name")
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -149,7 +116,7 @@ fn checkout(scratch: &Scratch, dev_container: &str) -> PathBuf {
 /// Opens the dev container in `dev_container`'s parent folder with the CLI, and checks the build
 /// command the CLI ran.
 fn opens(name: &str, dev_container: &str, context: &str) {
-    let scratch = Scratch::new(name);
+    let scratch = Scratch::new("dev-container-cli", name);
     let checkout = checkout(&scratch, dev_container);
     let record = scratch.path("record");
     fs::create_dir(&record).expect("the record folder is created");

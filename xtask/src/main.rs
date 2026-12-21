@@ -10,6 +10,7 @@ mod contoso_sample;
 mod coverage;
 mod deny;
 mod dev_container;
+mod engine;
 mod flags;
 mod guide_check;
 mod image;

@@ -5,11 +5,13 @@
 //! Node.js's system packages from the image's own repositories, and packs `is-number` from npm with
 //! a lockfile that pins it. Containers with no network then install from the cache with
 //! `xtask/ci/provision.sh`. The test needs Podman, and the pinned image in `DOUBLE_TEST_IMAGE`.
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
@@ -17,38 +19,6 @@ use sha2::{Digest, Sha256, Sha512};
 
 /// The system packages the test installs, which the pinned image doesn't have.
 const PACKAGES: &str = "nodejs24 nodejs24-npm";
-
-/// A folder this test created, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new() -> Self {
-        let base = env::temp_dir();
-        for attempt in 0.. {
-            let dir = base.join(format!("input-cache-engine-{}-{attempt}", process::id()));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("cannot create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("some attempt finds a free name")
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A container this test created, removed when dropped.
 struct Container(String);
@@ -267,7 +237,7 @@ fn offline(scratch: &Scratch, role: &str, cache: &Path, body: &str) -> Output {
 
 #[test]
 fn provisioning_installs_cached_system_and_npm_packages_with_no_network() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("input-cache-engine", "scratch");
     fill(&scratch);
 
     let cache = store(&scratch, None);
