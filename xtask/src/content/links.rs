@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use azure_double_markdown::{self as markdown, definition};
+use azure_double_markdown::{self as markdown, decoded, definition};
 
 use super::Finding;
 
@@ -196,28 +196,6 @@ fn external(target: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
     });
     scheme || target.starts_with("//")
-}
-
-/// Returns `text` with each `%` and two hexadecimal digits replaced by the
-/// byte they name, as in `%20` for a space.
-fn decoded(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let byte = text
-            .get(at + 1..at + 3)
-            .filter(|_| bytes[at] == b'%')
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        if let Some(byte) = byte {
-            decoded.push(byte);
-            at += 3;
-        } else {
-            decoded.push(bytes[at]);
-            at += 1;
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// Returns the path that `target` names from the file at `path`, from the

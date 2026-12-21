@@ -11,6 +11,7 @@ use crate::{
     registry::Registry,
     scope::{items, text},
 };
+use azure_double_markdown::{anchors, decoded};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1172,9 +1173,10 @@ fn service_page(registry: &Registry, path: &str) -> bool {
 /// The stack-top check of the service folders in `dir`, normally `docs/services`: the registry
 /// beside them names no service twice, each folder is a registered service's and holds its root
 /// page, no page lies outside a folder, and every relative link in each of the folder's pages
-/// resolves, to a file and, in a Markdown page, to the heading its fragment names, by the anchor
-/// that `azure_double_markdown::anchors` finds, as the link rule of `cargo xtask lint-content`
-/// does.
+/// resolves, to a file and, in a Markdown page, to the heading its fragment names. As the link
+/// rule of `cargo xtask lint-content` does, it decodes the `%` escapes of the path and the
+/// fragment with `decoded` and finds a page's headings with `anchors`, both from
+/// `azure_double_markdown`.
 pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
     let registry = Registry::read(&dir.join("services.yaml"))?;
     let mut defects = registry.duplicates();
@@ -1203,17 +1205,18 @@ pub(crate) fn service_links(dir: &Path) -> Result<Vec<Defect>, String> {
                 continue;
             }
             let (path, fragment) = target.split_once('#').unwrap_or((target, ""));
+            let (path, fragment) = (decoded(path), decoded(fragment));
             let file = if path.is_empty() {
                 dir.join(&page)
             } else {
-                dir.join(&folder).join(path)
+                dir.join(&folder).join(&path)
             };
             if !file.exists() {
                 defects.push(defect("link-broken", format!("{page}: {target}")));
             } else if !fragment.is_empty() && fragment != "top" && markdown(&file) {
                 let linked = fs::read_to_string(&file)
                     .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-                if !azure_double_markdown::anchors(&linked).contains(fragment) {
+                if !anchors(&linked).contains(&fragment) {
                     defects.push(defect("heading-missing", format!("{page}: {target}")));
                 }
             }

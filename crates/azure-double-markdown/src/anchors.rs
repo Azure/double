@@ -96,12 +96,16 @@ fn underline(line: &str) -> bool {
 
 /// Returns the fragment GitHub gives a heading: its text as a reader sees it,
 /// in lowercase, with each space as `-`, and without any character other than
-/// a letter, a digit, `-`, or `_`. A link's target, the label of a reference
-/// link, which is one of `labels`, an HTML tag, and the `_` of emphasis aren't
-/// text a reader sees; an `_` inside a word is. A character reference, such
-/// as `&amp;`, is the character it names. Inside a code span, every character
-/// is text. A heading that repeats an earlier one
-/// gets `-1`, `-2`, and so on, which `anchors` adds.
+/// a letter, a digit, `-`, or `_`.
+///
+/// A link's target, the label of a reference link, which is one of `labels`,
+/// an HTML tag or comment, and the `_` that marks emphasis aren't text a reader
+/// sees. Whether an `_` marks emphasis follows `CommonMark`'s flanking rules,
+/// so the `_` in `snake_case` and both in `foo__bar` stay. A backslash before
+/// punctuation makes it text. A character reference, such as `&amp;`, is the
+/// character it names, and an autolink, such as `<https://example.com>`, is
+/// its address. Inside a code span, every character is text. A heading that
+/// repeats an earlier one gets `-1`, `-2`, and so on, which `anchors` adds.
 fn slug(heading: &str, labels: &HashSet<String>) -> String {
     fn push(slug: &mut String, character: char) {
         if character.is_alphanumeric() || matches!(character, '-' | '_') {
@@ -111,9 +115,43 @@ fn slug(heading: &str, labels: &HashSet<String>) -> String {
         }
     }
     let mut slug = String::new();
-    let mut previous: Option<char> = None;
+    for piece in emphasized(visible(heading, labels)) {
+        match piece {
+            Piece::Text(character) => push(&mut slug, character),
+            Piece::Run(run) => (0..run.left).for_each(|_| slug.push('_')),
+        }
+    }
+    slug
+}
+
+/// A part of a heading as a reader sees it: a character of text, or a run of
+/// `_` that can mark emphasis.
+#[derive(Clone, Copy)]
+enum Piece {
+    Text(char),
+    Run(Run),
+}
+
+/// A run of `_` outside code.
+#[derive(Clone, Copy)]
+struct Run {
+    /// How many `_` the run has.
+    length: usize,
+    /// How many of them no emphasis has used yet; these are text.
+    left: usize,
+    /// Whether the run can open emphasis.
+    open: bool,
+    /// Whether the run can close emphasis.
+    close: bool,
+}
+
+/// Returns the pieces of the heading that a reader can see, with each run of
+/// `_` outside code kept whole for `emphasized` to read.
+fn visible(heading: &str, labels: &HashSet<String>) -> Vec<Piece> {
+    let mut pieces = Vec::new();
     let mut rest = heading;
     while let Some(character) = rest.chars().next() {
+        let before = heading[..heading.len() - rest.len()].chars().next_back();
         if character == '`' {
             let run = rest.len() - rest.trim_start_matches('`').len();
             let body = &rest[run..];
@@ -125,15 +163,34 @@ fn slug(heading: &str, labels: &HashSet<String>) -> String {
                     .and_then(|code| code.strip_suffix(' '))
                     .filter(|code| !code.trim().is_empty())
                     .unwrap_or(code);
-                code.chars().for_each(|c| push(&mut slug, c));
+                pieces.extend(code.chars().map(Piece::Text));
                 rest = &body[end + run..];
-                previous = Some('`');
                 continue;
             }
+            pieces.extend(rest[..run].chars().map(Piece::Text));
+            rest = body;
+            continue;
+        }
+        if character == '_' {
+            let length = rest.len() - rest.trim_start_matches('_').len();
+            let after = rest[length..].chars().next();
+            let (open, close) = flanking(before, after);
+            pieces.push(Piece::Run(Run {
+                length,
+                left: length,
+                open,
+                close,
+            }));
+            rest = &rest[length..];
+            continue;
         }
         rest = &rest[character.len_utf8()..];
-        let next = rest.chars().next();
-        if character == ']' && rest.starts_with('(') {
+        if character == '\\'
+            && let Some(escaped) = rest.chars().next().filter(char::is_ascii_punctuation)
+        {
+            pieces.push(Piece::Text(escaped));
+            rest = &rest[escaped.len_utf8()..];
+        } else if character == ']' && rest.starts_with('(') {
             rest = rest.find(')').map_or("", |end| &rest[end + 1..]);
         } else if character == ']'
             && let Some(label) = rest.strip_prefix('[')
@@ -144,26 +201,176 @@ fn slug(heading: &str, labels: &HashSet<String>) -> String {
         } else if character == '&'
             && let Some((named, length)) = character_reference(rest)
         {
-            push(&mut slug, named);
+            pieces.push(Piece::Text(named));
             rest = &rest[length..];
-            previous = Some(named);
-            continue;
         } else if character == '<'
-            && rest.starts_with(|c: char| c == '/' || c.is_ascii_alphabetic())
-            && let Some(end) = rest.find('>')
+            && let Some(length) = autolink(rest)
         {
-            rest = &rest[end + 1..];
-        } else if character != '_'
-            || (previous.is_some_and(char::is_alphanumeric)
-                && next.is_some_and(char::is_alphanumeric))
+            pieces.extend(rest[..length].chars().map(Piece::Text));
+            rest = &rest[length + 1..];
+        } else if character == '<'
+            && let Some(length) = html(rest)
         {
-            push(&mut slug, character);
+            rest = &rest[length..];
+        } else {
+            pieces.push(Piece::Text(character));
         }
-        previous = Some(character);
     }
-    slug
+    pieces
 }
 
+/// Returns whether a run of `_` between the characters `before` and `after`
+/// can open and can close emphasis, by `CommonMark`'s flanking rules. The
+/// start and the end of the heading count as whitespace.
+fn flanking(before: Option<char>, after: Option<char>) -> (bool, bool) {
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    let punctuation = |c: Option<char>| {
+        c.is_some_and(|c| {
+            c.is_ascii_punctuation()
+                || !(c.is_alphanumeric() || c.is_whitespace() || c.is_control())
+        })
+    };
+    let left = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
+    let right = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
+    (
+        left && (!right || punctuation(before)),
+        right && (!left || punctuation(after)),
+    )
+}
+
+/// Matches the runs of `_` that close emphasis with the nearest runs before
+/// them that open it, as `CommonMark` does, and leaves in each run only the
+/// `_` that no emphasis uses.
+fn emphasized(mut pieces: Vec<Piece>) -> Vec<Piece> {
+    for closer in 0..pieces.len() {
+        while let Piece::Run(close) = pieces[closer] {
+            if !close.close || close.left == 0 {
+                break;
+            }
+            // A run that can both open and close matches no run whose length
+            // makes the sum a multiple of 3, unless both lengths are.
+            let opener = (0..closer).rev().find(|&index| {
+                matches!(pieces[index], Piece::Run(open) if open.open
+                    && open.left > 0
+                    && !((open.close || close.open)
+                        && (open.length + close.length) % 3 == 0
+                        && !(open.length % 3 == 0 && close.length % 3 == 0)))
+            });
+            let Some(opener) = opener else {
+                break;
+            };
+            let Piece::Run(open) = pieces[opener] else {
+                break;
+            };
+            let used = if open.left >= 2 && close.left >= 2 {
+                2
+            } else {
+                1
+            };
+            if let Piece::Run(run) = &mut pieces[opener] {
+                run.left -= used;
+            }
+            if let Piece::Run(run) = &mut pieces[closer] {
+                run.left -= used;
+            }
+            // Runs inside the emphasis can no longer open one that ends later.
+            for piece in &mut pieces[opener + 1..closer] {
+                if let Piece::Run(run) = piece {
+                    run.open = false;
+                }
+            }
+        }
+    }
+    pieces
+}
+
+/// Returns the length of the address of the autolink whose `<` comes just
+/// before `text`, as in `<https://example.com>` or `<dev@example.com>`, or
+/// `None` when `text` starts no autolink.
+fn autolink(text: &str) -> Option<usize> {
+    let end = text.find('>')?;
+    let address = &text[..end];
+    if address.is_empty() || address.contains(|c: char| c.is_whitespace() || c == '<') {
+        return None;
+    }
+    let uri = address.split_once(':').is_some_and(|(scheme, _)| {
+        (2..=32).contains(&scheme.len())
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    let email = address.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty()
+            && !domain.is_empty()
+            && !address.contains('\\')
+            && domain.split('.').all(|label| {
+                !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            })
+    });
+    (uri || email).then_some(end)
+}
+
+/// Returns the length, with its `>`, of the HTML tag or comment whose `<`
+/// comes just before `text`, or `None` when `text` starts neither. A tag has a
+/// name of letters, digits, and `-`, and an opening tag can have attributes,
+/// with or without values, and end with `/`. Other text after a `<` is text.
+fn html(text: &str) -> Option<usize> {
+    if let Some(comment) = text.strip_prefix("!--") {
+        return comment.find("-->").map(|end| 3 + end + 3);
+    }
+    let (closing, body) = match text.strip_prefix('/') {
+        Some(body) => (true, body),
+        None => (false, text),
+    };
+    if !body.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let name = body
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(body.len());
+    let mut rest = &body[name..];
+    if !closing {
+        loop {
+            let trimmed = rest.trim_start();
+            let spaced = trimmed.len() < rest.len();
+            let attribute = trimmed
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-')))
+                .unwrap_or(trimmed.len());
+            if !spaced
+                || attribute == 0
+                || !trimmed.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | ':'))
+            {
+                break;
+            }
+            rest = &trimmed[attribute..];
+            if let Some(value) = rest.trim_start().strip_prefix('=') {
+                let value = value.trim_start();
+                rest = if let Some(quote @ ('"' | '\'')) = value.chars().next() {
+                    let end = value[1..].find(quote)?;
+                    &value[end + 2..]
+                } else {
+                    let end = value
+                        .find(|c: char| {
+                            c.is_whitespace() || matches!(c, '"' | '\'' | '=' | '<' | '>' | '`')
+                        })
+                        .unwrap_or(value.len());
+                    if end == 0 {
+                        return None;
+                    }
+                    &value[end..]
+                };
+            }
+        }
+    }
+    let rest = rest.trim_start();
+    let rest = if closing {
+        rest
+    } else {
+        rest.strip_prefix('/').unwrap_or(rest)
+    };
+    rest.starts_with('>').then(|| text.len() - rest.len() + 1)
+}
 /// Returns the character that the reference starting `text`, after its `&`,
 /// names, and the reference's length in `text` with its `;`. It reads a
 /// decimal or hexadecimal number and the names that Markdown pages use.
@@ -213,6 +420,42 @@ fn explicit(line: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_underscore_that_is_no_emphasis_stays_in_the_fragment() {
+        for (heading, fragment) in [
+            ("foo__bar", "foo__bar"),
+            (
+                "A snake__case and a_b_c name",
+                "a-snake__case-and-a_b_c-name",
+            ),
+            ("The __init__ method", "the-init-method"),
+            ("A _b_c_ d", "a-b_c-d"),
+            ("foo_ bar_", "foo_-bar_"),
+            ("_one", "_one"),
+            ("An \\_escaped\\_ word", "an-_escaped_-word"),
+            (
+                "A __strong _and_ emphasized__ word",
+                "a-strong-and-emphasized-word",
+            ),
+            ("Use `__x__` and __y__", "use-__x__-and-y"),
+        ] {
+            assert_eq!(slug(heading, &HashSet::new()), fragment, "{heading}");
+        }
+    }
+
+    #[test]
+    fn a_fence_inside_a_block_quote_or_a_list_item_hides_its_headings() {
+        let page = "> ## Quoted\n>\n> ```\n> # Ghost\n> ```\n\n> > ~~~\n> > # Deep\n> > ~~~\n\n- ```\n  # Listed\n  ```\n\n> ```\n# After a quote\n\n- ```\n  code\n# After a list\n";
+        let found = anchors(page);
+
+        for anchor in ["quoted", "after-a-quote", "after-a-list"] {
+            assert!(found.contains(anchor), "{anchor}: {found:?}");
+        }
+        for anchor in ["ghost", "deep", "listed"] {
+            assert!(!found.contains(anchor), "{anchor}: {found:?}");
+        }
+    }
 
     #[test]
     fn a_heading_fragment_leaves_out_markup_and_keeps_code() {

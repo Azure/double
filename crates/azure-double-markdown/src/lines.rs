@@ -45,37 +45,103 @@ pub fn outside_code(text: &str) -> Vec<(usize, &str)> {
 
 /// Returns each line outside a fenced code block: its number, the line as
 /// written, and the line without its indentation and list item markers.
+///
+/// A fence can open inside a block quote or a list item, after their markers.
+/// It then ends where that container ends, too: at a line with fewer `>`
+/// markers, or at a line that is indented less than the list item's text.
 fn unfenced(text: &str) -> Vec<(usize, &str, &str)> {
     let mut lines = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence: Option<Fence> = None;
     for (index, line) in text.lines().enumerate() {
-        // A fence can open on a list item's own line, after its markers. Inside
-        // a fence, a list marker is code, so only indentation comes off.
-        let trimmed = match fence {
-            None => without_list_markers(line),
-            Some(_) => line.trim_start(),
-        };
-        let marker = fence_marker(trimmed);
-        match (fence, marker) {
-            (None, Some(marker)) => fence = Some(marker),
-            // A fence closes only on a run of its own character, at least as
-            // long as the one that opened it, with nothing after it.
-            (Some((open, length)), Some((character, run)))
-                if character == open
-                    && run >= length
-                    && trimmed[run * character.len_utf8()..].trim().is_empty() =>
-            {
-                fence = None;
+        if let Some(open) = fence {
+            match open.inside(line) {
+                Some(code) => {
+                    if open.closes(code) {
+                        fence = None;
+                    }
+                    continue;
+                }
+                // The container ended, so the line is read afresh.
+                None => fence = None,
             }
-            _ => {}
         }
-        if fence.is_none() && marker.is_none() {
-            lines.push((index + 1, line, trimmed));
+        let (quotes, rest, listed) = containers(line);
+        if let Some((character, length)) = fence_marker(rest) {
+            fence = Some(Fence {
+                character,
+                length,
+                quotes,
+                column: listed.then(|| line.len() - rest.len()),
+            });
+            continue;
         }
+        lines.push((index + 1, line, without_list_markers(line)));
     }
     lines
 }
 
+/// An open fenced code block.
+#[derive(Clone, Copy)]
+struct Fence {
+    character: char,
+    length: usize,
+    /// How many block quotes hold the fence.
+    quotes: usize,
+    /// Where the text of the list item that holds the fence starts, if one does.
+    column: Option<usize>,
+}
+
+impl Fence {
+    /// Returns the line inside the fence's containers, without their `>`
+    /// markers, or `None` when the line ends one of them. Inside a fence, a list
+    /// marker is code, so only `>` markers come off.
+    fn inside(self, line: &str) -> Option<&str> {
+        let mut rest = line;
+        for _ in 0..self.quotes {
+            rest = rest.trim_start().strip_prefix('>')?;
+            rest = rest.strip_prefix(' ').unwrap_or(rest);
+        }
+        let text = rest.trim_start();
+        match self.column {
+            Some(column) if !text.is_empty() && line.len() - text.len() < column => None,
+            _ => Some(text),
+        }
+    }
+
+    /// Whether the line, inside the fence's containers, closes it: a run of the
+    /// fence's own character, at least as long as the one that opened it, with
+    /// nothing after it.
+    fn closes(self, code: &str) -> bool {
+        fence_marker(code).is_some_and(|(character, run)| {
+            character == self.character
+                && run >= self.length
+                && code[run * character.len_utf8()..].trim().is_empty()
+        })
+    }
+}
+
+/// Returns how many block quotes hold the line, the line without their `>`
+/// markers, its list item markers, and its indentation, and whether a list
+/// item marker came off.
+fn containers(line: &str) -> (usize, &str, bool) {
+    let mut rest = line;
+    let mut quotes = 0;
+    let mut listed = false;
+    loop {
+        let text = rest.trim_start();
+        if let Some(after) = text.strip_prefix('>') {
+            quotes += 1;
+            rest = after;
+            continue;
+        }
+        let unlisted = without_list_markers(text);
+        if unlisted.len() == text.len() {
+            return (quotes, text, listed);
+        }
+        listed = true;
+        rest = unlisted;
+    }
+}
 /// Returns the line without its indentation and the list item markers that
 /// start it: `-`, `*`, or `+`, or a number with `.` or `)`, each followed by a
 /// space or a tab, as in `CommonMark`.
