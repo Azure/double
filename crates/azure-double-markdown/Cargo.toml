@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 percent-encoding = { workspace = true }
 pulldown-cmark = { workspace = true }
-regex-syntax = { version = "0.8.12", default-features = false, features = ["unicode-perl"] }
+regex-syntax = { workspace = true, features = ["unicode-perl"] }
 unicase = "2.10.0"
 
 [lints]

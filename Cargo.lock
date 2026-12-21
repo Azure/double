@@ -783,6 +783,8 @@ version = "0.1.0"
 dependencies = [
  "azure-double-ambient",
  "boon",
+ "percent-encoding",
+ "regex-syntax",
  "rustix",
  "serde",
  "serde_json",
