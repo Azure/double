@@ -499,8 +499,10 @@ main "$@"
 "#;
 
 /// The tool stand-ins, each a bash script that records, as `<step>\t<source>`, the source the
-/// tool would reach. A download fails after it is recorded, as it would with no network.
-const TOOLS: [(&str, &str); 12] = [
+/// tool would reach. A download fails after it is recorded, as it would with no network. The
+/// images have no awk, so its stand-in fails as a missing command does.
+const TOOLS: [(&str, &str); 13] = [
+    ("awk", r#"echo "awk: command not found" >&2; exit 127"#),
     (
         "curl",
         r#"for a in "$@"; do [[ $a == http*://* ]] && record "$(host "$a")"; done; exit 22"#,
@@ -1915,7 +1917,7 @@ fn the_crates_step_refuses_settings_that_keep_crates_io(stand_ins: &StandIns) {
             fs::create_dir_all(dir.join("home/.cargo")).unwrap();
             fs::write(dir.join("home/.cargo/config.toml"), text).unwrap();
         }
-        let status = Command::new(bash())
+        let out = Command::new(bash())
             .arg("-c")
             .arg(STEP)
             .args(["step", "crates", &commit, &tree])
@@ -1926,14 +1928,23 @@ fn the_crates_step_refuses_settings_that_keep_crates_io(stand_ins: &StandIns) {
             .env("STAND_IN_HOME", dir.join("home"))
             .env("STAND_IN_CACHE", "")
             .env("PORTAL", "false")
-            .status()
+            .output()
             .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
         let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
         if fetches {
-            assert!(status.success(), "{text:?}");
+            assert!(out.status.success(), "{text:?}: {stderr}");
             assert_eq!(reached, format!("crates\t{CONFIGURED}\n"), "{text:?}");
         } else {
-            assert!(!status.success(), "{text:?} was accepted");
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{text:?} was accepted: {stderr}"
+            );
+            assert!(
+                stderr.contains("don't replace crates.io"),
+                "{text:?} failed for another reason: {stderr}"
+            );
             assert_eq!(reached, "", "{text:?} reached a registry");
         }
         let _ = fs::remove_dir_all(&dir);

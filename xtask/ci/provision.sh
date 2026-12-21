@@ -248,25 +248,39 @@ installed_toolchain() {
 # with a source they define by its location, so `cargo fetch` reaches only that source and never
 # falls back to crates.io.
 configured_source() {
-    local config=$HOME/.cargo/config.toml replacement
+    local config=$HOME/.cargo/config.toml line section="" key value name="" located=" "
     if [[ -f $config ]]; then
-        replacement=$(awk '
-            /^[[:space:]]*\[/ { section = $0; gsub(/[][[:space:]"]/, "", section); next }
-            /^[[:space:]]*(#|$)/ { next }
-            {
-                key = $0; sub(/[[:space:]]*=.*/, "", key); gsub(/[[:space:]"]/, "", key)
-                value = $0; sub(/^[^=]*=[[:space:]]*/, "", value); sub(/[[:space:]]*(#.*)?$/, "", value)
-                if (section == "source.crates-io" && key == "replace-with" && value ~ /^["\047][^"\047]+["\047]$/) {
-                    name = substr(value, 2, length(value) - 2)
-                }
-                if (key ~ /^(registry|directory|local-registry|git)$/ && value ~ /^["\047]/) {
-                    located[section] = 1
-                }
-            }
-            END { if (name != "" && name != "crates-io" && located["source." name]) print name }
-        ' "$config")
+        # Parsed in bash because the images have no awk.
+        while IFS= read -r line || [[ -n $line ]]; do
+            line=${line#"${line%%[![:space:]]*}"}
+            case $line in
+                '' | '#'*) continue ;;
+                '['*)
+                    section=${line%%]*}
+                    section=${section//[][\"[:space:]]/}
+                    continue
+                    ;;
+                *=*) ;;
+                *) continue ;;
+            esac
+            key=${line%%=*}
+            key=${key//[\"[:space:]]/}
+            value=${line#*=}
+            value=${value#"${value%%[![:space:]]*}"}
+            case $value in
+                \"*\"*) value=${value#\"} value=${value%%\"*} ;;
+                \'*\'*) value=${value#\'} value=${value%%\'*} ;;
+                *) continue ;;
+            esac
+            if [[ $section == source.crates-io && $key == replace-with && -n $value ]]; then
+                name=$value
+            fi
+            case $key in
+                registry | directory | local-registry | git) located+="$section " ;;
+            esac
+        done < "$config"
     fi
-    if [[ -z ${replacement:-} ]]; then
+    if [[ -z $name || $name == crates-io || $located != *" source.$name "* ]]; then
         echo "The Cargo settings don't replace crates.io with a source they define, so cargo fetch would reach crates.io. Name the source with [source.crates-io] replace-with, or use an input cache." >&2
         exit 1
     fi
