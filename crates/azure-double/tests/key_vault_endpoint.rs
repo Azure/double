@@ -487,11 +487,28 @@ fn resource_manager_answers_vault_writes_reads_and_deletes_with_fixed_documents(
         "/subscriptions/{SUBSCRIPTION}/resourceGroups/pinned-group/providers/Microsoft.KeyVault/vaults/pinned-vault"
     );
 
+    let document = json!({
+        "id": id,
+        "name": "pinned-vault",
+        "type": "Microsoft.KeyVault/vaults",
+        "location": "eastus",
+        "tags": {},
+        "properties": {
+            "tenantId": TENANT,
+            "sku": {"family": "A", "name": "standard"},
+            "enableRbacAuthorization": false,
+            "accessPolicies": all_secrets(),
+            "enableSoftDelete": true,
+            "softDeleteRetentionInDays": 90,
+            "vaultUri": uri,
+            "provisioningState": "Succeeded"
+        }
+    });
+
     let (status, headers, created) = vault("PUT", &request);
     assert_eq!(status, 201, "{created}");
     json_type(&headers);
-    assert_eq!(created["id"], json!(id), "{created}");
-    assert_eq!(created["properties"]["vaultUri"], json!(uri), "{created}");
+    assert_eq!(created, document);
 
     let (status, headers, read) = vault("GET", &Value::Null);
     assert_eq!(status, 200, "{read}");

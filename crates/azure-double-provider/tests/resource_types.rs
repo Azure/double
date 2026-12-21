@@ -8,6 +8,7 @@ use azure_double_provider::{Call, Host, Provider, Response, Route};
 use http::Method;
 
 const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}";
+const COLLECTION: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets";
 
 /// A provider that only declares routes.
 #[derive(Debug)]
@@ -72,7 +73,8 @@ fn entries(types: &ResourceTypes) -> Vec<Entry> {
 }
 
 /// The widget routes: a resource in a resource group with a trailing-slash alias, its collections
-/// in the group and the subscription, a nested type, and the namespace's operations at the tenant.
+/// in the group and the subscription (spelling `Providers` in another case), a nested type, and
+/// the namespace's operations at the tenant.
 fn widget_routes() -> Vec<Route> {
     vec![
         route("widget-put", Method::PUT, WIDGET),
@@ -91,7 +93,7 @@ fn widget_routes() -> Vec<Route> {
         route(
             "widget-list-subscription",
             Method::GET,
-            "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets",
+            "/subscriptions/{subscriptionId}/Providers/Contoso.Widgets/widgets",
         ),
         route(
             "part-get",
@@ -215,6 +217,29 @@ fn routes_that_address_no_provider_resource_stay_out_of_the_table() {
                 Method::GET,
                 "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets/items({name})",
             ),
+            route(
+                "captured-type",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/{type}",
+            ),
+            route(
+                "extension-after-resource",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}/providers/Microsoft.Authorization/roleAssignments/{roleAssignmentName}",
+            ),
+            route(
+                "providers-after-resource",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}/providers",
+            ),
+            route(
+                "management-group-providers",
+                Method::GET,
+                "/providers/Microsoft.Management/managementGroups/{groupId}/PROVIDERS",
+            ),
+            route("collection-put", Method::PUT, COLLECTION),
+            route("collection-patch", Method::PATCH, COLLECTION),
+            route("collection-delete", Method::DELETE, COLLECTION),
             Route {
                 host: Host::Graph,
                 ..route(
@@ -234,51 +259,149 @@ fn routes_that_address_no_provider_resource_stay_out_of_the_table() {
     );
 }
 
+/// Resource Manager APIs send an action as a `POST`, so a `GET` to a literal after a resource's
+/// name lists a nested type, and `listKeys` reads as the collection of
+/// `Contoso.Widgets/widgets/listKeys`.
 #[test]
-fn two_services_on_one_method_of_one_type_fail_naming_both() {
-    let error = start(vec![
-        service("widgets", vec![route("widget-get", Method::GET, WIDGET)]),
-        service(
-            "other-widgets",
-            vec![
-                route("other-put", Method::PUT, WIDGET),
-                route(
-                    "other-get-slash",
-                    Method::GET,
-                    "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/contoso.widgets/WIDGETS/{widgetName}/",
-                ),
-            ],
-        ),
-    ])
-    .expect_err("both serve GET on a widget, in two spellings no request matches together");
+fn a_get_to_a_literal_after_a_resource_lists_a_nested_type() {
+    let running = start(vec![service(
+        "widgets",
+        vec![route(
+            "list-keys",
+            Method::GET,
+            "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets/{widgetName}/listKeys",
+        )],
+    )])
+    .expect("one service serves the nested type");
 
-    let message = error.message();
+    assert_eq!(
+        entries(running.resource_types()),
+        [(
+            "Contoso.Widgets/widgets/listKeys".to_owned(),
+            Scope::ResourceGroup,
+            Target::Collection,
+            Method::GET,
+            "widgets",
+            vec!["list-keys"],
+        )]
+    );
+}
+
+/// Starts two services, `widgets` and `other-widgets`, and returns the refusal.
+fn refused(first: Vec<Route>, second: Vec<Route>) -> String {
+    start(vec![
+        service("widgets", first),
+        service("other-widgets", second),
+    ])
+    .expect_err("one service owns each resource type")
+    .message()
+    .to_owned()
+}
+
+/// Asserts that `message` names both services and the widget type.
+fn names_both(message: &str) {
     assert!(message.contains("'widgets'"), "{message}");
     assert!(message.contains("'other-widgets'"), "{message}");
-    assert!(message.contains("GET"), "{message}");
     assert!(message.contains("'Contoso.Widgets/widgets'"), "{message}");
-    assert!(message.contains("resource group scope"), "{message}");
 }
 
 #[test]
-fn two_services_can_serve_different_methods_of_one_type() {
-    let running = start(vec![
-        service("reader", vec![route("read", Method::GET, WIDGET)]),
-        service("writer", vec![route("write", Method::PUT, WIDGET)]),
-    ])
-    .expect("each method has one service");
+fn two_services_on_one_method_of_one_type_fail_naming_both() {
+    let message = refused(
+        vec![route("widget-get", Method::GET, WIDGET)],
+        vec![route(
+            "other-get-slash",
+            Method::GET,
+            "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/contoso.widgets/WIDGETS/{widgetName}/",
+        )],
+    );
+    names_both(&message);
+}
 
-    let owner = |method| {
+#[test]
+fn two_services_split_by_method_on_one_type_fail_naming_both() {
+    let message = refused(
+        vec![route("read", Method::GET, WIDGET)],
+        vec![route("write", Method::PUT, WIDGET)],
+    );
+    names_both(&message);
+}
+
+#[test]
+fn two_services_split_by_target_on_one_type_fail_naming_both() {
+    let message = refused(
+        vec![route("read", Method::GET, WIDGET)],
+        vec![route(
+            "list",
+            Method::GET,
+            "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets",
+        )],
+    );
+    names_both(&message);
+}
+
+#[test]
+fn two_services_split_by_scope_on_one_type_fail_naming_both() {
+    let message = refused(
+        vec![route(
+            "list-subscription",
+            Method::GET,
+            "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets",
+        )],
+        vec![route(
+            "list-group",
+            Method::GET,
+            "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets",
+        )],
+    );
+    names_both(&message);
+}
+
+#[test]
+fn one_service_may_serve_its_type_at_two_scopes_and_both_targets() {
+    let running = start(vec![service(
+        "widgets",
+        vec![
+            route("read", Method::GET, WIDGET),
+            route(
+                "list-group",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Contoso.Widgets/widgets",
+            ),
+            route(
+                "read-subscription",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets/{widgetName}",
+            ),
+            route(
+                "list-subscription",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/providers/Contoso.Widgets/widgets",
+            ),
+        ],
+    )])
+    .expect("one service owns the type everywhere it appears");
+
+    let owner = |scope, target| {
         running
             .resource_types()
-            .find(
-                "Contoso.Widgets/widgets",
-                Scope::ResourceGroup,
-                Target::Resource,
-                &method,
-            )
-            .map(|entry| entry.service)
+            .find("Contoso.Widgets/widgets", scope, target, &Method::GET)
+            .map(|entry| (entry.service, entry.routes.clone()))
     };
-    assert_eq!(owner(Method::GET), Some("reader"));
-    assert_eq!(owner(Method::PUT), Some("writer"));
+    assert_eq!(
+        owner(Scope::ResourceGroup, Target::Resource),
+        Some(("widgets", vec!["read"]))
+    );
+    assert_eq!(
+        owner(Scope::ResourceGroup, Target::Collection),
+        Some(("widgets", vec!["list-group"]))
+    );
+    assert_eq!(
+        owner(Scope::Subscription, Target::Resource),
+        Some(("widgets", vec!["read-subscription"]))
+    );
+    assert_eq!(
+        owner(Scope::Subscription, Target::Collection),
+        Some(("widgets", vec!["list-subscription"]))
+    );
 }

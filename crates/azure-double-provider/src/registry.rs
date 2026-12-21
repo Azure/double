@@ -8,9 +8,10 @@
 //!
 //! [`Registry::start`] resolves the whole plan before anything runs, and returns an error that
 //! names the problem for an unknown service name, a needed handle that nothing offers, a handle
-//! offered twice, a cycle, a handle offered as one type and asked for as another, and two
-//! services that serve overlapping routes on one host or one method of one Resource Manager
-//! resource type. The caller binds no listener until it succeeds. [`Running::resource_types`] says
+//! offered twice, a cycle, a handle offered as one type and asked for as another, two services
+//! that serve overlapping routes on one host, and two services that serve one Resource Manager
+//! resource type, with any method, on a resource or the collection, at any scope. The caller binds
+//! no listener until it succeeds. [`Running::resource_types`] says
 //! which service serves each resource type, read from the routes the services declare.
 //!
 //! A [`Handle`] is a typed key defined once by the crate that owns the value, such as a
@@ -630,8 +631,8 @@ impl Registry {
     /// Returns an error before building anything when a name is unknown, a needed handle has no
     /// offerer, two services offer one handle or one name, or the order has a cycle, and after
     /// building when a service fails, offers other than it declared, serves a route another
-    /// service serves, or serves a method of a Resource Manager resource type that another service
-    /// serves ([`ResourceTypes::new`]).
+    /// service serves, or serves a Resource Manager resource type that another service serves,
+    /// with any method, on a resource or the collection, at any scope ([`ResourceTypes::new`]).
     pub fn start(
         mut self,
         selection: &[&str],
