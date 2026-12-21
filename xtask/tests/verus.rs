@@ -1,91 +1,12 @@
-//! Exercise the verification command in a disposable checkout of the pilot.
+//! Run the pinned verifier on the production decision and on deliberate faults.
 
-#[path = "support/scratch.rs"]
-mod scratch;
+#[path = "support/verus.rs"]
+mod pilot;
 
 use std::fs;
-use std::process::Command;
 
-use scratch::Scratch;
+use pilot::{SOURCE, Scratch};
 
-const PROOF: &str = "crates/azure-double-state/verus/Cargo.toml";
-const SOURCE: &str = "crates/azure-double-state/src/lib.rs";
-
-impl Scratch {
-    fn pilot(name: &str) -> Self {
-        let dir = Self::new("xtask-verus", name);
-        let git = Command::new("git")
-            .args(["clone", "--quiet", "--no-local", "--depth=1", "--no-tags"])
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
-            .arg(dir.as_ref())
-            .output()
-            .expect("git starts");
-        assert!(
-            git.status.success(),
-            "{}",
-            String::from_utf8_lossy(&git.stderr)
-        );
-        dir
-    }
-
-    fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
-        command.current_dir(self).arg("verus");
-        command
-    }
-
-    fn rejects(&self, file: &str, from: &str, to: &str, expected: &str) {
-        let path = self.path(file);
-        let original = fs::read_to_string(&path).expect("read the pilot input");
-        let changed = original.replacen(from, to, 1);
-        assert_ne!(changed, original, "no {from} in {file}");
-        fs::write(&path, changed).expect("change the disposable copy");
-        let output = self.command().output().expect("xtask starts");
-        fs::write(path, original).expect("restore the input for the next case");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{from}: {stderr}");
-        assert!(stderr.contains(expected), "expected {expected}: {stderr}");
-    }
-}
-
-#[test]
-fn checks_the_opt_in_and_production_target_before_starting_verus() {
-    let pilot = Scratch::pilot("inventory");
-    for setting in ["", "verify = false"] {
-        pilot.rejects(
-            PROOF,
-            "verify = true",
-            setting,
-            "package.metadata.verus.verify",
-        );
-    }
-    pilot.rejects(
-        "xtask/Cargo.toml",
-        "[features]",
-        "[package.metadata.verus]\nverify = true\n[features]",
-        "xtask/Cargo.toml",
-    );
-    pilot.rejects(PROOF, "default = [\"verus\"]", "default = []", "default");
-    pilot.rejects(PROOF, "../src/lib.rs", "../build.rs", SOURCE);
-    pilot.rejects(
-        "crates/azure-double-state/Cargo.toml",
-        "[dependencies]",
-        "[lib]\npath = \"build.rs\"\n[dependencies]",
-        SOURCE,
-    );
-    let missing = pilot
-        .command()
-        .env_remove("VERUS_Z3_PATH")
-        .output()
-        .unwrap();
-    assert_eq!(missing.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("VERUS_Z3_PATH"));
-    let extra = pilot.command().arg("--no-verify").output().unwrap();
-    assert_eq!(extra.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&extra.stderr).contains("Usage: cargo xtask verus"));
-}
-
-#[cfg(feature = "verus-tests")]
 #[test]
 fn verus_rechecks_the_decision_and_rejects_each_fault() {
     const PINS: &str = "xtask/ci/verus.toml";

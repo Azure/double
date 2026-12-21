@@ -25,6 +25,10 @@ name = "bench"
 required-features = ["bench"]
 
 [[test]]
+name = "verus"
+required-features = ["verus-tests"]
+
+[[test]]
 name = "ci_runtime"
 required-features = ["engine"]
 

@@ -46,7 +46,7 @@ Check that both containers print the same commit. On success the second containe
 
 [`--fwd-verus-args-to roots`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/cargo_verus.md) applies [`--no-cheating`](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/docs/guide/src/tcb.md#no-cheating-mode) to the proof package. Verus rejects that flag when building `vstd` itself. The proof relies on the verifier, the solver and the library's specifications of Rust operations.
 
-**Test the checker.** Repeat the offline block with `cargo test --locked --offline -p xtask --features verus-tests --test verus` in place of `cargo xtask verus`. The tests run the built task in disposable copies of the local commit. The valid proof must pass. The checker must reject a missing opt-in, an `admit()` that skips an obligation and a reversed version comparison. It must also reject a result that covers the generated methods alone.
+**Test the checker.** Repeat the offline block with `cargo test --locked --offline -p xtask --features verus-tests --test verus_inputs --test verus` in place of `cargo xtask verus`. The tests run the built task in disposable copies of the local commit. The default suite includes `verus_inputs`, which checks the opt-in and library paths without Verus. The `verus` target requires the `verus-tests` feature and the pinned tools. The valid proof must pass. The checker must reject an `admit()` that skips an obligation, a reversed version comparison and a result that covers the generated methods alone.
 
 After the check, even if it fails, remove only this run's volumes and image tag from the host shell:
 
