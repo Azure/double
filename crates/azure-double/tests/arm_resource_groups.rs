@@ -2,8 +2,8 @@
 //! own sign-in authority creates and reads the groups of a subscription its tenant holds, and a
 //! request that fails a gateway check changes nothing.
 //!
-//! The operations are `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get` and
-//! `ResourceGroups_CheckExistence` from
+//! The operations are `ResourceGroups_CreateOrUpdate`, `ResourceGroups_Get`,
+//! `ResourceGroups_CheckExistence` and `ResourceGroups_List` from
 //! `Microsoft.Resources` at api-version 2024-11-01, in
 //! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json).
 //! The bodies and statuses are the ones in the
@@ -548,6 +548,149 @@ fn the_existence_check_answers_with_a_status_only() {
     );
     assert_eq!(other.status, 501, "{}", other.body);
     assert_eq!(other.body, "");
+}
+/// A `$filter` as a client sends it: spaces and quotes percent-encoded.
+fn encoded(filter: &str) -> String {
+    filter.replace(' ', "%20").replace('\'', "%27")
+}
+
+/// Lists the groups of `subscription` with `query` after the version.
+fn listed(server: &Server, subscription: &str, query: &str, token: &str) -> Answer {
+    server.send(
+        "GET",
+        &format!("/subscriptions/{subscription}/resourcegroups?{VERSION}{query}"),
+        &Value::Null,
+        Some(token),
+    )
+}
+
+/// The names of the groups in a list's `value`, in order.
+fn names(answer: &Answer) -> Vec<String> {
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer.json()["value"]
+        .as_array()
+        .expect("a value array")
+        .iter()
+        .map(|group| group["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+/// A list returns the subscription's groups in name order, as the create returned them. The two
+/// `$filter` forms `az group list --tag` sends select by tag name, in any case, and by exact
+/// value, and a value may contain ` and `.
+#[test]
+fn a_list_selects_groups_by_tag() {
+    let server = Server::start();
+    let token = server.token();
+    for (name, tags) in [
+        ("gamma", json!({"Team": "red"})),
+        ("alpha", json!({"team": "research and development"})),
+        ("beta", json!({"team": "Red", "c": ""})),
+        ("delta", json!({})),
+    ] {
+        let created = server.send(
+            "PUT",
+            &group(FIRST, name),
+            &json!({"location": "westus", "tags": tags}),
+            Some(&token),
+        );
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+
+    let all = listed(&server, FIRST, "", &token);
+    assert_eq!(names(&all), ["alpha", "beta", "delta", "gamma"]);
+    assert_eq!(
+        all.json()["value"][1],
+        shown(FIRST, "beta", "westus", &json!({"team": "Red", "c": ""}))
+    );
+    assert_eq!(all.json().get("nextLink"), None);
+
+    for (filter, expected) in [
+        ("tagname eq 'team'", vec!["alpha", "beta", "gamma"]),
+        ("tagName eq 'TEAM'", vec!["alpha", "beta", "gamma"]),
+        ("tagname eq 'team' and tagvalue eq 'red'", vec!["gamma"]),
+        ("tagName eq 'team' and tagValue eq 'Red'", vec!["beta"]),
+        (
+            "tagname eq 'team' and tagvalue eq 'research and development'",
+            vec!["alpha"],
+        ),
+        ("tagname eq 'missing'", vec![]),
+    ] {
+        let answer = listed(
+            &server,
+            FIRST,
+            &format!("&$filter={}", encoded(filter)),
+            &token,
+        );
+        assert_eq!(names(&answer), expected, "{filter}");
+    }
+
+    let other = listed(&server, DISABLED, "", &token);
+    assert_eq!(names(&other), Vec::<String>::new());
+}
+
+/// A `$filter` the Azure CLI doesn't send, an empty, bare or repeated one, an empty tag value, a
+/// percent-encoded field name, and the paging options each get Azure Double's `501`.
+#[test]
+fn a_list_option_without_evidence_is_not_emulated() {
+    let server = Server::start();
+    let token = server.token();
+    let created = server.send(
+        "PUT",
+        &group(FIRST, "only"),
+        &json!({"location": "westus", "tags": {"a": "b"}}),
+        Some(&token),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let one = format!("$filter={}", encoded("tagname eq 'a'"));
+    for (query, case) in [
+        ("&$filter=".to_owned(), "with a $filter other than"),
+        ("&$filter".to_owned(), "with a $filter other than"),
+        (
+            format!("&$filter={}", encoded("tagname eq 'a' or tagvalue eq 'b'")),
+            "with a $filter other than",
+        ),
+        (
+            format!("&$filter={}", encoded("tagname eq 'it''s'")),
+            "with a $filter other than",
+        ),
+        (
+            format!("&$filter={}", encoded("tagname eq 'c' and tagvalue eq ''")),
+            "with a $filter other than",
+        ),
+        (format!("&{one}&{one}"), "with more than one $filter"),
+        (
+            format!("&%24filter={}", encoded("tagname eq 'zzz'")),
+            "with a percent-encoded query field name",
+        ),
+        ("&$top=1".to_owned(), "with $top"),
+        ("&$top".to_owned(), "with $top"),
+        ("&$skiptoken=x".to_owned(), "with $skiptoken"),
+    ] {
+        assert_not_emulated(&listed(&server, FIRST, &query, &token), case);
+    }
+}
+
+/// A list of another tenant's subscription gets the gateway's refusal, and a list without a
+/// token gets the gateway's `401`.
+#[test]
+fn a_list_passes_the_gateway_checks() {
+    let server = Server::start();
+    let token = server.token();
+    let foreign = listed(&server, FOREIGN, "", &token);
+    assert_eq!(foreign.status, 401, "{}", foreign.body);
+    assert_eq!(
+        foreign.json()["error"]["code"],
+        "InvalidAuthenticationTokenTenant"
+    );
+    let anonymous = server.send(
+        "GET",
+        &format!("/subscriptions/{FIRST}/resourcegroups?{VERSION}"),
+        &Value::Null,
+        None,
+    );
+    assert_eq!(anonymous.status, 401, "{}", anonymous.body);
+    assert_eq!(anonymous.json()["error"]["code"], "AuthenticationFailed");
 }
 /// A group `PUT` is a write event in the Activity Log, named after the group. `PATCH` and
 /// `DELETE` of a group stay unrouted, and a `HEAD` isn't a write, so none is an event.

@@ -260,6 +260,21 @@ Azure Double returns its own `501 NotImplemented`, whose message names the case,
 
 A refusal from a custom authorizer keeps the status, headers and body the authorizer wrote. The request log records the route and the status but not the decision, so a refusal whose body differs from the answers in the table came from the authorizer.
 
+### List resource groups
+
+[Resource Groups - List](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/list?view=rest-resources-2024-11-01) on `/subscriptions/{subscriptionId}/resourcegroups` returns `200` with `value`, the subscription's groups in one page, sorted by name. The order is Azure Double's own: the specification defines none. It asks the authorization point for `Microsoft.Resources/subscriptions/resourceGroups/read` at the subscription's scope. `az group list --tag` sends one of two `$filter` forms, and Azure Double reads only those:
+
+| `$filter` | Groups returned |
+| --- | --- |
+| `tagname eq '<name>'` | Groups with a tag of that name, in any letter case |
+| `tagname eq '<name>' and tagvalue eq '<value>'` | Groups with a tag of that name, in any letter case, and exactly that value |
+
+The property names may also be spelled `tagName` and `tagValue`. Each literal is read to its closing quote, so a value may contain ` and `. A `$filter` in another form, an empty, bare or repeated `$filter`, a literal with a quote in it, an empty tag name or tag value, a percent-encoded field name, `$top` and `$skiptoken` get Azure Double's `501`. Look for `route:group-list` in the request log.
+
+```bash
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$arm/subscriptions/$subscription/resourcegroups?api-version=2024-11-01&\$filter=tagname%20eq%20%27env%27%20and%20tagvalue%20eq%20%27test%27"
+```
+
 ## Specification operations
 
 The table lists each operation of the REST specification that the [service registry](../services.yaml) pins for this service. [cargo xtask coverage](../../xtask.md#cargo-xtask-coverage) writes it from the routes that name each operation and the HTTP tests that cover it. An operation is `Implemented` here when a route names it and an HTTP test marked `// covers:` sends it, without evidence from released clients.
@@ -335,6 +350,13 @@ The next table lists each resource-group behavior. The [resource-group tests](..
 | A subscription no tenant holds: `404 SubscriptionNotFound` | Implemented and tested | [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/600c8e7eb68d9e87973d0903beb1459274579b54/azure-mgmt-batchai/tests/recordings/test_mgmt_batchai_experiments.test_workspaces_isolation.yaml#L1-L29) | None |
 | Create asks for `Microsoft.Resources/subscriptions/resourceGroups/write` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
 | Read and check ask for `Microsoft.Resources/subscriptions/resourceGroups/read` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
+| List a subscription's groups: `200` with `value`, one page | Implemented and tested | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json) | None |
+| ⚠️ Groups in name order | Implemented and tested. Azure Double's own order: the specification defines none | None | None |
+| List with `tagname eq '<name>'`: tag name in any case | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L337-L430), [tag limitations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources#limitations) | Azure CLI 2.94.1 `az group list --tag team`: `200`, run in an offline container. No automated test runs it |
+| List with `tagname eq '<name>' and tagvalue eq '<value>'`: exact value | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml#L337-L430), [tag limitations](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/tag-resources#limitations) | Azure CLI 2.94.1 `az group list --tag team=x`: `200`, run in an offline container. No automated test runs it |
+| ⚠️ List with an empty `tagvalue`: `501` | Not supported: Azure Double's `501`, because no recording shows what Azure answers | None | None |
+| List asks for `Microsoft.Resources/subscriptions/resourceGroups/read` at the subscription's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
+
 
 ## Key Vault vaults
 
