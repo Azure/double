@@ -4,10 +4,14 @@
 //! this task, so a new check becomes part of continuous integration by joining
 //! `STEPS`.
 //!
-//! `cargo xtask lint` runs the steps of `STEPS` marked `lint`, in the same order.
+//! `cargo xtask lint` runs the steps of the `lint` group, in the same order.
 //! Those steps check the code, the documentation comments, and the dependencies
 //! without building the executable or running a test, so they report sooner
 //! than the whole suite.
+//!
+//! `cargo xtask ci --groups <names>` runs the steps of the named groups, `tests`, `lint` and
+//! `portal`, in `STEPS` order, and a plain run runs every group. The workflow gives each job the
+//! groups it runs, so the `ci` and `lint` jobs don't run the same step.
 //!
 //! The tests of the isolated run check its containers and cleanup, not the
 //! workspace, so they set `DOUBLE_TEST_CI_STEPS` to a comma-separated list of
@@ -29,30 +33,53 @@ use std::process::{Command, ExitCode};
 
 use crate::{cargo, content, workspace_root};
 
+/// What a step checks. `cargo xtask ci --groups` runs the steps of the groups it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    /// Builds, runs tests and checks generated files.
+    Tests,
+    /// Checks formatting, lints, documentation and dependencies, without building an
+    /// executable or running a test. `cargo xtask lint` runs this group.
+    Lint,
+    /// Builds the portal, which needs Node.js and the portal's locked packages.
+    Portal,
+}
+
+impl Group {
+    const ALL: [Self; 3] = [Self::Tests, Self::Lint, Self::Portal];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Tests => "tests",
+            Self::Lint => "lint",
+            Self::Portal => "portal",
+        }
+    }
+}
+
 /// One check, run as `cargo` with its arguments from the workspace root.
 #[derive(Debug)]
 struct Step {
     name: &'static str,
     args: &'static [&'static str],
-    /// Whether `cargo xtask lint` runs the step.
-    lint: bool,
+    group: Group,
 }
 
 const STEPS: [Step; 12] = [
     Step {
         name: "fmt",
         args: &["fmt", "--all", "--", "--check"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "build",
         args: &["build", "--workspace", "--locked"],
-        lint: false,
+        group: Group::Tests,
     },
     Step {
         name: "test",
         args: &["test", "--workspace", "--locked"],
-        lint: false,
+        group: Group::Tests,
     },
     Step {
         name: "clippy",
@@ -66,47 +93,47 @@ const STEPS: [Step; 12] = [
             "-D",
             "warnings",
         ],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "doc",
         args: &["doc", "--workspace", "--no-deps", "--locked"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "lint-fixtures",
         args: &["xtask", "lint-fixtures"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "lint-map",
         args: &["xtask", "lint-map"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "content",
         args: &["xtask", "lint-content"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "coverage",
         args: &["xtask", "coverage", "--check"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "deny",
         args: &["xtask", "deny"],
-        lint: true,
+        group: Group::Lint,
     },
     Step {
         name: "portal-assets",
         args: &["xtask", "portal-assets", "--check"],
-        lint: false,
+        group: Group::Portal,
     },
     Step {
         name: "notices",
         args: &["xtask", "notices", "--check"],
-        lint: false,
+        group: Group::Tests,
     },
 ];
 
@@ -115,6 +142,9 @@ pub(crate) const STEPS_VARIABLE: &str = "DOUBLE_TEST_CI_STEPS";
 
 /// The argument that passes the selected steps to the acceptance container.
 pub(crate) const STEPS_ARGUMENT: &str = "--steps";
+
+/// The argument that runs only the steps of the named groups, such as `tests,portal`.
+const GROUPS_ARGUMENT: &str = "--groups";
 
 /// Runs every check, or with `--steps` the named checks, and prints each step's name and result.
 /// Only the isolated run passes `--steps`; `DOUBLE_TEST_CI_STEPS` doesn't change a plain run.
@@ -134,10 +164,27 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, Box<dyn
             writeln!(report, "Runs {} of {} steps.", steps.len(), STEPS.len())?;
             run_steps(steps, &mut report).map(|()| ExitCode::SUCCESS)
         }
+        (Some(flag), Some(names), None) if flag == GROUPS_ARGUMENT => {
+            let names = names.to_str().ok_or_else(|| {
+                format!("{GROUPS_ARGUMENT} takes group names, and its value isn't Unicode")
+            })?;
+            let groups = grouped(names)?;
+            let steps = STEPS.iter().filter(|step| groups.contains(&step.group));
+            let mut report = io::stdout();
+            writeln!(
+                report,
+                "Runs {} of {} steps.",
+                steps.clone().count(),
+                STEPS.len()
+            )?;
+            run_steps(steps, &mut report).map(|()| ExitCode::SUCCESS)
+        }
         (Some(flag), Some(runtime), None) if flag == "--runtime" => {
             crate::run::acceptance(runtime.to_str().ok_or("expected --runtime podman")?)
         }
-        _ => Err("Usage: cargo xtask ci [--runtime podman | --steps <names>]".into()),
+        _ => Err(
+            "Usage: cargo xtask ci [--runtime podman | --steps <names> | --groups <names>]".into(),
+        ),
     }
 }
 
@@ -151,7 +198,10 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, Box<dyn
 /// gets another argument.
 pub fn lint(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     match (args.next(), args.next()) {
-        (None, None) => run_steps(STEPS.iter().filter(|step| step.lint), &mut io::stdout()),
+        (None, None) => run_steps(
+            STEPS.iter().filter(|step| step.group == Group::Lint),
+            &mut io::stdout(),
+        ),
         (Some(flag), None) if flag == "--staged" => content::run([flag]),
         _ => Err("Usage: cargo xtask lint [--staged]".into()),
     }
@@ -174,6 +224,31 @@ pub(crate) fn requested() -> Result<Option<String>, Box<dyn Error>> {
             Err(format!("{STEPS_VARIABLE} takes step names, and its value isn't Unicode").into())
         }
     }
+}
+
+/// The groups that a comma-separated list of group names selects.
+///
+/// # Errors
+///
+/// Returns an error for an empty list or a name that isn't a group.
+fn grouped(requested: &str) -> Result<Vec<Group>, Box<dyn Error>> {
+    requested
+        .split(',')
+        .map(str::trim)
+        .map(|name| {
+            Group::ALL
+                .into_iter()
+                .find(|group| group.name() == name)
+                .ok_or_else(|| {
+                    let known: Vec<&str> = Group::ALL.into_iter().map(Group::name).collect();
+                    format!(
+                        "{GROUPS_ARGUMENT} takes group names separated by commas, from {}; not '{name}'",
+                        known.join(", ")
+                    )
+                    .into()
+                })
+        })
+        .collect()
 }
 
 /// The steps that a comma-separated list of step names selects, in `STEPS` order. `source`
@@ -271,17 +346,17 @@ mod tests {
             Step {
                 name: "rejected-option",
                 args: &["--no-such-option"],
-                lint: false,
+                group: Group::Tests,
             },
             Step {
                 name: "version",
                 args: &["--version"],
-                lint: false,
+                group: Group::Tests,
             },
             Step {
                 name: "unknown-command",
                 args: &["no-such-command"],
-                lint: false,
+                group: Group::Tests,
             },
         ];
         let mut report = Vec::new();
@@ -328,7 +403,7 @@ mod tests {
         let steps = [Step {
             name: "version",
             args: &["--version"],
-            lint: false,
+            group: Group::Tests,
         }];
         let mut report = Vec::new();
 
@@ -346,7 +421,7 @@ mod tests {
         let steps = [Step {
             name: "version",
             args: &["--version"],
-            lint: false,
+            group: Group::Tests,
         }];
         let mut report = Vec::new();
 

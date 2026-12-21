@@ -7,25 +7,30 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
-fn ci_rejects_missing_unknown_or_extra_runtime_arguments() {
-    for args in [
-        vec!["--runtime"],
-        vec!["--runtime", "other"],
-        vec!["podman"],
-        vec!["--runtime", "docker"],
-        vec!["--runtime", "podman", "extra"],
+fn ci_rejects_missing_unknown_or_extra_arguments() {
+    const USAGE: &str = "[--runtime podman | --steps <names> | --groups <names>]";
+    for (args, expected) in [
+        (vec!["--runtime"], "--runtime podman"),
+        (vec!["--runtime", "other"], "--runtime podman"),
+        (vec!["podman"], "--runtime podman"),
+        (vec!["--runtime", "docker"], "--runtime podman"),
+        (vec!["--runtime", "podman", "extra"], "--runtime podman"),
+        (vec!["--groups"], USAGE),
+        (vec!["--groups", "tests", "extra"], USAGE),
+        (vec!["--groups", "tests", "--steps", "fmt"], USAGE),
+        (vec!["--runtime", "podman", "--groups", "tests"], USAGE),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
             .arg("ci")
-            .args(args)
+            .args(&args)
             .env("CARGO", "nonexistent-cargo-for-argument-test")
             .env_remove("DOUBLE_TEST_CI_STEPS")
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{stderr}");
-        assert!(stderr.contains("--runtime podman"), "{stderr}");
-        assert_eq!(out.stdout, Vec::<u8>::new());
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+        assert_eq!(out.stdout, Vec::<u8>::new(), "{args:?}");
     }
 }
 
@@ -63,6 +68,72 @@ fn ci_runs_only_the_named_steps_and_says_how_many() {
         "{stdout}"
     );
     assert!(stdout.ends_with("ok fmt\nthe 1 step passed\n"), "{stdout}");
+}
+
+/// The CI workflow gives each job the groups it runs, so the `ci` and `lint` jobs differ.
+#[cfg(unix)]
+#[test]
+fn groups_run_only_the_steps_of_the_named_groups_in_suite_order() {
+    for (names, steps) in [
+        (
+            "tests,portal",
+            vec!["build", "test", "portal-assets", "notices"],
+        ),
+        (
+            "portal, tests",
+            vec!["build", "test", "portal-assets", "notices"],
+        ),
+        ("portal", vec!["portal-assets"]),
+        (
+            "lint",
+            vec![
+                "fmt",
+                "clippy",
+                "doc",
+                "lint-fixtures",
+                "lint-map",
+                "content",
+                "coverage",
+                "deny",
+            ],
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["ci", "--groups", names])
+            .env("CARGO", succeeding_cargo("groups"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{names}: {stdout}");
+        let ran: Vec<&str> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("==> "))
+            .filter_map(|line| line.split(':').next())
+            .collect();
+        assert_eq!(ran, steps, "{names}: {stdout}");
+        let count = steps.len();
+        assert!(
+            stdout.starts_with(&format!("Runs {count} of 12 steps.\n")),
+            "{names}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn a_name_that_isnt_a_group_fails_before_any_step_runs() {
+    for (names, unknown) in [("tests,fast", "fast"), ("", ""), ("tests,", "")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["ci", "--groups", names])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{names:?}");
+        assert!(
+            stderr.contains(&format!("from tests, lint, portal; not '{unknown}'")),
+            "{names:?}: {stderr}"
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("==> "));
+    }
 }
 
 /// A shell that exported the variable for a test still gets the whole suite from a plain run.

@@ -54,7 +54,8 @@ Tasks:
                  --exe <path> times another build, --samples <count> sets
                  the samples per measurement (default 100)
   ci             Run every check that continuous integration runs, in order,
-                 and name each step that fails
+                 and name each step that fails. --groups <names> runs only
+                 the steps of the groups tests, lint and portal that it names
   client-endpoints
                  Run released Azure clients against a plain-HTTP stand-in in
                  a Podman pod with no network, and compare each outcome with
