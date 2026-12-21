@@ -198,12 +198,8 @@ fn split_capture(pattern: &'static str) -> Option<(&'static str, &'static str, &
 }
 
 /// Whether the request segment `segment` matches the template's literal segment `pattern`.
-/// Resource Manager's resource and resource group names are case-insensitive, and it tells
-/// callers to "always perform a case-insensitive comparison of names"
-/// (<https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules>),
-/// and its released clients send `resourcegroups` where its specification writes
-/// `resourceGroups`, so its routes match with `any_case`. No other host's contract says so, so
-/// their literals keep their case.
+/// Resource Manager routes match with `any_case`, and other hosts' literals keep their case, for
+/// the reasons in [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
 fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
     if any_case {
         pattern.eq_ignore_ascii_case(segment)

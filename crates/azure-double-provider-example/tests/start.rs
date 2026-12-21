@@ -386,14 +386,9 @@ fn portal_start_serves_only_the_portal_host() {
     assert_eq!(status, 200, "{head}");
 }
 
-/// Resource Manager's resource and resource group names are case-insensitive
-/// (<https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules>),
-/// and released clients rely on it: its specification writes `resourceGroups`, but
-/// Azure.ResourceManager 1.14.0 (`ResourceGroupsRestOperations.cs`, line 45) and
-/// azure-mgmt-resource 26.0.0, which the Azure CLI uses (`resources/operations/_operations.py`,
-/// line 76), send `resourcegroups`. So a Resource Manager route answers its path in any case, and
-/// the name it captures keeps the case the client sent. Other hosts don't document this, so their
-/// routes still match only their own case.
+/// A Resource Manager route answers its path in any case, and the name it captures keeps the case
+/// the client sent. A route on another host still matches only its own case.
+/// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) gives the reasons.
 #[test]
 fn a_resource_manager_route_answers_its_path_in_any_case() {
     let server = Server::start(&[
