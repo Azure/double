@@ -12,6 +12,8 @@
 //! - [`load_trust_roots`] reads the roots an operator names for every provider to trust.
 //! - [`RootCertificate`] reads an installation root certificate without its key, and checks that
 //!   it certifies no more than a root Azure Double generates.
+//! - [`verify_served_chain`] checks that a running listener presents a certificate that chains
+//!   to a root, as a client that trusts only that root does.
 //!
 //! [`InstallationRoot::load_or_create`] keeps the root in a state directory only when no other
 //! user can read the root file or change the directory. Unix and Windows systems keep a root;
@@ -36,6 +38,7 @@ mod published;
 mod resolver;
 mod root;
 mod root_certificate;
+mod served_chain;
 #[cfg(unix)]
 mod storage;
 #[cfg(windows)]
@@ -56,4 +59,5 @@ pub use published::{CERTIFICATE_DIRECTORY_NAME, CERTIFICATE_FILE_NAME, Published
 pub use resolver::{HostResolver, server_config};
 pub use root::{InstallationRoot, ROOT_FILE_NAME, RootError};
 pub use root_certificate::{RootCertificate, RootCertificateError, x509_time};
+pub use served_chain::{ServedChainError, verify_served_chain};
 pub use trust_root::{TrustRootError, load_trust_roots};

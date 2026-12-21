@@ -296,6 +296,54 @@ fn status_reads_its_options_as_cloud_register_does() {
     }
 }
 
+/// A service that answers `/api/status` with 200 and a JSON body that isn't a readiness report,
+/// such as another local service or an older portal, doesn't make the machine ready.
+#[test]
+fn status_needs_a_readiness_report_not_just_json() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    for body in [
+        "{}",
+        r#"{"status":"ready","addressing":"localhost"}"#,
+        r#"{"status":"ready","addressing":"localhost","endpoints":{"blob":"http://localhost:7406/"}}"#,
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let server = thread::spawn(move || {
+            for stream in listener.incoming().take(1) {
+                let mut stream = stream.expect("a connection");
+                let mut request = [0_u8; 4096];
+                let _ = stream.read(&mut request);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream
+                    .write_all(response.as_bytes())
+                    .expect("the answer is written");
+            }
+        });
+        let portal = format!("http://127.0.0.1:{port}/");
+        let output = run(&["status", "--portal", &portal, "--output", "json"]);
+        server.join().expect("the server answers once");
+        assert_eq!(output.status.code(), Some(1), "{body}");
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("a JSON report");
+        assert_eq!(report["ready"], false, "{body}: {report}");
+        let instance = &report["checks"][0];
+        assert_eq!(instance["name"], "instance", "{report}");
+        assert_eq!(instance["state"], "unknown", "{body}: {report}");
+        assert!(
+            instance["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("isn't a readiness report")),
+            "{report}"
+        );
+    }
+}
+
 #[test]
 fn help_lists_the_status_command_and_its_help_names_its_exit_code() {
     let output = run(&["--help"]);

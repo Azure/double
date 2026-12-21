@@ -28,10 +28,12 @@ pub(crate) enum Variable {
     AzureConfigDir,
     /// The services to start when no `--service` names any.
     Services,
+    /// The Windows directory, which holds the hosts file `status` reads.
+    SystemRoot,
 }
 
 impl Variable {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::NoColor,
         Self::SudoUid,
         Self::XdgStateHome,
@@ -43,6 +45,7 @@ impl Variable {
         Self::Seed,
         Self::AzureConfigDir,
         Self::Services,
+        Self::SystemRoot,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -58,6 +61,7 @@ impl Variable {
             Self::Seed => "AZURE_DOUBLE_SEED",
             Self::AzureConfigDir => "AZURE_CONFIG_DIR",
             Self::Services => "AZURE_DOUBLE_SERVICES",
+            Self::SystemRoot => "SystemRoot",
         }
     }
 }

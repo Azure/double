@@ -22,6 +22,12 @@ mod child;
 )]
 #[path = "support/instance.rs"]
 mod instance;
+#[expect(
+    dead_code,
+    reason = "these tests need only a key and PEM files for a certificate"
+)]
+#[path = "support/root_certificate.rs"]
+mod root_certificate;
 #[path = "support/trust_stores.rs"]
 mod trust_stores;
 #[path = "support/unseeded.rs"]
@@ -539,7 +545,7 @@ fn gaps(report: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The vault names of the default, as `status` names them, and the sample name it looks up.
+/// The vault names of the default, as `status` names them, and one vault's name under them.
 const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
 const DEFAULT_VAULT_SAMPLE: &str = "azure-double-status.vault.azure-double.localhost";
 const RESOLVER_SETTING: &str = "hosts: files myhostname";
@@ -586,8 +592,7 @@ fn status_names_the_trust_gap_until_trust_closes_it() {
         &["--resource-manager-origin", "https://localhost:0"],
     );
     let portal = instance.endpoint("portal");
-    let hosts = HostsFile::new();
-    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
+    let myhostname = Nsswitch::set(RESOLVER_SETTING);
 
     let (code, untrusted) = status(&claim, portal);
     assert_eq!(code, Some(1), "a gap fails the status: {untrusted}");
@@ -607,7 +612,12 @@ fn status_names_the_trust_gap_until_trust_closes_it() {
         .collect();
     assert_eq!(
         names,
-        ["instance", "root trust", DEFAULT_VAULTS],
+        [
+            "instance",
+            "root trust",
+            "served certificates",
+            DEFAULT_VAULTS
+        ],
         "the default serves its listeners at localhost, and created vaults at names under \
          vault.azure-double.localhost: {untrusted}"
     );
@@ -648,7 +658,7 @@ fn status_names_the_trust_gap_until_trust_closes_it() {
         )],
         "{again}"
     );
-    drop(hosts);
+    drop(myhostname);
 }
 
 /// Puts `/etc/hosts` back as it was when dropped, even when a step panics. Azure Double never
@@ -678,6 +688,40 @@ impl HostsFile {
 impl Drop for HostsFile {
     fn drop(&mut self) {
         let _ = fs::write(Self::PATH, &self.0);
+    }
+}
+
+/// Puts a system file back as it was when dropped, or removes it if it didn't exist, even when a
+/// step panics. Azure Double never changes these files; only these container tests do.
+struct SystemFile {
+    path: &'static str,
+    before: Option<String>,
+}
+
+impl SystemFile {
+    fn set(path: &'static str, contents: &str) -> Self {
+        let before = fs::read_to_string(path).ok();
+        fs::write(path, contents).expect("the system file is written");
+        Self { path, before }
+    }
+}
+
+impl Drop for SystemFile {
+    fn drop(&mut self) {
+        let _ = match &self.before {
+            Some(before) => fs::write(self.path, before),
+            None => fs::remove_file(self.path),
+        };
+    }
+}
+
+/// `/etc/nsswitch.conf` with only `hosts`, the order in which glibc asks sources for a host.
+/// This container has no such file, so glibc asks DNS first.
+struct Nsswitch;
+
+impl Nsswitch {
+    fn set(hosts: &str) -> SystemFile {
+        SystemFile::set("/etc/nsswitch.conf", &format!("{hosts}\n"))
     }
 }
 
@@ -724,34 +768,39 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     assert_eq!(code, Some(1), "{unresolved}");
     assert_eq!(unresolved["addressing"], "named", "{unresolved}");
     let fix = "azure-double start --addressing localhost".to_owned();
+    let concrete = [
+        "management.azure-double.localhost",
+        "login.azure-double.localhost",
+        "graph.azure-double.localhost",
+    ];
+    let mut expected: Vec<(String, String)> = concrete
+        .iter()
+        .map(|name| ((*name).to_owned(), fix.clone()))
+        .collect();
+    expected.push(("*.vault.azure-double.localhost".to_owned(), fix.clone()));
     assert_eq!(
         gaps(&unresolved),
-        [
-            ("management.azure-double.localhost".to_owned(), fix.clone()),
-            ("login.azure-double.localhost".to_owned(), fix.clone()),
-            ("graph.azure-double.localhost".to_owned(), fix.clone()),
-            ("*.vault.azure-double.localhost".to_owned(), fix),
-        ],
-        "{unresolved}"
-    );
-    let looked_up: Vec<String> = checks(&unresolved)
-        .iter()
-        .filter(|check| check["state"] == "gap")
-        .map(|check| {
-            check["lookup"]
-                .as_str()
-                .or_else(|| check["name"].as_str())
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .collect();
-    assert!(
-        looked_up[3].ends_with(".vault.azure-double.localhost") && !looked_up[3].contains('*'),
-        "a wildcard is checked with a name under it: {unresolved}"
+        expected,
+        "glibc's default order asks DNS first, so status can't tell how they resolve without a \
+         lookup: {unresolved}"
     );
 
-    hosts.resolve(&looked_up);
+    // Hosts-file lines resolve the concrete names once the hosts file comes first, but no line
+    // covers every name under a wildcard.
+    hosts.resolve(&concrete.map(str::to_owned));
+    let files_first = Nsswitch::set("hosts: files dns");
+    let (code, listed) = status(&claim, portal);
+    assert_eq!(code, Some(1), "{listed}");
+    assert_eq!(
+        gaps(&listed),
+        [("*.vault.azure-double.localhost".to_owned(), fix)],
+        "{listed}"
+    );
+    drop(files_first);
+
+    let myhostname = Nsswitch::set(RESOLVER_SETTING);
     let (code, resolved) = status(&claim, portal);
+    drop(myhostname);
     drop(hosts);
     assert_eq!(code, Some(0), "{resolved}");
     assert_eq!(resolved["ready"], true, "{resolved}");
@@ -801,7 +850,6 @@ fn status_names_the_resolver_setting_when_vault_names_do_not_resolve_under_the_d
         .iter()
         .find(|check| check["name"] == DEFAULT_VAULTS)
         .unwrap_or_else(|| panic!("a check of the vault names: {unresolved}"));
-    assert_eq!(vaults["lookup"], DEFAULT_VAULT_SAMPLE, "{unresolved}");
     assert_eq!(vaults["docs"], VAULTS_DOCS, "{unresolved}");
     assert_eq!(
         vaults.get("command"),
@@ -818,11 +866,144 @@ fn status_names_the_resolver_setting_when_vault_names_do_not_resolve_under_the_d
         );
     }
 
-    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
+    let myhostname = Nsswitch::set(RESOLVER_SETTING);
     let (code, resolved) = status(&claim, portal);
+    drop(myhostname);
     drop(hosts);
     assert_eq!(code, Some(0), "{resolved}");
     assert_eq!(gaps(&resolved), Vec::new(), "{resolved}");
+}
+
+/// A hosts-file line maps one vault's name, so status doesn't take it for every vault name: only
+/// a source that resolves every name under localhost to loopback does that.
+#[test]
+fn status_does_not_take_one_hosts_line_for_every_vault_name() {
+    let claim = TrustStoreClaim::new("status-vault-line");
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+    let hosts = HostsFile::new();
+    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
+    let files = Nsswitch::set("hosts: files");
+
+    let (code, one_line) = status(&claim, portal);
+    assert_eq!(code, Some(1), "{one_line}");
+    assert_eq!(
+        gaps(&one_line),
+        [(DEFAULT_VAULTS.to_owned(), RESOLVER_SETTING.to_owned())],
+        "{one_line}"
+    );
+    drop(files);
+
+    let myhostname = Nsswitch::set(RESOLVER_SETTING);
+    let (code, resolved) = status(&claim, portal);
+    drop(myhostname);
+    drop(hosts);
+    assert_eq!(code, Some(0), "{resolved}");
+}
+
+/// Status reads how names resolve rather than looking them up, so even when glibc asks a DNS
+/// server first, no lookup leaves the machine; status reports it can't tell instead.
+#[test]
+fn status_sends_no_lookup_to_a_dns_server() {
+    let claim = TrustStoreClaim::new("status-no-dns");
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+    let port = portal.trim_end_matches('/').rsplit_once(':').map_or_else(
+        || panic!("a portal with a port: {portal}"),
+        |(_, port)| port.to_owned(),
+    );
+    let server = std::net::UdpSocket::bind("127.0.0.1:53").expect("a DNS server port");
+    server
+        .set_nonblocking(true)
+        .expect("the DNS server port doesn't block");
+    let resolv = SystemFile::set(
+        "/etc/resolv.conf",
+        "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n",
+    );
+    let dns = Nsswitch::set("hosts: dns files");
+
+    let (code, report) = status(&claim, portal);
+    let (_, by_name) = status(&claim, &format!("http://localhost:{port}/"));
+    drop(dns);
+    drop(resolv);
+    let mut query = [0_u8; 512];
+    let received = server.recv_from(&mut query);
+    assert!(
+        received
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock),
+        "status sent a DNS query: {received:?}"
+    );
+    assert_eq!(code, Some(1), "{report}");
+    let vaults = checks(&report)
+        .iter()
+        .find(|check| check["name"] == DEFAULT_VAULTS)
+        .unwrap_or_else(|| panic!("a check of the vault names: {report}"));
+    assert_eq!(vaults["state"], "unknown", "{report}");
+    assert_eq!(vaults["setting"], RESOLVER_SETTING, "{report}");
+    assert_eq!(
+        checks(&by_name)[0]["state"],
+        "ready",
+        "a localhost portal is reached at loopback without a lookup: {by_name}"
+    );
+}
+
+/// A listener can present a certificate that doesn't chain to the installation root, such as one
+/// `start --host-certificate` names, so a trusted root doesn't make it trusted.
+#[test]
+fn status_checks_the_certificate_each_listener_serves() {
+    let claim = TrustStoreClaim::new("status-host-certificate");
+    let key = root_certificate::Key::new();
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
+        .expect("certificate parameters");
+    params.serial_number = Some(rcgen::SerialNumber::from(vec![1_u8]));
+    let certificate = params.self_signed(&key).expect("a self-signed certificate");
+    fs::create_dir_all(&claim.state_home).expect("the state home");
+    let certificate_file = claim.state_home.join("operator.pem");
+    let key_file = claim.state_home.join("operator-key.pem");
+    fs::write(
+        &certificate_file,
+        root_certificate::pem("CERTIFICATE", certificate.der()),
+    )
+    .expect("the certificate file");
+    fs::write(&key_file, root_certificate::pem("PRIVATE KEY", key.pkcs8())).expect("the key file");
+    let mapping = format!(
+        "localhost={},{}",
+        certificate_file.display(),
+        key_file.display()
+    );
+    let instance = start(
+        &claim,
+        &[
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--host-certificate",
+            &mapping,
+        ],
+    );
+    let portal = instance.endpoint("portal");
+    let _trusted = Trusted::new(&claim);
+    let myhostname = Nsswitch::set(RESOLVER_SETTING);
+
+    let (code, report) = status(&claim, portal);
+    drop(myhostname);
+    assert_eq!(code, Some(1), "{report}");
+    let served = checks(&report)
+        .iter()
+        .find(|check| check["name"] == "served certificates")
+        .unwrap_or_else(|| panic!("a check of the served certificates: {report}"));
+    assert_eq!(served["state"], "unknown", "{report}");
+    assert!(
+        served["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("--host-certificate")),
+        "{report}"
+    );
+    assert_eq!(
+        gaps(&report),
+        [("served certificates".to_owned(), String::new())],
+        "the root itself is trusted: {report}"
+    );
 }
 
 #[test]
@@ -830,11 +1011,10 @@ fn status_needs_no_root_trust_when_the_instance_serves_only_http() {
     let claim = TrustStoreClaim::new("status-http");
     let instance = start(&claim, &[]);
     let portal = instance.endpoint("portal");
-    let hosts = HostsFile::new();
-    hosts.resolve(&[DEFAULT_VAULT_SAMPLE.to_owned()]);
+    let myhostname = Nsswitch::set(RESOLVER_SETTING);
 
     let (code, report) = status(&claim, portal);
-    drop(hosts);
+    drop(myhostname);
     assert_eq!(code, Some(0), "{report}");
     assert_eq!(report["ready"], true, "{report}");
     let trust = checks(&report)

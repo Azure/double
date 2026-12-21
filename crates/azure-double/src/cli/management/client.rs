@@ -2,7 +2,7 @@
 //! alone. It sends one request on a new connection and reads the whole answer.
 
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 /// How long the client waits for a connection.
@@ -17,8 +17,9 @@ pub(in crate::cli) struct Portal {
     pub(in crate::cli) url: String,
     /// The host and port, as sent in the `Host` header.
     authority: String,
-    /// The host name or address to connect to.
-    host: String,
+    /// The loopback addresses to connect to, in order. `localhost` is never looked up, so
+    /// reaching the portal sends no lookup off the machine.
+    addresses: Vec<IpAddr>,
     port: u16,
 }
 
@@ -38,16 +39,18 @@ impl Portal {
             }
             _ => (authority, 80),
         };
-        let host = match host {
-            "127.0.0.1" => "127.0.0.1",
-            "[::1]" => "::1",
-            name if name.eq_ignore_ascii_case("localhost") => "localhost",
+        let v4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let addresses = match host {
+            "127.0.0.1" => vec![v4],
+            "[::1]" => vec![v6],
+            name if name.eq_ignore_ascii_case("localhost") => vec![v4, v6],
             _ => return None,
         };
         Some(Self {
             url: url.to_owned(),
             authority: authority.to_owned(),
-            host: host.to_owned(),
+            addresses,
             port,
         })
     }
@@ -113,14 +116,11 @@ fn exchange(mut stream: TcpStream, portal: &Portal, request: &Request<'_>) -> io
     })
 }
 
-/// Connects to the first address of the portal's host that accepts.
+/// Connects to the first of the portal's loopback addresses that accepts.
 fn connect(portal: &Portal) -> io::Result<TcpStream> {
-    let addresses: Vec<SocketAddr> = (portal.host.as_str(), portal.port)
-        .to_socket_addrs()?
-        .collect();
     let mut failure = io::Error::new(io::ErrorKind::NotFound, "the host name has no address");
-    for address in addresses {
-        match TcpStream::connect_timeout(&address, CONNECT_LIMIT) {
+    for &address in &portal.addresses {
+        match TcpStream::connect_timeout(&SocketAddr::new(address, portal.port), CONNECT_LIMIT) {
             Ok(stream) => return Ok(stream),
             Err(error) => failure = error,
         }
@@ -182,22 +182,22 @@ mod tests {
 
     #[test]
     fn only_loopback_http_addresses_are_portals() {
-        for (url, authority, host, port) in [
-            (
-                "http://127.0.0.1:7400/",
-                "127.0.0.1:7400",
-                "127.0.0.1",
-                7400,
-            ),
-            ("http://localhost:1", "localhost:1", "localhost", 1),
-            ("HTTP://LOCALHOST/", "LOCALHOST", "localhost", 80),
-            ("http://[::1]:7400/", "[::1]:7400", "::1", 7400),
+        let v4 = "127.0.0.1";
+        let v6 = "::1";
+        for (url, authority, addresses, port) in [
+            ("http://127.0.0.1:7400/", "127.0.0.1:7400", &[v4][..], 7400),
+            ("http://localhost:1", "localhost:1", &[v4, v6], 1),
+            ("HTTP://LOCALHOST/", "LOCALHOST", &[v4, v6], 80),
+            ("http://[::1]:7400/", "[::1]:7400", &[v6], 7400),
         ] {
             let portal = Portal::parse(url).unwrap_or_else(|| panic!("{url}"));
+            let found: Vec<String> = portal.addresses.iter().map(ToString::to_string).collect();
             assert_eq!(
-                (portal.authority.as_str(), portal.host.as_str(), portal.port),
-                (authority, host, port)
+                (portal.authority.as_str(), portal.port),
+                (authority, port),
+                "{url}"
             );
+            assert_eq!(found, addresses, "localhost is never looked up: {url}");
         }
         for url in [
             "https://127.0.0.1:7400/",
