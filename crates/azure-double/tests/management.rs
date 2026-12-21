@@ -115,16 +115,6 @@ const DECLARED: [(&str, &str, &str); 48] = [
         "key vault show",
     ),
     (
-        "PUT",
-        "/api/management/managed-identity/configuration",
-        "managed identity configure",
-    ),
-    (
-        "GET",
-        "/api/management/managed-identity/configuration",
-        "managed identity show",
-    ),
-    (
         "GET",
         "/api/management/mail/{address}/messages",
         "mail list",
@@ -147,6 +137,16 @@ const DECLARED: [(&str, &str, &str); 48] = [
     ("GET", "/api/management/mail/addresses", "mail address list"),
     ("POST", "/api/management/mail", "mail import"),
     ("GET", "/api/management/mail", "mail export"),
+    (
+        "PUT",
+        "/api/management/managed-identity/configuration",
+        "managed identity configure",
+    ),
+    (
+        "GET",
+        "/api/management/managed-identity/configuration",
+        "managed identity show",
+    ),
     (
         "GET",
         "/api/management/monitor/activity-log",
