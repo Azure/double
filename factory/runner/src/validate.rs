@@ -5,6 +5,7 @@ use crate::schema::{
     yaml,
 };
 use exists::{STRING, Verdict, exists, same, unreadable};
+use numbers::Inexact;
 use reach::{Reach, Refused, Spot};
 use serde_json::{Map, Value};
 use std::{
@@ -14,6 +15,7 @@ use std::{
 };
 
 mod exists;
+mod numbers;
 mod reach;
 
 /// Reads and checks one workflow file, returning a summary or every finding.
@@ -389,7 +391,11 @@ const SUBSET: &str = "this check reads only `type`, `properties`, `required`, \
                       property whose value they test has only `type`, `const`, and `enum`, which \
                       it decides exactly; and the schema of any other property beside the way or \
                       in the block, which it decides by building a value that a JSON Schema \
-                      evaluator accepts or by proving that none exists; it reads only files that \
+                      evaluator accepts or by proving that none exists; it compares numbers by \
+                      their exact value, and reads a number in a `const`, an `enum`, a bound, or \
+                      a `multipleOf` only when it is zero, or between 2^-53 and 2^53 in size and \
+                      written as the shortest decimal that reads back as the same double, and a \
+                      `multipleOf` only when it is a whole number; it reads only files that \
                       follow JSON Schema 2020-12 and give no node an `$id`; under Support only \
                       proven behavior it refuses any other keyword or file, and any such schema it \
                       decides neither way, because it can't show that an output with the block \
@@ -792,6 +798,11 @@ fn members<'a>(
         }
         let mut unsure = false;
         if *compared {
+            if schema.is_some()
+                && let Some(finding) = inexact_at(reach, &here.spot.child(&["properties", name]))
+            {
+                return Err(finding);
+            }
             if schema.map_or(!closed, |schema| !empty(schema)) {
                 let schema = schema.unwrap_or(&Value::Bool(true));
                 let mut keywords = schema
@@ -815,6 +826,9 @@ fn members<'a>(
             if let Some((reference, at, refused)) = unreadable(reach, &spot) {
                 return Err(unfollowed(&reference, &reach.at(&at), &refused));
             }
+            if let Some(finding) = inexact_at(reach, &spot) {
+                return Err(finding);
+            }
             match exists(reach, &spot, exists::ALL) {
                 Verdict::Possible => options.push(Member::Other),
                 Verdict::Impossible => {}
@@ -837,6 +851,22 @@ fn neither(at: &str) -> String {
         "a schema at `{at}` for which this check can neither build a value nor prove there is \
          none"
     ))
+}
+
+/// A finding for the first number in the schema at `spot`, or in a schema it references, that
+/// the check can't compare exactly, or `None` when it compares each one exactly.
+fn inexact_at(reach: &Reach, spot: &Spot) -> Option<String> {
+    Some(outside(&match numbers::inexact(reach, spot)? {
+        Inexact::Number(text, at) => format!(
+            "the number `{text}` at `{}`, which this check can't compare exactly",
+            reach.at(&at)
+        ),
+        Inexact::Step(text, at) => format!(
+            "the step `{text}` at `{}`, which isn't a whole number, so this check can't decide \
+             its multiples exactly",
+            reach.at(&at)
+        ),
+    }))
 }
 
 /// A finding for the file that holds `spot`, which follows a draft other than JSON Schema
@@ -953,7 +983,7 @@ fn admits(node: &Value, kinds: &[&str], readable: impl Fn(&Value) -> bool) -> bo
 }
 
 /// The values that a schema node's `const` and `enum` both allow, or `None` when it has neither.
-/// Values compare as JSON Schema compares them, numbers by value.
+/// Values compare as JSON Schema compares them, numbers by their exact value.
 fn allowed(node: &Value) -> Option<Vec<&Value>> {
     let (only, listed) = (node.get("const"), node.get("enum"));
     if only.is_none() && listed.is_none() {
@@ -1067,6 +1097,9 @@ fn unfit_block(reach: &Reach, block: &Located, resumable: &[&str]) -> Option<Str
         if let Some((reference, at, refused)) = unreadable(reach, &block.spot) {
             return Some(unfollowed(&reference, &reach.at(&at), &refused));
         }
+        if let Some(finding) = inexact_at(reach, &block.spot) {
+            return Some(finding);
+        }
         if reach.verify(&block.spot, &Value::Null).is_none() {
             return Some(outside(&format!(
                 "a schema at `{}` that a JSON Schema evaluator can't compile",
@@ -1149,6 +1182,10 @@ fn unfit_required(reach: &Reach, block: &Located, required: &[&str]) -> Option<S
             let spot = block.spot.child(&["properties", name]);
             if let Some((reference, at, refused)) = unreadable(reach, &spot) {
                 refusal.get_or_insert_with(|| unfollowed(&reference, &reach.at(&at), &refused));
+                continue;
+            }
+            if let Some(finding) = inexact_at(reach, &spot) {
+                refusal.get_or_insert(finding);
                 continue;
             }
             match exists(reach, &spot, exists::ALL) {

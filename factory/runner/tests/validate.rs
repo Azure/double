@@ -1888,6 +1888,112 @@ fn validate_compares_listed_numbers_by_value() {
     }
 }
 
+/// Holds beside or in schemas that compare numbers. `runner validate` accepts equal numbers
+/// written as an integer and as a decimal, up to 2^53, and a number that no schema it reads
+/// compares. It refuses, with the number and where it is, an integer beyond 2^53, a decimal that
+/// rounds when read, such as `9007199254740993.0` or `0.10000000000000001`, also nested in a
+/// listed value, behind a reference, in a bound, in a property a condition compares, and in a
+/// listed block; a number smaller than 2^-53, where dividing by a step underflows; and a step
+/// that isn't a whole number. Each refused schema but the last allows no value as JSON Schema
+/// compares its numbers, and some value as a double compares them.
+const EXACT: &[(&str, Option<&str>)] = &[
+    ("/one/block", None),
+    ("/largest/block", None),
+    ("/unread/block", None),
+    (
+        "/beyond/block",
+        Some(
+            "uses the number `9007199254740993` at \
+             `schemas/exact.schema.json#/properties/beyond/properties/count/const`, which this \
+             check can't compare exactly",
+        ),
+    ),
+    (
+        "/rounded/block",
+        Some(
+            "uses the number `9007199254740993.0` at \
+             `schemas/exact.schema.json#/properties/rounded/properties/count/enum/0`, which this \
+             check can't compare exactly",
+        ),
+    ),
+    (
+        "/nested/block",
+        Some(
+            "uses the number `9007199254740993` at \
+             `schemas/exact.schema.json#/properties/nested/properties/count/const/0/n`, which \
+             this check can't compare exactly",
+        ),
+    ),
+    (
+        "/spelled/block",
+        Some(
+            "uses the number `0.10000000000000001` at \
+             `schemas/exact.schema.json#/properties/spelled/properties/count/enum/0`, which this \
+             check can't compare exactly",
+        ),
+    ),
+    (
+        "/bounded/block",
+        Some(
+            "uses the number `9007199254740993` at \
+             `schemas/exact.schema.json#/properties/bounded/properties/count/const`, which this \
+             check can't compare exactly",
+        ),
+    ),
+    (
+        "/tiny/block",
+        Some(
+            "uses the number `5e-324` at \
+             `schemas/exact.schema.json#/properties/tiny/properties/count/maximum`, which this \
+             check can't compare exactly",
+        ),
+    ),
+    (
+        "/referenced/block",
+        Some(
+            "uses the number `9007199254740993` at `schemas/exact.schema.json#/$defs/beyond/const`, \
+             which this check can't compare exactly",
+        ),
+    ),
+    (
+        "/compared/block",
+        Some(
+            "uses the number `9007199254740993` at \
+             `schemas/exact.schema.json#/properties/compared/properties/kind/const`, which this \
+             check can't compare exactly",
+        ),
+    ),
+    (
+        "/listed",
+        Some(
+            "uses the number `9007199254740993` at \
+             `schemas/exact.schema.json#/properties/listed/const/n`, which this check can't \
+             compare exactly",
+        ),
+    ),
+    (
+        "/stepped/block",
+        Some(
+            "uses the step `0.75` at \
+             `schemas/exact.schema.json#/properties/stepped/properties/count/multipleOf`, which \
+             isn't a whole number, so this check can't decide its multiples exactly",
+        ),
+    ),
+    (
+        "/decimal/block",
+        Some(
+            "uses the step `0.5` at \
+             `schemas/exact.schema.json#/properties/decimal/properties/count/multipleOf`, which \
+             isn't a whole number, so this check can't decide its multiples exactly",
+        ),
+    ),
+];
+
+#[test]
+fn validate_compares_numbers_exactly_or_refuses_them() {
+    decides("exact", EXACT);
+}
+
 /// Every keyword that JSON Schema 2020-12, or a draft before it, uses to constrain a value or to
 /// decide where a reference leads.
 const KEYWORDS: &[&str] = &[

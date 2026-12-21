@@ -5,7 +5,7 @@
 //! through the same confinement.
 use boon::{Compiler, Draft, SchemaIndex, Schemas, UrlLoader};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -60,6 +60,7 @@ pub(super) struct Reach {
     root: Option<PathBuf>,
     folder: String,
     docs: RefCell<BTreeMap<String, Option<Rc<Value>>>>,
+    literals: RefCell<BTreeMap<String, Rc<BTreeMap<String, String>>>>,
     shown: RefCell<BTreeMap<String, String>>,
     plain: RefCell<BTreeMap<String, bool>>,
     evaluator: RefCell<Evaluator>,
@@ -86,12 +87,51 @@ impl UrlLoader for Confined {
 /// The JSON in the file at `path`, relative to the scope `root`, when the file, its links
 /// resolved, is inside the scope.
 fn read(root: Option<&Path>, path: &str) -> Option<Value> {
+    serde_json::from_str(&contents(root, path)?).ok()
+}
+
+/// The text of the file at `path`, relative to the scope `root`, when the file, its links
+/// resolved, is inside the scope.
+fn contents(root: Option<&Path>, path: &str) -> Option<String> {
     let root = root?;
     let file = joined(root, path).canonicalize().ok()?;
     if !file.starts_with(root) {
         return None;
     }
-    serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
+    fs::read_to_string(file).ok()
+}
+
+/// Each number in the JSON `text`, as the text writes it, by its JSON pointer. A name that an
+/// object repeats keeps its last value, as when the text is read as a value.
+fn literals(text: &str) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    if let Ok(raw) = serde_json::from_str::<&RawValue>(text) {
+        collect(raw, String::new(), &mut found);
+    }
+    found
+}
+
+/// Adds each number in `raw`, at `pointer`, to `found`.
+fn collect(raw: &RawValue, pointer: String, found: &mut BTreeMap<String, String>) {
+    let text = raw.get();
+    match text.bytes().next() {
+        Some(b'{') => {
+            let all = serde_json::from_str::<BTreeMap<String, &RawValue>>(text);
+            for (name, value) in all.into_iter().flatten() {
+                collect(value, format!("{pointer}/{}", super::token(&name)), found);
+            }
+        }
+        Some(b'[') => {
+            let all = serde_json::from_str::<Vec<&RawValue>>(text);
+            for (index, value) in all.into_iter().flatten().enumerate() {
+                collect(value, format!("{pointer}/{index}"), found);
+            }
+        }
+        Some(b'-' | b'0'..=b'9') => {
+            found.insert(pointer, text.to_owned());
+        }
+        _ => {}
+    }
 }
 
 /// `path`, `/`-separated names, below `root`, one name at a time so that no platform reads a
@@ -137,6 +177,7 @@ impl Reach {
             root,
             folder,
             docs: RefCell::default(),
+            literals: RefCell::default(),
             shown: RefCell::default(),
             plain: RefCell::default(),
             evaluator: RefCell::new(Evaluator {
@@ -204,6 +245,21 @@ impl Reach {
     /// The schema node at `spot`.
     pub(super) fn value(&self, spot: &Spot) -> Option<Value> {
         self.doc(&spot.doc)?.pointer(&spot.pointer).cloned()
+    }
+
+    /// The number at `spot` as its file writes it, every digit kept, where the node's value may
+    /// hold it rounded to a double. The file is read again, once, through the same confinement.
+    pub(super) fn literal(&self, spot: &Spot) -> Option<String> {
+        let known = self.literals.borrow().get(&spot.doc).cloned();
+        let all = known.unwrap_or_else(|| {
+            let text = contents(self.root.as_deref(), &spot.doc);
+            let all = Rc::new(text.as_deref().map_or_else(BTreeMap::new, literals));
+            self.literals
+                .borrow_mut()
+                .insert(spot.doc.clone(), Rc::clone(&all));
+            all
+        });
+        all.get(&spot.pointer).cloned()
     }
 
     /// Whether the file `doc` follows JSON Schema 2020-12, the draft this check reads, and gives

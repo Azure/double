@@ -74,21 +74,19 @@ impl Deref for Search<'_> {
     }
 }
 
-/// Whether two JSON values are equal as JSON Schema compares them: numbers by value, so that `1`
-/// equals `1.0`, inside arrays and objects too, and objects regardless of key order.
+/// Whether two JSON values are equal as JSON Schema compares them: numbers by their exact value,
+/// so that `1` equals `1.0`, inside arrays and objects too, and objects regardless of key order.
+/// A whole number never passes through a double, which would round one beyond 2^53.
 pub(super) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            if let (Some(x), Some(y)) = (x.as_u64(), y.as_u64()) {
-                return x == y;
-            }
-            if let (Some(x), Some(y)) = (x.as_i64(), y.as_i64()) {
-                return x == y;
-            }
-            x.as_f64()
+        (Value::Number(x), Value::Number(y)) => match (integer(x), integer(y)) {
+            (Some(x), Some(y)) => x == y,
+            (None, None) => x
+                .as_f64()
                 .zip(y.as_f64())
-                .is_some_and(|(x, y)| x.partial_cmp(&y) == Some(Ordering::Equal))
-        }
+                .is_some_and(|(x, y)| x.partial_cmp(&y) == Some(Ordering::Equal)),
+            _ => false,
+        },
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
         }
@@ -99,6 +97,28 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
+}
+
+/// A whole number smaller than 2^127 in size, exactly: an integer as it is read, or a double
+/// with no fraction, which below 2^127 converts without rounding. `None` for a number with a
+/// fraction and for a double of 2^127 or more, which no smaller number equals.
+fn integer(number: &Number) -> Option<i128> {
+    const LIMIT: f64 = 170_141_183_460_469_231_731_687_303_715_884_105_728.0;
+    if let Some(whole) = number.as_i64() {
+        return Some(whole.into());
+    }
+    if let Some(whole) = number.as_u64() {
+        return Some(whole.into());
+    }
+    let double = number.as_f64()?;
+    if double.fract() != 0.0 || !(-LIMIT..LIMIT).contains(&double) {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the number is whole and within the i128 range"
+    )]
+    Some(double as i128)
 }
 
 /// The kind of a value.
@@ -704,7 +724,8 @@ fn largest(factors: &Factors, keyword: &str) -> Option<u64> {
 }
 
 /// Numbers of `kind` to try: 0, 1, -1, and a half, the numbers next to the bounds, the middle
-/// between them, and multiples of each `multipleOf` near them.
+/// between them, and multiples of each `multipleOf` near them. It keeps only numbers that a
+/// double holds exactly, so that boon tests each one exactly.
 fn numbers(factors: &Factors, kind: u8) -> Vec<Value> {
     let objects = factors.iter().filter_map(|(_, node)| node.as_object());
     let bounds @ (lower, upper) = bounds(objects);
@@ -733,6 +754,7 @@ fn numbers(factors: &Factors, kind: u8) -> Vec<Value> {
         all.push(low + (high - low) / 2.0);
     }
     all.into_iter()
+        .filter(|number| super::numbers::held(*number))
         .filter_map(Number::from_f64)
         .map(Value::Number)
         .filter(|value| kind_of(value) == kind)
