@@ -21,6 +21,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::engine;
 use crate::package::{self, PACKAGE, SUMS};
 use crate::release;
 use crate::workspace_root;
@@ -610,25 +611,11 @@ struct Run {
 
 impl Run {
     fn engine(&self, args: &[&str]) -> Result<Output, String> {
-        Command::new(self.engine)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("could not start {}: {error}", self.engine))
+        engine::output(self.engine, args)
     }
 
     fn engine_ok(&self, args: &[&str]) -> Result<Output, String> {
-        let output = self.engine(args)?;
-        if output.status.success() {
-            Ok(output)
-        } else {
-            Err(format!(
-                "{} {} failed: {}",
-                self.engine,
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        }
+        engine::output_ok(self.engine, args)
     }
 
     fn record(&mut self, container: &str) -> Result<(), Box<dyn Error>> {

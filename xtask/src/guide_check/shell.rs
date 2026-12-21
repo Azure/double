@@ -9,28 +9,16 @@ use std::thread;
 use std::time::Duration;
 
 use super::{COMMAND_LIMIT, HOME, REPOSITORY, indent};
+use crate::engine;
 use crate::run::{LABEL, Run};
 use crate::workspace_root;
 
 fn podman(args: &[&str]) -> Result<process::Output, String> {
-    process::Command::new("podman")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("could not start podman: {error}"))
+    engine::output("podman", args)
 }
 
 fn podman_ok(args: &[&str]) -> Result<process::Output, String> {
-    let output = podman(args)?;
-    if output.status.success() {
-        Ok(output)
-    } else {
-        Err(format!(
-            "podman {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
+    engine::output_ok("podman", args)
 }
 
 /// A container that the run created.

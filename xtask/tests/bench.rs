@@ -4,6 +4,13 @@
 //! The tests build `azure-double` and the optimized store benchmark, so they need the `bench`
 //! feature: `cargo test --locked -p xtask --features bench --test bench`. Continuous integration
 //! doesn't enable the feature, so it never runs a benchmark.
+#[cfg(unix)]
+#[expect(dead_code, reason = "these tests need no path helper")]
+#[path = "support/scratch.rs"]
+#[cfg(unix)]
+mod scratch;
+#[cfg(unix)]
+use scratch::Scratch;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -128,30 +135,8 @@ fn a_failed_check_ends_the_store_benchmark_before_it_prints_a_timing() {
     }
 }
 
-/// A directory that no earlier run created. Dropping it removes the directory, also when an
-/// assertion fails.
-#[cfg(unix)]
-struct Scratch(PathBuf);
-
 #[cfg(unix)]
 impl Scratch {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
-    fn new(name: &str) -> Self {
-        for index in 0.. {
-            let dir = std::env::temp_dir()
-                .join(format!("xtask-bench-{}-{name}-{index}", std::process::id()));
-            match std::fs::create_dir(&dir) {
-                Ok(()) => return Self(dir),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("could not create {}: {error}", dir.display()),
-            }
-        }
-        unreachable!("an unused directory name")
-    }
-
     /// Writes an executable shell script in the directory.
     fn script(&self, name: &str, text: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt as _;
@@ -164,13 +149,6 @@ impl Scratch {
     }
 }
 
-#[cfg(unix)]
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// A store benchmark whose first sample succeeds and whose second fails makes the task exit
 /// with status 1 and print no summary, after the startup rows succeeded. A stand-in for Cargo
 /// reports a stand-in benchmark, which prints one complete sample and then fails as a failed
@@ -178,7 +156,7 @@ impl Drop for Scratch {
 #[cfg(unix)]
 #[test]
 fn a_benchmark_that_fails_after_a_complete_sample_fails_the_task_without_a_summary() {
-    let scratch = Scratch::new("late-failure");
+    let scratch = Scratch::new("xtask-bench", "late-failure");
     let benchmark = scratch.script(
         "store",
         &format!(
@@ -237,7 +215,7 @@ fn bench_requests_the_signing_keys_once_before_it_times_a_request() {
 
     let executable = azure_double();
     // The apostrophe checks that the wrapper starts from a path a shell would have to quote.
-    let dir = Scratch::new("log-o'clock");
+    let dir = Scratch::new("xtask-bench", "log-o'clock");
     let (wrapper, log) = (dir.0.join("azure-double"), dir.0.join("azure-double.jsonl"));
     // The wrapper runs the real executable and adds only the request log. It finds both beside
     // itself through its own path, so no path is written into the script, and a path with a
