@@ -8,6 +8,8 @@
 //! it started anything, and so does a `say` that reports `started` itself. `"stderr": "..."`
 //! writes that text to standard error.
 //! - `{"output": "...", "spent": N}` writes the output and reports N spent.
+//! - `"commit": DIR` in any answer that isn't hanging changes a file in the Git working tree
+//!   `DIR` and commits it, as an agent that commits its work.
 //! - `{"exit": N, "output": "..."}` writes any output, reports nothing, and exits with N.
 //! - `"say": {...}` in any answer prints that object as the last line of standard output, as a
 //!   dispatch program's report; a hanging answer prints it after the release.
@@ -72,6 +74,11 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     }
     if let Some(output) = answer["output"].as_str() {
         fs::write(order["output"].as_str().unwrap(), output).unwrap();
+    }
+    if let Some(dir) = answer["commit"].as_str() {
+        let dir = Path::new(dir);
+        fs::write(dir.join("work.txt"), format!("{step} {earlier}\n")).unwrap();
+        crate::support::commit_all(dir, "Work");
     }
     if let Some(spent) = answer["spent"].as_u64() {
         println!("{}", serde_json::json!({ "spent": spent }));
@@ -173,6 +180,23 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
         println!("`{actual}` differs from `{expected}`");
         ExitCode::FAILURE
     }
+}
+
+/// A check program, run as `listed listed <expected> <actual>`: exits 0 when the file `expected`,
+/// read from the working directory, has the same bytes as `actual`, 3 when `actual` holds an
+/// empty `items` list, as a check that finds only a list missing, and 1 otherwise.
+pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
+    let output = fs::read(actual).unwrap();
+    if fs::read(expected).unwrap() == output {
+        return ExitCode::SUCCESS;
+    }
+    let value: Value = serde_json::from_slice(&output).unwrap_or_default();
+    if value["items"].as_array().is_some_and(Vec::is_empty) {
+        println!("`{actual}` lists no items");
+        return ExitCode::from(3);
+    }
+    println!("`{actual}` differs from `{expected}`");
+    ExitCode::FAILURE
 }
 
 /// The grandchild: appends a byte to `file` about ten times a second for about three minutes.

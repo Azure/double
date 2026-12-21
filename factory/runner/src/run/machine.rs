@@ -6,6 +6,7 @@ mod finish;
 mod interruption;
 mod pins;
 mod process;
+mod reask;
 mod recheck;
 mod repairs;
 mod work;
@@ -305,6 +306,7 @@ impl Run {
             reserved: needed,
             prompt,
             checking: None,
+            head: if agent { self.head() } else { None },
         };
         self.record.pending = Some(pending.clone());
         self.save()?;
@@ -317,7 +319,8 @@ impl Run {
 
     /// Counts attempts on the same inputs; a changed input starts a new count. Returns every
     /// attempt, which numbers the next one, and those that count toward the attempt limit:
-    /// all but interrupted ones that were charged something, which the budget bounds instead.
+    /// all but interrupted ones that were charged something, which the budget bounds instead,
+    /// and those asked again for a list their output left out.
     fn attempts(&self, id: &str, inputs: &BTreeMap<String, String>) -> (u32, u32) {
         let same = || {
             self.record
@@ -326,7 +329,9 @@ impl Run {
                 .filter(|result| result.step == id && &result.inputs == inputs)
         };
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        let limited = |result: &&StepResult| !result.interrupted || result.spent == 0;
+        let limited = |result: &&StepResult| {
+            (!result.interrupted || result.spent == 0) && !result.asked_again
+        };
         (count(same().count()), count(same().filter(limited).count()))
     }
 

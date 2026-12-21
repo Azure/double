@@ -6,10 +6,12 @@
 //!   the workflow gives for the step, then applies the rules a schema can't state, which compare
 //!   the output with the inputs it was built from. Exit status 0 prints
 //!   ``step `ID` output passed its checks``. Exit status 1 prints one `ID: CODE: DETAIL` line per
-//!   defect on standard error. Exit status 2 is a usage or file error.
+//!   defect on standard error. Exit status 3 prints the same lines when a build's only defects
+//!   come from an empty scenario list for committed work, as described under contract 10. Exit
+//!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 8` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 10` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -47,6 +49,13 @@
 //!   `scenario-dropped`, or `scenario-narrowed` when the scenario's ID remains, and a `dropped`
 //!   entry naming no prior scenario fails `dropped-unknown`. A run that started under contract 7
 //!   or earlier regenerates its scenarios without this comparison.
+//!
+//!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
+//!   the repository's `HEAD`, whose package passed, and whose only other defects are the
+//!   scenarios the empty list leaves out also reports `scenarios-unlisted` and exits 3, so the
+//!   runner asks the build once for the list that describes its committed work instead of
+//!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
+//!   output.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
@@ -140,7 +149,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 8;
+const CURRENT: u8 = 10;
 
 /// What the command line asks for.
 enum Mode {
@@ -368,6 +377,10 @@ fn check_step(
                     shared,
                 ));
             }
+            if contract >= 10 {
+                let root = workflow::root(workflow);
+                defects.extend(late::unlisted(&output, &root, &defects));
+            }
         }
         "check-and-repair" => {
             defects.extend(late::evaluate(
@@ -540,17 +553,26 @@ fn coverage_matrix(inputs: &[(String, PathBuf)], details: &[String]) -> Result<E
     Ok(ExitCode::SUCCESS)
 }
 
-/// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status.
+/// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
+/// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
+/// missing, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
         return ExitCode::SUCCESS;
     }
+    let unlisted = defects
+        .iter()
+        .any(|found| found.code == "scenarios-unlisted");
     let mut stderr = io::stderr().lock();
     for found in defects.into_iter().collect::<BTreeSet<_>>() {
         let _ = writeln!(stderr, "{step}: {}: {}", found.code, found.detail);
     }
-    ExitCode::FAILURE
+    if unlisted {
+        ExitCode::from(3)
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn main() -> ExitCode {

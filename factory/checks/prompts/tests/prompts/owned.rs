@@ -156,6 +156,18 @@ const READ: &str = "https://learn.microsoft.com/en-us/graph/api/overview?view=gr
 /// Runs the workflow's own build-the-fake validation command on `build`, with `contract` in
 /// place of the contract the workflow passes.
 fn validate(tree: &Tree, build: &Value, contract: &str, service: &str) -> Checked {
+    validate_against(tree, build, build, contract, service)
+}
+
+/// Runs the workflow's build-the-fake validation command on `build`, with scenarios that lock
+/// each scenario `listed` implemented.
+fn validate_against(
+    tree: &Tree,
+    build: &Value,
+    listed: &Value,
+    contract: &str,
+    service: &str,
+) -> Checked {
     let mut build = build.clone();
     for entry in build["scenarios"].as_array_mut().unwrap() {
         if entry["status"] == "not-implemented" {
@@ -163,7 +175,7 @@ fn validate(tree: &Tree, build: &Value, contract: &str, service: &str) -> Checke
         }
     }
     let output = tree.write("build-the-fake", &build);
-    let mut scenarios = scenarios_for(&build);
+    let mut scenarios = scenarios_for(listed);
     scenarios["service"] = json!(service);
     let scenarios = tree.write("input-write-and-validate-scenarios", &scenarios);
     let discovery = tree.write("input-discover-behavior", &json!({ "read": [READ] }));
@@ -200,14 +212,74 @@ pub(crate) fn build_changes_only_its_service_files() {
     assert_eq!(found, wanted);
 }
 
-/// A build whose commit changes only Graph's own files and the shared files passes.
-pub(crate) fn build_within_its_service_files_passes() {
-    let tree = Tree::new("owned-within");
-    let within: Vec<&str> = CHANGED
+/// A build changes only Graph's own files and the shared files.
+fn within() -> Vec<&'static str> {
+    CHANGED
         .iter()
         .copied()
         .filter(|path| !NOT_OWNED.contains(path))
+        .collect()
+}
+
+/// Checks the recorded build, committed as `paths` at the repository's `HEAD` with its package
+/// passing, after it returned an empty `scenarios` list, under `contract`.
+fn unlisted_under(test: &str, paths: &[&str], contract: Option<&str>) -> Checked {
+    let tree = Tree::new(test);
+    let (base, head) = history(&tree, paths);
+    let mut build = recorded();
+    build["commit"] = json!(head);
+    build["base"] = json!(base);
+    let mut unlisted = build.clone();
+    unlisted["scenarios"] = json!([]);
+    let contract = contract.map_or_else(|| current(&tree), str::to_owned);
+    validate_against(&tree, &unlisted, &build, &contract, "graph")
+}
+
+/// A build that committed work whose package passed, and returned an empty scenario list with
+/// no other defect, exits 3 with `scenarios-unlisted`, so the runner asks it once for the list.
+pub(crate) fn committed_build_without_its_scenarios_is_unlisted() {
+    let checked = unlisted_under("owned-unlisted", &within(), None);
+    assert_eq!(checked.code, Some(3), "{}", checked.stderr);
+    let codes: BTreeSet<&str> = checked
+        .stderr
+        .lines()
+        .map(|line| line.split(": ").nth(1).unwrap())
         .collect();
+    assert_eq!(
+        codes,
+        BTreeSet::from(["scenario-missing", "scenarios-unlisted", "schema-invalid"]),
+        "{}",
+        checked.stderr
+    );
+}
+
+/// A run pinned to contract 7 keeps the exit status its check returned for the same output.
+pub(crate) fn unlisted_build_fails_as_before_under_earlier_contract() {
+    let checked = unlisted_under("owned-unlisted-earlier", &within(), Some("7"));
+    checked.names("build-the-fake: scenario-missing: ");
+    assert!(
+        !checked.stderr.contains("scenarios-unlisted"),
+        "{}",
+        checked.stderr
+    );
+}
+
+/// An empty list beside any other defect, such as a file outside the service's paths, fails
+/// as an ordinary defect.
+pub(crate) fn unlisted_build_with_another_defect_fails() {
+    let checked = unlisted_under("owned-unlisted-other", CHANGED, None);
+    checked.names("build-the-fake: path-not-owned: ");
+    assert!(
+        !checked.stderr.contains("scenarios-unlisted"),
+        "{}",
+        checked.stderr
+    );
+}
+
+/// A build whose commit changes only Graph's own files and the shared files passes.
+pub(crate) fn build_within_its_service_files_passes() {
+    let tree = Tree::new("owned-within");
+    let within = within();
     let (base, head) = history(&tree, &within);
     let mut build = recorded();
     build["commit"] = json!(head);

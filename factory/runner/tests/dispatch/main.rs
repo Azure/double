@@ -4,6 +4,7 @@
 //! `<this binary> stand-in <script> <order>`, and it answers from the script instead of an agent.
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
+//! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -215,6 +216,18 @@ const TESTS: &[harness::Test] = &[
         repair::repair_prompt_quotes_check_output_as_data,
     ),
     (
+        "committed_work_without_its_list_is_asked_again",
+        repair::committed_work_without_its_list_is_asked_again,
+    ),
+    (
+        "missing_list_without_new_commits_fails_the_attempt",
+        repair::missing_list_without_new_commits_fails_the_attempt,
+    ),
+    (
+        "second_missing_list_fails_the_attempt",
+        repair::second_missing_list_fails_the_attempt,
+    ),
+    (
         "revalidate_keeps_a_passing_step",
         revalidate::revalidate_keeps_a_passing_step,
     ),
@@ -335,6 +348,11 @@ fn main() -> ExitCode {
         && mode == "judge"
     {
         return stand_in::judge(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "listed"
+    {
+        return stand_in::listed(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

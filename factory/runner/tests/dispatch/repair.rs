@@ -1,6 +1,6 @@
 //! Repair tasks reach the agent that has to act on them: in the work order and in the prompt
 //! of the step a failure leads to.
-use crate::support::{BUILD, PLAN, Scratch, text};
+use crate::support::{BUILD, PLAN, Scratch, commit_all, git_command, text};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -289,4 +289,129 @@ pub(crate) fn repair_prompt_quotes_check_output_as_data() {
             && intro.contains("assigned role"),
         "the prompt does not frame the quote as data:\n{intro}"
     );
+}
+
+/// One build step whose check exits 3 when the output's `items` list is empty, and which has a
+/// single attempt.
+const LISTED: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [listed, listed, build.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: build }
+    limits: { attempts: 1, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// An output that leaves its list empty.
+const UNLISTED: &str = "{\"items\": []}\n";
+
+/// A scratch run of `LISTED` whose working directory is a Git repository with one commit, and
+/// a copy of this binary as the check program `listed`.
+fn listed(test: &str) -> Scratch {
+    let scratch = Scratch::new(test);
+    fs::write(scratch.work.join("flow.yaml"), LISTED).unwrap();
+    commit_all(&scratch.work, "Base");
+    let dir = scratch.root.join("checks");
+    fs::create_dir_all(&dir).unwrap();
+    let name = format!("listed{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(std::env::current_exe().unwrap(), dir.join(name)).unwrap();
+    scratch.use_checks(&dir);
+    scratch
+}
+
+/// Whether each of the build's results was asked again for its list.
+fn asked_again(scratch: &Scratch, run: &str) -> Vec<bool> {
+    let status = scratch.status(run);
+    status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["asked_again"] == true)
+        .collect()
+}
+
+/// Asserts that `out` blocked the run on the build's attempt limit.
+fn blocked_on_attempts(out: &std::process::Output) {
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{shown}");
+    let last: Value = serde_json::from_str(text(&out.stdout).lines().last().unwrap()).unwrap();
+    assert_eq!(
+        (&last["blocked"]["step"], &last["blocked"]["cause"]),
+        (&json!("build"), &json!("attempts")),
+        "{shown}"
+    );
+}
+
+/// An attempt that committed work but returned an empty list, which its check reports with exit
+/// status 3, doesn't use the step's only attempt. The step is asked again with a repair task
+/// that names the commit, and the answer that lists the work completes the run.
+pub(crate) fn committed_work_without_its_list_is_asked_again() {
+    let scratch = listed("asked-again");
+    let work = scratch.work.to_str().unwrap();
+    scratch.answers(&json!({
+        "build": [
+            { "output": UNLISTED, "spent": 1, "commit": work },
+            { "output": BUILD, "spent": 1 },
+        ],
+    }));
+    let out = scratch.start("asked-again", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    assert_eq!(asked_again(&scratch, "asked-again"), [true, false]);
+
+    let head = head(&scratch);
+    let repairs = &scratch.dispatches()[1]["repairs"];
+    let expected = repairs[0]["expected"].as_str().unwrap();
+    assert!(expected.contains(&head), "{expected}");
+    assert!(
+        repairs[0]["actual"]
+            .as_str()
+            .unwrap()
+            .contains("exited with status 3"),
+        "{repairs}"
+    );
+}
+
+/// An empty list from an attempt that committed nothing fails the attempt as any other failed
+/// check does, so the step's only attempt is used and the run blocks.
+pub(crate) fn missing_list_without_new_commits_fails_the_attempt() {
+    let scratch = listed("no-commits");
+    scratch.answers(&json!({
+        "build": [{ "output": UNLISTED, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+    }));
+    blocked_on_attempts(&scratch.start("no-commits", "20"));
+    assert_eq!(scratch.dispatched_steps(), ["build"]);
+    assert_eq!(asked_again(&scratch, "no-commits"), [false]);
+}
+
+/// The step is asked again only once: a second empty list fails the attempt, even though that
+/// attempt committed work too.
+pub(crate) fn second_missing_list_fails_the_attempt() {
+    let scratch = listed("twice");
+    let work = scratch.work.to_str().unwrap();
+    let unlisted = json!({ "output": UNLISTED, "spent": 1, "commit": work });
+    scratch.answers(&json!({
+        "build": [unlisted, unlisted, { "output": BUILD, "spent": 1 }],
+    }));
+    blocked_on_attempts(&scratch.start("twice", "20"));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    assert_eq!(asked_again(&scratch, "twice"), [true, false]);
+}
+
+/// The commit the working directory's `HEAD` names.
+fn head(scratch: &Scratch) -> String {
+    let out = git_command(&scratch.work)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    text(&out.stdout)
 }

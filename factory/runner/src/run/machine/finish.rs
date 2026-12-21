@@ -1,7 +1,7 @@
 //! Settling a step's work: the check on its retained output, the repair task a failure records,
 //! and the move to the next step, which reaches `complete` only when every required check passed.
 use super::pins::Program;
-use super::process::{limit, outcome};
+use super::reask::expected;
 use super::{CANNOT_START, Run};
 use crate::run::record::{Cause, Checking, Pending, Repair, Route, Status, StepResult, Transition};
 use crate::schema::workflow::{BLOCKED, COMPLETE, Step};
@@ -51,31 +51,28 @@ impl Run {
             None => Vec::new(),
         };
         // When the step's own command failed, its validation doesn't run.
-        let failure = match (failure, &output) {
-            (Some(failure), _) => Some(failure),
-            (None, None) => Some((validation.clone(), "no output was retained".to_owned())),
-            (None, Some(_)) => {
-                let ended = match held {
-                    Some((check, file)) => {
-                        let stdin = Some(bytes.as_slice());
-                        self.spawn_at(&check.path, &validation, stdin, limit(step)?, Some(file))
-                    }
-                    None => self.spawn(&validation, Some(&bytes), limit(step)?),
-                };
-                outcome(&validation, ended)
-                    .1
-                    .map(|detail| (validation.clone(), detail))
-            }
+        let (failure, unlisted) = match (failure, &output) {
+            (Some(failure), _) => (Some(failure), false),
+            (None, None) => (
+                Some((validation.clone(), "no output was retained".to_owned())),
+                false,
+            ),
+            (None, Some(_)) => self.validate(step, &validation, &bytes, held)?,
         };
-        let (next, exhausted, route) =
-            self.next_step(step, &pending.step, failure.is_some(), &bytes);
+        let asked = failure
+            .as_ref()
+            .and_then(|_| self.ask_again(pending, unlisted));
+        let (next, exhausted, route) = match &asked {
+            Some(_) => (pending.step.clone(), None, None),
+            None => self.next_step(step, &pending.step, failure.is_some(), &bytes),
+        };
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
             self.record.repairs.push(Repair {
                 step: pending.step.clone(),
                 attempt: pending.attempt,
                 inputs: pending.inputs.clone(),
-                expected: format!("`{}` exits with status 0", program.join(" ")),
+                expected: expected(program, asked.as_deref()),
                 actual: actual.clone(),
                 artifacts: output.iter().cloned().collect(),
                 role,
@@ -94,6 +91,7 @@ impl Run {
             prompt: pending.prompt.clone(),
             prompt_file: self.prompt_file(),
             interrupted: false,
+            asked_again: asked.is_some(),
             revalidated: None,
             route,
         });
