@@ -14,9 +14,20 @@ const NOT_JSON: &str = "reply-not-json";
 /// isn't settled.
 const QUESTION: &str = "reply-asks-question";
 
-/// Words that make a question a scope question: requirement authority and what the build
-/// selects. Every other question asks about service or client behavior.
-const SCOPE_WORDS: [&str; 5] = ["requirement", "scope", "use case", "authori", "select"];
+/// Phrases that make a question a scope question: what the use case requires, how far its
+/// requirements bind, and what the build's scope holds. Each matches whole words, so a question
+/// about an `Authorization` header, an OAuth token's scopes, or `$select` asks about behavior.
+/// Every other question asks about service or client behavior.
+const SCOPE_PHRASES: [&str; 8] = [
+    "requirement",
+    "requirements",
+    "use case",
+    "use cases",
+    "in scope",
+    "out of scope",
+    "authoritative",
+    "which operations",
+];
 
 /// One route back the step can take: the step that answers and the output pointer that asks it.
 pub(super) struct RouteBack {
@@ -48,12 +59,20 @@ pub(super) fn keep(reply: &str, output: &Path, routes: &[RouteBack]) -> Result<(
         .map_err(|error| format!("cannot write `{}`: {error}", output.display()))
 }
 
-/// The route back that owns `question`'s answer. A question with a scope word goes to the first
-/// route back in workflow order, the earliest step, and any other question to the last one; a
-/// step with one route back sends every question there.
+/// The route back that owns `question`'s answer. A question with a scope phrase goes to the
+/// first route back in workflow order, the earliest step, and any other question to the last
+/// one; a step with one route back sends every question there.
 fn owner<'r>(question: &str, routes: &'r [RouteBack]) -> Option<&'r RouteBack> {
     let lower = question.to_lowercase();
-    if SCOPE_WORDS.iter().any(|word| lower.contains(word)) {
+    let words: Vec<&str> = lower
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let scoped = SCOPE_PHRASES.iter().any(|phrase| {
+        let phrase: Vec<&str> = phrase.split(' ').collect();
+        words.windows(phrase.len()).any(|window| window == phrase)
+    });
+    if scoped {
         routes.first()
     } else {
         routes.last()

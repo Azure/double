@@ -133,6 +133,32 @@ pub(crate) fn behavior_question_routes_back_to_discovery() {
     assert_eq!(kept, expected);
 }
 
+/// Scope phrases match whole words: questions about the `Authorization` header, an OAuth token's
+/// scopes, and `$select` ask about service behavior, so they route back to discovery.
+pub(crate) fn header_scope_and_select_questions_route_to_discovery() {
+    for (test, question) in [
+        (
+            "question-authorization",
+            "Does the service reject a request whose Authorization header has an expired token?",
+        ),
+        (
+            "question-token-scopes",
+            "Which OAuth token scopes does the client request for this audience?",
+        ),
+        (
+            "question-select",
+            "Does the list honor `$select` when it names a property the resource lacks?",
+        ),
+    ] {
+        let kept = routed(test, &format!("Paging is next. {question}\n"));
+        let expected = json!({
+            "reply_question": question,
+            "needs_evidence": { "discover-behavior": [{ "question": question }] }
+        });
+        assert_eq!(kept, expected, "{question}");
+    }
+}
+
 /// A step with no route back has nowhere to send a question, so a reply that ends by asking the
 /// operator one fails the attempt with `reply-asks-question` and the question, rather than as a
 /// reply that merely lacks JSON.

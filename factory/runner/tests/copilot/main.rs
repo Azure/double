@@ -68,6 +68,10 @@ const TESTS: &[harness::Test] = &[
         replies::behavior_question_routes_back_to_discovery,
     ),
     (
+        "header_scope_and_select_questions_route_to_discovery",
+        replies::header_scope_and_select_questions_route_to_discovery,
+    ),
+    (
         "question_without_a_route_back_fails_as_a_question",
         replies::question_without_a_route_back_fails_as_a_question,
     ),
