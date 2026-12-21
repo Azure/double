@@ -86,6 +86,31 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     assert!(usage.stderr.contains("suite"), "{}", usage.stderr);
 }
 
+/// The arguments after the program of the command step `step` in the workflow `file`, with each
+/// input placeholder that `inputs` names replaced by its file.
+fn step_command(file: &str, step: &str, inputs: &[(&str, PathBuf)]) -> Vec<String> {
+    let text = fs::read_to_string(repo().join(file)).unwrap();
+    let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+    workflow["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(step))
+        .unwrap()["command"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|arg| {
+            let arg = arg.as_str().unwrap();
+            inputs
+                .iter()
+                .find(|(name, _)| *name == arg)
+                .map_or_else(|| arg.to_owned(), |(_, path)| path.display().to_string())
+        })
+        .collect::<Vec<_>>()
+}
+
 /// Every workflow command that runs acceptance passes contract 13, so the acceptance check runs
 /// its cargo commands in the pinned build image: the service build's acceptance and replay, the
 /// docs workflow's replay, and the version update's acceptance command, which the evaluation
@@ -123,26 +148,7 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
         ),
         (VERSION_UPDATE, "exercise-candidate", "args"),
     ] {
-        let text = fs::read_to_string(repo().join(file)).unwrap();
-        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
-        let command = workflow["steps"]
-            .as_vec()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["id"].as_str() == Some(step))
-            .unwrap()["command"]
-            .as_vec()
-            .unwrap()
-            .iter()
-            .skip(1)
-            .map(|arg| {
-                let arg = arg.as_str().unwrap();
-                inputs
-                    .iter()
-                    .find(|(name, _)| *name == arg)
-                    .map_or_else(|| arg.to_owned(), |(_, path)| path.display().to_string())
-            })
-            .collect::<Vec<_>>();
+        let command = step_command(file, step, &inputs);
         let at = command.iter().position(|arg| arg == "--contract").unwrap();
         let pinned = [&command[..at], &command[at + 2..]].concat();
         let mut earlier = command.clone();

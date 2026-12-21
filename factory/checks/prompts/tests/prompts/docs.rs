@@ -1438,7 +1438,11 @@ pub(crate) fn operations_table_must_be_current() {
     )
     .unwrap();
     tree.check_under(Some("13"), STEP, &fixture(STEP), &[]).names(
-        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. Run `prompts --xtask-coverage`.",
+        "write-service-docs: operations-check: docs/services/resource-groups/README.md has a stale operations table. The check ran `cargo xtask coverage` in the build image, which left its changes under `docs/services` in the worktree; commit them.",
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("docs/services/specs.json")).unwrap(),
+        "[\"coverage\"]\n"
     );
 
     fs::remove_file(work.join("findings")).unwrap();
@@ -1460,5 +1464,5 @@ pub(crate) fn operations_table_must_be_current() {
     tree.check_under(Some("13"), STEP, &fixture(STEP), &[]).names(
         "write-service-docs: operations-check: The service registry holds more than one YAML document.",
     );
-    crate::image::checked_in_image(&tree, 5);
+    crate::image::ran_in_image(&tree, 6, &[3]);
 }

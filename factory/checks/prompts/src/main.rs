@@ -101,8 +101,9 @@
 //!
 //!   From contract 13, `cargo xtask coverage --check`, which the build-the-fake check runs for a
 //!   service with a `spec` pin and the write-service-docs check runs for a page with an operations
-//!   table, runs inside the same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, and
-//!   each finding's remedy names `prompts --xtask-coverage`, which runs the task there too. A run
+//!   table, runs inside the same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out. When a
+//!   finding's remedy refreshes the snapshot or writes the operations table, the check carries it
+//!   out in that image, and the finding tells the build to commit the changes it left. A run
 //!   on an earlier contract keeps the host's cargo and the task's own remedies, unless
 //!   `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts it in, which runs the task in the build image under any
 //!   contract, including a run with no `--contract`. Setting both variables is an error.
@@ -132,8 +133,8 @@
 //!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
 //!   exits 1, as a `--details` row the matrix doesn't have prints `details-row-unknown`. Exit
 //!   status 2 is a usage or file error.
-//! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage` in the
-//!   repository that holds the working directory, inside the pinned build image unless
+//! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage`, for a
+//!   maintainer rather than an agent's step, in the repository that holds the working directory, inside the pinned build image unless
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
 //!   Setting `DOUBLE_PROMPTS_BUILD_IMAGE=1` too is an error.
 //!   `--check` writes nothing and has no network; the write mode and `--refresh` may write only

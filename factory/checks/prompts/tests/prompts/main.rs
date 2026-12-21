@@ -57,6 +57,14 @@ const TESTS: &[harness::Test] = &[
         image::build_the_fake_runs_coverage_in_the_build_image,
     ),
     (
+        "host_coverage_names_the_remedy",
+        image::host_coverage_names_the_remedy,
+    ),
+    (
+        "no_prompt_runs_a_build_image_command",
+        image::no_prompt_runs_a_build_image_command,
+    ),
+    (
         "earlier_contract_and_opt_out_keep_host_coverage",
         image::earlier_contract_and_opt_out_keep_host_coverage,
     ),

@@ -1,5 +1,6 @@
 //! From contract 13 the check runs `cargo xtask coverage` in the pinned build image, never with
-//! the host's cargo, and `prompts --xtask-coverage` runs the task's write modes there too. This
+//! the host's cargo, carries out a finding's remedy there, and `prompts --xtask-coverage` runs
+//! the task's modes there too. This
 //! test binary, linked onto `PATH` as `podman`, is the stand-in engine, and linked as `cargo`, it
 //! records each host cargo run and fails. A small workspace whose `xtask` prints given findings
 //! stands in for the task.
@@ -10,6 +11,12 @@ use std::{fs, path::PathBuf};
 
 /// The task's check, as the container and the host's cargo receive it.
 const CHECK: [&str; 5] = ["--quiet", "--locked", "xtask", "coverage", "--check"];
+
+/// The task's refresh, which the check runs to carry out a finding's remedy.
+const REFRESH: [&str; 4] = ["--locked", "xtask", "coverage", "--refresh"];
+
+/// The task's table write, which the check runs to carry out a finding's remedy.
+const WRITE: [&str; 3] = ["--locked", "xtask", "coverage"];
 
 /// The copy's root as the engine's host sees it.
 fn root(tree: &Tree) -> PathBuf {
@@ -97,17 +104,30 @@ fn in_image(tree: &Tree, args: &[String], task: &[&str], writes: bool, network: 
 /// Asserts the check ran `cargo xtask coverage --check` in `runs` containers of the build image,
 /// each with the worktree read-only, and never with the host's cargo.
 pub(crate) fn checked_in_image(tree: &Tree, runs: usize) {
+    ran_in_image(tree, runs, &[]);
+}
+
+/// Asserts the check ran `runs` containers of the build image and never the host's cargo: the
+/// table write, with `docs/services` writable and no network, in the containers that `writes`
+/// lists by position, and `cargo xtask coverage --check` with the worktree read-only in the rest.
+pub(crate) fn ran_in_image(tree: &Tree, runs: usize, writes: &[usize]) {
     let containers = containers(tree);
     assert_eq!(containers.len(), runs, "{containers:?}");
-    for args in &containers {
-        in_image(tree, args, &CHECK, false, false);
+    for (at, args) in containers.iter().enumerate() {
+        if writes.contains(&at) {
+            in_image(tree, args, &WRITE, true, false);
+        } else {
+            in_image(tree, args, &CHECK, false, false);
+        }
     }
     assert_eq!(host_cargo(tree), Vec::<Vec<String>>::new());
 }
 
 /// A build-the-fake run that pins a specification runs `cargo xtask coverage --check` in the
-/// build image with the worktree read-only, never with the host's cargo, and names the remedy
-/// that runs in the image.
+/// build image with the worktree read-only, never with the host's cargo. When a finding's remedy
+/// refreshes the snapshot, the check carries it out in the same image, `--refresh` with
+/// `docs/services` writable and the network, then the table write without the network, and
+/// tells the build to commit the changes instead of naming a command to run.
 pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     let tree = Tree::new("image-build");
     tree.install_engine();
@@ -126,12 +146,41 @@ pub(crate) fn build_the_fake_runs_coverage_in_the_build_image() {
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert!(
         result.stderr.lines().any(|line| line
-            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. Run `prompts --xtask-coverage --refresh`."),
+            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. The check ran `cargo xtask coverage --refresh` in the build image, which left its changes under `docs/services` in the worktree; commit them."),
         "{}",
         result.stderr
     );
-    assert_eq!(containers(&tree).len(), 2);
+    let runs = containers(&tree);
+    assert_eq!(runs.len(), 4, "{runs:?}");
+    in_image(&tree, &runs[1], &CHECK, false, false);
+    in_image(&tree, &runs[2], &REFRESH, true, true);
+    in_image(&tree, &runs[3], &WRITE, true, false);
+    assert_eq!(
+        fs::read_to_string(tree.work().join("docs/services/specs.json")).unwrap(),
+        "[\"coverage\"]\n"
+    );
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// With the host's cargo the check carries out no remedy, so a finding keeps the task's own.
+pub(crate) fn host_coverage_names_the_remedy() {
+    let tree = Tree::new("image-host-remedy");
+    let (base, own, _) = pin_graph(&tree);
+    let specs = tree.work().join("docs/services/specs.json");
+    let before = fs::read(&specs).ok();
+    fs::write(
+        tree.work().join("findings"),
+        "docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`.\n",
+    )
+    .unwrap();
+    let result = check_under(&tree, &base, &own, "graph", "13", &[]);
+    assert!(
+        result.stderr.lines().any(|line| line
+            == "build-the-fake: operations-check: docs/services/specs.json has no entry for the spec pin of graph. Run `cargo xtask coverage --refresh`."),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fs::read(&specs).ok(), before);
 }
 
 /// Asserts the check ran the task with the host's cargo, which the stand-in fails, and no
@@ -529,4 +578,44 @@ pub(crate) fn coverage_refuses_settings_that_keep_crates_io() {
         refused.stderr
     );
     assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+}
+
+/// Each prompt file under `dir`, with its text.
+fn prompts_in(dir: &std::path::Path, found: &mut Vec<(PathBuf, String)>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            prompts_in(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            let text = fs::read_to_string(&path).unwrap();
+            found.push((path, text));
+        }
+    }
+}
+
+/// No prompt tells its agent to run a command that starts the build image, which would run
+/// outside the run's engine slot, or to run the coverage task, whose remedies the step's check
+/// carries out in the build image. The workflow's command and check steps run those.
+pub(crate) fn no_prompt_runs_a_build_image_command() {
+    let mut prompts = Vec::new();
+    prompts_in(&repo().join("factory").join("prompts"), &mut prompts);
+    assert!(prompts.len() > 1, "{prompts:?}");
+    let commands = [
+        "prompts --xtask-coverage",
+        "prompts --run-acceptance",
+        "prompts --replay-demonstrations",
+        "--build-image",
+        "run `cargo xtask coverage",
+    ];
+    let named: Vec<String> = prompts
+        .iter()
+        .flat_map(|(path, text)| {
+            let lower = text.to_lowercase();
+            commands
+                .iter()
+                .filter(move |command| lower.contains(&command.to_lowercase()))
+                .map(move |command| format!("{} names {command}", path.display()))
+        })
+        .collect();
+    assert_eq!(named, Vec::<String>::new());
 }
