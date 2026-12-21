@@ -6,9 +6,10 @@
 //! `127.0.0.1` whatever `--bind` says (CWE-306, missing authentication for a critical function).
 //! The tests that connect to another address run on Linux, where all of 127.0.0.0/8 reaches this
 //! machine. Linux probes also check who owns the listening socket: a successful connection can
-//! reach a different process on the same numerical port. The tests that need `::1` first check
-//! whether this machine has it, and the ones that can check the other outcome when it doesn't,
-//! so a run in a container without IPv6 covers it.
+//! reach a different process on the same numerical port. A service on another address can also
+//! have the portal's port number, so the portal is told apart by its answer. The tests that need
+//! `::1` first check whether this machine has it, and the ones that can check the other outcome
+//! when it doesn't, so a run in a container without IPv6 covers it.
 
 use crate::support::child;
 use crate::support::instance;
@@ -106,6 +107,38 @@ impl Server {
         let accepted = probe_child(child.id(), address, target_port);
         assert_child_running(&mut child, address, target_port);
         accepted
+    }
+
+    /// Whether this server's portal answers at `address` on `port`. The operating system can give
+    /// a service on another address the portal's port number, so a listener the child owns there
+    /// isn't necessarily the portal. Only the portal serves the management API, so this compares
+    /// what answers there with the portal's own answer at 127.0.0.1.
+    #[cfg(target_os = "linux")]
+    fn portal_answers(&self, address: &str, port: u16) -> bool {
+        let portal = self::port(self.hosts()[0]);
+        let listing = management_answer("127.0.0.1", portal).expect("the portal listens");
+        assert_eq!(listing.status, 200, "{}", listing.text());
+        management_answer(address, port)
+            .is_some_and(|answer| answer.status == listing.status && answer.body == listing.body)
+    }
+}
+
+/// What the listener at `address` on `port` answers to a request for the management API, or
+/// `None` when nothing listens there.
+#[cfg(target_os = "linux")]
+fn management_answer(address: &str, port: u16) -> Option<instance::Answer> {
+    let ip = address.parse::<IpAddr>().expect("a numeric probe address");
+    match TcpStream::connect_timeout(&std::net::SocketAddr::new(ip, port), HANG_LIMIT) {
+        Ok(stream) => Some(instance::send_on(
+            stream,
+            &format!("127.0.0.1:{port}"),
+            "GET",
+            "/api/management",
+            &[],
+            b"",
+        )),
+        Err(error) if error.kind() == ErrorKind::ConnectionRefused => None,
+        Err(error) => panic!("cannot connect to {address}:{port}: {error}"),
     }
 }
 
@@ -347,7 +380,11 @@ fn bind_moves_every_service_but_the_portal() {
     let (portal, services) = hosts.split_first().expect("the portal comes first");
     assert_eq!(portal["bind"], json!(["127.0.0.1"]), "{portal}");
     assert!(server.accepts("127.0.0.1", portal), "{portal}");
-    assert!(!server.accepts("127.0.0.2", portal), "{portal}");
+    assert!(server.portal_answers("127.0.0.1", port(portal)), "{portal}");
+    assert!(
+        !server.portal_answers("127.0.0.2", port(portal)),
+        "{portal}"
+    );
     for (service, entry) in SERVICES[1..].iter().zip(services) {
         assert_eq!(entry["bind"], json!(["127.0.0.2"]), "{entry}");
         assert_eq!(entry["host"], "127.0.0.2", "{entry}");
@@ -362,6 +399,24 @@ fn bind_moves_every_service_but_the_portal() {
     }
     let stderr = server.stop();
     assert_eq!(stderr, "", "a loopback address needs no warning");
+}
+
+/// A service that `--bind` moves to 127.0.0.2 can get the port number the portal has on
+/// 127.0.0.1, since the operating system picks each port 0 on its own address. `start` refuses to
+/// give the portal and a service one port, so each service's own port stands in for that
+/// collision: the child owns a listener on 127.0.0.2 at that port number, and it isn't the portal.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_with_the_portals_port_number_on_another_address_isnt_the_portal() {
+    let server = Server::start(&["--bind", "127.0.0.2"]);
+    let hosts = server.hosts();
+    let (portal, services) = hosts.split_first().expect("the portal comes first");
+    for entry in services {
+        let mut collided = (*portal).clone();
+        collided["port"] = entry["port"].clone();
+        assert!(server.accepts("127.0.0.2", &collided), "{collided}");
+        assert!(!server.portal_answers("127.0.0.2", port(entry)), "{entry}");
+    }
 }
 
 /// Each `--bind` adds an address, and every listener it moves listens on each one, on one port.
