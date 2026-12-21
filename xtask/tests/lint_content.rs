@@ -479,3 +479,95 @@ fn the_full_check_reports_a_listed_script_that_git_does_not_track() {
         text(&staged)
     );
 }
+
+#[test]
+fn documentation_fails_on_an_avoided_word_or_an_em_dash() {
+    let scratch = Scratch::new("avoided");
+    scratch.stage(
+        "README.md",
+        "The list is the source of truth.\nThe task runs \u{2014} then stops.\n",
+    );
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(
+            "error: README.md:1: \"truth\" is a word that the documentation instructions avoid."
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("error: README.md:2: The line has an em dash outside a quotation."),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_full_check_reports_a_link_to_a_missing_file_or_heading() {
+    let scratch = Scratch::new("links");
+    fs::create_dir_all(scratch.dir.join("docs")).expect("the directory is created");
+    scratch.stage("docs/guide.md", "# Guide\n\n## Set up\n");
+    scratch.stage(
+        "docs/page.md",
+        "# Page\n\nRead [the guide](guide.md#set-up) and [the code](../src).\n\nThen read [the rest](gone.md) and [the end](guide.md#the-end).\n",
+    );
+    // A file that Git doesn't track is missing for a reader of the repository.
+    scratch.write("docs/gone.md", "# Gone\n");
+
+    let output = scratch.xtask(&["lint-content"]);
+
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    for finding in [
+        "error: docs/page.md:3: The link target ../src names src, which Git doesn't track. Link to a tracked file or folder.",
+        "error: docs/page.md:5: The link target gone.md names docs/gone.md, which Git doesn't track. Link to a tracked file or folder.",
+        "error: docs/page.md:5: The link target guide.md#the-end names the heading #the-end, which docs/guide.md doesn't have. Use the fragment of a heading in that file.",
+        "The tracked files break the content rules in 3 places.",
+    ] {
+        assert!(out.contains(finding), "{finding}\n{out}");
+    }
+    // The staged check sees only the staged files, so it reads no link.
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+    assert_eq!(staged.status.code(), Some(0), "{}", text(&staged));
+
+    fs::create_dir_all(scratch.dir.join("src")).expect("the directory is created");
+    scratch.stage("src/lib.rs", "//! The code.\n");
+    scratch.stage("docs/gone.md", "# Gone\n");
+    scratch.stage("docs/guide.md", "# Guide\n\n## Set up\n\n## The end\n");
+
+    let fixed = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+}
+
+#[test]
+fn a_pinned_source_label_that_differs_from_its_link_fails() {
+    let scratch = Scratch::new("pins");
+    // The link is built here so that this file holds no label that differs
+    // from its link.
+    let comment = |label: &str| {
+        format!(
+            "//! The operation is in\n//! [{label}](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/a.json).\n"
+        )
+    };
+    scratch.stage("lib.rs", &comment("azure-rest-api-specs@66d4f18b"));
+    scratch.stage("notes.txt", &comment("azure-rest-api-specs@66d4f18b"));
+
+    let staged = scratch.xtask(&["lint", "--staged"]);
+
+    let output = text(&staged);
+    assert_eq!(staged.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains("error: lib.rs:2: The link's text names commit 66d4f18b, and its URL names commit fa06e2af. Write azure-rest-api-specs@fa06e2af, or link the commit that the text names."),
+        "{output}"
+    );
+    assert!(!output.contains("notes.txt"), "{output}");
+
+    scratch.stage("lib.rs", &comment("azure-rest-api-specs@fa06e2af"));
+
+    let fixed = scratch.xtask(&["lint", "--staged"]);
+
+    assert_eq!(fixed.status.code(), Some(0), "{}", text(&fixed));
+}

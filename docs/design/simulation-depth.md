@@ -19,6 +19,6 @@ A test can opt into **local execution** for an operation that has a supported lo
 
 ## What a passing test proves
 
-The catalog marks the VM and extension as **simulated state**. The [factory result](factory.md#checking-service-behavior) records the resource, operation, API and client versions, effective depth, observed outcome and supporting evidence. The example passes when the application detects the simulated failure. It proves nothing about whether the extension installs on a guest.
+The catalog marks the VM and extension as **simulated state**. The [factory result](../factory/README.md#checking-service-behavior) records the resource, operation, API and client versions, effective depth, observed outcome and supporting evidence. The example passes when the application detects the simulated failure. It proves nothing about whether the extension installs on a guest.
 
 For local execution, the result also identifies the runtime and links to evidence that the operation ran. A scenario that mixes depths reports each operation separately. These labels belong in the catalog and results, outside the Azure response.

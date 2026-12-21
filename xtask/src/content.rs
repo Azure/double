@@ -8,10 +8,13 @@
 //! directory, and neither uses the network.
 
 mod final_newline;
+mod links;
+mod markdown;
+mod pins;
 mod scripts;
 mod wording;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
@@ -124,6 +127,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     if scope == Scope::Tree && paths.iter().any(|path| path == scripts::LIST) {
         findings.extend(scripts::stale(&paths));
     }
+    // A link names another file, which the staged check may not see, so only
+    // the full check reads the links, after it has every page.
+    let mut pages = BTreeMap::new();
     for path in &paths {
         // A name alone makes a script, even a symbolic link that the other
         // rules don't read.
@@ -131,7 +137,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let newline = final_newline::required(&sections, path) && !exempt.contains(path);
         let documentation = wording::applies(path);
         let shebang = scripts::needs_contents(path);
-        if !newline && !documentation && !shebang {
+        let linked = scope == Scope::Tree && links::applies(path);
+        let pinned = pins::applies(path);
+        if !newline && !documentation && !shebang && !linked && !pinned {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -143,10 +151,21 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
+        if !documentation && !linked && !pinned {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
         if documentation {
-            findings.extend(wording::check(path, &String::from_utf8_lossy(&bytes)));
+            findings.extend(wording::check(path, &text));
+        }
+        if pinned {
+            findings.extend(pins::check(path, &text));
+        }
+        if linked {
+            pages.insert(path.clone(), text.into_owned());
         }
     }
+    findings.extend(links::check(&paths, &pages));
     Ok(findings)
 }
 
