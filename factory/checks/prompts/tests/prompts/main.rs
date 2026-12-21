@@ -35,6 +35,7 @@ mod pack;
 mod proof;
 mod providers;
 mod replay;
+mod rerun;
 mod stand_in;
 mod support;
 mod usecase;
@@ -318,6 +319,30 @@ const TESTS: &[harness::Test] = &[
     (
         "contract_one_keeps_the_base_fields",
         coverage::contract_one_keeps_the_base_fields,
+    ),
+    (
+        "rerun_that_drops_a_scenario_fails",
+        rerun::rerun_that_drops_a_scenario_fails,
+    ),
+    (
+        "rerun_that_says_why_it_dropped_passes",
+        rerun::rerun_that_says_why_it_dropped_passes,
+    ),
+    (
+        "rerun_that_narrows_a_scenario_fails",
+        rerun::rerun_that_narrows_a_scenario_fails,
+    ),
+    (
+        "first_run_has_nothing_to_keep",
+        rerun::first_run_has_nothing_to_keep,
+    ),
+    (
+        "rerun_that_renames_and_reorders_passes",
+        rerun::rerun_that_renames_and_reorders_passes,
+    ),
+    (
+        "contract_seven_rerun_keeps_its_rules",
+        rerun::contract_seven_rerun_keeps_its_rules,
     ),
     (
         "scope_accounts_for_the_use_case",

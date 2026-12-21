@@ -32,6 +32,20 @@
         }
       }
     },
+    "dropped": {
+      "description": "On a rerun, each required scenario of the set this run replaces whose coverage no required scenario keeps, by its case ID, with why the coverage goes and the sources that show it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scenario", "reason", "sources"],
+        "properties": {
+          "scenario": { "$ref": "common.schema.json#/$defs/text" },
+          "reason": { "$ref": "common.schema.json#/$defs/text" },
+          "sources": { "$ref": "common.schema.json#/$defs/cited" }
+        }
+      }
+    },
     "scenarios": {
       "type": "array",
       "minItems": 1,

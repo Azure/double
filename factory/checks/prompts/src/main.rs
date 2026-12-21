@@ -9,7 +9,7 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 7` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 8` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -37,6 +37,16 @@
 //!   and each source of an answer to the build's route back is an `https://` URL or a file in
 //!   the repository. A run that started under contract 6 or earlier keeps the senders and answer
 //!   sources its check accepted.
+//!
+//!   From contract 8, a rerun of write-and-validate-scenarios reads the set it replaces as
+//!   `--input write-and-validate-scenarios FILE`, `none` on a first run, and keeps its coverage:
+//!   every scope item each prior required scenario covered at its API version, and every
+//!   operation and requirement it covered together, is covered by a required scenario of the new
+//!   set, or the prior scenario has a `dropped` entry with why and the sources, or the item, or
+//!   the scenario's credential form, has an `unsupported` entry. A lost unit fails
+//!   `scenario-dropped`, or `scenario-narrowed` when the scenario's ID remains, and a `dropped`
+//!   entry naming no prior scenario fails `dropped-unknown`. A run that started under contract 7
+//!   or earlier regenerates its scenarios without this comparison.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
@@ -82,6 +92,7 @@ mod pins;
 mod proof;
 mod record;
 mod registry;
+mod rerun;
 mod run;
 mod scenarios;
 mod schema;
@@ -129,7 +140,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 7;
+const CURRENT: u8 = 8;
 
 /// What the command line asks for.
 enum Mode {
@@ -443,6 +454,13 @@ fn write_scenarios<'v>(
             ));
         }
         defects.extend(usecase::cover(output, scope));
+        if contract >= 8 {
+            defects.extend(rerun::kept(
+                output,
+                input("write-and-validate-scenarios"),
+                scope,
+            ));
+        }
     }
     Ok(defects)
 }

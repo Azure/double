@@ -1865,6 +1865,104 @@ fn changed_input_before_the_answer_reuses_the_start_step() {
     assert_eq!(s.results("r", "discover").len(), 1);
 }
 
+/// A step with `reads_own_output` reads `none` for its own output the first time it runs. When a
+/// changed input runs it again, it reads its latest passing output under its own name, in its
+/// prompt and its validation, and a walk whose inputs it doesn't read still reuses its result.
+#[test]
+fn rerun_reads_its_own_earlier_output() {
+    let workflow = ROUTED
+        .replace(
+            "inputs: [scope, references]",
+            "inputs: [scope, references, notes]",
+        )
+        .replace(
+            "    inputs: [discover, references]\n    output_schema: any.schema.json\n    validation: [git, hash-object, \"{output}\"]",
+            "    inputs: [discover, references]\n    reads_own_output: true\n    output_schema: any.schema.json\n    validation: [git, hash-object, \"{output}\", \"{input:scenarios}\"]",
+        );
+    assert!(workflow.contains("reads_own_output"));
+    let s = Scratch::new("own-output");
+    fs::write(s.work.join("none"), "").unwrap();
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let build = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("build.schema.json"), build).unwrap();
+    let prompts = s.work.join("factory/prompts/routed");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(
+        prompts.join("scenarios.md"),
+        "Replace `{input:scenarios}`.\n",
+    )
+    .unwrap();
+    fs::write(s.work.join("references.txt"), "none recorded\n").unwrap();
+    fs::write(s.work.join("notes.txt"), "read by no step\n").unwrap();
+    let inputs = [
+        "scope=scope.txt",
+        "references=references.txt",
+        "notes=notes.txt",
+    ];
+    s.start("r", &workflow, "100", &inputs);
+    s.next("r");
+    s.submit("r", "discover", r#"{"found": 0}"#, "1");
+    let first = s.next("r");
+    assert_eq!(first["step"], "scenarios", "{first}");
+    assert!(first["inputs"].get("scenarios").is_none(), "{first}");
+    let prompt = fs::read_to_string(first["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with("Replace `none`."), "{prompt}");
+    let earlier = r#"{"locked": ["list-empty", "list-paged"]}"#;
+    s.submit("r", "scenarios", earlier, "1");
+    assert_eq!(s.next("r")["step"], "build");
+    s.submit("r", "build", "{}", "1");
+    assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+
+    fs::write(s.work.join("notes.txt"), "still read by no step\n").unwrap();
+    s.ok("r", "supply", &["--input", "notes=notes.txt"]);
+    assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+    assert_eq!(s.results("r", "scenarios").len(), 1);
+
+    fs::write(s.work.join("references.txt"), "recorded\n").unwrap();
+    s.ok("r", "supply", &["--input", "references=references.txt"]);
+    let rerun = s.next("r");
+    assert_eq!(rerun["step"], "scenarios", "{rerun}");
+    let own = rerun["inputs"]["scenarios"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(own).unwrap(), earlier);
+    let prompt = fs::read_to_string(rerun["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with(&format!("Replace `{own}`.")), "{prompt}");
+    s.submit("r", "scenarios", r#"{"locked": ["list-empty"]}"#, "1");
+    assert_eq!(s.next("r")["step"], "build");
+    let results = s.results("r", "scenarios");
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[1]["inputs"]["scenarios"], results[0]["output"]);
+}
+
+/// A run pinned to a workflow whose step doesn't read its own output, dispatching a newer prompt
+/// that names that output, reads `none` for it rather than the placeholder.
+#[test]
+fn pinned_step_reads_none_for_its_own_output() {
+    let s = Scratch::new("own-output-pinned");
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let build = r#"{"type":"object","properties":{"needs_evidence":{"type":"array"}}}"#;
+    fs::write(s.work.join("build.schema.json"), build).unwrap();
+    fs::write(s.work.join("references.txt"), "none recorded\n").unwrap();
+    s.start(
+        "r",
+        ROUTED,
+        "100",
+        &["scope=scope.txt", "references=references.txt"],
+    );
+    s.next("r");
+    s.submit("r", "discover", r#"{"found": 0}"#, "1");
+    let prompts = s.work.join("factory/prompts/routed");
+    fs::create_dir_all(&prompts).unwrap();
+    fs::write(
+        prompts.join("scenarios.md"),
+        "Replace `{input:scenarios}`.\n",
+    )
+    .unwrap();
+    let next = s.next("r");
+    assert_eq!(next["step"], "scenarios", "{next}");
+    let prompt = fs::read_to_string(next["prompt"].as_str().unwrap()).unwrap();
+    assert!(prompt.starts_with("Replace `none`."), "{prompt}");
+}
+
 /// A build whose ordinary success goes to discovery, the same step its route back goes to.
 /// Discovery finishes the run when it reports `done`.
 const SHARED: &str = r#"

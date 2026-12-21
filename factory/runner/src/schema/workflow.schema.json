@@ -48,6 +48,7 @@
         "agent": { "$ref": "#/$defs/text" },
         "workflow": { "$ref": "#/$defs/identifier" },
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself; `{input:STEP}` for it is `none` until then." },
         "output_schema": { "$ref": "#/$defs/text", "description": "A JSON Schema file, relative to the workflow file." },
         "validation": { "$ref": "#/$defs/argv" },
         "checks": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },

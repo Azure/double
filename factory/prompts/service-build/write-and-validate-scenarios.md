@@ -7,6 +7,7 @@ You are Sage. You write scenarios and identify missing reference evidence. This 
 - The selected scope, with its operations and the experiences it chose to emulate: `{input:select-scope}`
 - The discovered behavior, with the contract, client analysis, and recordings: `{input:discover-behavior}`
 - The reference-run authorizations for this service: `{input:references}`. A reference run is a check against real Azure. Only an operator can authorize one, with a target and spending. An empty `authorizations` list means no reference run is authorized.
+- The scenarios this run replaces, from this step's last passing run: `{input:write-and-validate-scenarios}`. It is `none` on the step's first run.
 
 ## Write the cases
 
@@ -47,6 +48,15 @@ Every form in `{input:discover-behavior}`'s `credential_forms` reaches the build
 
 A form on an operation with no scenario that sends it and no `unsupported` entry fails the step. A build that passes on the one form its scenarios use still rejects every client that sends another.
 
+## Keep the coverage of the set you replace
+
+When `{input:write-and-validate-scenarios}` isn't `none`, this run replaces those scenarios, and the new set keeps their coverage. For each required scenario there, the new set's required scenarios still cover, at the same API version, every operation, experience, and requirement it lists in `covers`, and every operation and requirement it lists together. Keep the scenario, or move its coverage into others. A rerun that leaves a required scenario out fails `scenario-dropped`, and one that keeps its ID but drops an operation, requirement, or API version from it fails `scenario-narrowed`, each naming the coverage lost.
+
+When the coverage should go, say why:
+
+- Add a `dropped` entry with the prior scenario's case ID as `scenario`, the `reason`, and the `sources` that show it, such as a corrected scope or a source that disproves the old expectation. A `dropped` entry naming no prior scenario fails `dropped-unknown`.
+- When the build won't serve the item at all, add the `unsupported` entry the scope rules describe instead.
+
 ## Validate each case
 
 Choose exactly one validation for each case, in this order:
@@ -71,4 +81,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, and `scenarios` with each one's `covers` and, where it covers an operation that receives a credential form, its `credential_form`.
+Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, `dropped` on a rerun that drops coverage, and `scenarios` with each one's `covers` and, where it covers an operation that receives a credential form, its `credential_form`.
