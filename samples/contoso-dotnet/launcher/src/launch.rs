@@ -22,6 +22,8 @@ use crate::complain;
 
 const APP_URL: &str = "http://localhost:5000";
 const AUTHORITY: &str = "https://localhost:7402";
+/// The Microsoft Graph listener, which the app calls over HTTPS for the user's groups.
+const GRAPH: &str = "https://localhost:7403";
 const PORTAL_PORT: u16 = 7400;
 const APP_PORT: u16 = 5000;
 
@@ -212,7 +214,13 @@ fn run(signals: &Signals, workloads: &mut Workloads) -> Result<u8, Stop> {
         .map_err(|error| failed(&format!("could not open {}", log.display()), &error))?;
     let double = workloads.double.insert(spawn(
         Command::new("azure-double")
-            .args(["start", "--authority-origin", AUTHORITY])
+            .args([
+                "start",
+                "--authority-origin",
+                AUTHORITY,
+                "--graph-origin",
+                GRAPH,
+            ])
             .stdin(Stdio::null())
             .stdout(output)
             .stderr(errors),

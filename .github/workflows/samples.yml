@@ -1,0 +1,67 @@
+name: Samples
+
+# Checks each sample in the matrix with `cargo xtask sample`. The workflow runs when a change touches
+# a sample or something that every sample builds on. To add a sample, add it to xtask/src/sample.rs
+# and one entry to the matrix.
+on:
+  pull_request:
+    paths:
+      - samples/**
+      - .cargo/**
+      - .github/workflows/samples.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/**
+      - factory/**
+      - portal/dist/**
+      - xtask/**
+  push:
+    branches:
+      - main
+    paths:
+      - samples/**
+      - .cargo/**
+      - .github/workflows/samples.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/**
+      - factory/**
+      - portal/dist/**
+      - xtask/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sample:
+    name: sample (${{ matrix.entry.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { name: contoso-dotnet }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - name: Check ${{ matrix.entry.name }}
+        env:
+          SAMPLE: ${{ matrix.entry.name }}
+        run: cargo xtask sample "$SAMPLE" test

@@ -22,6 +22,26 @@
       "passwordProfile": { "password": "{{USER_PASSWORD}}", "forceChangePasswordNextSignIn": false }
     }
   ],
+  "groups": [
+    {
+      "id": "2d7f1a52-3c1e-4b8a-9d36-5a0c7e9b4f11",
+      "displayName": "Employees",
+      "groupTypes": [],
+      "mailEnabled": false,
+      "mailNickname": "employees",
+      "securityEnabled": true,
+      "members@odata.bind": ["directoryObjects/b58676b3-407c-4048-9008-f8114301cb87", "directoryObjects/68f0a5f6-df31-42c4-80e1-f330dafd35f6"]
+    },
+    {
+      "id": "8c4e6b90-1f2a-4d57-a3b8-7e5d9c0f2a64",
+      "displayName": "Approvers",
+      "groupTypes": [],
+      "mailEnabled": false,
+      "mailNickname": "approvers",
+      "securityEnabled": true,
+      "members@odata.bind": ["directoryObjects/b58676b3-407c-4048-9008-f8114301cb87"]
+    }
+  ],
   "applications": [
     {
       "id": "c5d62893-9430-4bab-be98-383ef8df99f6",
@@ -57,7 +77,7 @@
       "consentType": "AllPrincipals",
       "principalId": null,
       "resourceId": "7bd6dbcf-fec2-4980-b527-0783eb19b990",
-      "scope": "openid profile"
+      "scope": "openid profile User.Read"
     }
   ]
 }

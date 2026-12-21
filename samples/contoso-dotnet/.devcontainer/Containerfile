@@ -72,14 +72,17 @@ COPY --from=azure-double /azure-double /contoso-expenses-sample /usr/local/bin/
 USER dev
 WORKDIR /home/dev
 
-# Restores the app's packages into the dev account's NuGet cache, exactly as its lock file pins
-# them, so the launcher restores and builds the app with no network.
-COPY --chown=dev:dev samples/contoso-dotnet/app/ContosoExpenses.csproj samples/contoso-dotnet/app/packages.lock.json restore/
+# Restores the packages of the app and of its tests into the dev account's NuGet cache, exactly as
+# their lock files pin them, so the launcher restores and builds the app, and the tests restore and
+# run, with no network. The folders keep the layout of the sample, which the tests' project
+# reference to the app needs.
+COPY --chown=dev:dev samples/contoso-dotnet/app/ContosoExpenses.csproj samples/contoso-dotnet/app/packages.lock.json restore/app/
+COPY --chown=dev:dev samples/contoso-dotnet/tests/ContosoExpenses.Tests/ContosoExpenses.Tests.csproj samples/contoso-dotnet/tests/ContosoExpenses.Tests/packages.lock.json restore/tests/ContosoExpenses.Tests/
 RUN cd restore \
     && if [ -n "$NUGET_SOURCE" ]; then \
         printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <clear />\n    <add key="source" value="%s" />\n  </packageSources>\n</configuration>\n' \
             "$NUGET_SOURCE" > nuget.config; \
     fi \
-    && dotnet restore --locked-mode \
+    && dotnet restore tests/ContosoExpenses.Tests --locked-mode \
     && cd .. && rm -rf restore \
     && azure-double --version && dotnet --version && command -v contoso-expenses-sample

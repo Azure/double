@@ -8,9 +8,11 @@ The [sample code](../../samples/contoso-dotnet) includes its own dev container. 
 
 The app uses the [authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow). It sends the browser to `https://localhost:7402` to sign in. Azure Double returns the browser to the app's registered callback, `http://localhost:5000/signin-oidc`. The app redeems the code with its client secret and opens `/account`. The page shows the name, user name, and tenant from the ID token's `name`, `preferred_username`, and `tid` claims.
 
+The app has one backend call. Sign-in also asks for the Microsoft Graph permission `User.Read`, and `GET /api/groups` sends the user's access token to `GET /v1.0/me/memberOf` on the Graph listener at `https://localhost:7403`. It returns the names of the user's groups as a JSON array, in alphabetical order. Adele Vance belongs to Approvers and Employees, and Alex Wilber to Employees. A visitor who hasn't signed in is sent to the authority.
+
 [appsettings.json](../../samples/contoso-dotnet/app/appsettings.json) sets `Authority` to the tenant's v2.0 issuer. Microsoft.Identity.Web reads the OpenID Connect metadata and signing keys from Azure Double. The sample's [launcher](../../samples/contoso-dotnet/launcher/src/launch.rs), `contoso-expenses-sample`, uses `azure-double certificate env` to point .NET at the installation root for this app. That setting doesn't affect your browser.
 
-The launcher imports the [fictional tenant](../../samples/contoso-dotnet/azure-double/tenant.json), including both accounts, the app registration, the [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) service principal, and consent for `openid profile`. Each run generates a new test password and client secret. The launcher keeps them in the container's `contoso-expenses-sample` state directory under `XDG_STATE_HOME`, or `~/.local/state` by default.
+The launcher imports the [fictional tenant](../../samples/contoso-dotnet/azure-double/tenant.json), including both accounts, the app registration, the two groups, the [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) service principal, and consent for `openid profile User.Read`. Each run generates a new test password and client secret. The launcher keeps them in the container's `contoso-expenses-sample` state directory under `XDG_STATE_HOME`, or `~/.local/state` by default.
 
 ## Run the sample in its dev container
 
@@ -95,6 +97,42 @@ The runner enters the test password that `contoso-expenses-sample` prints (7), t
 Compare the account details (9) with Adele's. The name changes to Alex Wilber and the user name to `alex.wilber@contoso.example`. The tenant ID stays the same because both users belong to Contoso.
 
 ![The account page with the fictional Alex Wilber account and Contoso tenant marked 9.](../images/contoso-expenses-employee-account.png)
+
+## Run the tests
+
+The [tests](../../samples/contoso-dotnet/tests/ContosoExpenses.Tests) use [MSTest](https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-mstest-intro). Each one starts its own Azure Double, loads the sample's tenant with a new password and client secret, and signs in through the authority's sign-in page. Two sets of tests do that in different ways.
+
+The HTTP tests sign in the way a browser does, with `HttpClient` and no browser, and run in seconds. They check both sign-in choices, a wrong password, the redirect of a visitor who hasn't signed in, sign-out with its antiforgery token, and the groups that `/api/groups` gets from Microsoft Graph.
+
+The browser tests use [Playwright for .NET](https://playwright.dev/dotnet/) to drive Chromium through the real pages: the home page, the account picker, a password sign-in, the groups, and the sign-out checks. They serve the app on a port of the machine, as a browser needs.
+
+The tests can start Azure Double in two ways, and run the same tests with each. A test class skips when its way isn't available, and the run fails when neither is:
+
+| Azure Double | Set | Needs |
+|---|---|---|
+| A process | `AZURE_DOUBLE`, the path of an `azure-double` executable. The default is `azure-double` on the search path | An executable that runs on this machine, and nothing else |
+| A container | `AZURE_DOUBLE_IMAGE`, the image to run, such as `localhost/azure-double:0.1.0-next.57`. `CONTAINER_ENGINE` names the engine, `podman` by default | The engine, and the image loaded in it, as [Run a release image](../container-image.md#run-a-release-image) describes |
+
+The browser tests need Chromium and PowerShell (`pwsh`) for the one-time install, which Playwright puts in your user folder. A machine where Chromium or Playwright's driver can't run skips the browser tests and says why and how to install Chromium, and setting `CONTOSO_REQUIRE_BROWSER` to any value makes that a failure instead. The sample's dev container image has no browser, and its Azure Linux base lacks a library that Playwright's driver needs, so the browser tests skip there. Both ways use the ports `7400` to `7404`, so stop any other Azure Double first. With the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), run this in the sample's folder:
+
+```shell
+dotnet build tests/ContosoExpenses.Tests
+pwsh tests/ContosoExpenses.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
+dotnet test tests/ContosoExpenses.Tests
+```
+
+The browser keeps certificate validation on. The test reads the public key of the certificate that Azure Double's authority presents, after checking that it chains to the installation root of the Azure Double the test started, and passes only that key to Chromium with `--ignore-certificate-errors-spki-list`. A test checks that a browser started without the key rejects the certificate. These tests don't exercise `azure-double certificate trust --browser-profile`, which the [browser acceptance test](../../tests/acceptance/contoso-dotnet-sample/README.md) covers with Microsoft Edge.
+
+### How the tests use Azure Double
+
+A test needs the same few steps for any app that signs in against Azure Double, in a process or a container:
+
+1. Start Azure Double with its sign-in authority and Microsoft Graph served over HTTPS, as the [Start Azure Double](../start-azure-double.md) guide describes. A process takes `--authority-origin https://localhost:7402 --graph-origin https://localhost:7403`, and the container image's default command already does. Wait until `http://127.0.0.1:7400/api/status` reports `ready`.
+2. Load the tenant with `azure-double tenant import --document`. The process way passes a file in its own state folder, which works on Windows too, and the container way passes `/dev/stdin` with `podman exec --interactive`. The test fills in the tenant's `{{USER_PASSWORD}}` and `{{CLIENT_SECRET}}` and registers the redirect URI of the app it hosts.
+3. Read the installation root with `azure-double certificate export`, and make every HTTP client of the test and the app trust that root and no other certificate. The app's HTTP clients, its OpenID Connect backchannel, and the test's own client use a handler that builds the certificate chain against the root. Some libraries keep the first client they build for the life of the process, and each Azure Double makes its own root, so the handler trusts every root the test run started.
+4. Host the app in the test process with `WebApplicationFactory`, with its client secret set. ASP.NET marks the sign-in cookies `Secure`, which a cookie jar returns only over `https`, so the test host serves `https://localhost`. The factory does no TLS. Microsoft.Identity.Web's issuer validator builds an HTTP client that the handler can't reach, so the test sets the one issuer that the tenant's tokens carry.
+5. Walk the redirects as a browser does. `GET /signin` redirects to the authority's authorize page, which answers with two forms: pick an account, or enter the test password. Post one of them, and post the form that comes back to the app's `/signin-oidc` callback.
+6. For a browser, serve the app on a port the system picks, on the loopback address only, before importing the tenant, and register `http://localhost:<port>/signin-oidc` in it. Chromium accepts `Secure` cookies for `http://localhost`, so the app needs no certificate. Start Chromium with the pin of the authority's certificate, and drive the same pages with Playwright's locators and requests.
 
 ## Stop the sample
 

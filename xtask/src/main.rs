@@ -25,6 +25,7 @@ mod release;
 mod required_checks;
 mod run;
 mod rust_files;
+mod sample;
 mod version;
 mod workspace_lints;
 
@@ -125,6 +126,11 @@ Tasks:
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
+  sample <name> build|test
+                 Build the dev container image of a sample, or build it and
+                 run the sample's tests in it with no network, with Podman.
+                 samples/<name> names the sample, and the Samples workflow
+                 runs each one
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule";
 
@@ -178,6 +184,7 @@ fn main() -> ExitCode {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|arg| format!("argument is not UTF-8: {}", arg.display()).into())
             .and_then(|args| run::command(&args)),
+        Some("sample") => sample::run(args),
         Some("version") => version::run(args),
         _ => Err(USAGE.into()),
     };

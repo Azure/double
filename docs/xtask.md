@@ -645,6 +645,12 @@ Every operation needs `--runtime podman`. Azure Double uses Podman as its contai
 
 The [hermetic runs page](hermetic-runs.md) describes the Podman resources, published ports, which commands can run at the same time, how cleanup recovers after an interruption, and the tests.
 
+## cargo xtask sample
+
+`cargo xtask sample <name> build` builds the dev container image of one sample under `samples/` from its Containerfile with Podman, and `cargo xtask sample <name> test` builds it and then runs the sample's tests in that image with no network, as the sample's offline dev container does. The build context is the workspace, and the base image and Rust toolchain come from [xtask/ci/build-args.sh](../xtask/ci/build-args.sh), which the task passes to the build as `--build-arg` flags. The image keeps the tag `localhost/<name>-sample:ci`, so a later run reuses its layers.
+
+The [Samples workflow](../.github/workflows/samples.yml) runs `test` for each sample in its matrix. The Contoso Expenses sample's tests run its HTTP tests, and its browser tests skip because the image has no browser. A name that isn't in the table in [xtask/src/sample.rs](../xtask/src/sample.rs) is an error that lists the samples.
+
 ## cargo xtask version
 
 This task prints the [build version](releases.md#build-versions) of the checkout: the version that `azure-double --version` prints in the files that [cargo xtask package](#cargo-xtask-package) builds, and that names those files and the image. It reads the version of `azure-double` from `cargo metadata`, `AZURE_DOUBLE_VERSION`, and Git. For a commit that no release tag names, it prints the development version that names the commit:
