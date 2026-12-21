@@ -200,11 +200,59 @@ A service pull request shows how the factory built it. For each workflow run, it
 
 ![The output of runner summary for a run that has not finished: the four commands that ran, in order, with their times, then a terminal state of not finished at step build-the-fake and no actions after the run ended.](../images/factory-runner-summary-in-progress.png)
 
-For a run still working on its build step, `runner summary` lists the commands that ran and the step the run is waiting at.
+For a run that stopped before finishing, `runner summary` lists the commands that ran and the step the run continues from.
 
-![The output of runner summary for a finished run: the two commands that ran, then a terminal state of completed and no actions after the run ended.](../images/factory-runner-summary-completed.png)
+<details>
+<summary>Text of the output</summary>
 
-For a finished run, `runner summary` ends with the terminal state `completed` and lists no actions after it.
+```console
+$ runner summary --state state --run app-configuration-3
+### Workflow run `app-configuration-3`
+
+Commands, in the order they ran:
+
+1. Started the run at 2026-12-21T04:26:37Z:
+   `runner run --state STATE --run app-configuration-3 --workflow WORKDIR\factory\workflows\service-build.yaml --budget 800 --workdir WORKDIR --input service=STATE\inputs\app-configuration-3\main\service.md --input use-case=STATE\inputs\app-configuration-3\main\use-case.md --input target-base=STATE\inputs\app-configuration-3\main\target-base.md --input versions=STATE\inputs\app-configuration-3\main\versions.md --input references=STATE\inputs\app-configuration-3\main\references.json --stop-before build-the-fake -- pwsh (30 arguments not shown)`
+2. Changed input `target-base` from version 1 to version 2 at 2026-12-21T15:57:54Z:
+   `runner supply --state STATE --run app-configuration-3 --input target-base=STATE\inputs\app-configuration-3\main\target-base.md`
+3. Pinned `prompts` to SHA-256 `8686804b86e0652be56d07b30fb26f986a2577cc0c941d950ff1ccd491742079` at 2026-12-21T15:57:54Z:
+   `runner pin --state STATE --run app-configuration-3`
+4. Resumed the run at 2026-12-21T16:34:23Z:
+   `runner run --state STATE --run app-configuration-3 -- pwsh (34 arguments not shown)`
+
+Terminal state: not finished at step `build-the-fake`. No work is pending, and the run continues when the runner runs it again.
+
+Actions after the run ended: none.
+```
+
+</details>
+
+![The output of runner summary for a finished service-docs run: the two commands that ran, then a terminal state of completed and no actions after the run ended.](../images/factory-runner-summary-completed.png)
+
+For a finished service-docs run, `runner summary` ends with the terminal state `completed` and lists no actions after it. It lists only the commands the record kept, and the record keeps none that raised this run's authorization, so the `--budget 45` shown here differs from the `"authorized": 60` that `runner status` prints for the same run.
+
+<details>
+<summary>Text of the output</summary>
+
+```console
+$ runner summary --state state --run graph-user-roles-2-docs-2
+### Workflow run `graph-user-roles-2-docs-2`
+
+Commands, in the order they ran:
+
+1. Started the run:
+   `runner run --state STATE --run graph-user-roles-2-docs-2 --workflow factory/workflows/service-docs.yaml --budget 45 --workdir WORKDIR --input select-scope=STATE\runs\graph-user-roles-2\steps\select-scope\5 --input discover-behavior=STATE\runs\graph-user-roles-2\steps\discover-behavior\3 --input write-and-validate-scenarios=STATE\runs\graph-user-roles-2\steps\write-and-validate-scenarios\7 --input build-the-fake=STATE\runs\graph-user-roles-2\steps\build-the-fake\7 --input run-acceptance=STATE\runs\graph-user-roles-2\steps\run-acceptance\2 -- pwsh (5 arguments not shown)`
+2. Resumed the run:
+   `runner run --state STATE --run graph-user-roles-2-docs-2 -- pwsh (5 arguments not shown)`
+
+Terminal state: completed.
+
+Actions after the run ended: none.
+```
+
+</details>
+
+These outputs come from real local runs of `runner` built from `main`, run with a relative `--state` so they show no absolute paths.
 
 To see how the [summary interprets recorded program paths](../../factory/runner/README.md#show-what-happened-in-a-pull-request), copy the [sample record](../../factory/checks/evidence/tests/fixtures/blocked-record.json) into a temporary state directory. From the repository root, run:
 
