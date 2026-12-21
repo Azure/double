@@ -2,7 +2,10 @@
 //! dispatcher turns the reply into a question result, the check accepts it from contract 9, the
 //! owning step answers it, and the asking step fails naming the question only when the loop
 //! couldn't answer it.
-use crate::support::{Tree, fixture};
+use crate::{
+    support::{Tree, fixture},
+    version,
+};
 use serde_json::{Value, json};
 
 /// The recorded Subscriptions - List build reply that declined the work and asked the operator
@@ -42,6 +45,28 @@ pub(crate) fn question_result_passes_from_contract_9() {
         .names("write-and-validate-scenarios: reply-asks-question: ");
     tree.check_under(Some("9"), "write-and-validate-scenarios", &scenarios, &[])
         .passes("write-and-validate-scenarios");
+}
+
+/// A step with no route back has no step to ask, so under every contract its question result
+/// fails as `reply-asks-question` and tells the agent to decide from its inputs: a service-build
+/// step from contract 9, and a version-update step under the contract its workflow passes.
+pub(crate) fn question_without_route_back_decides_from_inputs() {
+    let question = declined_question();
+    let output = json!({ "reply_question": question });
+    let decide = "no one answers during a run, so decide from the step's inputs";
+    let tree = Tree::new("question-no-route");
+    for contract in ["9", "12"] {
+        tree.check_under(Some(contract), "check-and-repair", &output, &[])
+            .names(&format!(
+                "check-and-repair: reply-asks-question: {question}: {decide}"
+            ));
+    }
+    let tree = version::tree("question-version");
+    for step in ["compare-versions", "prepare-candidate", "record-coverage"] {
+        version::check(&tree, step, &output, &[]).names(&format!(
+            "{step}: reply-asks-question: {question}: {decide}"
+        ));
+    }
 }
 
 /// A question result that asks a step the asking step doesn't route back to, adds another field,

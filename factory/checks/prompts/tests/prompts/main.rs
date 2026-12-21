@@ -155,6 +155,10 @@ const TESTS: &[harness::Test] = &[
         questions::question_result_passes_from_contract_9,
     ),
     (
+        "question_without_route_back_decides_from_inputs",
+        questions::question_without_route_back_decides_from_inputs,
+    ),
+    (
         "question_result_must_ask_through_a_route_back",
         questions::question_result_must_ask_through_a_route_back,
     ),
@@ -809,6 +813,10 @@ const TESTS: &[harness::Test] = &[
     (
         "failed_candidate_resolves_through_the_service_build",
         version_walk::failed_candidate_resolves_through_the_service_build,
+    ),
+    (
+        "listed_candidate_api_version_records_support",
+        version_walk::listed_candidate_api_version_records_support,
     ),
     (
         "resolution_gap_blocks_the_update",

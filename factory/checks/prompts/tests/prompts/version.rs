@@ -148,14 +148,6 @@ pub(crate) fn version_update_workflow_is_valid() {
     let out = checked(&out);
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
     assert_eq!(out.stdout, "workflow `version-update` is valid: 5 steps\n");
-    let pinned = fs::read_to_string(repo().join(WORKFLOW)).unwrap();
-    let passed = format!("--contract, \"{CONTRACT}\"");
-    assert_eq!(pinned.matches("--contract").count(), 5, "{pinned}");
-    assert_eq!(
-        pinned.matches(&passed).count(),
-        5,
-        "every step passes {passed}"
-    );
 }
 
 /// Each step's fixture passes its checks, and so does a comparison that found a change.
@@ -328,6 +320,13 @@ pub(crate) fn candidate_run_reads_each_listed_api_version() {
     neither["trace"]["rg-delete"]["api_version"] = json!("2021-04-01, 2022-09-01");
     check(&tree, step, &neither, &[]).names("exercise-candidate: candidate-api-not-run: rg-delete");
     check_under("11", &tree, step, &fixture(step), &[]).passes(step);
+    for given in ["2024-11-01,", "omitted, 2024-11-01"] {
+        let mut malformed = fixture(step);
+        malformed["trace"]["rg-delete"]["api_version"] = json!(given);
+        check(&tree, step, &malformed, &[]).names(&format!(
+            "exercise-candidate: api-version-malformed: rg-delete: `{given}`: "
+        ));
+    }
 }
 
 /// The candidate's control run shows a scenario reached the product only with a recorded

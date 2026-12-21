@@ -67,7 +67,8 @@
 //!   list or splitting it across scenarios keeps the coverage; a run that started under
 //!   contract 11 or earlier compares the whole `api_version` as one version. From contract 12
 //!   the version-update exercise-candidate check also proves a scenario at a candidate API
-//!   version when any version its traced case lists is one; a run that started under
+//!   version when any version its traced case lists is one, and fails a traced list with an
+//!   empty entry or `omitted` in it as `api-version-malformed`; a run that started under
 //!   contract 11 or earlier compares the whole `api_version`.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
@@ -81,7 +82,9 @@
 //!   `copilot-dispatch` writes when the agent's reply ends by asking the operator a question,
 //!   `{"reply_question": Q, ...}` with the same question asked at one of the step's route-back
 //!   pointers, such as `/needs_evidence/select-scope`. Any other shape fails as
-//!   `question-unroutable`. A question that a step it routes back to already answered, or
+//!   `question-unroutable`. A step with no route back has no one to ask, so under every
+//!   contract its question result fails as `reply-asks-question` and tells the agent to decide
+//!   from the step's inputs. A question that a step it routes back to already answered, or
 //!   recorded as a gap, in the input the check reads for that step fails as
 //!   `reply-asks-question`, naming the question and what that step found. The same holds for
 //!   each structured question in a step's route-back pointers, such as a scenarios or build

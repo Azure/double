@@ -215,6 +215,22 @@ fn ran_at(traced: &Value, apis: &[&Value], listed: bool) -> bool {
     }
 }
 
+/// The defect a traced case's API versions show: none was traced, from contract 12 its list is
+/// malformed as the scenarios check refuses one, or none of its versions is a candidate's.
+fn api_defect(id: &str, traced: &Value, apis: &[&Value], listed: bool) -> Option<Defect> {
+    if traced.is_null() {
+        return Some(defect("candidate-api-not-run", id));
+    }
+    if let Some(reason) = coverage::malformed(traced).filter(|_| listed) {
+        let given = text(traced, "api_version");
+        return Some(defect(
+            "api-version-malformed",
+            format!("{id}: `{given}`: {reason}"),
+        ));
+    }
+    (!ran_at(traced, apis, listed)).then(|| defect("candidate-api-not-run", id))
+}
+
 fn exercise(output: &Value, prepared: &Value, comparison: &Value, listed: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     if !prepared.is_null() && output["product"] != prepared["package"]["image"] {
@@ -243,9 +259,7 @@ fn exercise(output: &Value, prepared: &Value, comparison: &Value, listed: bool) 
         .collect();
     for id in &scenarios {
         let traced = &output["trace"][id];
-        if traced.is_null() || !ran_at(traced, &apis, listed) {
-            defects.push(defect("candidate-api-not-run", *id));
-        }
+        defects.extend(api_defect(id, traced, &apis, listed));
         let version = items(candidate, "clients")
             .iter()
             .find(|client| text(client, "package") == text(&traced["client"], "name"));

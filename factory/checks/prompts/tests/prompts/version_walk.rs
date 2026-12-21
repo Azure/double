@@ -221,6 +221,26 @@ pub(crate) fn failed_candidate_resolves_through_the_service_build() {
     assert_eq!(report["accepted"], true);
 }
 
+/// The workflow's own exercise-candidate validation accepts a candidate run whose traced case
+/// lists each API version its request sends, one of them the candidate's, so the run records
+/// support without returning to the comparison.
+pub(crate) fn listed_candidate_api_version_records_support() {
+    let walk = Walk::new("version-walk-listed", &[]);
+    let suite = fixture("prepare-candidate")["package"]["suite"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut report = fixture("exercise-candidate");
+    report["trace"]["rg-delete"]["api_version"] = json!("2022-09-01, 2024-11-01");
+    walk.suite(&suite, 0, &report);
+    let out = checked(&walk.run("rg-v4"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        walk.steps(),
+        ["compare-versions", "prepare-candidate", "record-coverage"]
+    );
+}
+
 /// A service build that returns a gap instead of a tested change stops the update before any
 /// coverage is recorded.
 pub(crate) fn resolution_gap_blocks_the_update() {
