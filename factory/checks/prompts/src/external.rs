@@ -92,6 +92,27 @@ pub(crate) fn unregistered(name: &str, provider: &str, registry: &Registry) -> O
     })
 }
 
+/// `provider-self` when select-scope gives `provider`, the provider of the scope operation `name`,
+/// as the service the run builds: an operation that service already serves isn't provided by
+/// another service.
+pub(crate) fn own(
+    name: &str,
+    provider: &str,
+    service: &str,
+    registry: &Registry,
+) -> Option<Defect> {
+    registry.is_self(provider, service).then(|| {
+        defect(
+            "provider-self",
+            format!(
+                "{name}: provided_by is {provider}, the service this run builds; an operation \
+                 the service under build already serves isn't provided by another service, so \
+                 leave provided_by out"
+            ),
+        )
+    })
+}
+
 /// `dependency-untraced` when discovery records a scope operation as a dependency without
 /// citing the page select-scope gives as the operation's `source`. Locations compare
 /// normalized, so the anchor and letter case don't matter.

@@ -206,6 +206,26 @@ pub(crate) fn dependency_is_left_to_its_provider() {
     ));
 }
 
+/// Select-scope refuses a `provided_by` that resolves to the service the run builds, by any of
+/// its registered names, because discovery can't record that operation as this service's or as
+/// another's, and only select-scope can change the label. Another registered provider passes.
+pub(crate) fn provider_must_not_be_the_service_under_build() {
+    let tree = Tree::new("provider-self");
+    for named in ["arm", "Azure Resource Manager", " azure resource manager "] {
+        tree.check("select-scope", &scope_with_token(Some(named)))
+            .names(&format!("select-scope: provider-self: {TOKEN}"));
+    }
+    tree.check("select-scope", &scope_with_token(Some("entra")))
+        .passes("select-scope");
+
+    let mut vault = vault_scope();
+    vault["operations"][1]["provided_by"] = json!("key-vault");
+    tree.check("select-scope", &vault)
+        .names(&format!("select-scope: provider-self: {KEYS}"));
+    tree.check("select-scope", &vault_scope())
+        .passes("select-scope");
+}
+
 /// Each `provided_by` resolves through the service registry by its short name, its name, or an
 /// alias: in the scope, in `external_operations`, and in `dependencies`. Any other name fails.
 pub(crate) fn provider_must_be_registered() {

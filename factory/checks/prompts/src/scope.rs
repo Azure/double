@@ -280,9 +280,12 @@ fn specification(discovery: &Value) -> Option<Defect> {
 }
 
 /// The scope's official route agrees with the experiences it records, each operation another
-/// service provides gives a registered service as its provider, and no two operations this
-/// service answers share a name, because scenarios name what they cover by name alone.
+/// service provides gives a registered service other than this one as its provider, and no two
+/// operations this service answers share a name, because scenarios name what they cover by name
+/// alone. A provider that is this service fails here, because discovery can record the operation
+/// neither as this service's nor as another's, and only this step can drop the label.
 pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
+    let service = text(scope, "service");
     let official = scope["official_implementation"].as_bool().unwrap_or(false);
     let chosen: Vec<&str> = items(scope, "experiences")
         .iter()
@@ -326,11 +329,9 @@ pub(crate) fn select(scope: &Value, registry: &Registry) -> Vec<Defect> {
                 ));
             }
         } else {
-            defects.extend(external::unregistered(
-                text(operation, "name"),
-                provider,
-                registry,
-            ));
+            let name = text(operation, "name");
+            defects.extend(external::unregistered(name, provider, registry));
+            defects.extend(external::own(name, provider, service, registry));
         }
     }
     defects
