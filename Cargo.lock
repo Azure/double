@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "azure-double"
-version = "0.1.0"
+version = "0.1.0-next.116"
 dependencies = [
  "arc-swap",
  "aws-lc-rs",
