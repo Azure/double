@@ -671,3 +671,11 @@ $ cargo xtask version
 ```
 
 A changed tracked file adds `.dirty`, such as `0.1.0-dev+3f2c9a1b4d5e.dirty`, and a checkout without Git prints `0.1.0-dev`. An `AZURE_DOUBLE_VERSION` that isn't the manifest's version or a development version of it stops the task with an error that names the variable.
+
+## cargo xtask verus
+
+This optional task verifies the [state store's write precondition](design/state-store.md#precondition-proof). [Prepare the pinned tools and run the proof offline](local-checks.md#verify-the-state-store-precondition). Ordinary builds and tests need no Verus installation.
+
+The task checks that only the [proof package](../crates/azure-double-state/verus/Cargo.toml) sets `package.metadata.verus.verify = true` outside `tests/`. Both the proof and the product must build the same library source. The task checks the proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus in a fresh target directory. It rejects a partial or empty result, a verifier error, a change to the inputs during the run or a result without a successful check of the executable `Precondition::check`. The separate `vstd` result and generated methods cannot establish that proof.
+
+On success the task exits with status 0. After the dependency report, the last line is JSON. `target` identifies the executable method, `verus` gives the verifier version, `verified` counts functions in the proof package, `errors` counts verification errors and `duration_ms` measures the verifier run in milliseconds, including dependencies. On failure the task exits with status 1 and prints the cause to standard error.

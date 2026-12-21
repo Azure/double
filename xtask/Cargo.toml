@@ -12,6 +12,8 @@ publish.workspace = true
 engine = []
 # Runs the benchmark end to end in its test, which continuous integration doesn't do.
 bench = []
+# Runs the proof and its negative controls with the pinned verifier.
+verus-tests = []
 
 [[test]]
 name = "hermetic_engine"

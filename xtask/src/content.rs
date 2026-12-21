@@ -269,7 +269,7 @@ fn exempt(root: &Path, scope: Scope, paths: &[String]) -> Result<HashSet<String>
 
 /// Returns the top directory of the repository that contains the current
 /// directory.
-fn repository() -> Result<PathBuf, Box<dyn Error>> {
+pub(crate) fn repository() -> Result<PathBuf, Box<dyn Error>> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .output()?;

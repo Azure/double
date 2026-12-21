@@ -37,9 +37,13 @@ const OPENING_DATABASE: &str = "Opening advisory database at '";
 /// the check finds a violation.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let root = workspace_root();
+    let manifest = manifest_path(args)?.unwrap_or_else(|| root.join("Cargo.toml"));
+    check(root, &manifest)
+}
+
+pub(crate) fn check(root: &Path, manifest: &Path) -> Result<(), Box<dyn Error>> {
     // The command runs in the manifest's directory, so a relative path would
     // no longer name the manifest there.
-    let manifest = manifest_path(args)?.unwrap_or_else(|| root.join("Cargo.toml"));
     let manifest = path::absolute(manifest)?;
     let directory = manifest
         .parent()
