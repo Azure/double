@@ -78,12 +78,17 @@ fn every_group_runs_in_a_container_of_its_own_without_a_network() {
     assert_eq!(
         calls(&scratch),
         [
+            format!(
+                "{start} npm run build && node --test --test-concurrency=1 $(ls tests/management/*.test.mjs | grep -v /accessibility.test.mjs)"
+            ),
+            format!(
+                "{start} npm run build && node --test --test-concurrency=1 tests/management/accessibility.test.mjs"
+            ),
             format!("{start} npm run build && npm run test:extensions"),
-            format!("{start} npm run build && npm run test:management"),
             format!("{start} npm run check:extensions-dist && npm run build && npm test"),
         ]
     );
-    for name in ["pages", "management", "extensions"] {
+    for name in ["pages", "management", "accessibility", "extensions"] {
         assert!(
             stdout.contains(&format!("The {name} group passed.")),
             "{stdout}"
@@ -108,14 +113,15 @@ fn every_group_runs_in_a_container_of_its_own_without_a_network() {
 fn one_failing_group_fails_the_script_and_the_others_still_report() {
     for (fail, failed) in [
         ("npm test", "pages"),
-        ("test:management", "management"),
+        ("grep -v", "management"),
+        ("management/accessibility.test.mjs", "accessibility"),
         ("test:extensions", "extensions"),
     ] {
         let (scratch, output) = run(&format!("fail-{failed}"), fail);
         let stdout = text(&output.stdout);
         assert_eq!(output.status.code(), Some(1), "{stdout}");
-        assert_eq!(calls(&scratch).len(), 3, "{stdout}");
-        for name in ["pages", "management", "extensions"] {
+        assert_eq!(calls(&scratch).len(), 4, "{stdout}");
+        for name in ["pages", "management", "accessibility", "extensions"] {
             let result = if name == failed { "failed" } else { "passed" };
             assert!(
                 stdout.contains(&format!("The {name} group {result}.")),
