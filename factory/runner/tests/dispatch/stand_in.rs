@@ -30,7 +30,8 @@
 //! - `"slot": [MS, ...]` waits that many milliseconds for each entry, as work queued for a
 //!   shared slot, and after each wait appends its length in seconds as a line to the file
 //!   `FACTORY_RUNNER_WAITS` names, as the slot's queue reports a wait. `"work": MS` then works
-//!   that many milliseconds before the answer goes on.
+//!   that many milliseconds before the answer goes on. `"claim": [SECONDS, ...]` first appends
+//!   those lines at once, as a program that reports waiting it never did.
 use serde_json::Value;
 use std::{
     env, fs,
@@ -80,17 +81,23 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     if answer["spawn"] == true {
         return spawn(script_path(&log));
     }
-    for wait in answer["slot"].as_array().into_iter().flatten() {
-        let wait = wait.as_u64().unwrap();
-        thread::sleep(Duration::from_millis(wait));
+    let report = |seconds: f64| {
         if let Some(waits) = env::var_os("FACTORY_RUNNER_WAITS") {
             let mut file = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(waits)
                 .unwrap();
-            writeln!(file, "{}", Duration::from_millis(wait).as_secs_f64()).unwrap();
+            writeln!(file, "{seconds}").unwrap();
         }
+    };
+    for claim in answer["claim"].as_array().into_iter().flatten() {
+        report(claim.as_f64().unwrap());
+    }
+    for wait in answer["slot"].as_array().into_iter().flatten() {
+        let wait = Duration::from_millis(wait.as_u64().unwrap());
+        thread::sleep(wait);
+        report(wait.as_secs_f64());
     }
     if let Some(work) = answer["work"].as_u64() {
         thread::sleep(Duration::from_millis(work));

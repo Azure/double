@@ -25,7 +25,7 @@ pub(super) enum Stopped {
     All,
     /// The tool stopped what still ran, and the rest had exited before it reached them.
     #[cfg_attr(
-        not(windows),
+        not(any(windows, test)),
         expect(
             dead_code,
             reason = "only `taskkill` reports processes that already exited"

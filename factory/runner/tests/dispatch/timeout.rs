@@ -102,6 +102,48 @@ pub(crate) fn work_past_the_time_limit_is_stopped_despite_slot_waits() {
     );
 }
 
+/// The dispatch program reports a one-second wait every second for twenty seconds, as an
+/// agent that claims it always waits. The limit, which the test shortens to two seconds,
+/// leaves out at most two seconds of waiting, so the runner stops the program at about four.
+pub(crate) fn reported_waits_extend_the_limit_at_most_once() {
+    let scratch = Scratch::new("slot-wait-cap");
+    scratch.minute("2");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "slot": vec![1000; 20], "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("capped", "5");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let status = scratch.status("capped");
+    let actual = status["repairs"][0]["actual"].as_str().unwrap();
+    assert!(actual.contains("not counting 2 of the"), "{actual}");
+    assert!(actual.contains("at most the limit again"), "{actual}");
+}
+
+/// The dispatch program reports 100 seconds of waiting as it starts, then works twenty
+/// seconds. A limit leaves out no more waiting than the program has run when the runner
+/// reads the report, so the runner stops it soon after the limit of four seconds, not four
+/// seconds later or 100.
+pub(crate) fn reported_waits_count_no_more_than_the_time_run() {
+    let scratch = Scratch::new("slot-wait-claim");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "claim": [100], "work": 20000, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("claimed", "5");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let status = scratch.status("claimed");
+    let actual = status["repairs"][0]["actual"].as_str().unwrap();
+    let counted: u64 = actual
+        .split("not counting ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("{actual}"));
+    assert!(counted < 4, "{actual}");
+    assert!(actual.contains("of the 100 seconds"), "{actual}");
+}
 /// The settings outside the range, each with the run it is tried on.
 const INVALID: [(&str, &str); 2] = [("0", "zero"), ("61", "sixty-one")];
 

@@ -78,6 +78,14 @@ const TESTS: &[harness::Test] = &[
         timeout::work_past_the_time_limit_is_stopped_despite_slot_waits,
     ),
     (
+        "reported_waits_extend_the_limit_at_most_once",
+        timeout::reported_waits_extend_the_limit_at_most_once,
+    ),
+    (
+        "reported_waits_count_no_more_than_the_time_run",
+        timeout::reported_waits_count_no_more_than_the_time_run,
+    ),
+    (
         "invalid_time_limit_leaves_a_new_run_id_free",
         timeout::invalid_time_limit_leaves_a_new_run_id_free,
     ),
