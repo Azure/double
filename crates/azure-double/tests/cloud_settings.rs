@@ -294,8 +294,8 @@ fn assert_azure_cli(settings: &Value, name: &str, resource_manager: &str, author
     );
 }
 
-/// The Azure PowerShell entry adds the environment, signs in without reading tenants, and reads
-/// subscriptions at an api-version Resource Manager serves.
+/// The Azure PowerShell entry adds the environment, signs in with no other switch, since Resource
+/// Manager serves the tenant and subscription lists the sign-in reads, and lists subscriptions.
 fn assert_azure_powershell(settings: &Value, name: &str, resource_manager: &str) {
     let powershell: Vec<&str> = settings["clients"]["azurePowerShell"]["commands"]
         .as_array()
@@ -309,18 +309,26 @@ fn assert_azure_powershell(settings: &Value, name: &str, resource_manager: &str)
     );
     assert!(powershell[0].contains(&format!("'{resource_manager}'")));
     assert_eq!(
-        powershell[1],
-        format!("Connect-AzAccount -Environment '{name}' -SkipContextPopulation")
-    );
-    assert!(
-        powershell[2].starts_with("Invoke-AzRestMethod -Method GET -Path '/subscriptions")
-            && powershell[2].contains("api-version=2022-12-01"),
-        "{powershell:?}"
+        powershell[1..],
+        [
+            format!("Connect-AzAccount -Environment '{name}'").as_str(),
+            "Get-AzSubscription"
+        ]
     );
     let note = settings["clients"]["azurePowerShell"]["note"]
         .as_str()
         .expect("a note");
-    assert!(note.contains("GET /tenants"), "{note}");
+    assert!(note.contains("needs no other switch"), "{note}");
+    for stale in [
+        "SkipContextPopulation",
+        "Invoke-AzRestMethod",
+        "doesn't serve",
+    ] {
+        assert!(
+            !settings.to_string().contains(stale),
+            "{stale} in {settings}"
+        );
+    }
 }
 
 /// Each SDK snippet names the instance and the public audience, and states the instance-discovery
@@ -418,7 +426,10 @@ fn a_wildcard_key_vault_origin_gives_its_dns_suffix_to_each_client() {
         suffix.starts_with("vault.azure-double.localhost:"),
         "{suffix}"
     );
-    assert_eq!(settings["keyVaultDnsSuffix"], suffix, "{settings}");
+    assert_eq!(
+        settings["vaultHostSuffix"], suffix,
+        "the wildcard origin's suffix is also where its vaults are: {settings}"
+    );
     let register = &settings["clients"]["azureCli"]["commands"][0];
     let arguments = register.as_array().expect("an argument array");
     let at = arguments
@@ -435,7 +446,7 @@ fn a_wildcard_key_vault_origin_gives_its_dns_suffix_to_each_client() {
     );
     let output = text(&printed(&instance, &state, false).stdout);
     assert!(
-        output.contains(&format!("Key Vault DNS suffix: {suffix}")),
+        output.contains(&format!("Vault host suffix: {suffix}")),
         "{output}"
     );
 }
@@ -452,10 +463,20 @@ fn the_default_gives_the_key_vault_dns_suffix_its_vaults_are_served_under() {
         .rsplit_once(':')
         .unwrap_or_else(|| panic!("a Key Vault port in {origin}"));
     let suffix = format!("vault.azure-double.localhost:{port}");
-    assert_eq!(settings["keyVaultDnsSuffix"], suffix.as_str(), "{settings}");
+    assert_eq!(settings["vaultHostSuffix"], suffix.as_str(), "{settings}");
+    assert_eq!(
+        settings["cloud"].get("keyVaultDnsSuffix"),
+        None,
+        "register passes a suffix only for a wildcard origin: {settings}"
+    );
+    assert_eq!(
+        settings.get("keyVaultDnsSuffix"),
+        None,
+        "one name per rule: {settings}"
+    );
     let output = text(&printed(&instance, &state, false).stdout);
     assert!(
-        output.contains(&format!("Key Vault DNS suffix: {suffix}")),
+        output.contains(&format!("Vault host suffix: {suffix}")),
         "{output}"
     );
 }

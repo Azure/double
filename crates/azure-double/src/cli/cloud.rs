@@ -81,7 +81,8 @@ Commands:
   settings    Print the settings each client needs to use the running instance: the root
               trust command for one shell, environment variables, the Azure CLI and Azure
               PowerShell commands, and a snippet for each of .NET, Python, JavaScript, Java,
-              and Go, with the gap each has. Changes nothing.
+              and Go, with the gap each has. On Windows, every line is for PowerShell.
+              Changes nothing.
 
 Options:
   --portal <url>
@@ -352,7 +353,7 @@ pub(super) fn run(
 ) -> io::Result<ExitCode> {
     match parse(None, args) {
         Ok(Some(request)) if request.command == Command::Settings => {
-            settings::run(&request, environment)
+            settings::run(&request, environment, Platform::current())
         }
         Ok(Some(request)) => change(&request, environment),
         Ok(None) => help(HELP),

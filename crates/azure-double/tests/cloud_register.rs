@@ -1071,36 +1071,29 @@ fn the_printed_settings_alone_configure_each_client_to_read_the_subscription() {
 
     the_printed_azure_cli_settings_read_the_subscription(&homes, &settings);
 
-    // Azure PowerShell: the environment it adds, the test's own service principal sign-in with
-    // the switch the settings' sign-in line gives, and the read the settings print.
+    // Azure PowerShell: the environment it adds, the settings' sign-in line with the test's own
+    // service principal and no other switch, and the subscription list the settings print.
     let commands: Vec<&str> = settings["clients"]["azurePowerShell"]["commands"]
         .as_array()
         .expect("commands")
         .iter()
         .map(setting)
         .collect();
-    let connect = commands[1];
-    assert!(connect.ends_with(" -SkipContextPopulation"), "{connect}");
     let read = homes.pwsh(
         &format!(
             "{add} | Out-Null; $credential = [pscredential]::new('{CLIENT}', \
              (ConvertTo-SecureString '{SECRET}' -AsPlainText -Force)); {connect} \
              -ServicePrincipal -Credential $credential -Tenant '{TENANT}' | Out-Null; \
-             $response = {list}; \"$($response.StatusCode) \
-             $((($response.Content | ConvertFrom-Json).value | ForEach-Object subscriptionId) \
-             -join ',')\"",
+             \"subscriptions: $(({list}).Id -join ',')\"",
             add = commands[0],
+            connect = commands[1],
             list = commands[2],
         ),
         &[("SSL_CERT_DIR", directories.as_str())],
     );
     assert_eq!(
-        read.lines()
-            .last()
-            .unwrap_or_default()
-            .split_whitespace()
-            .collect::<Vec<_>>(),
-        ["200", SUBSCRIPTION],
+        read.lines().last().unwrap_or_default(),
+        format!("subscriptions: {SUBSCRIPTION}"),
         "{read}"
     );
 }

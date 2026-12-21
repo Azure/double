@@ -6,29 +6,27 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use azure_double_keyvault::vault_host;
-use azure_double_tls::CERTIFICATE_FILE_NAME;
+use azure_double_provider::{Host, Origins};
+use azure_double_tls::{CERTIFICATE_FILE_NAME, powershell_string};
 use serde_json::{Map, Value, json};
 
 use super::super::certificate::state_directory;
 use super::super::client::azure_cli_environment;
 use super::super::management::DEFAULT_PORTAL;
-use super::{Registration, Request, cloud_profile, running_cloud};
+use super::{Platform, Registration, Request, cloud_profile, running_cloud};
 use crate::environment::Environment;
 
 /// The command that prints the root trust settings for one shell.
 const ROOT_TRUST: [&str; 3] = ["azure-double", "certificate", "env"];
 
-/// The line that applies [`ROOT_TRUST`] in this system's shell.
-const ROOT_TRUST_SHELL: &str = if cfg!(windows) {
-    "azure-double certificate env | Invoke-Expression"
-} else {
-    "eval \"$(azure-double certificate env)\""
-};
-
-/// The API version of the subscription read Azure PowerShell's settings print, the one Resource
-/// Manager serves.
-const SUBSCRIPTIONS_API_VERSION: &str = "2022-12-01";
+/// The line that applies [`ROOT_TRUST`] in `platform`'s shell: PowerShell on Windows, and a POSIX
+/// shell elsewhere.
+const fn root_trust_shell(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Windows => "azure-double certificate env | Invoke-Expression",
+        Platform::Linux | Platform::MacOs => "eval \"$(azure-double certificate env)\"",
+    }
+}
 
 const AZURE_CLI_NOTE: &str = "AZURE_CORE_INSTANCE_DISCOVERY=false lets the Azure CLI sign in \
      at Azure Double's authority. Turning instance discovery off also turns off authority \
@@ -38,11 +36,9 @@ const AZURE_CLI_NOTE: &str = "AZURE_CORE_INSTANCE_DISCOVERY=false lets the Azure
      command publishes; it replaces the bundle the Azure CLI trusts, so in this environment the \
      Azure CLI trusts only Azure Double.";
 
-const AZURE_POWERSHELL_NOTE: &str = "Az.Accounts 5.5.4 lists subscriptions at sign-in with API \
-     versions 2021-01-01 and 2016-06-01, which Resource Manager doesn't serve, so sign in with \
-     -SkipContextPopulation and read the subscription with Invoke-AzRestMethod at API version \
-     2022-12-01. The switch goes away once Resource Manager serves GET /tenants and the \
-     subscription list at those versions.";
+const AZURE_POWERSHELL_NOTE: &str = "Az.Accounts 5.5.4 needs no other switch: Resource Manager \
+     serves the tenant and subscription lists it reads at sign-in, so the sign-in fills the \
+     context and Get-AzSubscription lists the subscriptions.";
 
 const SDK_GAP: &str = "Gap: the Azure Identity credential reads the authority from \
      AZURE_AUTHORITY_HOST, and before it signs in at an authority it doesn't know, it asks \
@@ -59,7 +55,11 @@ struct Snippet {
 }
 
 /// Runs `cloud settings`.
-pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<ExitCode> {
+pub(super) fn run(
+    request: &Request,
+    environment: &Environment,
+    platform: Platform,
+) -> io::Result<ExitCode> {
     let portal = request.portal.as_deref().unwrap_or(DEFAULT_PORTAL);
     let (status, registration) = match running_cloud(
         portal,
@@ -84,8 +84,9 @@ pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<Ex
         cloud: status["cloud"].clone(),
         endpoints: status["endpoints"].as_object().cloned().unwrap_or_default(),
         registration: &registration,
-        key_vault_dns_suffix: key_vault_dns_suffix(&status),
+        vault_host_suffix: vault_host_suffix(&status),
         root_bundle,
+        platform,
     };
     let mut stdout = io::stdout().lock();
     if request.json {
@@ -97,23 +98,17 @@ pub(super) fn run(request: &Request, environment: &Environment) -> io::Result<Ex
     Ok(ExitCode::SUCCESS)
 }
 
-/// The Key Vault DNS suffix of the instance whose status is `status`: the parent of the host the
-/// Key Vault provider serves each vault at, from its own [`vault_host`], with the Key Vault
-/// listener's port.
-fn key_vault_dns_suffix(status: &Value) -> Option<String> {
+/// The name each vault's host is a label under in the instance whose status is `status`, as the
+/// provider's [`Origins::vault_host_suffix`] derives it from the Key Vault origin and the cloud.
+/// It's the status's `cloud.keyVaultDnsSuffix` when that's set, which is only for a wildcard Key
+/// Vault origin, the one suffix `cloud register` passes; under any other origin it's where the
+/// Key Vault provider serves each vault created through Resource Manager.
+fn vault_host_suffix(status: &Value) -> Option<String> {
     let cloud = cloud_profile(status)?;
     let origin = status["endpoints"]["keyVault"].as_str()?;
-    let host = vault_host(&cloud, "");
-    let parent = host.strip_prefix('.').unwrap_or(&host);
-    let authority = origin
-        .split_once("://")
-        .map_or(origin, |(_, rest)| rest)
-        .split('/')
-        .next()?;
-    Some(match authority.rsplit_once(':') {
-        Some((_, port)) if port.parse::<u16>().is_ok() => format!("{parent}:{port}"),
-        _ => parent.to_owned(),
-    })
+    Origins::new(vec![(Host::KeyVault, origin.to_owned())])
+        .with_cloud(cloud)
+        .vault_host_suffix()
 }
 
 /// What the running instance serves, and where the installation root's certificate is.
@@ -124,12 +119,14 @@ struct Settings<'a> {
     cloud: Value,
     endpoints: Map<String, Value>,
     registration: &'a Registration,
-    /// The name every vault created through Resource Manager is a label under, with the Key Vault
-    /// listener's port.
-    key_vault_dns_suffix: Option<String>,
+    /// The name every vault's host is a label under, with the Key Vault listener's port when it
+    /// isn't the scheme's default.
+    vault_host_suffix: Option<String>,
     /// The file `certificate env` publishes the root certificate in, when Azure Double has a
     /// state directory.
     root_bundle: Option<String>,
+    /// The system whose shell the text's lines are for.
+    platform: Platform,
 }
 
 impl Settings<'_> {
@@ -151,14 +148,11 @@ impl Settings<'_> {
     }
 
     fn azure_powershell_commands(&self) -> Vec<String> {
-        let name = azure_double_tls::powershell_string(&self.registration.name);
+        let name = powershell_string(&self.registration.name);
         vec![
             self.registration.add_az_environment(),
-            format!("Connect-AzAccount -Environment {name} -SkipContextPopulation"),
-            format!(
-                "Invoke-AzRestMethod -Method GET -Path \
-                 '/subscriptions?api-version={SUBSCRIPTIONS_API_VERSION}'"
-            ),
+            format!("Connect-AzAccount -Environment {name}"),
+            "Get-AzSubscription".to_owned(),
         ]
     }
 
@@ -260,9 +254,9 @@ impl Settings<'_> {
             "addressing": self.addressing,
             "cloud": self.cloud,
             "endpoints": self.endpoints,
-            "keyVaultDnsSuffix": self.key_vault_dns_suffix,
+            "vaultHostSuffix": self.vault_host_suffix,
             "environment": variables(self.environment()),
-            "rootTrust": { "command": ROOT_TRUST, "shell": ROOT_TRUST_SHELL },
+            "rootTrust": { "command": ROOT_TRUST, "shell": root_trust_shell(self.platform) },
             "clients": clients,
         })
     }
@@ -285,25 +279,28 @@ impl Settings<'_> {
                 }
             }
         };
-        section("Root trust, for one shell:", &[ROOT_TRUST_SHELL.to_owned()]);
+        section(
+            "Root trust, for one shell:",
+            &[root_trust_shell(self.platform).to_owned()],
+        );
         section(
             "Environment, for every client:",
-            &assignments(self.environment()),
+            &assignments(self.platform, self.environment()),
         );
         let mut services: Vec<String> = self
             .endpoints
             .iter()
             .map(|(service, origin)| format!("{service}: {}", origin.as_str().unwrap_or_default()))
             .collect();
-        if let Some(suffix) = &self.key_vault_dns_suffix {
-            services.push(format!("Key Vault DNS suffix: {suffix}"));
+        if let Some(suffix) = &self.vault_host_suffix {
+            services.push(format!("Vault host suffix: {suffix}"));
         }
         section("Service addresses:", &services);
-        let mut azure_cli = assignments(self.azure_cli_environment());
+        let mut azure_cli = assignments(self.platform, self.azure_cli_environment());
         azure_cli.extend(
             self.azure_cli_commands()
                 .iter()
-                .map(|command| shell_command(command)),
+                .map(|command| shell_command(self.platform, command)),
         );
         azure_cli.push(
             "Or register and select the cloud in one command that records its undo:".to_owned(),
@@ -324,26 +321,36 @@ impl Settings<'_> {
     }
 }
 
-/// `NAME=value` lines.
-fn assignments(variables: Vec<(&str, String)>) -> Vec<String> {
+/// A line that sets each variable in `platform`'s shell: `$env:NAME = 'value'` in PowerShell on
+/// Windows, and `NAME=value` elsewhere.
+fn assignments(platform: Platform, variables: Vec<(&str, String)>) -> Vec<String> {
     variables
         .into_iter()
-        .map(|(name, value)| format!("{name}={value}"))
+        .map(|(name, value)| match platform {
+            Platform::Windows => format!("$env:{name} = {}", powershell_string(&value)),
+            Platform::Linux | Platform::MacOs => format!("{name}={value}"),
+        })
         .collect()
 }
 
-/// `command` as a POSIX shell runs it, with each argument that holds a character the shell
-/// reads specially in single quotes.
-fn shell_command(command: &[String]) -> String {
+/// `command` as `platform`'s shell runs it, with each argument that holds a character the shell
+/// reads specially in single quotes: PowerShell's on Windows, and a POSIX shell's elsewhere.
+fn shell_command(platform: Platform, command: &[String]) -> String {
+    let plain = match platform {
+        Platform::Windows => "-_./:=",
+        Platform::Linux | Platform::MacOs => "-_./:=,+@%",
+    };
     command
         .iter()
         .map(|argument| {
             if !argument.is_empty()
-                && argument.chars().all(|character| {
-                    character.is_ascii_alphanumeric() || "-_./:=,+@%".contains(character)
-                })
+                && argument
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || plain.contains(character))
             {
                 argument.clone()
+            } else if platform == Platform::Windows {
+                powershell_string(argument)
             } else {
                 format!("'{}'", argument.replace('\'', "'\\''"))
             }
@@ -358,10 +365,74 @@ mod tests {
 
     #[test]
     fn an_argument_a_shell_reads_specially_is_quoted() {
-        let command = ["az", "--name", "it's", "a b", "https://localhost:7401/"].map(str::to_owned);
+        let command = [
+            "az",
+            "--name",
+            "it's",
+            "a b",
+            "https://localhost:7401/",
+            "a,b",
+        ]
+        .map(str::to_owned);
         assert_eq!(
-            shell_command(&command),
-            "az --name 'it'\\''s' 'a b' https://localhost:7401/"
+            shell_command(Platform::Linux, &command),
+            "az --name 'it'\\''s' 'a b' https://localhost:7401/ a,b"
         );
+        assert_eq!(
+            shell_command(Platform::Windows, &command),
+            "az --name 'it''s' 'a b' https://localhost:7401/ 'a,b'",
+            "PowerShell doubles a quote and quotes its array operator"
+        );
+    }
+
+    #[test]
+    fn the_windows_text_is_all_powershell() {
+        let registration = Registration {
+            name: "AzureDouble".to_owned(),
+            resource_manager: "https://localhost:7401/".to_owned(),
+            authority: "https://localhost:7402".to_owned(),
+            audience: "https://management.core.windows.net/".to_owned(),
+            graph: "https://localhost:7403/".to_owned(),
+            key_vault_suffix: None,
+        };
+        let settings = |platform| Settings {
+            portal: "http://127.0.0.1:7400/",
+            addressing: "localhost",
+            cloud: Value::Null,
+            endpoints: Map::new(),
+            registration: &registration,
+            vault_host_suffix: None,
+            root_bundle: Some(r"C:\state\azure-double\root.pem".to_owned()),
+            platform,
+        };
+        let windows = settings(Platform::Windows).to_text();
+        for line in [
+            "  azure-double certificate env | Invoke-Expression\n",
+            "  $env:AZURE_AUTHORITY_HOST = 'https://localhost:7402'\n",
+            "  $env:AZURE_CORE_INSTANCE_DISCOVERY = 'false'\n",
+            "  $env:REQUESTS_CA_BUNDLE = 'C:\\state\\azure-double\\root.pem'\n",
+            "  az cloud set --name AzureDouble\n",
+            "  Connect-AzAccount -Environment 'AzureDouble'\n",
+        ] {
+            assert!(windows.contains(line), "{line:?} in {windows}");
+        }
+        for posix in [
+            "eval ",
+            "\n  AZURE_AUTHORITY_HOST=",
+            "\n  AZURE_CORE_INSTANCE_DISCOVERY=false\n",
+            "\n  REQUESTS_CA_BUNDLE=",
+        ] {
+            assert!(!windows.contains(posix), "{posix:?} in {windows}");
+        }
+        let linux = settings(Platform::Linux).to_text();
+        assert!(
+            linux.contains("  AZURE_AUTHORITY_HOST=https://localhost:7402\n"),
+            "{linux}"
+        );
+        assert!(
+            linux.contains("  eval \"$(azure-double certificate env)\"\n"),
+            "{linux}"
+        );
+        assert!(!windows.contains("SkipContextPopulation"), "{windows}");
     }
 }
