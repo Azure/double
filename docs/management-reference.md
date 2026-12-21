@@ -33,8 +33,6 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double devops pipeline run complete` | `POST /api/management/devops/pipelines/{organization}/{projectId}/{pipelineId}/runs/{runId}/complete` | yes |
 | `azure-double key vault configure` | `PUT /api/management/key-vault/configuration` | yes |
 | `azure-double key vault show` | `GET /api/management/key-vault/configuration` | no |
-| `azure-double managed identity configure` | `PUT /api/management/managed-identity/configuration` | yes |
-| `azure-double managed identity show` | `GET /api/management/managed-identity/configuration` | no |
 | `azure-double mail list` | `GET /api/management/mail/{address}/messages` | no |
 | `azure-double mail show` | `GET /api/management/mail/{address}/messages/{id}` | no |
 | `azure-double mail read` | `POST /api/management/mail/{address}/messages/{id}/read` | yes |
@@ -42,6 +40,8 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double mail address list` | `GET /api/management/mail/addresses` | no |
 | `azure-double mail import` | `POST /api/management/mail` | yes |
 | `azure-double mail export` | `GET /api/management/mail` | no |
+| `azure-double managed identity configure` | `PUT /api/management/managed-identity/configuration` | yes |
+| `azure-double managed identity show` | `GET /api/management/managed-identity/configuration` | no |
 | `azure-double monitor activity-log list` | `GET /api/management/monitor/activity-log` | no |
 | `azure-double fault list` | `GET /api/management/faults` | no |
 | `azure-double fault show` | `GET /api/management/faults/{name}` | no |
@@ -496,37 +496,6 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | --- | --- | --- |
 | `document` | object | The local vault's tenant, authority, grants and `vaultName`, the one vault name the instance serves; `vaultName` is required under a wildcard Key Vault origin. |
 
-## `azure-double managed identity configure`
-
-Configure the local managed identity host.
-
-- Request: `PUT /api/management/managed-identity/configuration`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--document <file>` | `document` | body | object | yes | The tenant and managed identities assigned to the local host. |
-
-Returns one JSON object with these fields, and its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `document` | object | The tenant and managed identities assigned to the local host. |
-
-## `azure-double managed identity show`
-
-Show the local managed identity host configuration.
-
-- Request: `GET /api/management/managed-identity/configuration`
-- Changes state: no
-- Input: none
-
-Returns one JSON object with these fields, and its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `document` | object | The tenant and managed identities assigned to the local host. |
-
 ## `azure-double mail list`
 
 List the messages in an inbox, newest first, in pages.
@@ -673,6 +642,37 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | Field | Type | Description |
 | --- | --- | --- |
 | `inboxes` | array | A JSON array of every inbox with its messages. The whole reply is a mail document, so 'azure-double mail export --output json' output imports as it is, unless it is too large to import: an import takes at most 16 MiB, wrapper included, and an export that would not fit is refused with 413 TooLarge. |
+
+## `azure-double managed identity configure`
+
+Configure the local managed identity host.
+
+- Request: `PUT /api/management/managed-identity/configuration`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--document <file>` | `document` | body | object | yes | The tenant and managed identities assigned to the local host. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `document` | object | The tenant and managed identities assigned to the local host. |
+
+## `azure-double managed identity show`
+
+Show the local managed identity host configuration.
+
+- Request: `GET /api/management/managed-identity/configuration`
+- Changes state: no
+- Input: none
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `document` | object | The tenant and managed identities assigned to the local host. |
 
 ## `azure-double monitor activity-log list`
 
