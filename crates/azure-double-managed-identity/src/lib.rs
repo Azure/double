@@ -96,22 +96,6 @@ impl ManagedIdentity {
         )
     }
 
-    fn not_implemented(call: &Call<'_>) -> Response {
-        Self::response(
-            StatusCode::NOT_IMPLEMENTED,
-            &json!({
-                "error": {
-                    "code": "NotImplemented",
-                    "message": format!(
-                        "Azure Double doesn't emulate {} {}.",
-                        call.request.method(),
-                        call.request.uri().path()
-                    ),
-                }
-            }),
-        )
-    }
-
     fn query(call: &Call<'_>, name: &str) -> Option<String> {
         call.request
             .uri()
@@ -149,7 +133,10 @@ impl ManagedIdentity {
             .get("host")
             .map(|entry| (*entry.value).clone())
         else {
-            return Self::not_implemented(call);
+            return Self::error(
+                StatusCode::BAD_REQUEST,
+                "The managed identity host is not configured.",
+            );
         };
         let Some(resource) = Self::query(call, "resource") else {
             return Self::error(
