@@ -20,7 +20,7 @@ steps:
     agent: Quinn
     inputs: [service, candidate, tested]
     output_schema: schemas/comparison.schema.json
-    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, compare-versions, --output, "{output}", --contract, "3", --input, candidate, "{input:candidate}", --input, tested, "{input:tested}"]
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, compare-versions, --output, "{output}", --contract, "12", --input, candidate, "{input:candidate}", --input, tested, "{input:tested}"]
     transitions:
       success: prepare-candidate
       failure: compare-versions
@@ -37,7 +37,7 @@ steps:
     agent: Harper
     inputs: [compare-versions, tested]
     output_schema: schemas/candidate.schema.json
-    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, prepare-candidate, --output, "{output}", --contract, "3", --input, compare-versions, "{input:compare-versions}", --input, tested, "{input:tested}"]
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, prepare-candidate, --output, "{output}", --contract, "12", --input, compare-versions, "{input:compare-versions}", --input, tested, "{input:tested}"]
     transitions: { success: exercise-candidate, failure: prepare-candidate }
     limits: { attempts: 3, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
@@ -50,7 +50,7 @@ steps:
     command: [prompts, --run-acceptance, --evaluation, "{input:prepare-candidate}"]
     inputs: [prepare-candidate, compare-versions]
     output_schema: schemas/acceptance.schema.json
-    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, exercise-candidate, --output, "{output}", --contract, "3", --input, prepare-candidate, "{input:prepare-candidate}", --input, compare-versions, "{input:compare-versions}"]
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, exercise-candidate, --output, "{output}", --contract, "12", --input, prepare-candidate, "{input:prepare-candidate}", --input, compare-versions, "{input:compare-versions}"]
     checks: [candidate]
     transitions: { success: record-coverage, failure: compare-versions }
     limits: { attempts: 3, minutes: 90, spending: 0 }
@@ -64,7 +64,7 @@ steps:
     workflow: service-build
     inputs: [service, compare-versions, target-base, references]
     output_schema: schemas/service-result.schema.json
-    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, resolve-difference, --output, "{output}", --contract, "3", --input, compare-versions, "{input:compare-versions}"]
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, resolve-difference, --output, "{output}", --contract, "12", --input, compare-versions, "{input:compare-versions}"]
     transitions:
       success: prepare-candidate
       failure: blocked
@@ -81,7 +81,7 @@ steps:
     agent: Ainsley
     inputs: [compare-versions, prepare-candidate, exercise-candidate, tested]
     output_schema: schemas/support.schema.json
-    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, record-coverage, --output, "{output}", --contract, "3", --input, compare-versions, "{input:compare-versions}", --input, prepare-candidate, "{input:prepare-candidate}", --input, exercise-candidate, "{input:exercise-candidate}", --input, tested, "{input:tested}"]
+    validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, record-coverage, --output, "{output}", --contract, "12", --input, compare-versions, "{input:compare-versions}", --input, prepare-candidate, "{input:prepare-candidate}", --input, exercise-candidate, "{input:exercise-candidate}", --input, tested, "{input:tested}"]
     checks: [coverage]
     transitions: { success: complete, failure: record-coverage }
     limits: { attempts: 3, minutes: 60, spending: 15 }

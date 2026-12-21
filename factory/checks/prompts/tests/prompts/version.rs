@@ -97,14 +97,29 @@ fn inputs_of(step: &str) -> &'static [&'static str] {
     }
 }
 
-/// Checks `output` as `step`'s output, with `inputs` replacing the step's fixture inputs.
+/// The step contract the workflow's validations pass.
+const CONTRACT: &str = "12";
+
+/// Checks `output` as `step`'s output under the workflow's contract, with `inputs` replacing
+/// the step's fixture inputs.
 pub(crate) fn check(tree: &Tree, step: &str, output: &Value, inputs: &[(&str, &Value)]) -> Checked {
+    check_under(CONTRACT, tree, step, output, inputs)
+}
+
+/// Checks `output` as `step`'s output under `contract`.
+fn check_under(
+    contract: &str,
+    tree: &Tree,
+    step: &str,
+    output: &Value,
+    inputs: &[(&str, &Value)],
+) -> Checked {
     let output = tree.write(step, output).display().to_string();
     let mut args: Vec<String> = ["--workflow", WORKFLOW, "--step", step, "--output", &output]
         .into_iter()
         .map(str::to_owned)
         .collect();
-    args.extend(["--contract".to_owned(), "3".to_owned()]);
+    args.extend(["--contract".to_owned(), contract.to_owned()]);
     for name in inputs_of(step) {
         let value = inputs
             .iter()
@@ -288,6 +303,30 @@ pub(crate) fn candidate_run_uses_the_candidate_client() {
     let mut failed = fixture(step);
     failed["scenarios"][4]["outcome"] = json!("failed");
     check(&tree, step, &failed, &[]).names("exercise-candidate: scenario-not-passed: rg-delete");
+}
+
+/// From contract 12 a case's `api_version` lists each version its request sends, and the
+/// candidate run proves the candidate API when any listed version is one the candidate names.
+/// Contract 11 and earlier compare the whole `api_version` as one version.
+pub(crate) fn candidate_run_reads_each_listed_api_version() {
+    let tree = tree("version-api-list");
+    let step = "exercise-candidate";
+    let mut both = fixture(step);
+    both["trace"]["rg-delete"]["api_version"] = json!("2022-09-01, 2024-11-01");
+    check(&tree, step, &both, &[]).passes(step);
+    check_under("11", &tree, step, &both, &[])
+        .names("exercise-candidate: candidate-api-not-run: rg-delete");
+    let mut neither = fixture(step);
+    neither["trace"]["rg-delete"]["api_version"] = json!("2021-04-01, 2022-09-01");
+    check(&tree, step, &neither, &[]).names("exercise-candidate: candidate-api-not-run: rg-delete");
+    check_under("11", &tree, step, &fixture(step), &[]).passes(step);
+    for given in ["2024-11-01,", "omitted, 2024-11-01"] {
+        let mut malformed = fixture(step);
+        malformed["trace"]["rg-delete"]["api_version"] = json!(given);
+        check(&tree, step, &malformed, &[]).names(&format!(
+            "exercise-candidate: api-version-malformed: rg-delete: `{given}`: "
+        ));
+    }
 }
 
 /// The candidate's control run shows a scenario reached the product only with a recorded

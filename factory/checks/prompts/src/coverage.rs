@@ -25,7 +25,8 @@ fn entries(case: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// The versions a case's `api_version` lists, in order: each nonempty entry, `omitted` kept.
-/// Coverage and the rerun comparison both read a case's versions through it.
+/// Coverage, the rerun comparison, and the version-update candidate run read a case's versions
+/// through it.
 pub(crate) fn listed(case: &Value) -> impl Iterator<Item = &str> {
     entries(case).filter(|version| !version.is_empty())
 }
@@ -39,8 +40,9 @@ fn sent(case: &Value) -> impl Iterator<Item = &str> {
 
 /// Why a case's `api_version` doesn't name the versions its request sends: a comma-separated
 /// entry is empty, as in `,` or `7.4,`, or `omitted` appears in a list rather than alone. The
-/// pack schema accepts both as nonblank text, and `sent` would read them as fewer versions.
-fn malformed(case: &Value) -> Option<&'static str> {
+/// pack schema accepts both as nonblank text, and `sent` would read them as fewer versions. The
+/// version-update candidate run refuses a traced case's list the same way.
+pub(crate) fn malformed(case: &Value) -> Option<&'static str> {
     let entries: Vec<&str> = entries(case).collect();
     if entries.iter().any(|entry| entry.is_empty()) {
         Some("an entry is empty; list each version the request sends, separated by commas")

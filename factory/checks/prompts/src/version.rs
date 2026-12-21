@@ -1,7 +1,7 @@
 //! The rules a schema can't state for the version-update workflow's steps: each output against
 //! the versions it was given, the tested run's published result, and the candidate run.
 use crate::{
-    Defect, defect, schema,
+    Defect, coverage, defect, schema,
     scope::{items, text},
 };
 use serde_json::{Map, Value, json};
@@ -39,6 +39,7 @@ pub(crate) fn check<'v>(
             output,
             input("prepare-candidate").unwrap_or(&none),
             comparison,
+            contract >= 12,
         ),
         "resolve-difference" => resolved(output, comparison),
         "record-coverage" => record(
@@ -203,7 +204,34 @@ fn prepare(output: &Value, comparison: &Value, tested: &Value) -> Vec<Defect> {
     defects
 }
 
-fn exercise(output: &Value, prepared: &Value, comparison: &Value) -> Vec<Defect> {
+/// Whether a traced case ran at a candidate API version. From contract 12 (`listed`) a case's
+/// `api_version` lists each version its request sends, and any one of them counts; before it
+/// the whole `api_version` is one version.
+fn ran_at(traced: &Value, apis: &[&Value], listed: bool) -> bool {
+    if listed {
+        coverage::listed(traced).any(|version| apis.iter().any(|api| *api == version))
+    } else {
+        apis.contains(&&traced["api_version"])
+    }
+}
+
+/// The defect a traced case's API versions show: none was traced, from contract 12 its list is
+/// malformed as the scenarios check refuses one, or none of its versions is a candidate's.
+fn api_defect(id: &str, traced: &Value, apis: &[&Value], listed: bool) -> Option<Defect> {
+    if traced.is_null() {
+        return Some(defect("candidate-api-not-run", id));
+    }
+    if let Some(reason) = coverage::malformed(traced).filter(|_| listed) {
+        let given = text(traced, "api_version");
+        return Some(defect(
+            "api-version-malformed",
+            format!("{id}: `{given}`: {reason}"),
+        ));
+    }
+    (!ran_at(traced, apis, listed)).then(|| defect("candidate-api-not-run", id))
+}
+
+fn exercise(output: &Value, prepared: &Value, comparison: &Value, listed: bool) -> Vec<Defect> {
     let mut defects = Vec::new();
     if !prepared.is_null() && output["product"] != prepared["package"]["image"] {
         defects.push(defect(
@@ -231,9 +259,7 @@ fn exercise(output: &Value, prepared: &Value, comparison: &Value) -> Vec<Defect>
         .collect();
     for id in &scenarios {
         let traced = &output["trace"][id];
-        if traced.is_null() || !apis.contains(&&traced["api_version"]) {
-            defects.push(defect("candidate-api-not-run", *id));
-        }
+        defects.extend(api_defect(id, traced, &apis, listed));
         let version = items(candidate, "clients")
             .iter()
             .find(|client| text(client, "package") == text(&traced["client"], "name"));

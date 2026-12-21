@@ -16,9 +16,10 @@ use std::path::Path;
 const QUESTION: &str = "reply-asks-question";
 
 /// The defects of `output` when it is a question result, or `None` when it isn't one. Before
-/// contract 9 a question result fails as `reply-asks-question`, as the reply it came from did.
-/// From contract 9 it passes when it asks its one question through one of the step's route backs,
-/// and fails as `reply-asks-question` when a step it routes back to already answered the
+/// contract 9, and under any contract for a step with no route back, a question result fails as
+/// `reply-asks-question`, as the reply it came from did. From contract 9 a step that routes back
+/// passes a question result when it asks its one question through one of its route backs, and
+/// fails it as `reply-asks-question` when a step it routes back to already answered the
 /// question or recorded a gap for it, so a repeated question names what the loop found.
 pub(crate) fn asked<'v>(
     output: &Value,
@@ -31,16 +32,22 @@ pub(crate) fn asked<'v>(
         return Ok(None);
     };
     let question = asked.as_str().unwrap_or_default().trim();
-    if contract < 9 {
-        return Ok(Some(vec![defect(
+    let unanswered = || {
+        Ok(Some(vec![defect(
             QUESTION,
             format!(
                 "{question}: no one answers during a run, so decide from the step's inputs and \
                  instructions, and return the step's result"
             ),
-        )]));
+        )]))
+    };
+    if contract < 9 {
+        return unanswered();
     }
     let routes = workflow::route_backs(workflow, step)?;
+    if routes.is_empty() {
+        return unanswered();
+    }
     let asks_one = routes
         .iter()
         .any(|(_, when)| !question.is_empty() && asks_at(output, question, when));
