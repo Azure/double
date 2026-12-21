@@ -159,6 +159,7 @@ dependencies = [
  "azure-double-bearer",
  "azure-double-directory",
  "azure-double-provider",
+ "azure-double-state",
  "serde_json",
  "time",
 ]

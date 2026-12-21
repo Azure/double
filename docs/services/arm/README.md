@@ -1,6 +1,6 @@
 # Azure Resource Manager
 
-Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), to [list tenants](#list-tenants), and to [sign in with the Azure CLI](#sign-in-with-the-azure-cli). Registration changes the CLI configuration. It does not sign you in or create any resources. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](#key-vault-vaults).
+Use the [Azure Resource Manager](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview) listener to register Azure Double as a cloud with the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/manage-clouds-azure-cli) to [read a subscription](#read-a-subscription) by ID, to [list subscriptions](#list-subscriptions), to [list tenants](#list-tenants), to [sign in with the Azure CLI](#sign-in-with-the-azure-cli), and to work with [resource groups](#create-and-read-resource-groups). Registration changes the CLI configuration. It does not sign you in or create any resources. With a Resource Manager token, you can also [create, read and delete Key Vault vaults](#key-vault-vaults).
 
 ## Register a local cloud
 
@@ -189,6 +189,63 @@ Contoso Test  AzureDouble  f0c2d8a4-6c1e-4a52-9a43-2a4b0d1c7e01  975b7a10-c962-4
 
 For a tenant without subscriptions, add `--allow-no-subscriptions` to `az login`. The separate `AZURE_CONFIG_DIR` keeps your own Azure CLI profile unchanged. Remove that folder to forget the sign-in.
 
+## Create and read resource groups
+
+Use [Resource Groups - Create Or Update](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2024-11-01) and [Resource Groups - Get](https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/get?view=rest-resources-2024-11-01) at `api-version=2024-11-01`, the version Azure CLI 2.94.1 sends, on `/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}`. The groups live in memory for the life of the instance, so a restart starts with none. The [resource-group code](../../../crates/azure-double-arm/src/resource_groups.rs) checks each request in this order, and the first check that fails answers it:
+
+1. The `api-version`: a repeated, bare or other version than `2024-11-01` gets Azure Double's `501`, before any other check.
+2. The bearer token, checked as the [subscription read](#read-a-subscription) checks it. A missing token, an expired token or another tenant's subscription gets the `401` answer the subscription read sends. For group paths that answer is inferred and unverified: no recording shows a `401` on a group path, and Azure Double applies the same check because Resource Manager [authenticates each request before it forwards it](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview#consistent-management-layer), whatever the path. A token refusal with no published answer for this path gets `501` and never reaches the authorization point.
+3. When the token check and the `api-version` check both fail, `501` wins: a refused token together with a missing `api-version` gets Azure Double's `501`, not a `401` or a `400`, because no published response shows which error comes first.
+4. The [authorization point](../../providers.md#ask-the-authorization-point) decides on `Microsoft.Resources/subscriptions/resourceGroups/write` or `/read` on the group. The standard authorizer keeps the token check's verdict and checks no Azure role assignments.
+5. A missing `api-version` gets `400 MissingApiVersionParameter`.
+6. A subscription the caller's tenant doesn't hold gets `404 SubscriptionNotFound`.
+7. The subscription's state: a write to a `Disabled` subscription gets `409 ReadOnlyDisabledSubscription`.
+
+With a token from the [subscription read](#read-a-subscription) steps, create a group and read it. Set `subscription` to the ID of a subscription you imported:
+
+```bash
+arm=http://localhost:7401
+subscription=aaaaaaaa-0000-4000-8000-000000000001
+group="$arm/subscriptions/$subscription/resourcegroups/demo?api-version=2024-11-01"
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -H 'Content-Type: application/json' -X PUT -d '{"location":"westus","tags":{"env":"test"}}' -w '\nHTTP %{http_code}\n' "$group"
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -w '\nHTTP %{http_code}\n' "$group"
+```
+
+The create returns `201` and the group; the read returns `200` and the same group:
+
+```console
+{"id":"/subscriptions/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/demo","location":"westus","name":"demo","properties":{"provisioningState":"Succeeded"},"tags":{"env":"test"},"type":"Microsoft.Resources/resourceGroups"}
+HTTP 201
+```
+
+A create of the same group in another location returns `409`, and the group keeps its location:
+
+```bash
+printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -H 'Content-Type: application/json' -X PUT -d '{"location":"westindia"}' -w '\nHTTP %{http_code}\n' "$group"
+```
+
+```console
+{"error":{"code":"InvalidResourceGroupLocation","message":"Invalid resource group location 'westindia'. The Resource group already exists in location 'westus'."}}
+HTTP 409
+```
+
+| Request | Answer |
+| --- | --- |
+| A create of a new group | `201` with `id`, `name`, `type`, `location`, `properties.provisioningState` `Succeeded`, and the sent `tags` and `managedBy` |
+| A create of an existing group in its location | `200` with the group; the sent `tags` and `managedBy` replace the stored ones |
+| A create of an existing group in another location | `409 InvalidResourceGroupLocation`, naming both locations; the group is unchanged |
+| A read of a group | `200` with the group, under its name in any letter case |
+| A read of a missing group | `404 ResourceGroupNotFound` |
+| A write to a `Disabled` subscription | `409 ReadOnlyDisabledSubscription`; no group is written |
+| A missing token, an expired token or another tenant's subscription | The `401` answers of the [subscription read](#read-a-subscription); inferred and unverified for group paths (step 2) |
+| A subscription no tenant holds | `404 SubscriptionNotFound` |
+| A missing `api-version` | `400 MissingApiVersionParameter` |
+| A refused token and a missing `api-version` together | Azure Double's `501` |
+
+Azure Double returns its own `501 NotImplemented`, whose message names the case, for any request no published Azure response covers: an `api-version` other than `2024-11-01`, a repeated or bare one, a location other than `westus` and `westindia`, a name outside 1 to 90 ASCII letters, digits, `_`, `-`, `.`, `(` and `)` or ending in `.`, a body that isn't a group, an update that omits a stored `tags` or `managedBy`, a name or location in other letter case than the stored group's, a write to a `Warned` subscription, any request to a `Deleted` one, a request whose token and `api-version` both fail, and a token refusal for a subscription no tenant holds. `PATCH` and `DELETE` of a group return `405`. Look for `route:group-create` and `route:group-get` in the [request log](../../management.md#request-log). A created group appears in the [Activity Log](../../providers/monitor/README.md) as `Microsoft.Resources/subscriptions/resourceGroups/write`.
+
+A refusal from a custom authorizer keeps the status, headers and body the authorizer wrote. The request log records the route and the status but not the decision, so a refusal whose body differs from the answers in the table came from the authorizer.
+
 ## Specification operations
 
 The table lists each operation of the REST specification that the [service registry](../services.yaml) pins for this service. [cargo xtask coverage](../../xtask.md#cargo-xtask-coverage) writes it from the routes that name each operation and the HTTP tests that cover it. An operation is `Implemented` here when a route names it and an HTTP test marked `// covers:` sends it, without evidence from released clients.
@@ -217,6 +274,8 @@ The table lists each behavior of the subscription read and list and the tenant l
 | No `Authorization` header: `401 AuthenticationFailed` | Implemented and tested | [Azure CLI extension recording](https://github.com/Azure/azure-cli-extensions/blob/af1f88c2a4bb20c6c9bab422967a15d7805259a5/src/quantum/azext_quantum/tests/latest/recordings/test_submit.yaml#L1256-L1294) | Azure CLI 2.94.1 |
 | Expired token: `401 ExpiredAuthenticationToken` | Implemented and tested | [Azure PowerShell recording](https://github.com/Azure/azure-powershell/blob/e7d919d784bb972e72a18540151882fe266cc47a/src/RedisCache/RedisCache.Test/SessionRecords/Microsoft.Azure.Commands.RedisCache.Test.ScenarioTests.RedisCacheTests/TestSetNonExistingRedisCacheTest.json#L3-L71) | Azure.ResourceManager 1.14.0 |
 | A subscription no tenant holds: `404 SubscriptionNotFound` | Implemented and tested | [Azure.ResourceManager recording](https://github.com/Azure/azure-sdk-assets/blob/dd685d29e8f61af94e434e37f5d604521e073f15/net/sdk/resourcemanager/Azure.ResourceManager/tests/SessionRecords/SubscriptionCollectionTests/Exists.json#L3-L36) | Azure.ResourceManager 1.14.0 |
+| ⚠️ A missing token, an expired token or another tenant's subscription on a group path: the `401` answers of the subscription read | Implemented and tested. Inferred and unverified: no recording shows a `401` on a group path. Resource Manager authenticates each request before it forwards it, so Azure Double applies the same check | [Azure Resource Manager overview](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview#consistent-management-layer) | None |
+| ⚠️ A refused token and a missing `api-version` together: `501` | Not supported: Azure Double's `501`, because no published response orders the two errors | None | None |
 | ⚠️ Another tenant's subscription: `401 InvalidAuthenticationTokenTenant` | Implemented and tested. The code is published; the status, message and challenge follow a quoted response only | [Azure PowerShell RMProfileClient.cs](https://github.com/Azure/azure-powershell/blob/e267d09dc4707bcbed12401478a395d983503424/src/Accounts/Accounts/Models/RMProfileClient.cs#L764-L769), [common deployment errors](https://github.com/MicrosoftDocs/azure-docs/blob/64bf7e9e788222ea73b47d37bc49d44c2954c4ce/articles/azure-resource-manager/troubleshooting/common-deployment-errors.md), [Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/1055230/logic-app-run-issues) | None |
 | Missing `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [Azure SDK for Go recording](https://github.com/Azure/azure-sdk-for-go/blob/afe50fd72562cd72673e00aa90a9d191e67e3ab1/sdk/internal/recording/testdata/recordings/TestRecordingSanitizer/TestUriSubscriptionIdSanitizer.json) | None |
 | ⚠️ Unsupported `api-version`: `400 InvalidApiVersionParameter` | Implemented and tested. The supported-version list is Azure Double's own | [Azure.ResourceManager recording](https://github.com/Azure/azure-sdk-assets/blob/dd685d29e8f61af94e434e37f5d604521e073f15/net/sdk/resourcemanager/Azure.ResourceManager/tests/SessionRecords/GenericResourceOperationsTests/GetGenericsBadApiVersion%28%29.json) | None |
@@ -246,9 +305,25 @@ The table lists each behavior of the subscription read and list and the tenant l
 | ⚠️ Tenant list with a missing, unsupported or repeated `api-version`: `400` | Implemented and tested. The answers of the subscription list. The supported-version list and the repeated-value rule are Azure Double's own rule | None | None |
 | Another method on `/tenants`: `405` | Implemented and tested. Azure Double's router answers it | None | None |
 
+The next table lists each resource-group behavior. The [resource-group tests](../../../crates/azure-double/tests/arm_resource_groups.rs) check each row over HTTP, and the module's unit tests check each authorization scope.
+
+| Behavior | Status | Source | Released client |
+| --- | --- | --- | --- |
+| Create a group: `201`, then `200` with replaced `tags` and `managedBy` | Implemented and tested | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml) | Azure CLI 2.94.1 `az group create`: `201`, run in an offline container. No automated test runs it |
+| Read a group: `200` | Implemented and tested | [resources.json 2024-11-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/resources/stable/2024-11-01/resources.json), [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml) | Azure CLI 2.94.1 `az group show`: `200`, run in an offline container. No automated test runs it |
+| Read a missing group: `404 ResourceGroupNotFound` | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/9e47218a137ba85eea7f952cd5bd5daa05e61761/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group_no_wait.yaml#L100-L149) | None |
+| Create in another location: `409 InvalidResourceGroupLocation` | Implemented and tested | [Microsoft Q&A 1326643](https://learn.microsoft.com/en-us/answers/questions/1326643/f5-vm-launch-using-ansible-rm-deployment-error) | Azure CLI 2.94.1 `az group create` with another location: `409`, run in an offline container. No automated test runs it |
+| Write to a `Disabled` subscription: `409 ReadOnlyDisabledSubscription` | Implemented and tested. The response is for another resource type's write | [foundry-dev-tools#475](https://github.com/microsoft/foundry-dev-tools/issues/475), [subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states) | None |
+| Locations `westus` and `westindia` only | Implemented and tested | [Azure CLI recording](https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/resource/tests/latest/recordings/test_resource_group.yaml), [Microsoft Q&A 1326643](https://learn.microsoft.com/en-us/answers/questions/1326643/f5-vm-launch-using-ansible-rm-deployment-error) | None |
+| Names: an ASCII subset of the naming rule | Implemented and tested | [Resource name rules](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftresources) | None |
+| Missing `api-version`: `400 MissingApiVersionParameter` | Implemented and tested | [azure-sdk-for-python#34456](https://github.com/Azure/azure-sdk-for-python/issues/34456) | None |
+| A subscription no tenant holds: `404 SubscriptionNotFound` | Implemented and tested | [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/600c8e7eb68d9e87973d0903beb1459274579b54/azure-mgmt-batchai/tests/recordings/test_mgmt_batchai_experiments.test_workspaces_isolation.yaml#L1-L29) | None |
+| Create asks for `Microsoft.Resources/subscriptions/resourceGroups/write` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
+| Read asks for `Microsoft.Resources/subscriptions/resourceGroups/read` at the group's scope | Implemented and tested | [Azure permissions for management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance) | None |
+
 ## Key Vault vaults
 
-The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Each request needs a bearer token from the local authority for the Resource Manager, from the tenant that owns the subscription. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Every other Resource Manager path still answers `501`.
+The listener serves `PUT`, `GET` and `DELETE` on `/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/vaults/{vaultName}` at api-version `2026-05-15`. Each request needs a bearer token from the local authority for the Resource Manager, from the tenant that owns the subscription. Look for `route:vault-create-or-update`, `route:vault-get` and `route:vault-delete` in the request log. [Vaults created through Resource Manager](../key-vault/vaults.md) shows the requests, the answers and their sources. Other Resource Manager paths, except the [resource-group operations](#create-and-read-resource-groups), answer `501`.
 
 ## Scope and evidence
 

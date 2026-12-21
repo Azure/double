@@ -3,8 +3,9 @@
 //! API. The monitor reads the request log, so these tests also read that log through
 //! `request list` to see which writes it holds.
 //!
-//! No provider in this build serves a Resource Manager write, so a write here is one the server
-//! answers itself as unrouted. The unit tests in `requests.rs` cover a write that a route answers.
+//! The writes here go to a Resource Manager path that no provider in this build serves, so the
+//! server answers them itself as unrouted. The unit tests in `requests.rs` cover a write that a
+//! route answers, and `arm_resource_groups.rs` reads the event of a resource-group write.
 
 use crate::support::instance;
 use instance::{Instance, send};
@@ -12,9 +13,9 @@ use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
 
-/// A path on the resource manager listener that no provider serves in this instance, so the server
-/// answers it itself.
-const UNSERVED: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups";
+/// A collection on the resource manager listener that no provider serves in this instance, so the
+/// server answers each path under it itself.
+const UNSERVED: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg1/providers/Microsoft.Network/virtualNetworks";
 
 /// A listing with nothing to show is an empty list, as a JSON array and as the text a person reads.
 #[test]
@@ -95,7 +96,7 @@ fn a_write_no_provider_served_is_in_the_request_log_and_not_in_the_activity_log(
         send(
             server.port("resourceManager"),
             method,
-            &format!("{UNSERVED}/rg1"),
+            &format!("{UNSERVED}/vnet1"),
             &[],
             b"{}",
         );

@@ -140,7 +140,7 @@ A provider that decides who may call it keeps its own checks, because each servi
 2. Call `call.gate.decide(Ask { .. })`. The `Ask` also holds the `Plane`, which is `Plane::Control` or `Plane::Data`, the `Host`, the request, the action, and the scope. Until an authorizer defines a vocabulary of actions, the action is the provider's own name for the operation: Key Vault passes the permission's name, and Microsoft Graph passes the route's `id`.
 3. Answer as the `Decision` says. `Decision::Allow { principal, reason }` means the request goes on as `principal`, and `Decision::Deny { response, reason }` means the provider sends `response`. `Decision` is `#[must_use]`, so the compiler warns about a provider that ignores one.
 
-The authorizer an instance starts with, `Standard`, returns the provider's verdict unchanged. A request that the provider accepted goes on as the caller it found, and a request that it refused gets the provider's own response, with the status, headers, and body it wrote. A provider answers exactly as it did before it asked. Key Vault and Microsoft Graph ask the gate this way.
+The authorizer an instance starts with, `Standard`, returns the provider's verdict unchanged. A request that the provider accepted goes on as the caller it found, and a request that it refused gets the provider's own response, with the status, headers, and body it wrote. A provider answers exactly as it did before it asked. Key Vault, Microsoft Graph and Resource Manager ask the gate this way.
 
 ### Read the service time
 
