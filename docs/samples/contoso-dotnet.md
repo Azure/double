@@ -14,11 +14,40 @@ The app has one backend call. Sign-in also asks for the Microsoft Graph permissi
 
 The launcher imports the [fictional tenant](../../samples/contoso-dotnet/azure-double/tenant.json), including both accounts, the app registration, the two groups, the [Microsoft Graph](https://learn.microsoft.com/en-us/graph/overview) service principal, and consent for `openid profile User.Read`. Each run generates a new test password and client secret. The launcher keeps them in the container's `contoso-expenses-sample` state directory under `XDG_STATE_HOME`, or `~/.local/state` by default.
 
+## Run the sample on your machine
+
+`cargo xtask sample contoso-dotnet run` builds the sample's dev container image and starts the sample in it, so you can sign in from your own browser. It needs only [Podman](https://podman.io/docs/installation) and this repository's Rust toolchain. It builds the image natively for the machine that runs Podman, so it needs no emulation on x86-64 or Arm processors, and it doesn't need Visual Studio Code. It was run on macOS with an Arm processor. It uses no shell and no Unix-only command, and the Linux and Windows paths aren't verified. A Linux machine with SELinux enforcing, or a checkout that only its owner can read, can stop the container from reading the sample, because the task mounts the folder read-only without a relabel option. On macOS and Windows, start Podman's machine first with `podman machine init` and `podman machine start`.
+
+1. Clone the repository with `git clone https://github.com/Azure/double.git`, and run this in its folder:
+
+   ```sh
+   cargo xtask sample contoso-dotnet run
+   ```
+
+   The first run compiles Azure Double and the launcher and restores the app's packages, which takes several minutes. Leave the terminal open. The launcher prints a test password just above the two accounts, and `Contoso Expenses is ready at http://localhost:5000` when the app is up.
+
+2. In a second terminal, export Azure Double's installation root from the container to the current folder:
+
+   ```sh
+   podman exec contoso-dotnet-run azure-double certificate export --out /tmp/azure-double-root.pem
+   podman cp contoso-dotnet-run:/tmp/azure-double-root.pem azure-double-root.pem
+   ```
+
+3. Import `azure-double-root.pem` as a trusted root certificate authority in your browser or your operating system's certificate manager. The sign-in page at `https://localhost:7402` uses a certificate that this root issued, and your browser rejects it until it trusts the root. The root's name constraints limit it to `localhost` and its subdomains, `127.0.0.0/8`, and `::1`, as [Manage the installation root](../manage-installation-root.md) describes, so it can't vouch for any other site. Podman removes the container when it stops, and its state with it, so every run makes a new root. Export and import the root again each time, and remove the old one.
+
+4. Open `http://localhost:5000`, select **Sign in**, and sign in as Adele Vance or Alex Wilber, as [Run both sign-ins in an offline browser](#run-both-sign-ins-in-an-offline-browser) describes.
+
+5. Press Ctrl+C in the first terminal. The launcher stops the app and Azure Double, and Podman removes the container. Remove the root from your trust store, because nothing can use it again.
+
+On macOS, the AirPlay Receiver listens on port `5000` and answers `403 Forbidden` with a `Server: AirTunes` header, so a browser that opens `http://localhost:5000` can reach it instead of the sample. If you see that, turn AirPlay Receiver off in System Settings, under General and AirDrop & Handoff, and run the task again. This was seen on macOS 27 with Podman 6, and the menu names can differ between macOS versions. The sample's redirect URIs name port `5000`, so the task doesn't move it.
+
+The container publishes only the app at port `5000` and the sign-in authority at port `7402`, each on `127.0.0.1` of your machine, so other machines can't reach them. The portal's management API, which has no authentication, isn't published. Inside the container, the launcher's other listeners are on all of the container's addresses, so another container on the same Podman network can reach them. Starting a second run replaces the first, because both use the container name `contoso-dotnet-run`. The task sets `CONTOSO_EXPENSES_BIND=0.0.0.0` in the container, which makes the launcher bind the app and Azure Double's other listeners to all of the container's addresses, so the published ports can reach them. The launcher binds loopback only when that variable is unset, as in the dev container route below. The task starts the sample from a copy of the sample's folder, so a change you make needs another run.
+
 ## Run the sample in its dev container
 
 The sample runs in a development container on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/intro-azure-linux) 4 with the [.NET 10](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10/overview) SDK. Its image builds Azure Double and the launcher from the same checkout and restores the app's locked packages. The launcher restores the app only from those packages and never downloads one, so it needs no network access.
 
-Use this route to check startup, not to sign in from a host browser. You need [Podman](https://podman.io/docs/installation), [Visual Studio Code](https://code.visualstudio.com/), and its [Dev Containers extension](https://code.visualstudio.com/docs/devcontainers/containers). Set `dev.containers.dockerPath` to `podman`.
+Use this route to check startup in your editor, not to sign in from a host browser; [Run the sample on your machine](#run-the-sample-on-your-machine) does that. You need [Podman](https://podman.io/docs/installation), [Visual Studio Code](https://code.visualstudio.com/), and its [Dev Containers extension](https://code.visualstudio.com/docs/devcontainers/containers). Set `dev.containers.dockerPath` to `podman`.
 
 1. Clone the repository with `git clone https://github.com/Azure/double.git`.
 

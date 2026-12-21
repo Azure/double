@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,10 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::complain;
 
 const APP_URL: &str = "http://localhost:5000";
+/// The environment variable that names an address for Azure Double's listeners and the app to bind
+/// in place of loopback, such as `0.0.0.0`, so a container's published ports reach them. Azure
+/// Double's portal stays on loopback whatever this names.
+const BIND_VARIABLE: &str = "CONTOSO_EXPENSES_BIND";
 const AUTHORITY: &str = "https://localhost:7402";
 /// The Microsoft Graph listener, which the app calls over HTTPS for the user's groups.
 const GRAPH: &str = "https://localhost:7403";
@@ -185,7 +189,13 @@ fn run(signals: &Signals, workloads: &mut Workloads) -> Result<u8, Stop> {
         state,
         packages,
     } = paths()?;
+    let bind = bind_from_environment()?;
     check_ports(&PORTS)?;
+    if let Some(address) = bind {
+        step(&format!(
+            "Binding Azure Double and the app to {address}, beyond loopback, because {BIND_VARIABLE} names it"
+        ));
+    }
     fs::create_dir_all(&state)
         .and_then(|()| fs::set_permissions(&state, fs::Permissions::from_mode(0o700)))
         .map_err(|error| failed(&format!("could not create {}", state.display()), &error))?;
@@ -214,13 +224,7 @@ fn run(signals: &Signals, workloads: &mut Workloads) -> Result<u8, Stop> {
         .map_err(|error| failed(&format!("could not open {}", log.display()), &error))?;
     let double = workloads.double.insert(spawn(
         Command::new("azure-double")
-            .args([
-                "start",
-                "--authority-origin",
-                AUTHORITY,
-                "--graph-origin",
-                GRAPH,
-            ])
+            .args(double_arguments(bind))
             .stdin(Stdio::null())
             .stdout(output)
             .stderr(errors),
@@ -260,7 +264,7 @@ fn run(signals: &Signals, workloads: &mut Workloads) -> Result<u8, Stop> {
             .current_dir(sample.join("app"))
             .arg("bin/Release/net10.0/ContosoExpenses.dll")
             .envs(settings)
-            .env("ASPNETCORE_URLS", APP_URL)
+            .env("ASPNETCORE_URLS", app_url(bind))
             .env("ASPNETCORE_ENVIRONMENT", "Development")
             .env("AzureAd__ClientCredentials__0__ClientSecret", &secret),
         "dotnet",
@@ -330,6 +334,52 @@ fn watch(workloads: &mut Workloads, see_log: &str, signals: &Signals) -> Result<
         }
         thread::sleep(POLL);
     }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
+fn bind_from_environment() -> Result<Option<IpAddr>, Stop> {
+    bind_address(env::var(BIND_VARIABLE).ok().as_deref())
+}
+
+/// The address that `value` names, or none for loopback only when the variable is unset or empty.
+fn bind_address(value: Option<&str>) -> Result<Option<IpAddr>, Stop> {
+    match value {
+        None | Some("") => Ok(None),
+        Some(text) => text.parse().map(Some).map_err(|error| {
+            Stop::Failed(format!(
+                "{BIND_VARIABLE} is \"{text}\", which isn't an IP address ({error}). Name one, such as 0.0.0.0, or leave it unset to bind loopback only."
+            ))
+        }),
+    }
+}
+
+/// The arguments of `azure-double start`: the HTTPS sign-in authority and Microsoft Graph, and
+/// every listener but the portal on `bind` when it names an address.
+fn double_arguments(bind: Option<IpAddr>) -> Vec<String> {
+    let mut arguments: Vec<String> = [
+        "start",
+        "--authority-origin",
+        AUTHORITY,
+        "--graph-origin",
+        GRAPH,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(address) = bind {
+        arguments.extend(["--bind".to_owned(), address.to_string()]);
+    }
+    arguments
+}
+
+/// The address the app listens on: `localhost`, or the port on `bind` when it names an address.
+fn app_url(bind: Option<IpAddr>) -> String {
+    bind.map_or_else(
+        || APP_URL.to_owned(),
+        |address| format!("http://{}", SocketAddr::new(address, APP_PORT)),
+    )
 }
 
 fn failed(what: &str, error: &io::Error) -> Stop {
@@ -757,6 +807,42 @@ mod tests {
         assert!(
             text.ends_with("\nNuGet reported:\n  NU1101: Unable to find package Microsoft.Identity.Web. No packages exist with this id in source(s): source\n  NU1102: Unable to find package Microsoft.Bcl.Cryptography with version (= 10.0.16)"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn no_bind_address_keeps_loopback_and_the_sample_s_own_address() {
+        assert!(matches!(bind_address(None), Ok(None)));
+        assert!(matches!(bind_address(Some("")), Ok(None)));
+        assert_eq!(
+            double_arguments(None),
+            [
+                "start",
+                "--authority-origin",
+                "https://localhost:7402",
+                "--graph-origin",
+                "https://localhost:7403"
+            ]
+        );
+        assert_eq!(app_url(None), "http://localhost:5000");
+    }
+
+    #[test]
+    fn a_bind_address_moves_azure_double_and_the_app_to_it() {
+        let address = bind_address(Some("0.0.0.0")).ok().flatten();
+
+        assert_eq!(address, Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+        assert_eq!(&double_arguments(address)[5..], ["--bind", "0.0.0.0"]);
+        assert_eq!(app_url(address), "http://0.0.0.0:5000");
+        let v6 = bind_address(Some("::")).ok().flatten();
+        assert_eq!(app_url(v6), "http://[::]:5000");
+    }
+
+    #[test]
+    fn a_bind_value_that_isnt_an_address_stops_the_run_with_its_text() {
+        assert_eq!(
+            message(bind_address(Some("everywhere")).map(|_| ())),
+            "CONTOSO_EXPENSES_BIND is \"everywhere\", which isn't an IP address (invalid IP address syntax). Name one, such as 0.0.0.0, or leave it unset to bind loopback only."
         );
     }
 

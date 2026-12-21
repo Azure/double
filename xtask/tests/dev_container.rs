@@ -122,6 +122,20 @@ fn dev_container_pins_reject_other_sample_rustup_hash() {
 }
 
 #[test]
+fn dev_container_pins_reject_other_sample_aarch64_rustup_hash() {
+    let output = pins_on_copy(
+        SAMPLE,
+        "sample-aarch64-rustup-hash",
+        Some((
+            "ARG RUSTUP_AARCH64_SHA256=",
+            "ARG RUSTUP_AARCH64_SHA256=0000000000000000000000000000000000000000000000000000000000000000",
+        )),
+    );
+
+    assert_rejected_naming(&output, "RUSTUP_AARCH64_SHA256");
+}
+
+#[test]
 fn dev_container_pins_reject_other_rustup_version() {
     let output =
         dev_container_pins_on_copy("rustup", "ARG RUSTUP_VERSION=", "ARG RUSTUP_VERSION=1.0.0");
