@@ -1,21 +1,13 @@
+#[path = "../../tests/support/verus_report.rs"]
+mod fixture;
+
 use serde_json::{Value, json};
 
 use super::report;
-
-const DEPENDENCY: &str = "verification results:: 2408 verified, 0 errors\n";
+use fixture::DEPENDENCY;
 
 fn root() -> Value {
-    json!({
-        "verus": {"version": "pinned"},
-        "verification-results": {
-            "encountered-error": false, "encountered-vir-error": false,
-            "is-verifying-entire-crate": true, "success": true, "verified": 2, "errors": 0
-        },
-        "times-ms": {"smt": {"smt-run-module-times": [{"function-breakdown": [
-            {"function": "azure_double_state::Version::eq", "mode:": "exec", "success": true},
-            {"function": "azure_double_state::Precondition::check", "mode:": "exec", "success": true}
-        ]}]}}
-    })
+    fixture::root("pinned")
 }
 
 #[test]
