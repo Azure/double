@@ -291,8 +291,10 @@ pub(crate) fn test_git_ignores_host_configuration() {
     fs::create_dir_all(&hooks).unwrap();
     let marker = home.join("hook-ran");
     let hook = hooks.join("post-commit");
-    fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-    make_executable(&hook);
+    crate::executable::write_executable(
+        &hook,
+        &format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    );
     let config = format!("[core]\n\thooksPath = {}\n", hooks.display());
     fs::write(home.join(".gitconfig"), config).unwrap();
 
@@ -317,14 +319,6 @@ pub(crate) fn test_git_ignores_host_configuration() {
     assert!(!marker.exists(), "the host's post-commit hook ran");
 }
 
-#[cfg(unix)]
-fn make_executable(path: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-#[cfg(not(unix))]
-fn make_executable(_: &std::path::Path) {}
 /// An action names a commit that exists in the run's working directory, and every part of it
 /// is required. A rejected action leaves the record unchanged.
 pub(crate) fn action_needs_a_commit_from_the_workdir() {

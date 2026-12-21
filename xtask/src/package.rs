@@ -1061,23 +1061,10 @@ mod tests {
         }
 
         #[cfg(unix)]
-        /// Writes an executable shell script. A child process writes it, so no process that
-        /// another test thread starts holds the file open for writing when the script runs.
+        /// Writes an executable shell script.
         fn script(&self, name: &str, text: &str) -> PathBuf {
             let path = self.0.join(name);
-            let mut writer = Command::new("/bin/sh")
-                .args(["-c", r#"cat > "$0" && chmod 700 "$0""#])
-                .arg(&path)
-                .stdin(Stdio::piped())
-                .spawn()
-                .expect("the shell starts");
-            writer
-                .stdin
-                .take()
-                .expect("the shell reads the script")
-                .write_all(text.as_bytes())
-                .expect("the script is sent");
-            assert!(writer.wait().expect("the shell ends").success());
+            crate::executable::write_executable(&path, text);
             path
         }
 

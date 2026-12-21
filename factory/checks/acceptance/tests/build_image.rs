@@ -24,6 +24,8 @@ use serde_json::Value;
 
 #[path = "../../../build-image/tests/support/engine.rs"]
 mod engine;
+#[path = "../../../../xtask/tests/support/executable.rs"]
+mod executable;
 
 use engine::{
     ABSENT, BASH, BREAK, BROKEN, CHECKED, EDIT, ENGINE, FAIL_CREATED, FAIL_RM, LABEL, LABELS,
@@ -799,8 +801,7 @@ fn scripted(stand_ins: &StandIns) -> PathBuf {
         host() { local u=${1#*://}; printf '%s' \"${u%%/*}\"; }\n";
     for (tool, body) in TOOLS {
         let stub = stubs.join(tool);
-        fs::write(&stub, format!("{common}{body}\n")).unwrap();
-        executable(&stub);
+        executable::write_executable(&stub, &format!("{common}{body}\n"));
     }
     dir
 }
@@ -1178,16 +1179,6 @@ fn the_provisioning_log_keeps_each_steps_output(stand_ins: &StandIns) {
     }
     let _ = fs::remove_dir_all(&dir);
 }
-
-#[cfg(unix)]
-fn executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// Git's bash runs any file that starts with `#!` as a program.
-#[cfg(not(unix))]
-fn executable(_: &Path) {}
 
 /// The standard library has Unix sockets only on Unix, so only there can a local engine's live
 /// socket be stood in. Elsewhere the remote engine's socket, which the first test reuses, is the

@@ -3,8 +3,10 @@
 
 #![cfg(unix)]
 
+#[path = "support/executable.rs"]
+mod executable;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,8 +40,7 @@ fn a_static_build_without_a_c_compiler_stops_before_cargo_runs() {
     let scratch = &scratch.0;
     // A Cargo that records each call, so the test can tell that the task never ran Cargo.
     let cargo = scratch.join("cargo");
-    fs::write(&cargo, "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexit 1\n").expect("written");
-    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("executable");
+    executable::write_executable(&cargo, "#!/bin/sh\necho \"$*\" >> \"$0.calls\"\nexit 1\n");
     let missing = scratch.join("missing-gcc");
     for (variable, value) in [
         ("CC_x86_64_unknown_linux_musl", missing.as_os_str()),

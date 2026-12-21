@@ -1532,6 +1532,7 @@ impl Distribution<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::executable::write_executable;
     use crate::package::{test_archive, test_executable, test_image, test_installer};
 
     const MUSL: &str = release::STATIC_TARGET;
@@ -1663,22 +1664,18 @@ mod tests {
 
     #[test]
     fn image_exists_tells_a_missing_image_from_an_engine_error() {
-        use std::os::unix::fs::PermissionsExt as _;
         let scratch = Scratch::new("image-exists");
         for (status, expected) in [(0, Ok(true)), (1, Ok(false))] {
             let engine = scratch.0.join(format!("engine-{status}"));
-            fs::write(&engine, format!("#!/bin/sh\nexit {status}\n")).expect("the stand-in");
-            fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).expect("it runs");
+            write_executable(&engine, &format!("#!/bin/sh\nexit {status}\n"));
             let engine = engine.to_str().expect("UTF-8");
             assert_eq!(image_exists(engine, "localhost/x:1"), expected);
         }
         let engine = scratch.0.join("engine-125");
-        fs::write(
+        write_executable(
             &engine,
             "#!/bin/sh\necho 'storage is locked' >&2\nexit 125\n",
-        )
-        .expect("the stand-in");
-        fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).expect("it runs");
+        );
         let engine = engine.to_str().expect("UTF-8");
         assert_eq!(
             image_exists(engine, "localhost/x:1"),

@@ -19,6 +19,8 @@
 #[expect(dead_code, reason = "this test uses only part of the process helper")]
 #[path = "support/child.rs"]
 mod child;
+#[path = "../../../xtask/tests/support/executable.rs"]
+mod executable;
 #[path = "support/instance.rs"]
 #[expect(dead_code, reason = "this test needs only the process and its portal")]
 mod instance;
@@ -603,16 +605,14 @@ fn stand_in(directory: &Path, program: &str, log: &Path) {
     let real = real.trim();
     assert!(!real.is_empty(), "{program} is on PATH");
     let script = directory.join(program);
-    fs::write(
+    executable::write_executable(
         &script,
-        format!(
+        &format!(
             "#!/bin/sh\n{{ printf 'program={program}\\n'; printf 'arg=%s\\n' \"$@\"; env; \
              printf -- '---\\n'; }} >> '{}'\nexec '{real}' \"$@\"\n",
             log.display()
         ),
-    )
-    .expect("the stand-in is written");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("mode 0755");
+    );
 }
 
 #[test]

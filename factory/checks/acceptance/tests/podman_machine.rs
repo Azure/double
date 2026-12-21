@@ -10,9 +10,12 @@
 //! logs its arguments.
 #![cfg(unix)]
 
+#[path = "../../../../xtask/tests/support/executable.rs"]
+mod executable;
+
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
@@ -75,10 +78,7 @@ impl Scratch {
         let dir = self.path(dir);
         fs::create_dir_all(&dir).expect("the folder is created");
         let file = dir.join(name);
-        fs::write(&file, format!("#!/usr/bin/env bash\nset -eu\n{body}\n"))
-            .expect("the program is written");
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
-            .expect("the program is executable");
+        executable::write_executable(&file, &format!("#!/usr/bin/env bash\nset -eu\n{body}\n"));
     }
 
     fn stand_in(&self, name: &str, body: &str) {

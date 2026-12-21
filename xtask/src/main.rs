@@ -11,6 +11,9 @@ mod coverage;
 mod deny;
 mod dev_container;
 mod engine;
+#[cfg(test)]
+#[path = "../tests/support/executable.rs"]
+mod executable;
 mod flags;
 mod guide_check;
 mod image;

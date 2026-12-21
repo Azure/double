@@ -3,6 +3,9 @@
 #[path = "support/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
 
 use std::fs;
 use std::path::Path;
@@ -179,38 +182,6 @@ fn workspace_identity_uses_fnv1a() {
     fs::remove_dir_all(run_dir(&id)).unwrap();
 }
 
-/// Writes `script` to `path` as an executable stand-in for the engine.
-///
-/// Linux refuses to run a file that any process holds open for writing, with
-/// "Text file busy". A process that another test thread starts while this one
-/// holds the file open for writing keeps a copy of that handle until it runs
-/// its own program, so the stand-in could be busy when xtask runs it. Renaming
-/// the file into place doesn't help, because the copy refers to the same file.
-/// A child process writes the file instead, so no process that another test
-/// starts can hold it open.
-#[cfg(unix)]
-fn write_stand_in(path: &Path, script: &str) {
-    use std::io::Write as _;
-    use std::process::Stdio;
-    let mut writer = Command::new("/bin/sh")
-        .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "sh"])
-        .arg(path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("start the stand-in writer");
-    writer
-        .stdin
-        .take()
-        .expect("stand-in writer input")
-        .write_all(script.as_bytes())
-        .expect("send the stand-in");
-    assert!(
-        writer.wait().expect("stand-in writer exit").success(),
-        "write stand-in {}",
-        path.display()
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn absence_uses_status_not_diagnostic_text() {
@@ -219,7 +190,7 @@ fn absence_uses_status_not_diagnostic_text() {
     let dir = run_dir(&id);
     let shim = dir.join("podman");
     for (status, success) in [(125, false), (1, true)] {
-        write_stand_in(
+        executable::write_executable(
             &shim,
             &format!("#!/bin/sh\necho 'no such container {name}' >&2\nexit {status}\n"),
         );
@@ -267,7 +238,7 @@ esac
 "#,
         dir = dir.display(),
     );
-    write_stand_in(&dir.join("podman"), &shim);
+    executable::write_executable(&dir.join("podman"), &shim);
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
         .args([

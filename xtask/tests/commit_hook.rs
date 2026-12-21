@@ -9,6 +9,10 @@
 //! configuration enables the hook, so the contributor's own Git configuration
 //! never changes.
 
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -369,8 +373,6 @@ fn hook_checks_staged_content() {
 #[cfg(unix)]
 #[test]
 fn hook_runs_the_task_it_builds_for_a_configured_target() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let clone = ScratchClone::new("build-target");
     let rustc = Command::new("rustc")
         .arg("-vV")
@@ -386,10 +388,7 @@ fn hook_runs_the_task_it_builds_for_a_configured_target() {
     let stale = clone.dir.join("target/pre-commit/debug/xtask");
     fs::create_dir_all(stale.parent().expect("the task has a directory"))
         .expect("the build directory is created");
-    fs::write(&stale, "#!/bin/sh\necho 'stale xtask' >&2\nexit 1\n")
-        .expect("the stale task is written");
-    fs::set_permissions(&stale, fs::Permissions::from_mode(0o755))
-        .expect("the stale task is executable");
+    executable::write_executable(&stale, "#!/bin/sh\necho 'stale xtask' >&2\nexit 1\n");
     let before = clone.head();
     clone.write("crates/azure-double/tests/length.rs", CLEAN);
     clone.git_ok(["add", "crates/azure-double/tests/length.rs"]);

@@ -2,6 +2,10 @@
 //! only the steps that `--steps` names, and runs every step when `DOUBLE_TEST_CI_STEPS` is set
 //! without `--runtime`.
 
+#[cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -38,17 +42,13 @@ fn ci_rejects_missing_unknown_or_extra_arguments() {
 /// formatting of the working tree.
 #[cfg(unix)]
 fn succeeding_cargo(name: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     // The process ID keeps two test runs in one checkout out of each other's directories.
     let scratch =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).expect("create the scratch directory");
     let cargo = scratch.join("cargo");
-    fs::write(&cargo, "#!/bin/sh\nexit 0\n").expect("write the stand-in Cargo");
-    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))
-        .expect("make the stand-in Cargo executable");
+    executable::write_executable(&cargo, "#!/bin/sh\nexit 0\n");
     cargo
 }
 
@@ -167,20 +167,16 @@ fn a_plain_run_ignores_the_test_variable_and_runs_every_step() {
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn an_unknown_step_name_starts_no_isolated_run() {
-    use std::os::unix::fs::PermissionsExt;
-
     let scratch =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("unknown-step-{}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).unwrap();
     let log = scratch.join("podman.log");
     let engine = scratch.join("podman");
-    fs::write(
+    executable::write_executable(
         &engine,
-        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+    );
     let path = std::env::join_paths(
         std::iter::once(scratch.clone())
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
