@@ -1022,7 +1022,7 @@ pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
 
 /// When the double's scenarios leave out a required scenario the official emulator failed,
 /// each attempt at the scenarios fails its check, and the run blocks before the double is
-/// built, so it can't complete.
+/// built, so it can't complete. A second attempt that repeats the first is the last.
 pub(crate) fn both_outcome_blocks_without_the_takeover() {
     let renamed = |value: Value| -> Value {
         let text = value
@@ -1049,7 +1049,7 @@ pub(crate) fn both_outcome_blocks_without_the_takeover() {
     let mut expected = vec!["select-scope".to_owned()];
     expected.extend(called.iter().map(|(step, _)| step.clone()));
     expected.push("discover-behavior".to_owned());
-    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 3]);
+    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 2]);
     assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-short", "status", &[]);
     assert!(
@@ -2454,7 +2454,8 @@ pub(crate) fn discovery_following_the_list_passes_on_attempt_one() {
 
 /// The emulator doesn't serve the selected `ResourceGroups_Delete` operation, so the double
 /// covers it. Scenarios that list the operation as unsupported on the double's side as well fail
-/// each attempt, and the run blocks before the double is built.
+/// each attempt, and the run blocks before the double is built, after a second attempt that
+/// repeats the first.
 pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
     let mut scenarios = fixture("write-and-validate-scenarios");
     let sources = scenarios["unsupported"][0]["sources"].clone();
@@ -2483,7 +2484,7 @@ pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
     let mut expected = vec!["select-scope".to_owned()];
     expected.extend(called.iter().map(|(step, _)| step.clone()));
     expected.push("discover-behavior".to_owned());
-    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 3]);
+    expected.extend(vec!["write-and-validate-scenarios".to_owned(); 2]);
     assert_eq!(walk.steps(), expected);
     let status = walk.runner("rg-unserved", "status", &[]);
     assert!(

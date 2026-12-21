@@ -4,6 +4,7 @@ mod calls;
 mod changes;
 mod evidence;
 mod finish;
+mod halt;
 mod interruption;
 mod pins;
 mod process;

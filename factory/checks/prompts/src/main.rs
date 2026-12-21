@@ -13,7 +13,10 @@
 //!   described under contract 10. Exit status 4 prints the same lines when, from contract 48, every
 //!   defect of a check-and-repair output is about the evaluation's own output: `output-not-json`,
 //!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
-//!   `package-record-missing`. Exit status 2 is a usage or file error.
+//!   `package-record-missing`. Exit status 5 prints the same lines when a defect is one only a
+//!   new version of a run input fixes, such as `target-base-unresolved`, and prints each such
+//!   input's name, such as `target-base`, on its own line of standard output. Exit status 2 is a
+//!   usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 48` to every step, and the version-update and
@@ -458,6 +461,14 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// [`OWN_OUTPUT_FROM`], exits with [`OWN_OUTPUT`] for a check-and-repair failure that only
 /// names the evaluation's own output.
 const CURRENT: u8 = OWN_OUTPUT_FROM;
+
+/// Each defect code that only a new version of a run input fixes, with that input's name. The
+/// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
+/// the input, and the runner stops the step instead of dispatching another attempt.
+const INPUT_ONLY: [(&str, &str); 1] = [("target-base-unresolved", "target-base")];
+
+/// The exit status that says some finding needs a new version of a run input.
+const INPUT_ONLY_STATUS: u8 = 5;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -1383,13 +1394,23 @@ fn target_base_update(from: &Path, to: &Path) -> Result<ExitCode, String> {
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
-/// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
-/// missing, otherwise 1.
+/// 5 when a defect is one only a new version of a run input fixes, with each such input's name
+/// on its own line of standard output, 3 when a `scenarios-unlisted` defect says that only the
+/// list describing committed work is missing, otherwise 1.
 fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
         return ExitCode::SUCCESS;
     }
+    let inputs: BTreeSet<&str> = defects
+        .iter()
+        .filter_map(|found| {
+            INPUT_ONLY
+                .iter()
+                .find(|(code, _)| *code == found.code)
+                .map(|(_, input)| *input)
+        })
+        .collect();
     let unlisted = defects
         .iter()
         .any(|found| found.code == "scenarios-unlisted");
@@ -1400,7 +1421,13 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
         let detail = found.detail.replace('\n', "\n  ");
         let _ = writeln!(stderr, "{step}: {}: {detail}", found.code);
     }
-    if unlisted {
+    if !inputs.is_empty() {
+        let mut stdout = io::stdout().lock();
+        for input in inputs {
+            let _ = writeln!(stdout, "{input}");
+        }
+        ExitCode::from(INPUT_ONLY_STATUS)
+    } else if unlisted {
         ExitCode::from(3)
     } else {
         ExitCode::FAILURE

@@ -136,6 +136,27 @@ impl Run {
         }
     }
 
+    /// Whether step `path` reads `name` from a run input, so that `supply` changes it: an input
+    /// of its workflow that each call step above it passes on or takes from the run.
+    pub(super) fn is_run_input(&self, path: &str, name: &str) -> bool {
+        let Ok((workflow, _)) = self.located(path) else {
+            return false;
+        };
+        if !workflow.inputs.iter().any(|input| input == name) {
+            return false;
+        }
+        let Some(call) = caller(path) else {
+            return true;
+        };
+        self.located(call).is_ok_and(|(_, step)| {
+            if passes(step, name) {
+                self.is_run_input(call, name)
+            } else {
+                !step.derived_inputs.contains_key(name)
+            }
+        })
+    }
+
     /// The latest version of run input `name`.
     pub(super) fn run_input(&self, name: &str) -> Option<String> {
         let version = self.record.inputs.get(name)?;
