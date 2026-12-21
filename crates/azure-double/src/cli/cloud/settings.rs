@@ -175,7 +175,7 @@ impl Settings<'_> {
             },
             Snippet {
                 key: "python",
-                heading: "Python (azure-mgmt-resource)",
+                heading: "Python (azure-mgmt-resource-subscriptions)",
                 code: format!(
                     "client = SubscriptionClient(\n    DefaultAzureCredential(),\n    \
                      base_url=\"{resource_manager}\",\n    \
