@@ -35,6 +35,104 @@ A service-build run whose pinned workflow predates the write-service-docs step f
 
 1. Commit the current `factory/workflows/`, `factory/schemas/`, `factory/prompts/`, and `docs/services/services.yaml` to the finished run's working-directory branch, so the runner finds the docs prompt and schema there and the check and `prompts --coverage-matrix` resolve each provider through the registry. Build `prompts` from a commit that contains the write-service-docs check, not from the finished run's older check source, and put it on `PATH`. An older `prompts` checks only the page's schema.
 2. Run `runner status --state STATE --run RUN`. For each of select-scope, discover-behavior, write-and-validate-scenarios, build-the-fake, check-and-repair, and run-acceptance, take the `output` of the last `results[]` entry for that step with `passed: true`. The path is relative to `STATE`.
+
+   ![The first lines of runner status for a run that stopped before finishing: the run name, a status of running at build-the-fake, the input versions, the budget, and the first recorded result up to its passed field.](../../images/factory-runner-status-in-progress.png)
+
+   For a run that stopped before finishing, `runner status` prints the status and current step, the latest version of each input, the budget, and then each recorded result, up to the `passed` field in the first one.
+
+   <details>
+   <summary>Text of the output</summary>
+
+   ```console
+   $ runner status --state state --run app-configuration-3 | sed -e '3,4c\  ...' -e '/"validation": \[/,/^      \],/c\      "validation": [ ... ],' -e '/"passed"/{p;s/.*/      .../;q}'
+   {
+     "run": "app-configuration-3",
+     ...
+     "status": "running",
+     "current": "build-the-fake",
+     "inputs": {
+       "references": 1,
+       "service": 1,
+       "target-base": 2,
+       "use-case": 1,
+       "versions": 1
+     },
+     "budget": {
+       "authorized": 800,
+       "spent": 62,
+       "reserved": 0
+     },
+     "pending": null,
+     "blocked": null,
+     "results": [
+       {
+         "step": "select-scope",
+         "attempt": 1,
+         "inputs": {
+           "service": "runs/app-configuration-3/inputs/service/1",
+           "use-case": "runs/app-configuration-3/inputs/use-case/1",
+           "versions": "runs/app-configuration-3/inputs/versions/1"
+         },
+         "output": "runs/app-configuration-3/steps/select-scope/1",
+         "prompt": "runs/app-configuration-3/dispatch/select-scope/1/prompt.md",
+         "prompt_file": "runs/app-configuration-3/dispatch/select-scope/1/prompt/prompt.md",
+         "validation": [ ... ],
+         "passed": true,
+         ...
+   ```
+
+   </details>
+
+   ![The first lines of runner status for a finished service-docs run: a status and current step of complete, the input versions, the budget, and the first recorded result up to its passed field.](../../images/factory-runner-status-completed.png)
+
+   For a finished service-docs run, `runner status` prints `complete` as both the status and the current step. Its `authorized` budget is 60 while the `--budget` in its summary is 45, because the summary lists only the commands the record kept, and none of them raised the authorization.
+
+   <details>
+   <summary>Text of the output</summary>
+
+   ```console
+   $ runner status --state state --run graph-user-roles-2-docs-2 | sed -e '3,4c\  ...' -e '/"validation": \[/,/^      \],/c\      "validation": [ ... ],' -e '/"passed"/{p;s/.*/      .../;q}'
+   {
+     "run": "graph-user-roles-2-docs-2",
+     ...
+     "status": "complete",
+     "current": "complete",
+     "inputs": {
+       "build-the-fake": 1,
+       "discover-behavior": 1,
+       "run-acceptance": 1,
+       "select-scope": 2,
+       "write-and-validate-scenarios": 1
+     },
+     "budget": {
+       "authorized": 60,
+       "spent": 30,
+       "reserved": 0
+     },
+     "pending": null,
+     "blocked": null,
+     "results": [
+       {
+         "step": "write-service-docs",
+         "attempt": 1,
+         "inputs": {
+           "build-the-fake": "runs/graph-user-roles-2-docs-2/inputs/build-the-fake/1",
+           "discover-behavior": "runs/graph-user-roles-2-docs-2/inputs/discover-behavior/1",
+           "run-acceptance": "runs/graph-user-roles-2-docs-2/inputs/run-acceptance/1",
+           "select-scope": "runs/graph-user-roles-2-docs-2/inputs/select-scope/1",
+           "write-and-validate-scenarios": "runs/graph-user-roles-2-docs-2/inputs/write-and-validate-scenarios/1"
+         },
+         "output": "runs/graph-user-roles-2-docs-2/steps/write-service-docs/1",
+         "prompt": "runs/graph-user-roles-2-docs-2/dispatch/write-service-docs/1/prompt.md",
+         "validation": [ ... ],
+         "passed": false,
+         ...
+   ```
+
+   </details>
+
+   Both outputs come from real local runs of `runner` built from `main`, run with a relative `--state`. Each `...` line marks a cut: the `workflow` and `workdir` fields, the `validation` command, and everything after the first result's `passed` field.
+
 3. Start the docs run under a new run name:
 
    ```text
