@@ -104,7 +104,7 @@ The fault rule's **header** input takes a JSON object of header names and text v
 
 For JSON documents in **Management**, **Directory**, and **Faults**, use integers from `-9007199254740991` through `9007199254740991`. Outside that range, the portal refuses the document before sending it or shows an error instead of a rounded answer. Use the CLI to send the original JSON file or read the answer with `--output json`. If a field takes a text identifier, you can keep all its digits by quoting it, as in `"9007199254740993"`.
 
-A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count.
+A service that declares new operations appears on this page without portal changes. The request log is one: `azure-double request list` has no page of its own, and its form on this page filters the recent requests by host, status, time, and count, or reads them forward from a sequence.
 
 To reproduce the screenshots below, request a page the portal doesn't have, such as `/missing.html`, so the request log holds a 404. Then, on the `azure-double request list` form, enter **status** `404` and **limit** `5`, and select **Run**.
 
@@ -221,12 +221,12 @@ Each switch sends the version of the flag that the page read. The page reads eve
 
 ### Portal actions and their commands
 
-Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, and `<count>` stand for the values the page fills in; the page shows the exact command.
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>` stand for the values the page fills in; the page shows the exact command.
 
 | Page | Portal action | Request | Command |
 |---|---|---|---|
 | Management | **Run** on an operation's form | The operation's request, as the **Management operations** table lists it | The command under **Command** |
-| Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count>` |
+| Management | **Run** on the `azure-double request list` form | `GET /api/management/requests?host=<host>&status=<status>&since=<time>&limit=<count>&after=<sequence>`, with only the fields filled in | `azure-double request list --host <host> --status <status> --since <time> --limit <count> --after <sequence>` |
 | Directory | Open the page, or choose a **Tenant** | `GET /api/management/tenants`, then the collection lists in the next row | `azure-double tenant list`, then the next row's command |
 | Directory | Choose a **Collection** | `GET /api/management/tenants/{tenant}/{collection}`, for the chosen collection and for the users, groups, and service principals that the editors offer | `azure-double tenant resource list --tenant <tenant> --collection users` |
 | Directory | Open a resource's address, such as a user principal name link | `GET /api/management/tenants`, then `GET /api/management/tenants/{tenant}/{collection}` for the address's tenant and collection; the editor starts from the listed item | `azure-double tenant list`, then `azure-double tenant resource list --tenant <tenant> --collection users` |

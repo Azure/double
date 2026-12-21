@@ -434,7 +434,7 @@ A request appears when its answer is ready, so the list is in the order requests
 
 ### Read the Activity Log
 
-`azure-double monitor activity-log list` lists the Resource Manager writes in the request log as Microsoft.Insights Activity Log events, oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
+`azure-double monitor activity-log list` lists the Resource Manager writes in the request log as events in [Azure Monitor's Activity Log](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log), oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
 
 ### Choose the entries
 
@@ -443,14 +443,30 @@ Every option narrows the list, and they combine:
 - `--host <listener>` keeps the requests to one [listener](#listener-names).
 - `--status <code>` keeps the requests answered with one status, such as `501`.
 - `--since <time>` keeps the requests that arrived at or after a UTC time, such as `2026-01-31T09:30:00Z` or an entry's `time`.
-- `--limit <n>` keeps the newest `n` entries that match.
+- `--limit <n>` keeps the newest `n` entries that match, or with `--after`, the oldest `n`.
+- `--after <sequence>` keeps the requests after the one with that sequence, as [Follow the log](#follow-the-log) explains.
 
 ```console
 $ azure-double request list --status 501 --limit 1 --output json
 [{"answeredBy":"unrouted","durationMs":0,"host":"authority","method":"GET","path":"/common/discovery/instance","query":"api-version=1.1&authorization_endpoint=REDACTED","status":501,"time":"2026-12-12T08:52:43.200Z"}]
 ```
 
-The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A listener name that doesn't exist, a status outside 100 to 599, a time that isn't UTC, or a limit below 1 gets `400 InvalidInput`.
+The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A listener name that doesn't exist, a status outside 100 to 599, a time that isn't UTC, a limit below 1, or an `after` below 0 gets `400 InvalidInput`.
+
+### Follow the log
+
+A reader that follows the log, such as a view that draws each request as it's answered, reads it forward by sequence. Each request has a sequence: its number in the log, counting from 1, the same number an Activity Log event's `properties.requestSequence` gives. With `--after <sequence>`, the list holds the requests after that one, oldest first, and each entry adds its `sequence` and, when the answer carried a GUID in `x-ms-correlation-request-id`, its `correlationId`. Start with `--after 0`, then pass the sequence of the last entry you read. An empty page means the log holds no later request, so send the same `--after` again to poll.
+
+In this run, a client reads `/v1.0/me` from Microsoft Graph without a token, `azure-double fault set` adds a rule named `arm-busy` that answers with an `x-ms-correlation-request-id` header, and a client's `PUT` of a resource group meets that rule. The second page ends with the first `request list` call:
+
+```console
+$ azure-double request list --after 0 --limit 2 --output json
+[{"answeredBy":"route:me","durationMs":1,"host":"graph","method":"GET","path":"/v1.0/me","query":"$select=REDACTED","sequence":1,"status":401,"time":"2026-12-21T13:27:02.070Z"},{"answeredBy":"management","durationMs":0,"host":"portal","method":"PUT","path":"/api/management/faults/arm-busy","query":"","sequence":2,"status":200,"time":"2026-12-21T13:27:02.088Z"}]
+$ azure-double request list --after 2 --limit 2 --output json
+[{"answeredBy":"fault:arm-busy","correlationId":"3f2c8a5e-0000-4000-8000-000000000001","durationMs":0,"host":"resourceManager","method":"PUT","path":"/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1","query":"api-version=2021-04-01","sequence":3,"status":409,"time":"2026-12-21T13:27:02.111Z"},{"answeredBy":"management","durationMs":0,"host":"portal","method":"GET","path":"/api/management/requests","query":"limit=REDACTED&after=REDACTED","sequence":4,"status":200,"time":"2026-12-21T13:27:02.126Z"}]
+```
+
+The same page over HTTP is `GET /api/management/requests?after=2&limit=2`. A request takes its sequence when its answer is ready and appears in the log a moment later, so a page with `--after` ends before a request that has its sequence but isn't in the log, and the next page starts with it. The filters apply after that, so a filter never skips past such a request. Once a request leaves the log, the next page starts at the oldest one the log still holds.
 
 ### How much it keeps
 

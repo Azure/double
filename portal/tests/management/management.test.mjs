@@ -149,14 +149,14 @@ test("a_read_sends_its_inputs_in_the_query", async (t) => {
   assert.ok(operation.input.length > 0 && operation.input.every((input) => input.in === "query"), JSON.stringify(operation.input));
 
   // One request the log can single out: a Graph path that nothing serves. The log records
-  // whatever status the listener gives it.
+  // whatever status the listener gives it. Read with after, each entry has its sequence.
   const status = (await fetch(new URL("v1.0/portal-query-check", instance.graph))).status;
   assert.ok(status >= 400, String(status));
-  const logged = (await getJson(instance.portal, `${PREFIX}/requests?host=graph`)).body;
+  const logged = (await getJson(instance.portal, `${PREFIX}/requests?host=graph&after=0`)).body;
   const entry = logged.find((item) => item.path === "/v1.0/portal-query-check");
   assert.ok(entry, JSON.stringify(logged));
   assert.equal(entry.status, status);
-  const inputs = { host: "graph", status: String(status), since: entry.time, limit: "1" };
+  const inputs = { host: "graph", status: String(status), since: entry.time, limit: "1", after: "0" };
 
   const { page, requests } = await openManagement(t, instance.portal);
   const shown = await portalRun(page, REQUESTS, inputs);

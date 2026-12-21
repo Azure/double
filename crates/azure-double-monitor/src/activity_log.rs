@@ -142,13 +142,22 @@ fn verb(method: &str) -> Option<&'static str> {
     }
 }
 
-/// The first sequence after the cursor that the capture doesn't yet settle.
-fn first_unpublished(entries: &[Entry], capacity: NonZeroUsize, after: u64) -> Option<u64> {
+/// The first sequence after `after` that a recorder of `capacity` slots, holding the requests
+/// with `sequences`, doesn't yet settle, or `None` when no sequence follows `after`.
+///
+/// A recorder claims a sequence before it publishes the request, so a later request can be held
+/// while an earlier one isn't yet. A reader that moved past the later one would never see the
+/// earlier one, so it reads only the sequences before this one.
+pub fn first_unpublished(
+    sequences: impl IntoIterator<Item = u64>,
+    capacity: NonZeroUsize,
+    after: u64,
+) -> Option<u64> {
     let span = capacity.get() as u64;
     let slot = |sequence| usize::try_from(sequence % span).unwrap_or_default();
     let mut published = vec![0; capacity.get()];
-    for entry in entries {
-        published[slot(entry.sequence())] = entry.sequence();
+    for sequence in sequences {
+        published[slot(sequence)] = sequence;
     }
 
     // Visit the first sequence after the cursor for each slot. A slot's observed entry settles
@@ -175,7 +184,7 @@ pub(crate) fn list(
     page: Page,
 ) -> ActivityListing {
     let limit = page.limit.max(1);
-    let pending = first_unpublished(&entries, capacity, page.after);
+    let pending = first_unpublished(entries.iter().map(Entry::sequence), capacity, page.after);
     let mut events = Vec::new();
     let mut last = None;
     let mut more = false;
