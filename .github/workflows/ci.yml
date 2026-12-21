@@ -45,7 +45,22 @@ jobs:
         with:
           persist-credentials: false
 
+      # The toolchain, cargo-deny and the downloaded crates of the dev home directory are cached
+      # by task. Their key holds Cargo.lock, the toolchain file and every file in xtask/ci, which
+      # pins each download's checksum. A pull request restores the newest cache. A push to `main`
+      # never restores one, so `main` downloads everything, and it saves the cache below when no
+      # cache has the key. Compiled code is never cached.
+      - name: Restore the toolchain and the downloaded crates
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/home-cache
+          key: home-${{ matrix.entry.task }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'xtask/ci/**') }}
+          restore-keys: home-${{ matrix.entry.task }}-
+
       - name: Prepare the toolchain and dependencies in a networked container
+        env:
+          SAVE_CACHE: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: |
           # The dev home directory, with the toolchain, crates, and checkout, lives in a volume,
           # so the image saves only the system packages and the dev account.
@@ -57,10 +72,20 @@ jobs:
             chown dev:dev /home/dev
             install -d -o dev -g dev /home/dev/double'
           podman cp "$GITHUB_WORKSPACE/." "$PREPARE:/home/dev/double"
-          podman exec "$PREPARE" chown -R dev:dev /home/dev/double
+          # The folder exists only on a pull request that found a saved cache.
+          if [[ -d $RUNNER_TEMP/home-cache ]]; then
+            podman cp "$RUNNER_TEMP/home-cache/." "$PREPARE:/home/dev"
+          fi
+          podman exec "$PREPARE" chown -R dev:dev /home/dev
           podman exec --user dev --workdir /home/dev/double \
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env PORTAL --env CI_TASK="$TASK" \
             "$PREPARE" bash xtask/ci/prepare.sh tools
+          if [[ $SAVE_CACHE == true ]]; then
+            # Without --archive the files belong to the runner's user, which the cache action reads.
+            mkdir "$RUNNER_TEMP/home-cache"
+            podman cp --archive=false "$PREPARE:/home/dev/.cargo" "$RUNNER_TEMP/home-cache/"
+            podman cp --archive=false "$PREPARE:/home/dev/.rustup" "$RUNNER_TEMP/home-cache/"
+          fi
           podman commit "$PREPARE" "$IMAGE"
           # sleep ignores SIGTERM as the container's first process, so the default stop
           # timeout would wait 10 seconds before the kill.
@@ -94,6 +119,13 @@ jobs:
             --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true --env TASK --env FLAGS \
             --env CARGO_INCREMENTAL=0 --env CARGO_PROFILE_DEV_DEBUG=0 \
             "$IMAGE" bash -euo pipefail -c "$SUITE"
+
+      - name: Save the toolchain and the downloaded crates
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/home-cache
+          key: home-${{ matrix.entry.task }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'xtask/ci/**') }}
 
       - name: Remove this job's preparation container, volume, and image
         if: always()
