@@ -16,7 +16,7 @@ Each step declares these fields:
 | `kind` | `command`, `agent`, or `workflow`. The field with the same name gives the program and its arguments, the agent's name, or the child workflow's name. |
 | `inputs` | The workflow inputs and other steps whose checked results the step reads. The list can be empty. |
 | `ask_again_after_commit` | Optional, and only for an agent step. `true` makes a validation command's exit status 3 after the attempt moved `HEAD` ask the step once more for its result, as described under `submit`, instead of taking the `failure` transition. Without it, status 3 is an ordinary failure. `validate` rejects the field on a command or workflow step and a value that isn't a boolean. |
-| `reads_own_output` | Optional. `true` for a step that reads its own latest passing output, when it has one, as an input named after itself, so a step that runs again can compare its new output with the one it replaces. Its `{input:STEP}` for itself is `none` until it first passes. That output doesn't count when a walk decides whether to reuse the step, so only a changed input runs the step again. |
+| `reads_own_output` | Optional. `true` for a step that reads its own latest passing output, when it has one, as an input named after itself, so a step that runs again can compare its new output with the one it replaces. A question result, the output `copilot-dispatch` writes with `reply_question` when the agent asked a question instead, isn't such an output, so the step reads the last output it produced. Its `{input:STEP}` for itself is `none` until it first passes with one. That output doesn't count when a walk decides whether to reuse the step, so only a changed input runs the step again. |
 | `output_schema` | The JSON Schema file for the step's output, relative to the workflow file. |
 | `validation` | The program and arguments that decide whether the output passes. An agent's statement of success does not count. |
 | `checks` | The required checks that a passing result establishes. Optional; most steps establish none. |
@@ -108,7 +108,7 @@ The runner finds each command, validator, and verification program the way the p
 `next` takes steps until the run needs agent work, is blocked, or is complete:
 
 - A `command` step runs its program, and its standard output becomes the step's output.
-- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, repair tasks, output file, time limit in minutes, and reserved spending. Running `next` again before the result arrives prints the same order and reserves nothing more.
+- An `agent` or `workflow` step prints a JSON work order with the run, step, agent or child workflow, attempt, input files, prompt, repair tasks, output file, time limit in minutes, reserved spending, and in `route_back` the step's route backs, each as `{"to": STEP, "when": POINTER}` in the workflow order of their targets. Running `next` again before the result arrives prints the same order and reserves nothing more.
 - A blocked run prints `{"blocked": ...}` with the step, the cause, and what lets the same run continue.
 - A complete run prints ``run `RUN` is complete``.
 

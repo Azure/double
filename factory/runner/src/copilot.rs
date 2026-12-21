@@ -8,9 +8,11 @@
 //! can spend, and then the AI credits the call used as the step's spending. A reply
 //! Copilot printed after its logs say it dropped events from the reply's stream gives no
 //! output, and the call fails as `reply-incomplete`, unless Copilot's own record of the session
-//! shows the reply whole. A run is unattended, so a reply that ends with a question, with or
-//! without a result before it, gives no output, and the call fails as `reply-asks-question` with
-//! the question. A prompt too long for a command line goes
+//! shows the reply whole. A run is unattended, so no one answers a reply that ends with a question,
+//! with or without a result before it. When the order lists route backs in `route_back`, the
+//! question routes back: the output is a question result that asks the step owning the answer,
+//! and the step runs again once that step answers. Otherwise the reply gives no output, and the
+//! call fails as `reply-asks-question` with the question. A prompt too long for a command line goes
 //! to `prompt/prompt.md` beside the order, which the agent may read, and Copilot gets a short
 //! prompt that points to it; the report then names the file as `prompt`. An order it refuses
 //! before Copilot starts reports
@@ -33,7 +35,7 @@ mod reply;
 mod stream;
 
 use model::{model, without_model};
-use reply::keep;
+use reply::{RouteBack, keep};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -96,6 +98,8 @@ struct Call {
     reserved: u64,
     /// The file that holds the prompt, when it's too long to give as an argument.
     prompt: Option<PathBuf>,
+    /// The step's route backs, where a question its agent asks goes.
+    routes: Vec<RouteBack>,
 }
 
 #[expect(
@@ -156,7 +160,7 @@ fn main() -> ExitCode {
     });
     let failure = if called.status.success() {
         logs.incomplete(&reply, home.as_deref())
-            .or_else(|| keep(&reply, &call.output).err())
+            .or_else(|| keep(&reply, &call.output, &call.routes).err())
     } else {
         None
     };
@@ -344,6 +348,7 @@ fn call(options: &Options) -> Result<Call, String> {
         output,
         reserved,
         prompt: file,
+        routes: routes(&order),
     })
 }
 
@@ -365,6 +370,19 @@ fn given(prompt: &str, dir: &Path) -> Result<(String, Option<PathBuf>), String> 
         file.display()
     );
     Ok((pointer, Some(file)))
+}
+
+/// The work order's route backs, each a step that answers and the output pointer that asks it.
+fn routes(order: &Value) -> Vec<RouteBack> {
+    let routes = order["route_back"].as_array().into_iter().flatten();
+    routes
+        .filter_map(|route| {
+            Some(RouteBack {
+                to: route["to"].as_str()?.to_owned(),
+                when: route["when"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// The directories the agent reads beyond the working directory: each input directory, or the

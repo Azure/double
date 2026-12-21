@@ -75,10 +75,14 @@ Never run a reference check yourself, and never record `azure` without an author
 - Set `azure_validated` to `true` only for `azure` and `recorded`. For every other case Azure validation stays open, and the published results report it as open.
 - Set `awaiting_reference` to `true` only when a case is `awaiting-reference`.
 
+## Questions go back to the step that owns them
+
+A run is unattended, so no one answers a question your reply asks. When a case needs a fact or a choice that `{input:select-scope}` or `{input:discover-behavior}` should have recorded, read that input's `evidence_answers` first: an earlier question's answer or gap is there, by the exact question. Otherwise put the question under that step's name in `needs_evidence`, `select-scope` for which requirements and operations the build covers, and `discover-behavior` for service and client behavior, with the `question` and the `scenarios` that wait for it. The run routes back to that step and then runs this step again with the answer. A question your reply ends with routes back the same way. Asking a question again after its step answered it or recorded a gap fails the attempt as `reply-asks-question`; leave the case `open` with the gap as its reason instead. A requirement the use case states that no source supports is never a question: write its scenario `open`, as the coverage rules above say, under the rules in `factory/prompts/service-build/open-choices.md`.
+
 ## Credentials
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, `dropped` on a rerun that drops coverage, and `scenarios` with each one's `covers` and, where it covers an operation that receives a credential form, its `credential_form`.
+Return one JSON object that matches `factory/workflows/schemas/scenarios.schema.json`: `service`, `awaiting_reference`, `unsupported`, `dropped` on a rerun that drops coverage, `needs_evidence` when a question goes back to scope or discovery, and `scenarios` with each one's `covers` and, where it covers an operation that receives a credential form, its `credential_form`.

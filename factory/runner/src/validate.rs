@@ -253,10 +253,10 @@ fn target(workflow: &Workflow, to: &str) -> bool {
 /// Follows a JSON pointer through the schema's `properties` and reports whether its `type` is
 /// `kind`.
 fn typed_property(schema: &Value, pointer: &str, kind: &str) -> bool {
-    let Some(path) = pointer.strip_prefix('/') else {
+    let Some(path) = crate::pointer::tokens(pointer).filter(|_| pointer.starts_with('/')) else {
         return false;
     };
-    path.split('/')
+    path.iter()
         .try_fold(schema, |node, name| node.get("properties")?.get(name))
         .is_some_and(|node| node.get("type") == Some(&Value::from(kind)))
 }

@@ -3,6 +3,8 @@
 # factory/checks/prompts binary and `acceptance` is the factory/checks/acceptance binary.
 # Every step check passes the step contract this workflow was written for, `--contract 10`.
 # Each agent step's prompt is factory/prompts/service-build/<step id>.md.
+# A step that routes back turns a question its agent asks the operator into a route back to the
+# step that owns the answer, and fails naming the question only when that step can't answer it.
 name: service-build
 inputs: [service, use-case, target-base, versions, references]
 required_checks: [scenarios, package, acceptance]
@@ -15,7 +17,7 @@ steps:
     agent: Linden
     inputs: [service, use-case, versions]
     output_schema: schemas/scope.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "10", --input, use-case, "{input:use-case}", --input, build-the-fake, "{input:build-the-fake}", --input, select-scope, "{input:select-scope}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, select-scope, --output, "{output}", --contract, "10", --input, use-case, "{input:use-case}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, select-scope, "{input:select-scope}"]
     transitions:
       success: discover-behavior
       failure: select-scope
@@ -42,7 +44,7 @@ steps:
     agent: Marin
     inputs: [select-scope, versions]
     output_schema: schemas/discovery.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "10", --input, select-scope, "{input:select-scope}", --input, build-the-fake, "{input:build-the-fake}", --input, discover-behavior, "{input:discover-behavior}"]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, discover-behavior, --output, "{output}", --contract, "10", --input, select-scope, "{input:select-scope}", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, build-the-fake, "{input:build-the-fake}", --input, discover-behavior, "{input:discover-behavior}"]
     transitions: { success: write-and-validate-scenarios, failure: discover-behavior }
     limits: { attempts: 3, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
@@ -50,6 +52,7 @@ steps:
   # 3. Write and validate scenarios, then lock them. Without a reference authorization the
   # scenarios lock from the contract and client analysis and Azure validation stays open.
   # An authorized reference run that hasn't run yet holds the run until `references` changes.
+  # A question the scenarios can't settle routes back to scope or discovery, as the build's do.
   - id: write-and-validate-scenarios
     kind: agent
     agent: Sage
@@ -65,6 +68,12 @@ steps:
       branches:
         - when: /awaiting_reference
           to: blocked
+        - when: /needs_evidence/select-scope
+          to: select-scope
+          route_back: 3
+        - when: /needs_evidence/discover-behavior
+          to: discover-behavior
+          route_back: 3
     limits: { attempts: 3, minutes: 120, spending: 30 }
     after_interruption: { mode: rerun }
 
@@ -83,7 +92,7 @@ steps:
     # Contract 10: a check that exits 3 after the attempt committed asks once more for the scenario list.
     ask_again_after_commit: true
     output_schema: schemas/build.schema.json
-    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "10", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock, --shared, crates/azure-double/tests/management.rs, --shared, docs/management-reference.md]
+    validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "10", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --shared, crates/azure-double/src/main.rs, --shared, crates/azure-double/Cargo.toml, --shared, Cargo.lock, --shared, crates/azure-double/tests/management.rs, --shared, docs/management-reference.md]
     transitions:
       success: check-and-repair
       failure: build-the-fake

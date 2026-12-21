@@ -1,31 +1,102 @@
-//! The result at the end of an agent's reply: the JSON object the step's output keeps, the
-//! `reply-asks-question` reason when the reply ends by asking the operator a question, or the
-//! `reply-not-json` reason when the reply ends in JSON that doesn't parse.
+//! The result at the end of an agent's reply: the JSON object the step's output keeps, a question
+//! result when the reply ends by asking the operator a question and the step can route back,
+//! the `reply-asks-question` reason when it can't, or the `reply-not-json` reason when the reply
+//! ends in JSON that doesn't parse.
 use super::brief;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::{fs, path::Path};
 
 /// The reason this program gives when the agent's reply has no result it can keep.
 const NOT_JSON: &str = "reply-not-json";
 
-/// The reason this program gives when the agent's reply ends with a question. A run is
-/// unattended, so no one answers, and a result the agent still asks about isn't settled.
+/// The reason this program gives when the agent's reply ends with a question and its step has no
+/// route back. A run is unattended, so no one answers, and a result the agent still asks about
+/// isn't settled.
 const QUESTION: &str = "reply-asks-question";
 
-/// Writes the JSON object that ends the agent's reply to `output`, as the agent wrote it.
-pub(super) fn keep(reply: &str, output: &Path) -> Result<(), String> {
+/// Phrases that make a question a scope question: what the use case requires, how far its
+/// requirements bind, and what the build's scope holds. Each matches whole words, so a question
+/// about an `Authorization` header, an OAuth token's scopes, or `$select` asks about behavior.
+/// Every other question asks about service or client behavior.
+const SCOPE_PHRASES: [&str; 8] = [
+    "requirement",
+    "requirements",
+    "use case",
+    "use cases",
+    "in scope",
+    "out of scope",
+    "authoritative",
+    "which operations",
+];
+
+/// One route back the step can take: the step that answers and the output pointer that asks it.
+pub(super) struct RouteBack {
+    pub(super) to: String,
+    pub(super) when: String,
+}
+
+/// Writes the JSON object that ends the agent's reply to `output`, as the agent wrote it. A reply
+/// that ends with a question writes a question result instead when the step has `routes`: the
+/// question routes back to the step that owns its answer, and the step runs again once that
+/// step answers.
+pub(super) fn keep(reply: &str, output: &Path, routes: &[RouteBack]) -> Result<(), String> {
     let found = result(reply);
     if let Some(question) = asks(reply, found.as_ref().ok().map(|&(_, end)| end)) {
-        return Err(format!(
-            "{QUESTION}: the reply ends with a question, `{question}`, and no one answers \
-             during a run, so the step has no output; decide from the step's inputs and \
-             instructions, and end the reply with the step's result"
-        ));
+        let Some(route) = owner(&question, routes) else {
+            return Err(format!(
+                "{QUESTION}: the reply ends with a question, `{question}`, and no one answers \
+                 during a run, so the step has no output; decide from the step's inputs and \
+                 instructions, and end the reply with the step's result"
+            ));
+        };
+        let asked = routed(&question, route)?;
+        return fs::write(output, format!("{asked}\n"))
+            .map_err(|error| format!("cannot write `{}`: {error}", output.display()));
     }
     let (start, end) =
         found.map_err(|why| format!("{NOT_JSON}: {why}, so the step has no output"))?;
     fs::write(output, format!("{}\n", &reply[start..end]))
         .map_err(|error| format!("cannot write `{}`: {error}", output.display()))
+}
+
+/// The route back that owns `question`'s answer. A question with a scope phrase goes to the
+/// first route back in workflow order, the earliest step, and any other question to the last
+/// one; a step with one route back sends every question there.
+fn owner<'r>(question: &str, routes: &'r [RouteBack]) -> Option<&'r RouteBack> {
+    let lower = question.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let scoped = SCOPE_PHRASES.iter().any(|phrase| {
+        let phrase: Vec<&str> = phrase.split(' ').collect();
+        words.windows(phrase.len()).any(|window| window == phrase)
+    });
+    if scoped {
+        routes.first()
+    } else {
+        routes.last()
+    }
+}
+
+/// The question result: the question in `reply_question`, and asked of `route`'s step at its
+/// pointer, such as `{"needs_evidence": {"select-scope": [{"question": ...}]}}`.
+fn routed(question: &str, route: &RouteBack) -> Result<Value, String> {
+    let keys = factory_runner::pointer::tokens(&route.when).unwrap_or_default();
+    let Some((last, parents)) = keys.split_last() else {
+        return Err(format!(
+            "{QUESTION}: the reply ends with a question, `{question}`, and the route back to \
+             `{}` asks at `{}`, which isn't a JSON pointer",
+            route.to, route.when
+        ));
+    };
+    let mut value = json!([{ "question": question }]);
+    value = Value::Object(Map::from_iter([(last.clone(), value)]));
+    for key in parents.iter().rev() {
+        value = Value::Object(Map::from_iter([(key.clone(), value)]));
+    }
+    value["reply_question"] = json!(question);
+    Ok(value)
 }
 
 /// The last sentence of the reply's closing text when that text ends with `?`. The closing text
@@ -153,4 +224,28 @@ fn place(text: &str, at: usize) -> (usize, usize) {
     let before = &text[..at];
     let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
     (before.matches('\n').count() + 1, at - line_start + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RouteBack, routed};
+    use serde_json::json;
+
+    #[test]
+    fn routed_question_sits_at_the_decoded_pointer() {
+        let route = RouteBack {
+            to: "discover-behavior".into(),
+            when: "/questions/service~1behavior~01".into(),
+        };
+        let result = routed("Does List page?", &route).unwrap();
+        assert_eq!(
+            result["questions"]["service/behavior~1"],
+            json!([{"question": "Does List page?"}]),
+            "{result}"
+        );
+        assert_eq!(
+            result.pointer(&route.when),
+            Some(&json!([{"question": "Does List page?"}]))
+        );
+    }
 }

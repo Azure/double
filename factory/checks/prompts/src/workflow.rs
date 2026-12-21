@@ -3,10 +3,19 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use yaml_rust2::YamlLoader;
+use yaml_rust2::{Yaml, YamlLoader};
 
 /// The schema file the workflow names as `step`'s `output_schema`, resolved beside the workflow.
 pub(crate) fn output_schema(workflow: &Path, step: &str) -> Result<PathBuf, String> {
+    let found = entry(workflow, step)?;
+    let schema = found["output_schema"]
+        .as_str()
+        .ok_or_else(|| format!("step `{step}` names no output_schema"))?;
+    Ok(workflow.parent().unwrap_or(Path::new(".")).join(schema))
+}
+
+/// The workflow's entry for `step`.
+fn entry(workflow: &Path, step: &str) -> Result<Yaml, String> {
     let text = fs::read_to_string(workflow)
         .map_err(|error| format!("cannot read {}: {error}", workflow.display()))?;
     let docs = YamlLoader::load_from_str(&text)
@@ -15,14 +24,28 @@ pub(crate) fn output_schema(workflow: &Path, step: &str) -> Result<PathBuf, Stri
         .first()
         .and_then(|doc| doc["steps"].as_vec())
         .ok_or_else(|| format!("{} has no steps", workflow.display()))?;
-    let found = steps
+    steps
         .iter()
         .find(|entry| entry["id"].as_str() == Some(step))
-        .ok_or_else(|| format!("{} has no step `{step}`", workflow.display()))?;
-    let schema = found["output_schema"]
-        .as_str()
-        .ok_or_else(|| format!("step `{step}` names no output_schema"))?;
-    Ok(workflow.parent().unwrap_or(Path::new(".")).join(schema))
+        .cloned()
+        .ok_or_else(|| format!("{} has no step `{step}`", workflow.display()))
+}
+
+/// The steps `step` routes back to, each with the pointer in its output that asks it.
+pub(crate) fn route_backs(workflow: &Path, step: &str) -> Result<Vec<(String, String)>, String> {
+    let found = entry(workflow, step)?;
+    let branches = found["transitions"]["branches"].as_vec().cloned();
+    Ok(branches
+        .unwrap_or_default()
+        .iter()
+        .filter(|branch| !branch["route_back"].is_badvalue())
+        .filter_map(|branch| {
+            Some((
+                branch["to"].as_str()?.to_owned(),
+                branch["when"].as_str()?.to_owned(),
+            ))
+        })
+        .collect())
 }
 
 /// The repository root: the workflow sits in `factory/workflows`.

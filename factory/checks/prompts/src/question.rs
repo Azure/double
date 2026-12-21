@@ -1,0 +1,195 @@
+//! A question result: the output `copilot-dispatch` writes when an agent's reply ends by asking
+//! the operator a question and the step can route back. It holds the question in
+//! `reply_question` and asks it of the step that owns the answer, such as
+//! `{"reply_question": Q, "needs_evidence": {"select-scope": [{"question": Q}]}}`, so the run
+//! routes back, that step researches the question, and the asking step runs again with the
+//! answer in its inputs.
+use crate::{
+    Defect, defect,
+    scope::{items, text},
+    workflow,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// The defect code that names a question the run can't answer.
+const QUESTION: &str = "reply-asks-question";
+
+/// The defects of `output` when it is a question result, or `None` when it isn't one. Before
+/// contract 9 a question result fails as `reply-asks-question`, as the reply it came from did.
+/// From contract 9 it passes when it asks its one question through one of the step's route backs,
+/// and fails as `reply-asks-question` when a step it routes back to already answered the
+/// question or recorded a gap for it, so a repeated question names what the loop found.
+pub(crate) fn asked<'v>(
+    output: &Value,
+    step: &str,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Option<Vec<Defect>>, String> {
+    let Some(asked) = output.get("reply_question") else {
+        return Ok(None);
+    };
+    let question = asked.as_str().unwrap_or_default().trim();
+    if contract < 9 {
+        return Ok(Some(vec![defect(
+            QUESTION,
+            format!(
+                "{question}: no one answers during a run, so decide from the step's inputs and \
+                 instructions, and return the step's result"
+            ),
+        )]));
+    }
+    let routes = workflow::route_backs(workflow, step)?;
+    let asks_one = routes
+        .iter()
+        .any(|(_, when)| !question.is_empty() && asks_at(output, question, when));
+    if !asks_one {
+        let listed: Vec<String> = routes
+            .iter()
+            .map(|(to, when)| format!("`{when}` for `{to}`"))
+            .collect();
+        return Ok(Some(vec![defect(
+            "question-unroutable",
+            format!(
+                "{question}: a question result holds only `reply_question` and the same question \
+                 at one of the step's route backs: {}",
+                listed.join(", ")
+            ),
+        )]));
+    }
+    Ok(Some(repeats(&[question], &routes, input)))
+}
+
+/// The defects of a step's structured questions: from contract 9, each question in one of the
+/// step's route backs, such as `/needs_evidence/discover-behavior`, fails as
+/// `reply-asks-question` when the step it asks already answered it or recorded a gap for it, so a
+/// question the loop has settled is not routed back again.
+pub(crate) fn repeated<'v>(
+    output: &Value,
+    step: &str,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    if contract < 9 {
+        return Ok(Vec::new());
+    }
+    let routes = workflow::route_backs(workflow, step)?;
+    let mut defects = Vec::new();
+    for (to, when) in &routes {
+        let Some(asked) = output.pointer(when) else {
+            continue;
+        };
+        let questions: Vec<&str> = asked
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|entry| text(entry, "question").trim())
+            .filter(|question| !question.is_empty())
+            .collect();
+        let route = [(to.clone(), when.clone())];
+        defects.extend(repeats(&questions, &route, input));
+    }
+    Ok(defects)
+}
+
+/// A `reply-asks-question` defect for each of `questions` that a step in `routes` already
+/// answered or recorded a gap for in its `evidence_answers`.
+fn repeats<'v>(
+    questions: &[&str],
+    routes: &[(String, String)],
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for question in questions {
+        for (to, _) in routes {
+            let Some(entry) = input(to).and_then(|answers| {
+                items(answers, "evidence_answers")
+                    .iter()
+                    .find(|entry| text(entry, "question") == *question)
+            }) else {
+                continue;
+            };
+            let found = match entry.get("gap") {
+                Some(gap) => format!("`{to}` recorded a gap: {}", gap.as_str().unwrap_or("")),
+                None => format!("`{to}` answered it: {}", text(entry, "answer")),
+            };
+            defects.push(defect(
+                QUESTION,
+                format!(
+                    "{question}: the run routed this question back, and {found}; settle the \
+                     choice from that entry, the step's inputs, and the open-choice rules, and \
+                     return the step's result"
+                ),
+            ));
+        }
+    }
+    defects
+}
+
+/// Whether `output` is the question result that asks `question` at the output pointer `when`:
+/// besides `reply_question`, it holds one key at each level down to `[{"question": question}]`,
+/// and `when` reads that value as the runner reads a branch's pointer, with `~1` and `~0` decoded.
+fn asks_at(output: &Value, question: &str, when: &str) -> bool {
+    let mut rest = output.clone();
+    let Some(fields) = rest.as_object_mut() else {
+        return false;
+    };
+    fields.remove("reply_question");
+    let mut node = &rest;
+    while let Some(fields) = node.as_object() {
+        let mut values = fields.values();
+        match (values.next(), values.next()) {
+            (Some(value), None) => node = value,
+            _ => return false,
+        }
+    }
+    let asked = json!([{ "question": question }]);
+    *node == asked && output.pointer(when) == Some(&asked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asks_at;
+    use serde_json::json;
+
+    const QUESTION: &str = "Does List page?";
+
+    #[test]
+    fn escaped_pointer_names_the_decoded_key() {
+        let decoded = json!({
+            "reply_question": QUESTION,
+            "questions": { "service/behavior": [{ "question": QUESTION }] }
+        });
+        assert!(asks_at(&decoded, QUESTION, "/questions/service~1behavior"));
+        let literal = json!({
+            "reply_question": QUESTION,
+            "questions": { "service~1behavior": [{ "question": QUESTION }] }
+        });
+        assert!(!asks_at(&literal, QUESTION, "/questions/service~1behavior"));
+        let tilde = json!({
+            "reply_question": QUESTION,
+            "questions": { "a~1b": [{ "question": QUESTION }] }
+        });
+        assert!(asks_at(&tilde, QUESTION, "/questions/a~01b"));
+        assert!(!asks_at(&tilde, QUESTION, "/questions/a~1b"));
+    }
+
+    #[test]
+    fn question_result_holds_only_the_question() {
+        let when = "/needs_evidence/select-scope";
+        let asked = json!({
+            "reply_question": QUESTION,
+            "needs_evidence": { "select-scope": [{ "question": QUESTION }] }
+        });
+        assert!(asks_at(&asked, QUESTION, when));
+        assert!(!asks_at(&asked, "Another?", when));
+        let mut extra = asked.clone();
+        extra["scenarios"] = json!([]);
+        assert!(!asks_at(&extra, QUESTION, when));
+        let mut sibling = asked.clone();
+        sibling["needs_evidence"]["discover-behavior"] = json!([]);
+        assert!(!asks_at(&sibling, QUESTION, when));
+    }
+}

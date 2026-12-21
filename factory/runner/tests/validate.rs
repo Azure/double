@@ -454,6 +454,44 @@ fn validate_rejects_different_route_back_limits_on_one_step() {
     );
 }
 
+/// A route back condition is a JSON Pointer, so `~1` names a `/` in a property and `~0` a `~`. The
+/// validator reads the schema with the decoded names, as the runner reads the output.
+#[test]
+fn validate_decodes_an_escaped_route_back_condition() {
+    let scratch = Scratch::new("escaped-route-back");
+    let path = scratch.0.join("schemas/result.schema.json");
+    let mut schema: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    schema["properties"]["questions"] = json!({
+        "type": "object",
+        "properties": {"service/behavior": {"type": "array"}, "a~b": {"type": "array"}},
+    });
+    fs::write(&path, schema.to_string()).unwrap();
+    let mut workflow = service_build();
+    reads(&mut workflow, "build-the-fake", "discover-behavior");
+    let route = |when: &str| {
+        json!({
+            "success": "check-and-repair",
+            "failure": "build-the-fake",
+            "branches": [{"when": when, "to": "discover-behavior", "route_back": 1}],
+        })
+    };
+    for when in ["/questions/service~1behavior", "/questions/a~0b"] {
+        step(&mut workflow, "build-the-fake")["transitions"] = route(when);
+        let output = scratch.validate(&workflow);
+        assert!(
+            output.status.success(),
+            "{when}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    step(&mut workflow, "build-the-fake")["transitions"] = route("/questions/service~1behaviour");
+    let error = rejected(&scratch.validate(&workflow));
+    assert!(
+        error.contains("route back condition `/questions/service~1behaviour` is not an array"),
+        "{error}"
+    );
+}
+
 /// Runs the validator on edited fixture text and returns the findings it must report.
 fn text_rejected(label: &str, text: &str) -> String {
     rejected(&Scratch::new(label).validate_text(text))

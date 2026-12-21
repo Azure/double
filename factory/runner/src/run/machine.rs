@@ -386,7 +386,7 @@ impl Run {
                 .results
                 .iter()
                 .rev()
-                .find(|result| result.step == step.id && result.passed);
+                .find(|result| result.step == step.id && result.passed && !self.asked(result));
             if let Some(output) = own.and_then(|result| result.output.clone()) {
                 inputs.insert(step.id.clone(), output);
             }
@@ -409,6 +409,18 @@ impl Run {
             }
         }
         Ok(inputs)
+    }
+
+    /// Whether `result` holds a question the step's agent asked instead of its output: the
+    /// `reply_question` result `copilot-dispatch` writes. A step that reads its own output skips
+    /// it and reads the last output it produced.
+    fn asked(&self, result: &StepResult) -> bool {
+        result.output.as_ref().is_some_and(|cited| {
+            fs::read(self.store.path(cited))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|output| output.get("reply_question").is_some())
+        })
     }
 
     /// Whether `next` reached `id` while `supply` walks the run again from the start step, the

@@ -185,6 +185,7 @@ fn validate_against(
             "{output}" => output.display().to_string(),
             "{input:write-and-validate-scenarios}" => scenarios.display().to_string(),
             "{input:discover-behavior}" => discovery.display().to_string(),
+            "{input:select-scope}" => "none".to_owned(),
             _ => arg,
         })
         .collect();

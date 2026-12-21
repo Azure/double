@@ -57,12 +57,26 @@
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
 //!
+//!   From contract 9, a step that routes back accepts a question result: the output
+//!   `copilot-dispatch` writes when the agent's reply ends by asking the operator a question,
+//!   `{"reply_question": Q, ...}` with the same question asked at one of the step's route-back
+//!   pointers, such as `/needs_evidence/select-scope`. Any other shape fails as
+//!   `question-unroutable`. A question that a step it routes back to already answered, or
+//!   recorded as a gap, in the input the check reads for that step fails as
+//!   `reply-asks-question`, naming the question and what that step found. The same holds for
+//!   each structured question in a step's route-back pointers, such as a scenarios or build
+//!   result's `needs_evidence`, so a settled question isn't routed back again. Under contract 8 or
+//!   earlier every question result fails as `reply-asks-question` with the question, as the reply
+//!   failed before. The build's check reads `--input select-scope` and `--input
+//!   discover-behavior` for this rule, and the scenarios check already reads both.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
-//!   that routes back when no route back is active. When build-the-fake routed back to
-//!   select-scope or discover-behavior, that step's check reads the build as
-//!   `--input build-the-fake FILE`, and its `evidence_answers` answer each question the build
-//!   asked it, or record a gap, with the sources read, from contract 7 each an `https://` URL or
+//!   that routes back when no route back is active. When build-the-fake or, from contract 9,
+//!   write-and-validate-scenarios routed back to select-scope or discover-behavior, that step's
+//!   check reads the asking step as `--input build-the-fake FILE` or
+//!   `--input write-and-validate-scenarios FILE`, and its `evidence_answers` answer each question
+//!   that step asked it, or record a gap, with the sources read, from contract 7 each an `https://` URL or
 //!   a file in the repository. The check also reads the step's earlier result as
 //!   `--input STEP FILE`, and fails a reply that changes any of its fields other than
 //!   `evidence_answers` and `gaps`.
@@ -99,6 +113,7 @@ mod official;
 mod operations;
 mod pins;
 mod proof;
+mod question;
 mod record;
 mod registry;
 mod rerun;
@@ -148,9 +163,19 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
     }
 }
 
-/// The newest step contract this check knows. Contract 9 is reserved for a separate pending change,
-/// so this check applies contract 8's rules to it.
+/// The newest step contract this check knows.
 const CURRENT: u8 = 10;
+
+/// The steps that route back to select-scope and discover-behavior with questions.
+const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
+
+/// The steps whose questions scope and discovery answer under `contract`: the scenarios step
+/// routes back from contract 9, and the build under every contract.
+fn askers(contract: u8) -> impl Iterator<Item = &'static str> {
+    ASKERS
+        .into_iter()
+        .filter(move |asker| contract >= 9 || *asker == "build-the-fake")
+}
 
 /// What the command line asks for.
 enum Mode {
@@ -321,24 +346,28 @@ fn check_step(
         Err(error) => return Ok(vec![defect("output-not-json", error)]),
     };
     let read = read_inputs(inputs, &mut defects)?;
-    defects.extend(schema::validate(&schema, &output, contract)?);
-    let current = contract >= 2;
     let input = |name: &str| {
         read.iter()
             .find(|(given, _)| given == name)
             .map(|(_, value)| value)
     };
+    if let Some(asked) = question::asked(&output, step, workflow, contract, &input)? {
+        defects.extend(asked);
+        return Ok(defects);
+    }
+    defects.extend(schema::validate(&schema, &output, contract)?);
+    defects.extend(question::repeated(
+        &output, step, workflow, contract, &input,
+    )?);
+    let current = contract >= 2;
     match step {
         "select-scope" => {
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
             let use_case = input("use-case").and_then(Value::as_str);
             defects.extend(usecase::account(&output, use_case, contract >= 3));
-            defects.extend(scope::answered(
-                &output,
-                input("build-the-fake"),
-                step,
-                contract >= 7,
-            ));
+            for asker in askers(contract) {
+                defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
+            }
             defects.extend(scope::kept(&output, input(step)));
         }
         "discover-behavior" => {
@@ -349,12 +378,9 @@ fn check_step(
             if contract >= 5 {
                 defects.extend(forms::discovered(&output, scope, &registry));
             }
-            defects.extend(scope::answered(
-                &output,
-                input("build-the-fake"),
-                step,
-                contract >= 7,
-            ));
+            for asker in askers(contract) {
+                defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
+            }
             defects.extend(scope::kept(&output, input(step)));
         }
         "write-and-validate-scenarios" => {
