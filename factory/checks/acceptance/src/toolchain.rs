@@ -473,7 +473,7 @@ impl Sources {
                  DOUBLE_INPUT_CACHE to a filled input cache",
             )?);
             let text = fs::read(&config).map_err(|e| format!("{}: {e}", config.display()))?;
-            replaced(&text).map_err(|why| {
+            let text = canonical(&text).map_err(|why| {
                 format!(
                     "{}: {why}, so cargo would fetch from crates.io; --build-image fetches the \
                      locked crates only from the source that `[source.crates-io] replace-with` \
@@ -515,9 +515,13 @@ impl Sources {
     }
 }
 
-/// Fails unless the Cargo settings `text` replace crates.io, through `[source.crates-io]
-/// replace-with`, with a source they define by its location.
-fn replaced(text: &[u8]) -> Result<(), String> {
+/// The Cargo settings `text` in the canonical form the check copies into the image, after
+/// checking that they replace crates.io, through `[source.crates-io] replace-with`, with a source
+/// they define by its location. The check is the one reader of the settings' TOML: it accepts
+/// any form TOML allows, quoted keys, dotted keys, and inline tables included, and writes the
+/// whole document back with bare keys where TOML allows them, standard tables, and no
+/// multi-line strings, the only form `provision.sh crates` reads.
+fn canonical(text: &[u8]) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(text).map_err(|e| format!("it isn't text: {e}"))?;
     let table: toml::Table = text
         .parse()
@@ -528,20 +532,38 @@ fn replaced(text: &[u8]) -> Result<(), String> {
         .and_then(|crates_io| crates_io.get("replace-with"))
         .and_then(toml::Value::as_str)
         .ok_or("it doesn't replace crates.io")?;
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "it replaces crates.io with the source {name:?}, whose name isn't a bare TOML key"
+        ));
+    }
     let defined = sources
         .and_then(|sources| sources.get(name))
         .and_then(toml::Value::as_table)
         .is_some_and(|source| {
             ["registry", "directory", "local-registry", "git"]
                 .iter()
-                .any(|key| source.get(*key).and_then(toml::Value::as_str).is_some())
+                .any(|key| {
+                    source
+                        .get(*key)
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|location| !location.is_empty())
+                })
         });
     if name == "crates-io" || !defined {
         return Err(format!(
             "it replaces crates.io with the source {name}, which it doesn't define"
         ));
     }
-    Ok(())
+    let written = toml::to_string(&table).map_err(|e| format!("it can't be rewritten: {e}"))?;
+    if written.contains("\"\"\"") || written.contains("'''") {
+        return Err("it holds a string with a line break".to_owned());
+    }
+    Ok(written.into_bytes())
 }
 
 /// A clone of the worktree's `HEAD` in `scratch`, with its commit and tree.
@@ -751,9 +773,12 @@ fn provision(
         build.step(&["exec", &name, "chown", "dev:dev", settings])?;
     }
     build.step(&["exec", &name, "bash", script, "engine-client"])?;
+    // The crates step checks for and fetches with the channel this check read from the
+    // committed rust-toolchain.toml, so the script never reads that file itself.
+    let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
     build.step(
         &[
-            &["exec", "--env", "PORTAL=false"][..],
+            &["exec", "--env", "PORTAL=false", "--env", &rustup][..],
             &dev,
             &[&name, "bash", script, "crates", &commit, &tree],
         ]

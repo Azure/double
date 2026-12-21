@@ -148,6 +148,8 @@ fn main() -> ExitCode {
         two_reports_in_one_folder_keep_their_own_logs,
         a_refused_replay_setup_runs_no_engine_command,
         unapproved_address_setup_provisions_nothing,
+        both_settings_checks_agree,
+        the_crates_step_takes_the_channel_the_check_read,
         the_log_shows_the_mounts_socket_and_cleanup,
         settings_edited_during_provisioning_dont_reach_the_image,
         a_log_write_failure_still_removes_what_was_created,
@@ -517,13 +519,16 @@ exit 0"#,
     ),
     (
         "rustup",
-        r#"[[ $1 == toolchain && $2 == install ]] && record "$(host "${RUSTUP_DIST_SERVER:-https://static.rust-lang.org}")"; exit 0"#,
+        r#"[[ $1 == toolchain && $2 == install ]] && record "$(host "${RUSTUP_DIST_SERVER:-https://static.rust-lang.org}")"
+[[ $1 == run && -z $2 ]] && exit 1
+exit 0"#,
     ),
     (
         "cargo",
         r#"case $1 in
 fetch)
     config=$HOME/.cargo/config.toml
+    [[ -f $config ]] && cp "$config" "$SOURCES.config"
     if [[ -f $config ]] && grep -q replace-with "$config"; then
         sed -n 's/^registry = "\(.*\)"$/\1/p' "$config" | while read -r url; do record "$(host "$url")"; done
         grep -q '^directory = ' "$config" && record directory
@@ -1106,10 +1111,7 @@ fn provisioning_reads_the_configured_package_source(stand_ins: &StandIns) {
         checked.commands
     );
     let record = stand_ins.dir.join("engine").join("record");
-    assert_eq!(
-        fs::read_to_string(record.join("config")).unwrap(),
-        fs::read_to_string(&settings).unwrap()
-    );
+    assert_eq!(parsed(&record.join("config")), parsed(&settings));
 
     let cache = stand_ins.dir.join("input-cache");
     let image = (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE));
@@ -1862,8 +1864,8 @@ fn the_log_shows_the_mounts_socket_and_cleanup(stand_ins: &StandIns) {
     }
 }
 
-/// The Cargo settings copied into the provisioning container are the text the check read and
-/// keyed the image by, even when the file changes while provisioning runs.
+/// The Cargo settings copied into the provisioning container are the settings the check read
+/// and keyed the image by, even when the file changes while provisioning runs.
 fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns) {
     let settings = stand_ins.dir.join("edited.toml");
     let original = fs::read_to_string(stand_ins.settings()).unwrap();
@@ -1880,7 +1882,15 @@ fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns
     checked.reached_the_harness();
     assert_ne!(fs::read_to_string(&settings).unwrap(), original);
     let record = stand_ins.dir.join("engine").join("record");
-    assert_eq!(fs::read_to_string(record.join("config")).unwrap(), original);
+    assert_eq!(
+        parsed(&record.join("config")),
+        original.parse::<toml::Table>().unwrap()
+    );
+}
+
+/// The Cargo settings in the file at `path`, as TOML, which the check copies in rewritten.
+fn parsed(path: &Path) -> toml::Table {
+    fs::read_to_string(path).unwrap().parse().unwrap()
 }
 
 /// A failure to write the provisioning log after the engine created the provisioning container,
@@ -1963,16 +1973,8 @@ fn settings_that_keep_crates_io_are_refused(stand_ins: &StandIns) {
 /// `provision.sh crates` without an input cache fetches only when dev's Cargo settings replace
 /// crates.io with a source they define; otherwise it fails before cargo can reach crates.io.
 fn the_crates_step_refuses_settings_that_keep_crates_io(stand_ins: &StandIns) {
-    let revision = |rev: &str| {
-        let out = Command::new("git")
-            .current_dir(&stand_ins.root)
-            .args(["rev-parse", rev])
-            .output()
-            .unwrap();
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
-    let (commit, tree) = (revision("HEAD"), revision("HEAD^{tree}"));
     let configured = fs::read_to_string(stand_ins.settings()).unwrap();
+    let channel = stand_ins.pins.split_once('\t').unwrap().1;
     for (text, fetches) in [
         (None, false),
         (Some("[net]\nretry = 5\n"), false),
@@ -1982,41 +1984,212 @@ fn the_crates_step_refuses_settings_that_keep_crates_io(stand_ins: &StandIns) {
         ),
         (Some(configured.as_str()), true),
     ] {
-        let dir = scripted(stand_ins);
-        if let Some(text) = text {
-            fs::create_dir_all(dir.join("home/.cargo")).unwrap();
-            fs::write(dir.join("home/.cargo/config.toml"), text).unwrap();
-        }
-        let out = Command::new(bash())
-            .arg("-c")
-            .arg(STEP)
-            .args(["step", "crates", &commit, &tree])
-            .env("STEP", "crates")
-            .env("STUBS", dir.join("stubs"))
-            .env("SOURCES", dir.join("sources"))
-            .env("STAND_IN_BUILD", &stand_ins.root)
-            .env("STAND_IN_HOME", dir.join("home"))
-            .env("STAND_IN_CACHE", "")
-            .env("PORTAL", "false")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
+        let (code, stderr, reached) = crates_step(stand_ins, &stand_ins.root, text, Some(channel));
         if fetches {
-            assert!(out.status.success(), "{text:?}: {stderr}");
+            assert_eq!(code, Some(0), "{text:?}: {stderr}");
             assert_eq!(reached, format!("crates\t{CONFIGURED}\n"), "{text:?}");
         } else {
-            assert_eq!(
-                out.status.code(),
-                Some(1),
-                "{text:?} was accepted: {stderr}"
-            );
+            assert_eq!(code, Some(1), "{text:?} was accepted: {stderr}");
             assert!(
                 stderr.contains("don't replace crates.io"),
                 "{text:?} failed for another reason: {stderr}"
             );
             assert_eq!(reached, "", "{text:?} reached a registry");
         }
+    }
+}
+
+/// The check's preflight reads the Cargo settings as TOML, and `provision.sh crates` reads the
+/// copy the check gives it, so the two agree on every form TOML allows: an input either passes
+/// both and reaches only the configured registry, or the check refuses it before any engine
+/// command and the crates step, given the same text, refuses it too.
+fn both_settings_checks_agree(stand_ins: &StandIns) {
+    let registry = format!("registry = \"sparse+https://{CONFIGURED}/index/\"");
+    let channel = stand_ins.pins.split_once('\t').unwrap().1;
+    let cases = [
+        (
+            "a bare key",
+            format!(
+                "[source.crates-io]\nreplace-with = \"configured\"\n\n[source.configured]\n{registry}\n"
+            ),
+            true,
+        ),
+        (
+            "a single-quoted key",
+            format!(
+                "[source.'crates-io']\nreplace-with = 'configured'\n\n[source.'configured']\n{registry}\n"
+            ),
+            true,
+        ),
+        (
+            "a double-quoted key",
+            format!(
+                "[source.\"crates-io\"]\nreplace-with = \"configured\"\n\n[source.\"configured\"]\n{registry}\n"
+            ),
+            true,
+        ),
+        (
+            "dotted keys",
+            format!(
+                "source.crates-io.replace-with = \"configured\"\nsource.configured.{registry}\n"
+            ),
+            true,
+        ),
+        (
+            "inline tables",
+            format!(
+                "[source]\ncrates-io = {{ replace-with = \"configured\" }}\nconfigured = {{ {registry} }}\n"
+            ),
+            true,
+        ),
+        (
+            "no replacement",
+            format!("[source.configured]\n{registry}\n"),
+            false,
+        ),
+        (
+            "an undefined replacement",
+            format!(
+                "[source.crates-io]\nreplace-with = \"mirror\"\n\n[source.configured]\n{registry}\n"
+            ),
+            false,
+        ),
+    ];
+    for (case, text, accepted) in cases {
+        let dir = scripted(stand_ins);
+        let settings = stand_ins.dir.join("forms.toml");
+        fs::write(&settings, &text).unwrap();
+        let checked =
+            stand_ins.check_scripts(&dir, &[("DOUBLE_CARGO_CONFIG", settings.as_os_str())]);
+        let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
+        let given = if accepted {
+            assert!(
+                reached.contains(&format!("crates\t{CONFIGURED}\n")),
+                "{case}: the crates step refused what the check accepted: {reached:?}\n{}",
+                checked.stderr
+            );
+            checked.reached_the_harness();
+            fs::read_to_string(dir.join("sources.config")).unwrap()
+        } else {
+            assert_eq!(checked.code, Some(2), "{case}: {}", checked.stderr);
+            assert!(
+                checked.commands.is_empty(),
+                "{case}: the engine ran {:?}",
+                checked.commands
+            );
+            assert_eq!(reached, "", "{case}");
+            text.clone()
+        };
+        let (code, stderr, _) =
+            crates_step(stand_ins, &stand_ins.root, Some(&given), Some(channel));
+        assert_eq!(
+            code == Some(0),
+            accepted,
+            "{case}: the crates step disagrees with the check on {given:?}: {stderr}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// The crates step checks for the channel the check read from the committed `rust-toolchain.toml`
+/// and passed in, and doesn't read that file itself, so a channel written as a TOML literal
+/// string, which the check reads, doesn't make the step refuse; without the channel it refuses.
+fn the_crates_step_takes_the_channel_the_check_read(stand_ins: &StandIns) {
+    let channel = stand_ins.pins.split_once('\t').unwrap().1;
+    let checked = stand_ins.check("remote", "");
+    checked.reached_the_harness();
+    let crates: Vec<_> = checked
+        .starting(&["exec"])
+        .into_iter()
+        .filter(|args| args.iter().any(|a| a == "crates"))
+        .collect();
+    assert_eq!(crates.len(), 1, "{:?}", checked.commands);
+    assert!(
+        options(crates[0], "--env").contains(&format!("RUSTUP_TOOLCHAIN={channel}")),
+        "{:?}",
+        crates[0]
+    );
+
+    let build = stand_ins.dir.join("literal-channel");
+    let _ = fs::remove_dir_all(&build);
+    fs::create_dir_all(build.join("xtask/ci")).unwrap();
+    for script in ["provision.sh", "prepare.sh"] {
+        fs::copy(
+            stand_ins.root.join("xtask/ci").join(script),
+            build.join("xtask/ci").join(script),
+        )
+        .unwrap();
+    }
+    fs::write(
+        build.join("rust-toolchain.toml"),
+        format!("[toolchain]\nchannel = '{channel}'\n"),
+    )
+    .unwrap();
+    for args in [
+        &["init", "--quiet"][..],
+        &["add", "."],
+        &["-c", "user.name=test", "-c", "user.email=test@example.test"],
+    ] {
+        let mut command = Command::new("git");
+        command.current_dir(&build).args(args);
+        if args[0] == "-c" {
+            command.args(["commit", "--quiet", "-m", "literal channel"]);
+        }
+        assert!(command.status().unwrap().success());
+    }
+    let settings = fs::read_to_string(stand_ins.settings()).unwrap();
+    let (code, stderr, reached) = crates_step(stand_ins, &build, Some(&settings), Some(channel));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(reached, format!("crates\t{CONFIGURED}\n"));
+    let (code, stderr, reached) = crates_step(stand_ins, &build, Some(&settings), None);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("RUSTUP_TOOLCHAIN"), "{stderr}");
+    assert_eq!(reached, "");
+    let _ = fs::remove_dir_all(&build);
+}
+
+/// Runs `provision.sh crates` from the worktree `build`, as the stand-in container would with no
+/// input cache, with dev's Cargo settings `text`, if any, and `RUSTUP_TOOLCHAIN` set to
+/// `channel`, if any, and returns its exit code, its standard error, and the sources it reached.
+fn crates_step(
+    stand_ins: &StandIns,
+    build: &Path,
+    text: Option<&str>,
+    channel: Option<&str>,
+) -> (Option<i32>, String, String) {
+    let revision = |rev: &str| {
+        let out = Command::new("git")
+            .current_dir(build)
+            .args(["rev-parse", rev])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let (commit, tree) = (revision("HEAD"), revision("HEAD^{tree}"));
+    let dir = scripted(stand_ins);
+    if let Some(text) = text {
+        fs::create_dir_all(dir.join("home/.cargo")).unwrap();
+        fs::write(dir.join("home/.cargo/config.toml"), text).unwrap();
+    }
+    let mut command = Command::new(bash());
+    command
+        .arg("-c")
+        .arg(STEP)
+        .args(["step", "crates", &commit, &tree])
+        .env("STEP", "crates")
+        .env("STUBS", dir.join("stubs"))
+        .env("SOURCES", dir.join("sources"))
+        .env("STAND_IN_BUILD", build)
+        .env("STAND_IN_HOME", dir.join("home"))
+        .env("STAND_IN_CACHE", "")
+        .env("PORTAL", "false")
+        .env_remove("RUSTUP_TOOLCHAIN");
+    if let Some(channel) = channel {
+        command.env("RUSTUP_TOOLCHAIN", channel);
+    }
+    let out = command.output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
+    let _ = fs::remove_dir_all(&dir);
+    (out.status.code(), stderr, reached)
 }

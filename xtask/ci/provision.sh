@@ -5,9 +5,10 @@
 #   packages <commit> <tree> Installs the tools and the locked packages. Runs as dev in /build.
 #   crates <commit> <tree>   Fetches the locked crates with the toolchain the image already has,
 #                            and downloads no tool. Fails when the image lacks the toolchain
-#                            that rust-toolchain.toml pins, or, without an input cache, when
-#                            dev's Cargo settings don't replace crates.io with a source they
-#                            define. Runs as dev in /build.
+#                            RUSTUP_TOOLCHAIN names, or, without an input cache, when dev's
+#                            Cargo settings, in the canonical form the acceptance check writes,
+#                            don't replace crates.io with a source they define. Runs as dev in
+#                            /build.
 #   fill-system              Downloads the system packages to /out for `cargo xtask input-cache`.
 #                            Runs as root in a fresh container of the pinned image.
 #   engine-client            Installs the remote engine client, named podman, for a container
@@ -234,10 +235,15 @@ provision_system() {
     chown -R dev:dev /build
 }
 
-# Checks, without the network, that the image has the toolchain rust-toolchain.toml pins.
+# Checks, without the network, that the image has the toolchain RUSTUP_TOOLCHAIN names. The
+# acceptance check reads that channel from the committed rust-toolchain.toml as TOML and passes it
+# in, so this script doesn't read rust-toolchain.toml itself.
 installed_toolchain() {
-    local channel
-    channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+    local channel=${RUSTUP_TOOLCHAIN:-}
+    if [[ -z $channel ]]; then
+        echo "Set RUSTUP_TOOLCHAIN to the channel rust-toolchain.toml pins." >&2
+        exit 1
+    fi
     if ! rustup run "$channel" rustc --version >/dev/null 2>&1; then
         echo "The image lacks the Rust toolchain $channel that rust-toolchain.toml pins. Build it from .devcontainer/Containerfile with the arguments xtask/ci/build-args.sh prints." >&2
         exit 1
@@ -246,42 +252,31 @@ installed_toolchain() {
 
 # Fails unless dev's Cargo settings replace crates.io, through `[source.crates-io] replace-with`,
 # with a source they define by its location, so `cargo fetch` reaches only that source and never
-# falls back to crates.io.
+# falls back to crates.io. The acceptance check reads the settings as TOML, checks the same rule,
+# and copies them in rewritten in canonical form: standard table headers with bare keys,
+# `key = value` lines, and no multi-line strings. This check reads only that form, so run
+# directly it needs settings written that way; it refuses any other form.
 configured_source() {
-    local config=$HOME/.cargo/config.toml line section="" key value name="" located=" "
+    local config=$HOME/.cargo/config.toml line section="" name="" located=" "
+    local header='^\[([A-Za-z0-9_.-]+)\]$'
+    local replacement='^replace-with = "([A-Za-z0-9_-]+)"$'
+    local location='^(registry|directory|local-registry|git) = ("([^"\\]|\\.)+"|'"'[^']+'"')$'
     if [[ -f $config ]]; then
-        # Parsed in bash because the images have no awk.
+        # Read in bash because the images have no awk.
         while IFS= read -r line || [[ -n $line ]]; do
-            line=${line#"${line%%[![:space:]]*}"}
-            case $line in
-                '' | '#'*) continue ;;
-                '['*)
-                    section=${line%%]*}
-                    section=${section//[][\"[:space:]]/}
-                    continue
-                    ;;
-                *=*) ;;
-                *) continue ;;
-            esac
-            key=${line%%=*}
-            key=${key//[\"[:space:]]/}
-            value=${line#*=}
-            value=${value#"${value%%[![:space:]]*}"}
-            case $value in
-                \"*\"*) value=${value#\"} value=${value%%\"*} ;;
-                \'*\'*) value=${value#\'} value=${value%%\'*} ;;
-                *) continue ;;
-            esac
-            if [[ $section == source.crates-io && $key == replace-with && -n $value ]]; then
-                name=$value
+            if [[ $line =~ $header ]]; then
+                section=${BASH_REMATCH[1]}
+            elif [[ $line == '['* ]]; then
+                section=""
+            elif [[ $section == source.crates-io && $line =~ $replacement ]]; then
+                name=${BASH_REMATCH[1]}
+            elif [[ $section == source.* && $line =~ $location ]]; then
+                located+="$section "
             fi
-            case $key in
-                registry | directory | local-registry | git) located+="$section " ;;
-            esac
         done < "$config"
     fi
     if [[ -z $name || $name == crates-io || $located != *" source.$name "* ]]; then
-        echo "The Cargo settings don't replace crates.io with a source they define, so cargo fetch would reach crates.io. Name the source with [source.crates-io] replace-with, or use an input cache." >&2
+        echo "The Cargo settings don't replace crates.io with a source they define, so cargo fetch would reach crates.io. Name the source with [source.crates-io] replace-with, written in the canonical form the acceptance check writes, or use an input cache." >&2
         exit 1
     fi
 }
