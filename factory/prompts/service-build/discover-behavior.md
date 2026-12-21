@@ -80,7 +80,7 @@ List each question the sources don't settle in `gaps`, such as a response the sp
 
 ## Credentials
 
-Follow the rules in `factory/prompts/service-build/open-choices.md` to settle a choice your inputs leave open.
+Follow the rules in `factory/prompts/service-build/open-choices.md` to settle a choice your inputs leave open. This step has no route back, so a question in your reply reaches no one and fails the attempt. Record a choice those rules and your sources can't settle in `gaps`, with the sources you read, and return the step's result.
 
 Follow the rules in `factory/prompts/service-build/credentials.md`.
 

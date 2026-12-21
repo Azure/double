@@ -2,7 +2,7 @@
 
 The select-scope, discover-behavior, and build-the-fake steps follow these rules when their inputs leave a choice open, and when they answer a question another step routed back.
 
-A run is unattended, and no one answers a question you ask the operator. A question in your reply routes back to scope or discovery, which answer it from these rules and their sources, so settle the choice yourself whenever these rules settle it, and ask only what they can't.
+A run is unattended, and no one answers a question you ask the operator, so settle the choice yourself whenever these rules settle it. Only a step whose own prompt says its questions route back to scope or discovery asks one, and only what these rules and its inputs can't settle. Scope and discovery have no route back, so a question in their reply fails the attempt: they record what these rules and their sources can't settle as a gap, with the sources they read, and return the step's result.
 
 ## Weigh the principles
 
