@@ -1633,6 +1633,343 @@ fn validate_reads_only_a_stated_subset_of_json_schema_for_a_hold() {
     }
 }
 
+/// A valid block under a parent whose `not` forbids it: no output that passes the schema has the
+/// block, so `runner validate` refuses the hold, and accepts it once the parent allows the block.
+#[test]
+fn validate_rejects_a_hold_whose_parent_forbids_its_block() {
+    let scratch = Scratch::new("forbidden");
+    let mut workflow = service_build();
+    holds(&mut workflow, "forbidden.schema.json", "/block");
+    let error = rejected(&scratch.validate(&workflow));
+    let expected = "step `select-scope`: branch hold `/block` names a property that no output \
+                    can have: no object that `schemas/forbidden.schema.json#` allows has `block`";
+    assert!(error.contains(expected), "{error}");
+    let path = scratch.0.join("schemas").join("forbidden.schema.json");
+    let mut schema: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    schema.as_object_mut().unwrap().remove("not").unwrap();
+    fs::write(
+        scratch.0.join("schemas").join("allowed.schema.json"),
+        schema.to_string(),
+    )
+    .unwrap();
+    let mut workflow = service_build();
+    holds(&mut workflow, "allowed.schema.json", "/block");
+    let output = scratch.validate(&workflow);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+}
+
+/// Holds under the parents of `conditions.schema.json`, each with what `runner validate` reports
+/// about it, or `None` for a hold that some output can have: conditions that forbid the block,
+/// conditions the check doesn't decide, required properties that can't be present, and blocks
+/// that require or list a property whose schema is `false`.
+const CONDITIONS: &[(&str, Option<&str>)] = &[
+    (
+        "/negated/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/negated` allows has `block`",
+        ),
+    ),
+    (
+        "/all/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/all` allows has `block`",
+        ),
+    ),
+    (
+        "/any/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/any` allows has `block`",
+        ),
+    ),
+    (
+        "/one/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/one` allows has `block`",
+        ),
+    ),
+    (
+        "/then/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/then` allows has `block`",
+        ),
+    ),
+    (
+        "/else/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/else` allows has `block`",
+        ),
+    ),
+    (
+        "/fixed/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/fixed` allows has `block`",
+        ),
+    ),
+    (
+        "/vetoed/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/vetoed` allows has `block`",
+        ),
+    ),
+    (
+        "/ghost/block",
+        Some(
+            "names a property that no output can have: no object that \
+             `schemas/conditions.schema.json#/properties/ghost` allows has `block`",
+        ),
+    ),
+    (
+        "/depended/block",
+        Some("uses `dependentRequired` at `schemas/conditions.schema.json#/properties/depended`"),
+    ),
+    (
+        "/dependent/block",
+        Some("uses `dependentSchemas` at `schemas/conditions.schema.json#/properties/dependent`"),
+    ),
+    (
+        "/named/block",
+        Some("uses `propertyNames` at `schemas/conditions.schema.json#/properties/named`"),
+    ),
+    (
+        "/typed/block",
+        Some(
+            "uses `type` at \
+             `schemas/conditions.schema.json#/properties/typed/if/properties/flag`",
+        ),
+    ),
+    (
+        "/numbered/block",
+        Some(
+            "uses `const` with a value other than a boolean, a string, or null at \
+             `schemas/conditions.schema.json#/properties/numbered/if/properties/count`",
+        ),
+    ),
+    (
+        "/referenced/block",
+        Some(
+            "uses `$ref` at \
+             `schemas/conditions.schema.json#/properties/referenced/properties/flag`, a property \
+             whose value a condition tests",
+        ),
+    ),
+    (
+        "/noted",
+        Some(
+            "names a block that requires `note`, whose schema is `false`, so no output can hold \
+             the run",
+        ),
+    ),
+    (
+        "/listed_noted",
+        Some("names a property that can't hold a block"),
+    ),
+    ("/gapped/block", None),
+    ("/scoped/block", None),
+    ("/spared/block", None),
+    ("/quiet", None),
+];
+
+#[test]
+fn validate_decides_the_conditions_on_the_way_to_a_hold() {
+    let scratch = Scratch::new("conditions");
+    let mut wrong = Vec::new();
+    for (hold, finding) in CONDITIONS {
+        let mut workflow = service_build();
+        holds(&mut workflow, "conditions.schema.json", hold);
+        let output = scratch.validate(&workflow);
+        let error = String::from_utf8_lossy(&output.stderr);
+        let Some(finding) = finding else {
+            if !output.status.success() {
+                wrong.push(format!("{hold}: refused: {error}"));
+            }
+            continue;
+        };
+        let expected = format!("step `select-scope`: branch hold `{hold}` {finding}");
+        let reason = "; this check reads only `type`, `properties`, `required`";
+        let principle = "Support only proven behavior";
+        let outside = finding.starts_with("uses");
+        if output.status.success()
+            || !error.contains(&expected)
+            || error.contains(reason) != outside
+            || error.contains(principle) != outside
+        {
+            wrong.push(format!("{hold}: {}: {error}", output.status));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The conditions that the generated parents of a hold combine, each with a label: booleans, the
+/// block's presence, `flag`'s presence, and values of `flag` and `kind`.
+fn condition_atoms() -> Vec<(&'static str, Value)> {
+    vec![
+        ("true", json!(true)),
+        ("false", json!(false)),
+        ("block", json!({ "required": ["block"] })),
+        ("no block", json!({ "not": { "required": ["block"] } })),
+        ("flag", json!({ "required": ["flag"] })),
+        (
+            "flag true",
+            json!({ "properties": { "flag": { "const": true } } }),
+        ),
+        (
+            "kind a",
+            json!({ "properties": { "kind": { "enum": ["a"] } } }),
+        ),
+    ]
+}
+
+/// Every parent of a block that applies one condition keyword to one, two, or three atoms, with
+/// `flag` optional or required, and `kind` declared or left out of closed properties.
+fn generated_parents() -> Vec<(String, Value)> {
+    let atoms = condition_atoms();
+    let mut conditions = Vec::new();
+    for (x, a) in &atoms {
+        conditions.push((format!("not {x}"), json!({ "not": a })));
+        for (y, b) in &atoms {
+            conditions.push((format!("allOf [{x}, {y}]"), json!({ "allOf": [a, b] })));
+            conditions.push((format!("anyOf [{x}, {y}]"), json!({ "anyOf": [a, b] })));
+            conditions.push((format!("oneOf [{x}, {y}]"), json!({ "oneOf": [a, b] })));
+            conditions.push((format!("if {x} then {y}"), json!({ "if": a, "then": b })));
+            conditions.push((format!("if {x} else {y}"), json!({ "if": a, "else": b })));
+            for (z, c) in &atoms {
+                let condition = json!({ "if": a, "then": b, "else": c });
+                conditions.push((format!("if {x} then {y} else {z}"), condition));
+            }
+        }
+    }
+    let mut parents = Vec::new();
+    for (label, condition) in conditions {
+        for required in [false, true] {
+            for closed in [false, true] {
+                let mut parent = condition.clone();
+                parent["type"] = "object".into();
+                parent["properties"] = json!({
+                    "block": { "$ref": "#/$defs/block" },
+                    "flag": { "type": "boolean" },
+                });
+                if closed {
+                    parent["additionalProperties"] = false.into();
+                } else {
+                    parent["properties"]["kind"] = json!({ "type": "string" });
+                }
+                if required {
+                    parent["required"] = json!(["flag"]);
+                }
+                let label = format!("{label}, flag required {required}, closed {closed}");
+                parents.push((label, parent));
+            }
+        }
+    }
+    parents
+}
+
+/// Objects with the block to try against each generated parent: `flag` absent, true, or false,
+/// and `kind` absent, the value a condition tests, or another. A generated parent tests only
+/// presence and these values, so these objects stand for every object with the block.
+fn parent_candidates() -> Vec<Value> {
+    let mut candidates = Vec::new();
+    for flag in [None, Some(json!(true)), Some(json!(false))] {
+        for kind in [None, Some(json!("a")), Some(json!("b"))] {
+            let mut candidate = json!({ "block": { "cause": "c", "clears": "k" } });
+            if let Some(flag) = &flag {
+                candidate["flag"] = flag.clone();
+            }
+            if let Some(kind) = kind {
+                candidate["kind"] = kind;
+            }
+            candidates.push(candidate);
+        }
+    }
+    candidates
+}
+
+/// `runner validate` accepts a hold under a parent with conditions exactly when some object the
+/// parent allows has the block, for every combination of `not`, `allOf`, `anyOf`, `oneOf`, and
+/// `if`, `then`, and `else` over the generated atoms. boon, a JSON Schema evaluator, decides
+/// which candidate objects each parent allows.
+#[test]
+fn validate_accepts_a_hold_exactly_when_its_parent_allows_the_block() {
+    let scratch = Scratch::new("parents");
+    let candidates = parent_candidates();
+    let parents = generated_parents();
+    let mut mismatches = Vec::new();
+    for (chunk, part) in parents.chunks(HOLDS_PER_RUN).enumerate() {
+        let file = format!("parents-{chunk}.schema.json");
+        let mut properties = Map::new();
+        properties.insert(
+            "official_implementation".into(),
+            json!({ "type": "boolean" }),
+        );
+        for (index, (_, parent)) in part.iter().enumerate() {
+            properties.insert(format!("p{index}"), parent.clone());
+        }
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": properties,
+            "$defs": {
+                "block": {
+                    "type": "object",
+                    "required": ["cause", "clears"],
+                    "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } },
+                },
+            },
+        });
+        let path = scratch.0.join("schemas").join(&file);
+        fs::write(&path, schema.to_string()).unwrap();
+        let mut workflow = service_build();
+        let select = step(&mut workflow, "select-scope");
+        select["output_schema"] = format!("schemas/{file}").into();
+        for index in 0..part.len() {
+            let hold = format!("/p{index}/block");
+            let branch =
+                json!({ "when": "/official_implementation", "to": "blocked", "hold": hold });
+            push(&mut select["transitions"]["branches"], branch);
+        }
+        let output = scratch.validate(&workflow);
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.success(), error.is_empty(), "{error}");
+        let mut compiler = Compiler::new();
+        let mut schemas = Schemas::new();
+        let path = path.to_str().unwrap();
+        for (index, (label, _)) in part.iter().enumerate() {
+            let finding = error
+                .lines()
+                .find(|line| line.contains(&format!("branch hold `/p{index}/block` ")));
+            if let Some(line) = finding {
+                assert!(!line.contains(" uses "), "{label}: {line}");
+            }
+            let parent = compiler
+                .compile(&format!("{path}#/properties/p{index}"), &mut schemas)
+                .unwrap();
+            let satisfiable = candidates
+                .iter()
+                .any(|candidate| schemas.validate(candidate, parent).is_ok());
+            if finding.is_none() != satisfiable {
+                let verdict = finding.unwrap_or("accepted");
+                mismatches.push(format!("{label}: satisfiable {satisfiable}, {verdict}"));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} of {} parents mismatch:\n{}",
+        mismatches.len(),
+        parents.len(),
+        mismatches.join("\n")
+    );
+}
+
 /// The block properties that the generated hold blocks combine, each with a label and its schema,
 /// or `None` where the block doesn't declare it. `versions` is a workflow input that
 /// `select-scope` reads, unless the test empties its inputs, and `target-base` is one it never
