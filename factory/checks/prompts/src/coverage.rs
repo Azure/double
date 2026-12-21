@@ -1,6 +1,7 @@
 //! Every operation and experience the scope puts in scope has a scenario, or an `unsupported`
 //! entry that says why with sources discovery read. From contract 12 each scenario also sends
-//! an operation at an API version the scope declares for it.
+//! an operation at an API version the scope declares for it, unless it is a negative case that
+//! names the version as one the service refuses.
 use crate::{
     Defect, defect, external, forms,
     registry::Registry,
@@ -166,8 +167,10 @@ pub(crate) fn check(
 }
 
 /// From contract 12, each scenario covers each operation this service answers only at an API
-/// version the scope declares for it. An earlier contract accepts any version, as its scenarios
-/// were written before a scope could declare more than one.
+/// version the scope declares for it. A negative case that shows the service refuses a version
+/// names it in `refused_api_version`, which it must send and no covered operation may declare,
+/// and isn't held to declare it. An earlier contract accepts any version, as its scenarios were
+/// written before a scope could declare more than one.
 pub(crate) fn versions(
     scenarios: &Value,
     scope: &Value,
@@ -181,12 +184,43 @@ pub(crate) fn versions(
         .collect();
     let mut defects = Vec::new();
     for entry in items(scenarios, "scenarios") {
-        let id = text(&entry["case"], "id");
-        for item in items(entry, "covers").iter().filter_map(Value::as_str) {
+        let case = &entry["case"];
+        let id = text(case, "id");
+        let covers: Vec<&str> = items(entry, "covers")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let refused = entry["refused_api_version"].as_str();
+        if let Some(refused) = refused {
+            let kind = text(case, "kind");
+            let mut invalid = Vec::new();
+            if kind != "negative" {
+                invalid.push(format!("its case is {kind}, not negative"));
+            }
+            if !sent(case).any(|version| version == refused) {
+                invalid.push(format!("its case sends {}", text(case, "api_version")));
+            }
+            invalid.extend(
+                covers
+                    .iter()
+                    .filter(|item| versions.get(*item).is_some_and(|v| v.contains(&refused)))
+                    .map(|item| format!("the scope declares {item} at it")),
+            );
+            for reason in invalid {
+                defects.push(defect(
+                    "api-version-refusal-invalid",
+                    format!("{id}: it refuses {refused}, but {reason}"),
+                ));
+            }
+        }
+        let refused = refused.filter(|_| text(case, "kind") == "negative");
+        for &item in &covers {
             let Some(listed) = versions.get(item) else {
                 continue;
             };
-            for version in sent(&entry["case"]).filter(|version| !listed.contains(version)) {
+            for version in
+                sent(case).filter(|version| !listed.contains(version) && Some(*version) != refused)
+            {
                 defects.push(defect(
                     "api-version-undeclared",
                     format!(

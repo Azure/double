@@ -57,8 +57,11 @@
 //!
 //!   From contract 12, each write-and-validate-scenarios case covers each scope operation this
 //!   service answers at an API version the scope's `api_version` lists for it, and fails
-//!   `api-version-undeclared` at any other. A run that started under contract 11 or earlier
-//!   accepts any version, as its scope could list only one.
+//!   `api-version-undeclared` at any other. A negative case that shows the service refuses a
+//!   version instead names it in `refused_api_version`, and fails `api-version-refusal-invalid`
+//!   when it isn't negative, doesn't send it, or covers an operation the scope lists at it. A run
+//!   that started under contract 11 or earlier accepts any version, as its scope could list only
+//!   one.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
 //!   the repository's `HEAD`, whose package passed, and whose only other defects are the

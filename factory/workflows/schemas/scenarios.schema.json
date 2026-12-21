@@ -73,6 +73,10 @@
             "description": "The ID of the discovered credential form this scenario's client sends, for a scenario that covers an operation receiving one.",
             "$ref": "common.schema.json#/$defs/text"
           },
+          "refused_api_version": {
+            "description": "For a negative case that shows the service refuses an API version it doesn't serve: that version. The case sends it, and no operation of this service the scenario covers declares it, so the scope needn't list a version the double must not serve.",
+            "$ref": "common.schema.json#/$defs/api_version"
+          },
           "required": { "type": "boolean" },
           "locked": { "type": "boolean" },
           "azure_validated": { "type": "boolean" },

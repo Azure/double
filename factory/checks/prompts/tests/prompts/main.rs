@@ -447,6 +447,10 @@ const TESTS: &[harness::Test] = &[
         coverage::operations_declare_each_api_version,
     ),
     (
+        "negative_cases_name_the_version_they_refuse",
+        coverage::negative_cases_name_the_version_they_refuse,
+    ),
+    (
         "pinned_runs_keep_their_contract",
         coverage::pinned_runs_keep_their_contract,
     ),
