@@ -42,13 +42,18 @@ fn verified(output: Output) -> Value {
 }
 
 #[test]
-fn verus_rechecks_the_decision_and_rejects_each_fault() {
+fn verus_reports_the_verified_decision() {
     let pilot = Scratch::pilot("verification");
     let result = verified(pilot.command().output().unwrap());
     assert!(result["duration_ms"].as_u64().unwrap() > 0);
     let pins = pins(&pilot);
     assert_eq!(result["verus"], pins["version"].as_str().unwrap());
+}
 
+#[test]
+fn verus_rejects_each_fault() {
+    let pilot = Scratch::pilot("faults");
+    let pins = pins(&pilot);
     for (tool, error) in [("version", "Verus"), ("z3", "Z3"), ("rust", "Rust")] {
         pilot.rejects(PINS, pins[tool].as_str().unwrap(), "0.0.0", error);
     }

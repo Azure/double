@@ -8,9 +8,9 @@
 
 The proof has its own [lockfile](../crates/azure-double-state/verus/Cargo.lock). The Verus standard library, `vstd`, needs `synstructure` 0.13 through its macros. The main workspace needs 0.14. Separate Cargo workspaces let both pass the same [dependency policy](dependency-policy.md) without allowing a duplicate version. The product build neither downloads nor links `vstd`.
 
-**Prepare with network access.** Run these blocks in one Bash session at the repository root on an x86-64 Linux host with Podman. Stop on any error and follow the cleanup step below. Build the [dev image](dev-container.md) with the guide's `podman build` command. Give it a tag unique to this run and set `image` to that tag. The image needs `unzip`. If it's missing, add it to the `tdnf install` command in a disposable copy of the [Containerfile](../.devcontainer/Containerfile) and rebuild the image. Set `version` and `checksum` to `version` and `x86-linux-sha256` in [the verifier pins](../xtask/ci/verus.toml).
+**Prepare with network access.** Run these blocks in one Bash session at the repository root on an x86-64 Linux host with Podman. Stop on any error and follow the cleanup step below. Build the [dev image](dev-container.md) with the guide's `podman build` command. Give it a tag unique to this run and set `image` to that tag. The image needs `unzip`. If it's missing, add it to the `tdnf install` command in a disposable copy of the [Containerfile](../.devcontainer/Containerfile) and rebuild the image.
 
-The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [preparation helpers](../xtask/ci/prepare.sh) retry failed downloads and check the verifier archive before extraction.
+The first container clones the commit at `HEAD`, without uncommitted edits. A Git bundle carries the commit even from a linked worktree. Give the two volumes unique names so they survive `--rm` and stay separate from other runs. One holds the checkout. The other holds the `dev` account's home, including both manifests' cached crates, the advisory database, Verus and its [Z3 solver](https://github.com/Z3Prover/z3). The [`verus_tools` helper](../xtask/ci/prepare.sh) reads the [verifier pins](../xtask/ci/verus.toml), checks the archive before extraction and fetches the proof dependencies as in the [CI job](continuous-integration.md#state-store-proof).
 
 ```bash
 set -o pipefail
@@ -18,17 +18,14 @@ run=double-verus-$(cat /proc/sys/kernel/random/uuid)
 podman volume create "$run-workspace"
 podman volume create "$run-home"
 set -- --pull=never --volume "$run-workspace:/workspaces/double" --volume "$run-home:/home/dev" --workdir /workspaces/double
-git bundle create - HEAD | podman run --rm -i "$@" --env version="$version" --env checksum="$checksum" "$image" bash -euc '
+git bundle create - HEAD | podman run --rm -i "$@" "$image" bash -euc '
   cat > /tmp/double.bundle
   git clone --quiet /tmp/double.bundle .
   git rev-parse HEAD
   source xtask/ci/prepare.sh
   retry cargo fetch --locked
-  retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
   retry cargo deny fetch db
-  archive="verus-$version-x86-linux.zip"
-  download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
-  unzip -q "$HOME/$archive" -d "$HOME"
+  verus_tools
 '
 ```
 

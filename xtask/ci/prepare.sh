@@ -19,6 +19,7 @@
 # architecture.
 #
 # Set PORTAL=false to skip Node.js and the portal's packages.
+# Set CI_TASK=verus for system and tools to install unzip and prepare the x86-64 proof.
 set -euo pipefail
 
 # The checksums without a suffix are those of the x86_64 downloads.
@@ -44,6 +45,9 @@ system_packages() {
   printf '%s\n' ca-certificates curl gcc git glibc-devel gzip make shadow-utils tar util-linux-script
   if [[ $portal == true ]]; then
     printf '%s\n' nodejs24 nodejs24-npm
+  fi
+  if [[ ${CI_TASK:-} == verus ]]; then
+    printf '%s\n' unzip
   fi
 }
 
@@ -124,6 +128,33 @@ tools() {
   if [[ $portal == true ]]; then
     portal_packages
   fi
+  if [[ ${CI_TASK:-} == verus ]]; then
+    verus_tools
+  fi
+}
+
+verus_tools() {
+  if [[ $(machine) != x86_64 ]]; then
+    echo "The pinned Verus release requires x86-64 Linux." >&2
+    return 1
+  fi
+  local line version= checksum=
+  while IFS= read -r line; do
+    if [[ $line =~ ^version[[:blank:]]*=[[:blank:]]*\"([[:alnum:].-]+)\" ]]; then
+      version=${BASH_REMATCH[1]}
+    elif [[ $line =~ ^x86-linux-sha256[[:blank:]]*=[[:blank:]]*\"([[:xdigit:]]{64})\" ]]; then
+      checksum=${BASH_REMATCH[1]}
+    fi
+  done < xtask/ci/verus.toml
+  if [[ -z $version || -z $checksum ]]; then
+    echo "Set version and x86-linux-sha256 in xtask/ci/verus.toml." >&2
+    return 1
+  fi
+  local archive=verus-$version-x86-linux.zip
+  download "https://github.com/verus-lang/verus/releases/download/release/$version/$archive" "$HOME/$archive" "$checksum"
+  unzip -q "$HOME/$archive" -d "$HOME"
+  rm "$HOME/$archive"
+  retry cargo fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml
 }
 
 portal_packages() {

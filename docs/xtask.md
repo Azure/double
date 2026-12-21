@@ -190,7 +190,7 @@ The comparison doesn't check a timing against a budget.
 
 To run only the CLI and directory suites, see [Test the CLI](test-cli.md).
 
-This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the same task, so a local run checks what continuous integration checks. To add a check, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Set the step's `lint` field to `true` only when the step builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
+This task runs the standard CI suite, the checks listed in `STEPS` in [xtask/src/ci.rs](../xtask/src/ci.rs), in that order. The [CI workflow](../.github/workflows/ci.yml) runs the [state store proof](#cargo-xtask-verus) in a separate job. To add a check to the standard suite, add a step to `STEPS`. A CI step must run offline, need no container engine, and give the same result on each run. Set the step's `lint` field to `true` only when the step builds no executable, runs no test, and needs neither Node.js nor the portal's packages, because [cargo xtask lint](#cargo-xtask-lint) then runs it too.
 
 The `portal-assets` step needs Node.js on `PATH` and the portal's locked packages installed first: run `bash xtask/ci/prepare.sh portal` (or follow the [portal README](../portal/README.md#build-and-open-the-portal)) before the first `cargo xtask ci` run. When Node.js or `portal/node_modules` is missing, that step fails naming the missing prerequisite instead of being skipped.
 
@@ -674,7 +674,9 @@ A changed tracked file adds `.dirty`, such as `0.1.0-dev+3f2c9a1b4d5e.dirty`, an
 
 ## cargo xtask verus
 
-This optional task checks the executable `Precondition::check` against its current `ensures` clause. The task cannot tell whether the clause is correct or strong enough to specify the intended write decision. Compare the clause with the [precondition proof](design/state-store.md#precondition-proof). [Prepare the pinned tools and run the proof offline](local-checks.md#verify-the-state-store-precondition). Ordinary builds and tests need no Verus installation.
+This task checks the executable `Precondition::check` against its current `ensures` clause. The task cannot tell whether the clause is correct or strong enough to specify the intended write decision. Compare the clause with the [precondition proof](design/state-store.md#precondition-proof).
+
+The [CI workflow](continuous-integration.md#state-store-proof) runs it separately from `cargo xtask ci`. Ordinary builds and tests need no Verus installation. [Prepare the pinned tools and run the proof offline](local-checks.md#verify-the-state-store-precondition).
 
 The task checks that only the [proof package](../crates/azure-double-state/verus/Cargo.toml) sets `package.metadata.verus.verify = true` outside `tests/`. Both the proof and the product must build the same library source. The task checks the proof's own locked dependencies with [cargo xtask deny](#cargo-xtask-deny), then runs Verus in a fresh target directory. It rejects a partial or empty result, a verifier error or a result without a successful check of the executable `Precondition::check`. The separate `vstd` result and generated methods cannot establish that proof.
 
