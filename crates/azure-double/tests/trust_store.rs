@@ -948,6 +948,35 @@ fn status_sends_no_lookup_to_a_dns_server() {
     );
 }
 
+/// nss-resolve answers only through systemd-resolved, which this container doesn't run, so a
+/// lookup goes on past it to DNS, and status can't tell where a vault name resolves.
+#[test]
+fn status_does_not_take_resolve_without_systemd_resolved_for_an_answer() {
+    assert!(
+        !Path::new("/run/systemd/resolve/io.systemd.Resolve").exists(),
+        "this container doesn't run systemd-resolved"
+    );
+    let claim = TrustStoreClaim::new("status-no-resolved");
+    let instance = start(&claim, &[]);
+    let portal = instance.endpoint("portal");
+    let resolve = Nsswitch::set("hosts: files resolve [!UNAVAIL=return] dns");
+
+    let (code, report) = status(&claim, portal);
+    drop(resolve);
+    assert_eq!(code, Some(1), "{report}");
+    let vaults = checks(&report)
+        .iter()
+        .find(|check| check["name"] == DEFAULT_VAULTS)
+        .unwrap_or_else(|| panic!("a check of the vault names: {report}"));
+    assert_eq!(vaults["state"], "unknown", "{report}");
+    assert!(
+        vaults["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("asks dns")),
+        "{report}"
+    );
+}
+
 /// A listener can present a certificate that doesn't chain to the installation root, such as one
 /// `start --host-certificate` names, so a trusted root doesn't make it trusted.
 #[test]

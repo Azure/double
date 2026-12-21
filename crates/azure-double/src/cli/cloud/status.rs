@@ -58,14 +58,9 @@ const VAULTS_DOCS: &str =
 /// has no `hosts` line, as nsswitch.conf(5) gives it.
 const GLIBC_DEFAULT_HOSTS: &str = "dns [!UNAVAIL=return] files";
 
-/// `/etc/nsswitch.conf` sources that resolve every name under `localhost` to loopback on this
-/// machine, as RFC 6761 reserves them: nss-myhostname, and nss-resolve, which systemd-resolved
-/// answers.
-const LOOPBACK_SOURCES: [&str; 2] = ["myhostname", "resolve"];
-
-/// `/etc/nsswitch.conf` sources that answer from this machine alone. Any other source, such as
-/// `dns` or `mdns4_minimal`, can send a lookup off it.
-const LOCAL_SOURCES: [&str; 3] = ["files", "mymachines", "systemd"];
+/// The socket through which nss-resolve asks systemd-resolved, as nss-resolve(8) names it.
+/// Without it, nss-resolve answers that it's unavailable.
+const RESOLVED_SOCKET: &str = "/run/systemd/resolve/io.systemd.Resolve";
 
 /// The command that puts the installation root in the trust store `platform`'s clients use: on
 /// Linux, `certificate trust`; on Windows, the current user's root store, which asks once for
@@ -258,6 +253,7 @@ pub(super) fn run(
             checks.extend(served_certificates(environment, report));
         }
         checks.extend(unknown_endpoints(&report.endpoints));
+        checks.extend(off_machine_addresses(&report.endpoints));
         let fix = Remedy::Run(if report.named { LOCALHOST } else { START });
         let vaults = vault_host(&report.cloud, "*");
         let sources = NameSources::read(platform, environment);
@@ -461,6 +457,45 @@ fn unknown_endpoints(endpoints: &Value) -> Vec<Check> {
         .collect()
 }
 
+/// Whether `address` is on this machine: a loopback address, as itself or mapped into IPv6.
+fn on_machine(address: IpAddr) -> bool {
+    address.to_canonical().is_loopback()
+}
+
+/// The address `name`, an origin's name, gives, without brackets, or `None` for a name.
+fn origin_address(name: &str) -> Option<IpAddr> {
+    name.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(name)
+        .parse()
+        .ok()
+}
+
+/// An unknown check for each host in `endpoints` that the instance reports at an address that
+/// isn't loopback, which a client would leave this machine to reach and `status` doesn't check.
+fn off_machine_addresses(endpoints: &Value) -> Vec<Check> {
+    endpoints
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(host, origin)| {
+            let origin = origin.as_str()?;
+            let address = origin_address(origin_parts(origin).1)?;
+            (!on_machine(address)).then(|| {
+                Check::unknown(
+                    host,
+                    format!(
+                        "The instance reports {host} at {origin}, whose address {address} isn't \
+                         loopback, so a client would leave this machine to reach it. Status \
+                         checks only this machine and doesn't connect there."
+                    ),
+                    None,
+                )
+            })
+        })
+        .collect()
+}
+
 /// The text report: each check with what closes it, then a summary line.
 fn to_text(checks: &[Check]) -> String {
     let mut lines = Vec::new();
@@ -600,8 +635,12 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
     }
     let mut verified = Vec::new();
     let mut refused = Vec::new();
+    let mut elsewhere = Vec::new();
     for (name, port) in &targets {
-        let addresses = connect_addresses(name, *port);
+        let Some(addresses) = connect_addresses(name, *port) else {
+            elsewhere.push(format!("{name} on port {port}"));
+            continue;
+        };
         match verify_served_chain(root.certificate_der(), &addresses, name, HANDSHAKE_LIMIT) {
             Ok(()) => verified.push(format!("{name} on port {port}")),
             Err(error) => refused.push(format!("{name} on port {port}: {error}")),
@@ -609,7 +648,7 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
     }
     let fingerprint = root.fingerprint();
     let name = "served certificates";
-    Some(if refused.is_empty() {
+    Some(if refused.is_empty() && elsewhere.is_empty() {
         Check::ready(
             name,
             format!(
@@ -619,17 +658,24 @@ fn served_certificates(environment: &Environment, report: &Report) -> Option<Che
             ),
         )
     } else {
-        Check::unknown(
-            name,
-            format!(
+        let mut why = Vec::new();
+        if !refused.is_empty() {
+            why.push(format!(
                 "A handshake that trusts only the installation root {fingerprint} failed for {}. \
                  A listener that presents a certificate that doesn't chain to that root, such as \
                  one 'azure-double start --host-certificate' names, may present one clients here \
                  don't trust, so status can't tell whether they reach it.",
                 refused.join("; ")
-            ),
-            None,
-        )
+            ));
+        }
+        if !elsewhere.is_empty() {
+            why.push(format!(
+                "The instance reports {}, at an address that isn't loopback, so status doesn't \
+                 connect there: it checks only listeners on this machine.",
+                elsewhere.join(", ")
+            ));
+        }
+        Check::unknown(name, why.join(" "), None)
     })
 }
 
@@ -646,18 +692,17 @@ fn server_name(name: &str) -> String {
     )
 }
 
-/// Where `status` connects to reach the listener for `name` on `port`: the address itself, or
-/// for a name, the loopback addresses it resolves to, so connecting sends no lookup.
-fn connect_addresses(name: &str, port: u16) -> Vec<SocketAddr> {
-    name.parse::<IpAddr>().map_or_else(
-        |_| {
-            vec![
-                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-                SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
-            ]
-        },
-        |address| vec![SocketAddr::new(address, port)],
-    )
+/// Where `status` connects to reach the listener for `name` on `port`: the address itself when
+/// it's loopback, or for a name, the loopback addresses it resolves to, so connecting sends no
+/// lookup. `None` for an address that isn't loopback, which `status` never connects to.
+fn connect_addresses(name: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    match name.parse::<IpAddr>() {
+        Ok(address) => on_machine(address).then(|| vec![SocketAddr::new(address, port)]),
+        Err(_) => Some(vec![
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), port),
+        ]),
+    }
 }
 
 /// Each name in `endpoints`, the running hosts' origins from `/api/status`, that a client must
@@ -675,7 +720,7 @@ fn served_names(endpoints: &Value, vaults: Option<&str>) -> Vec<String> {
             continue;
         };
         let (_, name, _) = origin_parts(origin);
-        let address = name.starts_with('[') || name.parse::<IpAddr>().is_ok();
+        let address = origin_address(name).is_some();
         if !(name.eq_ignore_ascii_case("localhost") || address) {
             add(name);
         }
@@ -686,12 +731,106 @@ fn served_names(endpoints: &Value, vaults: Option<&str>) -> Vec<String> {
     names
 }
 
-/// One `/etc/nsswitch.conf` source for a host, with whether the lookup ends when it doesn't know
-/// a name, as `[NOTFOUND=return]` or `[!UNAVAIL=return]` after it says.
+/// What a source's lookup gives, as nsswitch.conf(5) names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    Success,
+    NotFound,
+    Unavail,
+    TryAgain,
+}
+
+impl Status {
+    const ALL: [Self; 4] = [Self::Success, Self::NotFound, Self::Unavail, Self::TryAgain];
+
+    /// The status `name` names, in any case, as glibc reads it.
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.name().eq_ignore_ascii_case(name))
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Success => "SUCCESS",
+            Self::NotFound => "NOTFOUND",
+            Self::Unavail => "UNAVAIL",
+            Self::TryAgain => "TRYAGAIN",
+        }
+    }
+}
+
+/// What glibc does after a source gives a status, as nsswitch.conf(5) names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Return,
+    Continue,
+    /// Asks the next source too and merges what both find. glibc merges only group entries.
+    Merge,
+}
+
+impl Action {
+    fn parse(name: &str) -> Option<Self> {
+        [
+            ("return", Self::Return),
+            ("continue", Self::Continue),
+            ("merge", Self::Merge),
+        ]
+        .into_iter()
+        .find_map(|(action, parsed)| action.eq_ignore_ascii_case(name).then_some(parsed))
+    }
+}
+
+/// One `/etc/nsswitch.conf` source for a host, with the action that follows each status it can
+/// give: `return` after `SUCCESS` and `continue` after any other, unless `[STATUS=ACTION]` after
+/// it says otherwise.
 #[derive(Debug, PartialEq, Eq)]
 struct Source {
     name: String,
-    ends_on_miss: bool,
+    /// The action after each status, in the order of [`Status::ALL`].
+    actions: [Action; 4],
+}
+
+impl Source {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            actions: [
+                Action::Return,
+                Action::Continue,
+                Action::Continue,
+                Action::Continue,
+            ],
+        }
+    }
+
+    fn action(&self, status: Status) -> Action {
+        self.actions[status as usize]
+    }
+
+    /// Sets the action after `status`, or with `negated` after every other status, as
+    /// `[!STATUS=ACTION]` says.
+    fn set(&mut self, status: Status, negated: bool, action: Action) {
+        for other in Status::ALL {
+            if (other == status) != negated {
+                self.actions[other as usize] = action;
+            }
+        }
+    }
+}
+
+/// How one way a lookup can go, through the sources glibc asks, ends.
+#[derive(Debug, PartialEq, Eq)]
+enum LookupEnd {
+    /// It reaches this source, which can send the lookup off this machine.
+    Leaves(String),
+    /// It merges what this source finds with the next source's, which glibc doesn't define for
+    /// a host.
+    Merges(String),
+    /// It ends with what this source found, which is loopback.
+    Found(String),
+    /// It ends without an address.
+    Missing,
 }
 
 /// What `status` reads to tell how a name resolves on this machine without looking it up.
@@ -700,12 +839,17 @@ struct NameSources {
     /// Each name the hosts file lists, in lowercase, with an address it maps the name to, or why
     /// the file can't be read.
     hosts: Result<Vec<(String, IpAddr)>, String>,
+    /// Whether the hosts file exists. Without it, glibc's `files` source is unavailable.
+    hosts_exist: bool,
     /// On Linux, the sources glibc asks for a host, in order, or why `/etc/nsswitch.conf` can't
-    /// be read.
+    /// be read or glibc can't parse its `hosts` line.
     sources: Result<Vec<Source>, String>,
     /// Whether the sources are glibc's default order, which applies when `/etc/nsswitch.conf`
     /// gives none.
     default_order: bool,
+    /// Whether systemd-resolved can answer nss-resolve, as its socket exists. Without it,
+    /// nss-resolve is unavailable.
+    resolved: bool,
 }
 
 impl NameSources {
@@ -715,18 +859,22 @@ impl NameSources {
             Platform::Linux => read_optional(Path::new(RESOLVER_FILE)),
             Platform::Windows | Platform::MacOs => Ok(None),
         };
-        Self::from_files(
+        let hosts_exist = !matches!(hosts, Ok(None));
+        let mut sources = Self::from_files(
             platform,
             hosts.map(Option::unwrap_or_default),
             nsswitch
                 .as_ref()
                 .map(Option::as_deref)
                 .map_err(Clone::clone),
-        )
+        );
+        sources.hosts_exist = hosts_exist;
+        sources.resolved = Path::new(RESOLVED_SOCKET).exists();
+        sources
     }
 
     /// The sources in `hosts`, the hosts file's contents, and `nsswitch`, the contents of
-    /// `/etc/nsswitch.conf` when it exists.
+    /// `/etc/nsswitch.conf` when it exists, with systemd-resolved answering nss-resolve.
     fn from_files(
         platform: Platform,
         hosts: Result<String, String>,
@@ -736,8 +884,74 @@ impl NameSources {
         Self {
             platform,
             hosts: hosts.map(|contents| hosts_entries(&contents)),
+            hosts_exist: true,
             default_order: matches!(line, Ok(None)),
-            sources: line.map(|line| sources(line.unwrap_or(GLIBC_DEFAULT_HOSTS))),
+            sources: line.and_then(|line| sources(line.unwrap_or(GLIBC_DEFAULT_HOSTS))),
+            resolved: true,
+        }
+    }
+
+    /// The statuses `source` can give for `name` on this machine, where `listed` says whether
+    /// the hosts file maps `name` to loopback, or `None` when `source` can send the lookup off
+    /// it. nss-myhostname, and systemd-resolved through nss-resolve, resolve every name under
+    /// `localhost` to loopback, as RFC 6761 reserves them.
+    fn statuses(&self, source: &str, name: &str, listed: bool) -> Option<&'static [Status]> {
+        Some(match source {
+            "files" if !self.hosts_exist => &[Status::Unavail],
+            "files" if listed => &[Status::Success],
+            "myhostname" if under_localhost(name) => &[Status::Success],
+            "files" | "myhostname" => &[Status::NotFound],
+            "resolve" if !self.resolved => &[Status::Unavail],
+            "resolve" if under_localhost(name) => &[Status::Success],
+            // nss-mymachines resolves the names of local containers and virtual machines, and
+            // nss-systemd answers no host, but either may be unavailable.
+            "mymachines" | "systemd" => &[Status::NotFound, Status::Unavail],
+            _ => return None,
+        })
+    }
+
+    /// How each way a lookup of `name` can go through `order`, from the first source, ends.
+    fn lookup_ends(&self, order: &[Source], name: &str, listed: bool) -> Vec<LookupEnd> {
+        let mut ends = Vec::new();
+        self.walk(order, name, listed, None, &mut ends);
+        ends
+    }
+
+    /// Follows a lookup of `name` through `order`, after `last`, the status the source before
+    /// gave and that source's name, and adds how each way it can go ends to `ends`.
+    fn walk(
+        &self,
+        order: &[Source],
+        name: &str,
+        listed: bool,
+        last: Option<(Status, &str)>,
+        ends: &mut Vec<LookupEnd>,
+    ) {
+        let Some((source, rest)) = order.split_first() else {
+            ends.push(match last {
+                Some((Status::Success, by)) => LookupEnd::Found(by.to_owned()),
+                _ => LookupEnd::Missing,
+            });
+            return;
+        };
+        let Some(statuses) = self.statuses(&source.name, name, listed) else {
+            ends.push(LookupEnd::Leaves(source.name.clone()));
+            return;
+        };
+        for &status in statuses {
+            match (source.action(status), status) {
+                (Action::Return, Status::Success) => {
+                    ends.push(LookupEnd::Found(source.name.clone()));
+                }
+                (Action::Return, _) => ends.push(LookupEnd::Missing),
+                (Action::Merge, Status::Success) => {
+                    ends.push(LookupEnd::Merges(source.name.clone()));
+                }
+                // glibc acts on merge only after SUCCESS, and asks the next source otherwise.
+                (Action::Continue | Action::Merge, _) => {
+                    self.walk(rest, name, listed, Some((status, &source.name)), ends);
+                }
+            }
         }
     }
 }
@@ -776,39 +990,66 @@ fn hosts_line(contents: &str) -> Option<&str> {
     })
 }
 
-/// The sources in `line`, an `/etc/nsswitch.conf` line after `hosts:`, in order.
-fn sources(line: &str) -> Vec<Source> {
+/// The sources in `line`, an `/etc/nsswitch.conf` line after `hosts:`, in order, each with the
+/// actions `[STATUS=ACTION]` after it gives, as glibc parses them, or why glibc can't parse the
+/// line.
+fn sources(line: &str) -> Result<Vec<Source>, String> {
+    let unparsed = |what: &str| {
+        format!(
+            "The hosts line of {RESOLVER_FILE}, \"{}\", has {what}, which glibc can't parse",
+            line.trim()
+        )
+    };
     let mut sources: Vec<Source> = Vec::new();
-    let mut rest = line;
-    while let Some(start) = rest.find(|character: char| !character.is_whitespace()) {
-        rest = &rest[start..];
-        if let Some(actions) = rest.strip_prefix('[') {
-            let (inside, after) = actions.split_once(']').unwrap_or((actions, ""));
-            if let Some(source) = sources.last_mut() {
-                source.ends_on_miss |= inside.split_whitespace().any(|action| {
-                    let Some((status, act)) = action.split_once('=') else {
-                        return false;
-                    };
-                    let (negated, status) = status
-                        .strip_prefix('!')
-                        .map_or((false, status), |status| (true, status));
-                    act.eq_ignore_ascii_case("return")
-                        && (negated != status.eq_ignore_ascii_case("notfound"))
-                });
-            }
-            rest = after;
-        } else {
-            let end = rest
-                .find(|character: char| character.is_whitespace() || character == '[')
-                .unwrap_or(rest.len());
-            sources.push(Source {
-                name: rest[..end].to_owned(),
-                ends_on_miss: false,
-            });
-            rest = &rest[end..];
+    let mut rest = line.trim_start();
+    while !rest.is_empty() {
+        let end = rest
+            .find(|character: char| character.is_whitespace() || character == '[')
+            .unwrap_or(rest.len());
+        if end == 0 {
+            return Err(format!(
+                "The hosts line of {RESOLVER_FILE}, \"{}\", has an action list that follows no \
+                 source, where glibc stops reading sources",
+                line.trim()
+            ));
         }
+        let mut source = Source::new(&rest[..end]);
+        rest = rest[end..].trim_start();
+        if let Some(criteria) = rest.strip_prefix('[') {
+            let (inside, after) = criteria
+                .split_once(']')
+                .ok_or_else(|| unparsed("an action list without its closing ]"))?;
+            let mut criteria = inside.trim_start();
+            loop {
+                let (negated, status) = criteria
+                    .strip_prefix('!')
+                    .map_or((false, criteria), |status| (true, status));
+                let end = status
+                    .find(|character: char| character.is_whitespace() || character == '=')
+                    .unwrap_or(status.len());
+                let parsed = Status::parse(&status[..end])
+                    .ok_or_else(|| unparsed(&format!("the status \"{}\"", &status[..end])))?;
+                let action = status[end..]
+                    .trim_start()
+                    .strip_prefix('=')
+                    .ok_or_else(|| unparsed(&format!("the action list [{inside}]")))?
+                    .trim_start();
+                let end = action
+                    .find(|character: char| character.is_whitespace() || character == '=')
+                    .unwrap_or(action.len());
+                let parsed_action = Action::parse(&action[..end])
+                    .ok_or_else(|| unparsed(&format!("the action \"{}\"", &action[..end])))?;
+                source.set(parsed, negated, parsed_action);
+                criteria = action[end..].trim_start();
+                if criteria.is_empty() {
+                    break;
+                }
+            }
+            rest = after.trim_start();
+        }
+        sources.push(source);
     }
-    sources
+    Ok(sources)
 }
 
 /// Whether `name`, or a name under it when it's a wildcard, is `localhost` or under it.
@@ -870,8 +1111,10 @@ fn name_check(
     let addresses: Vec<IpAddr> = matching.iter().map(|(_, address)| *address).collect();
     let subject = if wildcard {
         format!("{file} can't list every name under {name}")
-    } else {
+    } else if addresses.is_empty() {
         format!("{file} doesn't list {name}")
+    } else {
+        format!("{file} maps {name} to {}", listed(&addresses))
     };
     match sources.platform {
         Platform::Linux => nsswitch_check(name, sources, &addresses, &subject, missing),
@@ -948,52 +1191,87 @@ fn nsswitch_check(
     } else {
         format!("the order in {RESOLVER_FILE}")
     };
-    for source in order_sources {
-        let source_name = source.name.as_str();
-        if source_name == "files" && !wildcard && !addresses.is_empty() {
-            return Check::ready(
-                name,
-                format!("{file} maps {name} to {}.", listed(addresses)),
-            )
-            .with_addresses(addresses);
-        }
-        if LOOPBACK_SOURCES.contains(&source_name) && under_localhost(name) {
-            let loopback = [
-                IpAddr::V4(Ipv4Addr::LOCALHOST),
-                IpAddr::V6(Ipv6Addr::LOCALHOST),
-            ];
-            return Check::ready(
-                name,
-                format!(
-                    "{name} resolves to loopback on this machine: {order} asks {source_name} \
-                     before any source that can send a lookup off it, and {source_name} resolves \
-                     every name under localhost to loopback, as RFC 6761 reserves them."
-                ),
-            )
-            .with_addresses(&loopback);
-        }
-        if !(LOCAL_SOURCES.contains(&source_name) || LOOPBACK_SOURCES.contains(&source_name)) {
-            return Check::unknown(
-                name,
-                format!(
-                    "{subject}, and {order} asks {source_name}, which can send the lookup off this \
-                     machine, before any source that resolves {name} on it, so status can't tell \
-                     how {name} resolves without sending a lookup."
-                ),
-                Some(missing.clone()),
-            )
-            .with_addresses(&[]);
-        }
-        if source.ends_on_miss {
-            break;
-        }
+    let in_hosts = !wildcard && !addresses.is_empty();
+    let ends = sources.lookup_ends(order_sources, name, in_hosts);
+    if let Some(LookupEnd::Leaves(source)) =
+        ends.iter().find(|end| matches!(end, LookupEnd::Leaves(_)))
+    {
+        return Check::unknown(
+            name,
+            format!(
+                "{subject}, and a lookup in {order} asks {source}, which can send it off this \
+                 machine, so status can't tell how {name} resolves without sending a lookup."
+            ),
+            Some(missing.clone()),
+        )
+        .with_addresses(&[]);
     }
-    Check::gap(
+    if let Some(LookupEnd::Merges(source)) =
+        ends.iter().find(|end| matches!(end, LookupEnd::Merges(_)))
+    {
+        return Check::unknown(
+            name,
+            format!(
+                "{subject}, and {order} merges what {source} finds with what the next source \
+                 finds, which glibc defines only for groups, so status can't tell how {name} \
+                 resolves."
+            ),
+            Some(missing.clone()),
+        )
+        .with_addresses(&[]);
+    }
+    let found: Vec<&str> = ends
+        .iter()
+        .filter_map(|end| match end {
+            LookupEnd::Found(source) => Some(source.as_str()),
+            _ => None,
+        })
+        .collect();
+    if found.is_empty() {
+        return Check::gap(
+            name,
+            format!("{subject}, and no source in {order} resolves {name} on this machine."),
+            missing.clone(),
+        )
+        .with_addresses(&[]);
+    }
+    if found.len() < ends.len() {
+        return Check::unknown(
+            name,
+            format!(
+                "{subject}, and whether a lookup in {order} resolves {name} depends on whether \
+                 a source on this machine is available, so status can't tell how it resolves."
+            ),
+            Some(missing.clone()),
+        )
+        .with_addresses(&[]);
+    }
+    if found.iter().all(|source| *source == "files") {
+        return Check::ready(
+            name,
+            format!(
+                "{file} maps {name} to {}, and a lookup in {order} ends there.",
+                listed(addresses)
+            ),
+        )
+        .with_addresses(addresses);
+    }
+    let source = found
+        .iter()
+        .find(|source| **source != "files")
+        .unwrap_or(&found[0]);
+    Check::ready(
         name,
-        format!("{subject}, and no source in {order} resolves {name} on this machine."),
-        missing.clone(),
+        format!(
+            "{name} resolves to loopback on this machine: a lookup in {order} ends with \
+             {source} before any source that can send it off the machine, and {source} \
+             resolves every name under localhost to loopback, as RFC 6761 reserves them."
+        ),
     )
-    .with_addresses(&[])
+    .with_addresses(&[
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ])
 }
 
 #[cfg(test)]
@@ -1126,20 +1404,46 @@ mod tests {
     }
 
     #[test]
-    fn nsswitch_sources_keep_their_order_and_what_ends_a_lookup() {
+    fn nsswitch_sources_keep_their_order_and_the_action_after_each_status() {
         assert_eq!(
             hosts_line("# hosts: dns\npasswd: files\nhosts:  files myhostname # comment\n"),
             Some("  files myhostname ")
         );
         assert_eq!(hosts_line("passwd: files\n"), None);
-        let parsed =
-            sources("files [NOTFOUND=return] mdns4_minimal dns[!UNAVAIL=return] myhostname");
+        let parsed = sources(
+            "files [NOTFOUND=return] mdns4_minimal dns[!UNAVAIL=return] myhostname \
+             resolve [ success = Continue  tryagain=MERGE ]",
+        )
+        .expect("a line glibc parses");
         let names: Vec<_> = parsed.iter().map(|source| source.name.as_str()).collect();
-        assert_eq!(names, ["files", "mdns4_minimal", "dns", "myhostname"]);
-        let ends: Vec<_> = parsed.iter().map(|source| source.ends_on_miss).collect();
-        assert_eq!(ends, [true, false, true, false]);
-        assert!(!sources("files [UNAVAIL=return] myhostname")[0].ends_on_miss);
-        assert!(!sources("files [!NOTFOUND=return] myhostname")[0].ends_on_miss);
+        assert_eq!(
+            names,
+            ["files", "mdns4_minimal", "dns", "myhostname", "resolve"]
+        );
+        let actions = |source: &Source| Status::ALL.map(|status| source.action(status));
+        let (r, c, m) = (Action::Return, Action::Continue, Action::Merge);
+        assert_eq!(actions(&parsed[0]), [r, r, c, c]);
+        assert_eq!(actions(&parsed[1]), [r, c, c, c], "the defaults");
+        assert_eq!(
+            actions(&parsed[2]),
+            [r, r, c, r],
+            "! sets every status but the one it names"
+        );
+        assert_eq!(actions(&parsed[4]), [c, c, c, m]);
+        let later = sources("files [!SUCCESS=return SUCCESS=continue]").expect("a line");
+        assert_eq!(actions(&later[0]), [c, r, r, r], "a later item wins");
+
+        for line in [
+            "files [SUCCESS=stop] myhostname",
+            "files [FOUND=return] myhostname",
+            "files [SUCCESS return] myhostname",
+            "files [SUCCESS=return myhostname",
+            "files [] myhostname",
+            "files [! SUCCESS=return] myhostname",
+            "[NOTFOUND=return] files myhostname",
+        ] {
+            assert!(sources(line).is_err(), "{line}");
+        }
     }
 
     #[test]
@@ -1271,6 +1575,129 @@ mod tests {
         assert_eq!(elsewhere.addresses, Some(vec!["10.0.0.1".to_owned()]));
     }
 
+    /// A source that finds a name ends the lookup only when the action after `SUCCESS` is
+    /// `return`; after `continue`, or `!` that covers `SUCCESS`, the lookup goes on to the next
+    /// source, which can send it off the machine.
+    #[test]
+    fn on_linux_a_lookup_that_continues_after_success_is_not_ended_by_it() {
+        let fix = Remedy::Run(LOCALHOST);
+        let concrete = |nsswitch: &str| {
+            name_check(
+                "management.team.localhost",
+                &linux(Some(nsswitch), "127.0.0.1 management.team.localhost\n"),
+                &fix,
+                &|_| fix.clone(),
+            )
+        };
+        for nsswitch in [
+            "hosts: files [SUCCESS=continue] dns\n",
+            "hosts: files [!NOTFOUND=continue] dns\n",
+            "hosts: files [success=merge] dns\n",
+        ] {
+            let check = concrete(nsswitch);
+            assert_eq!(check.state, State::Unknown, "{nsswitch}: {}", check.detail);
+            assert_eq!(check.remedy, Some(fix.clone()), "{nsswitch}");
+        }
+        for nsswitch in [
+            "hosts: files myhostname [SUCCESS=continue] dns\n",
+            "hosts: files resolve [SUCCESS=continue] dns\n",
+            "hosts: files resolve [!NOTFOUND=continue] dns\n",
+            "hosts: files myhostname [SUCCESS=merge] dns\n",
+            "hosts: files myhostname [SUCCESS=merge]\n",
+        ] {
+            let check = vault_check(&linux(Some(nsswitch), ""));
+            assert_eq!(check.state, State::Unknown, "{nsswitch}: {}", check.detail);
+            assert_eq!(check.remedy, Some(Remedy::Resolver), "{nsswitch}");
+        }
+        for nsswitch in [
+            "hosts: files [SUCCESS=continue] myhostname\n",
+            "hosts: files myhostname [SUCCESS=continue]\n",
+            "hosts: files myhostname [SUCCESS=continue] myhostname [NOTFOUND=return] dns\n",
+        ] {
+            let check = vault_check(&linux(Some(nsswitch), ""));
+            assert_eq!(check.state, State::Ready, "{nsswitch}: {}", check.detail);
+        }
+    }
+
+    /// glibc doesn't parse a hosts line with a status or an action it doesn't define, so status
+    /// can't tell which order applies.
+    #[test]
+    fn on_linux_an_action_glibc_does_not_define_makes_the_order_unknown() {
+        for nsswitch in [
+            "hosts: files myhostname [SUCCESS=stop]\n",
+            "hosts: files [FOUND=return] myhostname\n",
+            "hosts: files myhostname [SUCCESS=return\n",
+        ] {
+            let check = vault_check(&linux(Some(nsswitch), ""));
+            assert_eq!(check.state, State::Unknown, "{nsswitch}: {}", check.detail);
+            assert!(check.detail.contains("glibc"), "{}", check.detail);
+        }
+    }
+
+    /// nss-resolve is unavailable without systemd-resolved, and nss-files without a hosts file,
+    /// so the lookup takes the action after `UNAVAIL`.
+    #[test]
+    fn on_linux_an_unavailable_source_takes_the_action_after_unavail() {
+        let mut stopped = linux(Some("hosts: files resolve [!UNAVAIL=return] dns\n"), "");
+        stopped.resolved = false;
+        let check = vault_check(&stopped);
+        assert_eq!(check.state, State::Unknown, "{}", check.detail);
+        assert!(check.detail.contains("asks dns"), "{}", check.detail);
+
+        let mut no_hosts = linux(Some("hosts: files [UNAVAIL=return] myhostname\n"), "");
+        no_hosts.hosts_exist = false;
+        assert_eq!(vault_check(&no_hosts).state, State::Gap);
+        no_hosts.hosts_exist = true;
+        assert_eq!(vault_check(&no_hosts).state, State::Ready);
+
+        let machines = vault_check(&linux(
+            Some("hosts: files mymachines [UNAVAIL=return] myhostname\n"),
+            "",
+        ));
+        assert_eq!(
+            machines.state,
+            State::Unknown,
+            "the lookup ends only if nss-mymachines is unavailable: {}",
+            machines.detail
+        );
+    }
+
+    /// `status` connects only to loopback: to an address a report names only when it's
+    /// loopback, and for a name, to the loopback addresses.
+    #[test]
+    fn status_connects_to_no_address_off_the_machine() {
+        for address in ["192.0.2.1", "0.0.0.0", "::", "::ffff:10.0.0.1", "fe80::1"] {
+            assert_eq!(connect_addresses(address, 443), None, "{address}");
+        }
+        for address in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
+            assert_eq!(
+                connect_addresses(address, 443),
+                Some(vec![SocketAddr::new(
+                    address.parse().expect("an address"),
+                    443
+                )]),
+                "{address}"
+            );
+        }
+        assert!(
+            connect_addresses("management.team.localhost", 443)
+                .expect("loopback addresses")
+                .iter()
+                .all(|address| address.ip().is_loopback())
+        );
+        let checks = off_machine_addresses(&json!({
+            "portal": "http://127.0.0.1:7400/",
+            "graph": "http://10.0.0.5:7403/",
+            "keyVault": "https://[::ffff:127.0.0.1]:7404/",
+            "authority": "https://[2001:db8::1]:7402/",
+            "resourceManager": "https://localhost:7401/",
+        }));
+        let mut names: Vec<&str> = checks.iter().map(|check| check.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["authority", "graph"]);
+        assert!(checks.iter().all(|check| check.state == State::Unknown));
+    }
+
     #[test]
     fn on_windows_and_macos_a_hosts_line_for_a_vault_is_checked_where_it_is_read() {
         for platform in [Platform::Windows, Platform::MacOs] {
@@ -1331,11 +1758,11 @@ mod tests {
         assert_eq!(server_name("localhost"), "localhost");
         assert_eq!(
             connect_addresses("::1", 7404),
-            [SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 7404)]
+            Some(vec![SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 7404)])
         );
         assert_eq!(
-            connect_addresses("management.team.localhost", 7401).len(),
-            2
+            connect_addresses("management.team.localhost", 7401).map(|addresses| addresses.len()),
+            Some(2)
         );
     }
 

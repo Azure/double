@@ -296,36 +296,41 @@ fn status_reads_its_options_as_cloud_register_does() {
     }
 }
 
+/// A portal on loopback that answers one request with 200 and `body` as JSON, and its address.
+fn answering_portal(body: String) -> (String, thread::JoinHandle<()>) {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let server = thread::spawn(move || {
+        for stream in listener.incoming().take(1) {
+            let mut stream = stream.expect("a connection");
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("the answer is written");
+        }
+    });
+    (format!("http://127.0.0.1:{port}/"), server)
+}
+
 /// A service that answers `/api/status` with 200 and a JSON body that isn't a readiness report,
 /// such as another local service or an older portal, doesn't make the machine ready.
 #[test]
 fn status_needs_a_readiness_report_not_just_json() {
-    use std::io::{Read as _, Write as _};
-    use std::net::TcpListener;
-
     for body in [
         "{}",
         r#"{"status":"ready","addressing":"localhost"}"#,
         r#"{"status":"ready","addressing":"localhost","endpoints":{"blob":"http://localhost:7406/"}}"#,
     ] {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let port = listener.local_addr().expect("an address").port();
-        let server = thread::spawn(move || {
-            for stream in listener.incoming().take(1) {
-                let mut stream = stream.expect("a connection");
-                let mut request = [0_u8; 4096];
-                let _ = stream.read(&mut request);
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                stream
-                    .write_all(response.as_bytes())
-                    .expect("the answer is written");
-            }
-        });
-        let portal = format!("http://127.0.0.1:{port}/");
+        let (portal, server) = answering_portal(body.to_owned());
         let output = run(&["status", "--portal", &portal, "--output", "json"]);
         server.join().expect("the server answers once");
         assert_eq!(output.status.code(), Some(1), "{body}");
@@ -342,6 +347,122 @@ fn status_needs_a_readiness_report_not_just_json() {
             "{report}"
         );
     }
+}
+
+/// Runs `azure-double status` with the portal at `portal` and `state` as its state directory,
+/// and returns its exit code and its JSON report.
+fn status_with_state(portal: &str, state: &std::path::Path) -> (Option<i32>, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_azure-double"))
+        .args(["status", "--portal", portal, "--output", "json"])
+        .env("XDG_STATE_HOME", state)
+        .output()
+        .expect("azure-double starts");
+    let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "{error}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (output.status.code(), report)
+}
+
+/// A state directory of the test's own, named `name`, with an installation root, so `status`
+/// checks the certificate each HTTPS listener serves.
+fn state_with_a_root(name: &str) -> std::path::PathBuf {
+    let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).expect("the state directory");
+    let output = Command::new(env!("CARGO_BIN_EXE_azure-double"))
+        .args(["certificate", "env"])
+        .env("XDG_STATE_HOME", &state)
+        .output()
+        .expect("azure-double starts");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    state
+}
+
+/// The portal's report names the listeners `status` connects to, but restricting the portal to
+/// loopback doesn't restrict the addresses in its report, so `status` connects to none that
+/// isn't loopback. On Linux, a connection to 0.0.0.0 reaches a listener on 127.0.0.1, so the
+/// listener here sees any connection `status` makes to the address the report names.
+#[test]
+fn status_connects_to_no_address_a_report_names_off_loopback() {
+    use std::net::TcpListener;
+
+    let state = state_with_a_root("status-off-loopback");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    listener
+        .set_nonblocking(true)
+        .expect("the listener doesn't block");
+    let port = listener.local_addr().expect("an address").port();
+    let (portal, server) = answering_portal(
+        serde_json::json!({
+            "status": "ready",
+            "addressing": "localhost",
+            "endpoints": {
+                "portal": "http://127.0.0.1:7400/",
+                "keyVault": format!("https://0.0.0.0:{port}/"),
+            },
+        })
+        .to_string(),
+    );
+    let (code, report) = status_with_state(&portal, &state);
+    server.join().expect("the server answers once");
+    let connection = listener.accept();
+    assert!(
+        connection
+            .as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock),
+        "status connected to the address the report names: {connection:?}"
+    );
+    assert_eq!(code, Some(1), "{report}");
+    let checks = report["checks"].as_array().expect("the checks");
+    let certificates = checks
+        .iter()
+        .find(|check| check["name"] == "served certificates")
+        .unwrap_or_else(|| panic!("a served certificates check: {report}"));
+    assert_eq!(certificates["state"], "unknown", "{report}");
+    assert!(
+        certificates["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("isn't loopback")),
+        "{report}"
+    );
+}
+
+/// An endpoint at an address that isn't loopback is one a client leaves the machine to reach,
+/// so `status` doesn't report the machine ready for it, whatever its scheme.
+#[test]
+fn status_reports_an_endpoint_off_loopback_as_unknown() {
+    let (portal, server) = answering_portal(
+        serde_json::json!({
+            "status": "ready",
+            "addressing": "localhost",
+            "endpoints": {
+                "portal": "http://127.0.0.1:7400/",
+                "graph": "http://192.0.2.1:7403/",
+            },
+        })
+        .to_string(),
+    );
+    let state = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-off-loopback-http");
+    let (code, report) = status_with_state(&portal, &state);
+    server.join().expect("the server answers once");
+    assert_eq!(code, Some(1), "{report}");
+    assert_eq!(report["ready"], false, "{report}");
+    let graph = report["checks"]
+        .as_array()
+        .expect("the checks")
+        .iter()
+        .find(|check| check["name"] == "graph")
+        .unwrap_or_else(|| panic!("a check of the graph endpoint: {report}"));
+    assert_eq!(graph["state"], "unknown", "{report}");
 }
 
 #[test]
