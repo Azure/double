@@ -22,8 +22,7 @@
 //!   link's target, a reference link's label, HTML tags, and an image aren't part of that text.
 //!   An `_` that marks no emphasis, as in `foo__bar`, stays. A character reference is the
 //!   character it names, and a code span's text counts as written. An emoji shortcode such as
-//!   `:rocket:` counts as its text, and a footnote reference as the footnote's number, counted in
-//!   order of first reference. A heading whose anchor a heading above took gets the smallest `-1`,
+//!   `:rocket:` counts as its text, and a footnote reference as the footnote's number. A heading whose anchor a heading above took gets the smallest `-1`,
 //!   `-2`, and so on that no heading took, counting on from the last suffix that anchor got, so
 //!   `Setup`, `Setup-1`, `Setup` give `setup`, `setup-1`, `setup-2`; an HTML `id` takes no part.
 //!   A heading with nothing in it has no anchor and isn't counted, and one whose text has no word
@@ -54,6 +53,17 @@
 //!   attribute: numeric ones with or without `;` (`&#128;` to `&#159;` as Windows-1252), named
 //!   ones with `;`, and the legacy names such as `&amp` without `;` unless a letter, a digit, or
 //!   `=` follows. It is an anchor as written and in lowercase, as GitHub writes it.
+//! - A footnote reference matches its definition's label in any case, folded as Unicode folds
+//!   case, so `[^NOTE]` names `[^note]` and `[^STRASSE]` names `[^straße]`; the first of repeated
+//!   definitions counts. A label with a space or tab in it is no footnote, and the reference
+//!   stays as its text. Footnotes are numbered in order of first reference, counting references
+//!   inside footnote definitions too. Only a referenced footnote is shown, after the page and in
+//!   number order, so headings and `id`s in it take their anchors after the page's, and an
+//!   unreferenced one names nothing. A shown footnote has the `id` `fn-` and its label, and each
+//!   shown reference `fnref-` and the label, with `-2`, `-3`, and so on from the second
+//!   reference, counting references that aren't shown; the label is as its definition writes
+//!   it, with `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|`, `}`, and non-ASCII characters
+//!   `%`-escaped.
 //! - A fragment's `%` escapes are `%` and two hexadecimal digits, so `%+A` is no escape, and
 //!   bytes that aren't UTF-8 become U+FFFD. A fragment names an anchor either as written or
 //!   decoded, the two forms HTML tries.
@@ -71,6 +81,7 @@
 //! ```
 
 mod anchors;
+mod footnotes;
 mod html;
 mod lines;
 mod percent;

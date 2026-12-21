@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use pulldown_cmark::{Event, Tag, TagEnd};
 
-use crate::{html::Html, parser};
+use crate::{footnotes::Footnotes, html::Html, parser};
 
 /// Returns each fragment that a link can name in a Markdown file.
 ///
@@ -15,22 +15,17 @@ use crate::{html::Html, parser};
 /// quote, and a line in a code block or an HTML block is no heading.
 #[must_use]
 pub fn anchors(text: &str) -> HashSet<String> {
-    let events: Vec<_> = parser(text).collect();
-    let defined: HashSet<_> = events
-        .iter()
-        .filter_map(|event| match event {
-            Event::Start(Tag::FootnoteDefinition(label)) => Some(label.clone()),
-            _ => None,
-        })
-        .collect();
-    let mut footnotes = HashMap::new();
-    let mut found = HashSet::new();
+    let (events, spans): (Vec<_>, Vec<_>) = parser(text).into_offset_iter().unzip();
+    let footnotes = Footnotes::read(&events);
+    let mut found = footnotes.ids();
     let mut slugs = Slugs::default();
     // A heading's text, and whether the heading holds anything at all.
     let mut heading: Option<(String, bool)> = None;
     let mut images = 0_usize;
     let mut html = Html::default();
-    for event in events {
+    // Headings take their anchors in the order GitHub shows them, footnotes last.
+    for index in footnotes.order(events.len()) {
+        let event = &events[index];
         if let Some((_, filled)) = heading.as_mut()
             && !matches!(event, Event::End(TagEnd::Heading(_)))
         {
@@ -49,32 +44,26 @@ pub fn anchors(text: &str) -> HashSet<String> {
                     found.insert(anchor);
                 }
             }
-            // A footnote reference shows the footnote's number, counted in order of first reference.
-            Event::FootnoteReference(label) if defined.contains(&label) => {
-                let next = footnotes.len() + 1;
-                let number = *footnotes.entry(label).or_insert(next);
+            // A footnote reference shows the footnote's number, or its source when it names none.
+            Event::FootnoteReference(name) => {
                 if let Some((title, _)) = heading.as_mut() {
-                    title.push_str(&number.to_string());
-                }
-            }
-            Event::FootnoteReference(label) => {
-                if let Some((title, _)) = heading.as_mut() {
-                    title.push_str("[^");
-                    title.push_str(&label);
-                    title.push(']');
+                    match footnotes.number(name) {
+                        Some(number) => title.push_str(&number.to_string()),
+                        None => title.push_str(&text[spans[index].clone()]),
+                    }
                 }
             }
             // An image shows no text, so its description is no part of a slug.
             Event::Start(Tag::Image { .. }) => images += 1,
             Event::End(TagEnd::Image) => images -= 1,
-            Event::Text(text) | Event::Code(text) if images == 0 => {
+            Event::Text(shown) | Event::Code(shown) if images == 0 => {
                 if let Some((title, _)) = heading.as_mut() {
-                    title.push_str(&text);
+                    title.push_str(shown);
                 }
             }
             // HTML in an image's description is text in its `alt`, not an element.
-            Event::Html(text) | Event::InlineHtml(text) if images == 0 => {
-                html.read(&text, &mut found);
+            Event::Html(markup) | Event::InlineHtml(markup) if images == 0 => {
+                html.read(markup, &mut found);
             }
             Event::End(TagEnd::HtmlBlock | TagEnd::Paragraph) => html.reset(),
             _ => {}
@@ -511,7 +500,164 @@ mod tests {
     fn a_footnote_reference_in_a_heading_is_its_number() {
         exactly(
             "Text[^b] and[^a].\n\n# A[^a]\n\n# B[^z]\n\n# C[^c]\n\n# D[^b]\n\n[^a]: x\n[^b]: y\n[^c]: z\n",
-            &["a2", "bz", "c3", "d1"],
+            &[
+                "a2",
+                "bz",
+                "c3",
+                "d1",
+                "fn-a",
+                "fn-b",
+                "fn-c",
+                "fnref-a",
+                "fnref-a-2",
+                "fnref-b",
+                "fnref-b-2",
+                "fnref-c",
+            ],
+        );
+        // A reference inside a footnote counts in source order, even in one that no reference shows.
+        exactly(
+            "Body[^b].\n\n[^a]: A\n\n[^b]: B[^a] and[^c]\n\n[^c]: C\n\n# H[^a][^b][^c]\n",
+            &[
+                "fn-a",
+                "fn-b",
+                "fn-c",
+                "fnref-a",
+                "fnref-a-2",
+                "fnref-b",
+                "fnref-b-2",
+                "fnref-c",
+                "fnref-c-2",
+                "h213",
+            ],
+        );
+        exactly(
+            "Body.\n\n[^u]: see[^b]\n\n[^b]: B\n\n    # In b\n",
+            &["fn-b", "in-b"],
+        );
+        // The hidden reference still counts, so the shown one is the second.
+        exactly(
+            "[^u]: see[^b]\n\nBody[^b].\n\n[^b]: B\n",
+            &["fn-b", "fnref-b-2"],
+        );
+    }
+
+    #[test]
+    fn a_footnote_shows_after_the_page_and_only_when_referenced() {
+        exactly(
+            "Ref[^n].\n\n[^n]: Note\n\n    # A\n\n# A\n\n# A-1\n",
+            &["a", "a-1", "a-2", "fn-n", "fnref-n"],
+        );
+        exactly(
+            "# Same\n\nRef[^2] and[^1].\n\n[^1]: one\n\n    # Same\n\n[^2]: two\n\n    # Same\n\n# Same\n",
+            &[
+                "fn-1", "fn-2", "fnref-1", "fnref-2", "same", "same-1", "same-2", "same-3",
+            ],
+        );
+        exactly("[^u]: Note\n\n    # Unreferenced\n\n# After\n", &["after"]);
+    }
+
+    #[test]
+    fn a_footnote_id_holds_its_definition_label_escaped_as_an_href() {
+        exactly(
+            "A[^a&b] [^a'b] [^a<b] [^\u{e9}] [^a%20b] [^a\"b] [^NOTE].\n\n[^a&b]: 1\n[^a'b]: 2\n[^a<b]: 3\n[^\u{e9}]: 4\n[^a%20b]: 5\n[^a\"b]: 6\n[^NoTe]: 7\n",
+            &[
+                "fn-%C3%A9",
+                "fn-NoTe",
+                "fn-a%20b",
+                "fn-a%22b",
+                "fn-a%3Cb",
+                "fn-a&b",
+                "fn-a'b",
+                "fnref-%C3%A9",
+                "fnref-NoTe",
+                "fnref-a%20b",
+                "fnref-a%22b",
+                "fnref-a%3Cb",
+                "fnref-a&b",
+                "fnref-a'b",
+            ],
+        );
+        // GitHub keeps the rest of ASCII punctuation and escapes these, as an href does.
+        exactly(
+            "A[^a\\b] [^a^b] [^a`b] [^a|b] [^a{b}] [^a>b] [^a#$()*+,:;=?@~b].\n\n[^a\\b]: 1\n[^a^b]: 2\n[^a`b]: 3\n[^a|b]: 4\n[^a{b}]: 5\n[^a>b]: 6\n[^a#$()*+,:;=?@~b]: 7\n",
+            &[
+                "fn-a#$()*+,:;=?@~b",
+                "fn-a%3Eb",
+                "fn-a%5Cb",
+                "fn-a%5Eb",
+                "fn-a%60b",
+                "fn-a%7Bb%7D",
+                "fn-a%7Cb",
+                "fnref-a#$()*+,:;=?@~b",
+                "fnref-a%3Eb",
+                "fnref-a%5Cb",
+                "fnref-a%5Eb",
+                "fnref-a%60b",
+                "fnref-a%7Bb%7D",
+                "fnref-a%7Cb",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_label_matches_its_definition_in_any_case_as_github_folds_it() {
+        exactly(
+            "# Case[^NOTE]\n\n[^note]: Body.\n",
+            &["case1", "fn-note", "fnref-note"],
+        );
+        exactly(
+            "Text[^NOTE] and[^other] and[^note].\n\n# A[^note]\n\n# B[^Other]\n\n[^note]: x\n[^OTHER]: y\n",
+            &[
+                "a1",
+                "b2",
+                "fn-OTHER",
+                "fn-note",
+                "fnref-OTHER",
+                "fnref-OTHER-2",
+                "fnref-note",
+                "fnref-note-2",
+                "fnref-note-3",
+            ],
+        );
+        exactly(
+            "# A[^STRASSE]\n\n# B[^stra\u{df}e]\n\n[^stra\u{df}e]: x\n",
+            &[
+                "a1",
+                "b1",
+                "fn-stra%C3%9Fe",
+                "fnref-stra%C3%9Fe",
+                "fnref-stra%C3%9Fe-2",
+            ],
+        );
+        exactly("# A[^\u{1e9e}]\n\n[^ss]: x\n", &["a1", "fn-ss", "fnref-ss"]);
+        exactly(
+            "# A[^x]\n\n[^x]: one\n[^X]: two\n",
+            &["a1", "fn-x", "fnref-x"],
+        );
+        exactly(
+            "# A[^1][^2]\n\n# B [^1]\n\n[^2]: y\n[^1]: x\n",
+            &[
+                "a12",
+                "b-1",
+                "fn-1",
+                "fn-2",
+                "fnref-1",
+                "fnref-1-2",
+                "fnref-2",
+            ],
+        );
+        // A label with a space or a tab names no footnote.
+        exactly("# A[^a b]\n\n# B[^a  b]\n\n[^a b]: x\n", &["aa-b", "ba--b"]);
+        exactly("# A[^a\tb]\n\n[^a\tb]: x\n", &["aab"]);
+        // A reference link's label folds the same way, and one with no definition is text.
+        exactly(
+            "# A [t][REF]\n\n# B [t][Missing]\n\n[ref]: a.md\n",
+            &["a-t", "b-tmissing"],
+        );
+        exactly(
+            "# A [t][STRASSE]\n\n# B [t][a   b]\n\n[stra\u{df}e]: a.md\n[a b]: b.md\n",
+            &["a-t", "b-t"],
         );
     }
 

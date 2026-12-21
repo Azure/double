@@ -278,6 +278,7 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "regex-syntax",
+ "unicase",
 ]
 
 [[package]]
