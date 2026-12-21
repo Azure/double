@@ -20,12 +20,30 @@ fn declared(operation: &Value) -> Vec<&str> {
 }
 
 /// The API versions a scenario's case sends: one, or a comma-separated list. A case that sends
-/// none says `omitted`, which no operation declares and the check doesn't compare.
+/// none says `omitted`, which no operation declares and the check doesn't compare. `malformed`
+/// refuses a list with an empty entry or `omitted` in it.
 fn sent(case: &Value) -> impl Iterator<Item = &str> {
     text(case, "api_version")
         .split(',')
         .map(str::trim)
         .filter(|version| !version.is_empty() && *version != "omitted")
+}
+
+/// Why a case's `api_version` doesn't name the versions its request sends: a comma-separated
+/// entry is empty, as in `,` or `7.4,`, or `omitted` appears in a list rather than alone. The
+/// pack schema accepts both as nonblank text, and `sent` would read them as fewer versions.
+fn malformed(case: &Value) -> Option<&'static str> {
+    let entries: Vec<&str> = text(case, "api_version")
+        .split(',')
+        .map(str::trim)
+        .collect();
+    if entries.iter().any(|entry| entry.is_empty()) {
+        Some("an entry is empty; list each version the request sends, separated by commas")
+    } else if entries.len() > 1 && entries.contains(&"omitted") {
+        Some("`omitted` stands alone, for a request that sends no version")
+    } else {
+        None
+    }
 }
 
 /// The scope items a build must cover: every operation this service provides, and every
@@ -167,9 +185,10 @@ pub(crate) fn check(
 }
 
 /// From contract 12, each scenario covers each operation this service answers only at an API
-/// version the scope declares for it. A negative case that shows the service refuses a version
-/// names it in `refused_api_version`, which it must send and no covered operation may declare,
-/// and isn't held to declare it. An earlier contract accepts any version, as its scenarios were
+/// version the scope declares for it, and each case's `api_version` is one version, a
+/// comma-separated list with no empty entry, or `omitted` alone. A negative case that shows the
+/// service refuses a version names it in `refused_api_version`, which it must send and no
+/// covered operation may declare, and isn't held to declare it. An earlier contract accepts any version, as its scenarios were
 /// written before a scope could declare more than one.
 pub(crate) fn versions(
     scenarios: &Value,
@@ -190,6 +209,12 @@ pub(crate) fn versions(
             .iter()
             .filter_map(Value::as_str)
             .collect();
+        if let Some(reason) = malformed(case) {
+            defects.push(defect(
+                "api-version-malformed",
+                format!("{id}: `{}`: {reason}", text(case, "api_version")),
+            ));
+        }
         let refused = entry["refused_api_version"].as_str();
         if let Some(refused) = refused {
             let kind = text(case, "kind");

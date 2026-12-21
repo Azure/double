@@ -265,6 +265,26 @@ pub(crate) fn operations_declare_each_api_version() {
         tree.check("select-scope", &scope)
             .names("select-scope: schema-invalid: /operations/3/api_version");
     }
+
+    // A case's version list names a version in every entry, and `omitted` only stands alone.
+    // Contract 11 keeps accepting them.
+    let scope = fixture("select-scope");
+    for version in [",", "2022-09-01,", " , 2022-09-01", "omitted, 2022-09-01"] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenario(&mut scenarios, "rg-delete")["case"]["api_version"] = json!(version);
+        let inputs = [("select-scope", &scope)];
+        tree.check_with("write-and-validate-scenarios", &scenarios, &inputs)
+            .names(&format!(
+                "write-and-validate-scenarios: api-version-malformed: rg-delete: `{version}`"
+            ));
+        tree.check_under(
+            Some("11"),
+            "write-and-validate-scenarios",
+            &scenarios,
+            &inputs,
+        )
+        .passes("write-and-validate-scenarios");
+    }
 }
 
 /// A negative case can show the service refuses an API version it doesn't serve: it names that
@@ -308,8 +328,11 @@ pub(crate) fn negative_cases_name_the_version_they_refuse() {
         "write-and-validate-scenarios: api-version-refusal-invalid: rg-delete: it refuses \
          2022-09-01, but the scope declares ResourceGroups_Delete at it",
     );
-    check("negative", "2015-01-01", Some("omitted"))
-        .names("write-and-validate-scenarios: schema-invalid: /scenarios/5/refused_api_version");
+    for placeholder in ["omitted", "none"] {
+        check("negative", placeholder, Some(placeholder)).names(
+            "write-and-validate-scenarios: schema-invalid: /scenarios/5/refused_api_version",
+        );
+    }
 }
 
 /// A run whose workflow passes no `--contract` runs under contract 1, so the fields contract 2
