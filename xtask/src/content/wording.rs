@@ -1,23 +1,35 @@
 //! Wording rules for the documentation that the documentation instructions
-//! cover: no words that date a statement, no sentence that opens with
-//! "There is", "There's", or "There are", and no curly quotes.
+//! cover: no words that date a statement, no word from the list the
+//! instructions avoid, no sentence that opens with "There is", "There's", or
+//! "There are", no curly quotes, and no em dash outside a quotation.
 //!
 //! The rules skip fenced code blocks, inline code, and quoted lines that start
-//! with `>`. They read the rest of each line, including link targets and HTML
-//! comments.
+//! with `>`. They read the rest of each line, including HTML comments. The
+//! two word rules leave out link targets, URLs, and paths, which aren't prose.
 
 use std::path::Path;
 
-use super::Finding;
+use super::{Finding, markdown};
 
 /// Words that tie a statement to the time it was written. The documentation
 /// describes the product as it is, in present tense, and leaves out temporary
 /// conditions.
 const TEMPORAL: [&str; 4] = ["yet", "currently", "for now", "today"];
 
+/// Words that the documentation instructions avoid, in each form. The
+/// instructions also list "trust" and the verb "shape". The rule leaves them
+/// out, because a certificate's trust and the shape of a response are the
+/// plain names of those things, and the rule can't tell them from a claim.
+const AVOIDED: [&str; 13] = [
+    "truth", "truths", "honest", "honestly", "honesty", "earn", "earns", "earned", "earning",
+    "fold", "folds", "folded", "folding",
+];
+
 const OPENERS: [&str; 4] = ["There is ", "There's ", "There\u{2019}s ", "There are "];
 
 const CURLY: [char; 4] = ['\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}'];
+
+const EM_DASH: char = '\u{2014}';
 
 /// Whether the rules apply to the file: Markdown under `docs/`, any
 /// `README.md`, `CONTRIBUTING.md`, and `AGENTS.md`, except fixtures, which hold
@@ -37,37 +49,24 @@ pub(super) fn applies(path: &str) -> bool {
 /// Checks each prose line of a Markdown file.
 pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    for (index, line) in text.lines().enumerate() {
-        // A fence can open on a list item's own line, after its markers. Inside
-        // a fence, a list marker is code, so only indentation comes off.
-        let trimmed = match fence {
-            None => without_list_markers(line),
-            Some(_) => line.trim_start(),
-        };
-        let marker = fence_marker(trimmed);
-        match (fence, marker) {
-            (None, Some(marker)) => fence = Some(marker),
-            // A fence closes only on a run of its own character, at least as
-            // long as the one that opened it, with nothing after it.
-            (Some((open, length)), Some((character, run)))
-                if character == open
-                    && run >= length
-                    && trimmed[run * character.len_utf8()..].trim().is_empty() =>
-            {
-                fence = None;
-            }
-            _ => {}
-        }
-        if fence.is_some() || marker.is_some() || trimmed.starts_with('>') {
+    for (number, line) in markdown::lines(text) {
+        if line.starts_with('>') {
             continue;
         }
-        let prose = without_code(without_list_markers(line));
-        let mut finding = |message: String| findings.push(Finding::error(path, index + 1, message));
+        let prose = markdown::without_code(line);
+        let mut finding = |message: String| findings.push(Finding::error(path, number, message));
+        let words = without_targets(&prose);
         for word in TEMPORAL {
-            if contains_word(&prose, word) {
+            if contains_word(&words, word) {
                 finding(format!(
                     "\"{word}\" dates the statement. Describe the product as it is, in present tense, and leave out the time."
+                ));
+            }
+        }
+        for word in AVOIDED {
+            if contains_lone_word(&words, word) {
+                finding(format!(
+                    "\"{word}\" is a word that the documentation instructions avoid. Say what happens in plain words."
                 ));
             }
         }
@@ -82,87 +81,14 @@ pub(super) fn check(path: &str, text: &str) -> Vec<Finding> {
         if prose.contains(CURLY) {
             finding("The line has a curly quote. Use a straight quote instead.".into());
         }
+        if outside_quotation(&prose, EM_DASH) {
+            finding(
+                "The line has an em dash outside a quotation. Use a comma, a colon, or a new sentence instead."
+                    .into(),
+            );
+        }
     }
     findings
-}
-
-/// Returns the line without its indentation and the list item markers that
-/// start it: `-`, `*`, or `+`, or a number with `.` or `)`, each followed by a
-/// space or a tab, as in `CommonMark`.
-fn without_list_markers(line: &str) -> &str {
-    let mut rest = line.trim_start();
-    loop {
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let marker = match rest.as_bytes().first() {
-            Some(b'-' | b'*' | b'+') => 1,
-            _ if (1..=9).contains(&digits)
-                && matches!(rest.as_bytes().get(digits), Some(b'.' | b')')) =>
-            {
-                digits + 1
-            }
-            _ => return rest,
-        };
-        match rest.as_bytes().get(marker) {
-            Some(b' ' | b'\t') => rest = rest[marker..].trim_start(),
-            _ => return rest,
-        }
-    }
-}
-
-/// Returns the character and length of the run of three or more backticks or
-/// tildes that starts a fence line, or `None` for another line. As in
-/// `CommonMark`, a backtick fence's info string can't contain a backtick, so
-/// such a line opens no fence; `without_code` then finds any inline code on it,
-/// which needs a closing run of the same length.
-fn fence_marker(line: &str) -> Option<(char, usize)> {
-    let character = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let run = line.chars().take_while(|&c| c == character).count();
-    let info = &line[run * character.len_utf8()..];
-    (run >= 3 && !(character == '`' && info.contains('`'))).then_some((character, run))
-}
-
-/// Returns the line with each inline code span replaced by a space. As in
-/// `CommonMark`, a span opens with a run of backticks and closes at the next run
-/// of the same length. A run that nothing closes stays text, and so does a
-/// backtick escaped with a backslash.
-fn without_code(line: &str) -> String {
-    let mut prose = String::new();
-    let mut rest = line;
-    while let Some(start) = rest.find('`') {
-        let escapes = rest[..start].len() - rest[..start].trim_end_matches('\\').len();
-        if escapes % 2 == 1 {
-            prose.push_str(&rest[..=start]);
-            rest = &rest[start + 1..];
-            continue;
-        }
-        prose.push_str(&rest[..start]);
-        let after = &rest[start..];
-        let run = after.len() - after.trim_start_matches('`').len();
-        let body = &after[run..];
-        if let Some(end) = closing(body, run) {
-            prose.push(' ');
-            rest = &body[end + run..];
-        } else {
-            prose.push_str(&after[..run]);
-            rest = body;
-        }
-    }
-    prose.push_str(rest);
-    prose
-}
-
-/// Returns where the first run of exactly `run` backticks starts in `text`.
-fn closing(text: &str, run: usize) -> Option<usize> {
-    let mut offset = 0;
-    while let Some(start) = text[offset..].find('`') {
-        let at = offset + start;
-        let length = text[at..].len() - text[at..].trim_start_matches('`').len();
-        if length == run {
-            return Some(at);
-        }
-        offset = at + length;
-    }
-    None
 }
 
 /// Whether `text` holds `word`, in any case, between non-letters.
@@ -183,6 +109,62 @@ fn opens_sentence(text: &str, opener: &str) -> bool {
         let before = text[..start].trim_end();
         before.is_empty()
             || before.ends_with(['.', '!', '?', ':', '|', '-', '*', '#', '(', '"', '\''])
+    })
+}
+
+/// Returns the line's prose for the word rules: without the target of each
+/// inline link or link reference definition, and without each word that holds
+/// a `/`, which is a URL or a path.
+fn without_targets(prose: &str) -> String {
+    let definition = prose
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once("]:"))
+        .filter(|(label, _)| !label.contains(']'));
+    if let Some((label, _)) = definition {
+        return label.to_owned();
+    }
+    let mut text = String::new();
+    let mut rest = prose;
+    while let Some(at) = rest.find("](") {
+        text.push_str(&rest[..at]);
+        text.push(' ');
+        let target = &rest[at + 2..];
+        rest = target.find(')').map_or("", |end| &target[end + 1..]);
+    }
+    text.push_str(rest);
+    text.split_whitespace()
+        .filter(|word| !word.contains('/'))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether `text` holds `word` as `contains_word` finds it, and not joined to
+/// another word by `-`, `_`, or `.`, as in "two-fold", `fold_left`, or
+/// `fold.rs`. Those are other words and names.
+fn contains_lone_word(text: &str, word: &str) -> bool {
+    // Whether the two characters beside the word, nearest first, join it to
+    // another word.
+    let joined = |nearest: Option<char>, beyond: Option<char>| match nearest {
+        Some(character) if character.is_alphanumeric() => true,
+        Some('-' | '_' | '.') => beyond.is_some_and(char::is_alphanumeric),
+        _ => false,
+    };
+    let lower = text.to_lowercase();
+    lower.match_indices(word).any(|(start, _)| {
+        let mut before = lower[..start].chars().rev();
+        let mut after = lower[start + word.len()..].chars();
+        !joined(before.next(), before.next()) && !joined(after.next(), after.next())
+    })
+}
+
+/// Whether `text` holds `character` outside a quotation, which a pair of
+/// straight double quotes on the line encloses. With an odd number of quotes
+/// on the line, only a character before the first quote is outside for sure.
+fn outside_quotation(text: &str, character: char) -> bool {
+    let paired = text.matches('"').count().is_multiple_of(2);
+    text.match_indices(character).any(|(start, _)| {
+        let before = text[..start].matches('"').count();
+        before == 0 || (paired && before.is_multiple_of(2))
     })
 }
 
@@ -287,6 +269,61 @@ mod tests {
         assert_eq!(
             lines("The \"portal\" opens.\nIt's open.\n"),
             Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn avoided_words_are_found_as_whole_words_in_any_case() {
+        let text = "The registry is the source of truth.\nHonestly, it runs.\nThe check earns its place.\nThe task folds the two lists.\nThe folder holds a truthy value and learns it tenfold.\nRun `fold` on the list.\nThe trust store has the shape of a folder.\n";
+
+        assert_eq!(lines(text), [1, 2, 3, 4]);
+        assert_eq!(
+            check("docs/page.md", "It Earned it.")[0].to_string(),
+            "error: docs/page.md:1: \"earned\" is a word that the documentation instructions avoid. Say what happens in plain words."
+        );
+    }
+
+    #[test]
+    fn the_word_rules_skip_targets_urls_paths_and_joined_words() {
+        let text = "Read [the module](../src/fold.rs) and [the page](truth.md \"Title\").\nSee https://example.com/fold/today and docs/yet/fold.md.\n[module]: fold.md\nIt grows two-fold with fold_left in fold.rs and a re-fold.\nRead [the truth](page.md) here.\nThe _fold_ and the fold. Then the fold-\n";
+
+        assert_eq!(lines(text), [5, 6]);
+    }
+
+    #[test]
+    fn an_em_dash_beside_an_unpaired_quote_is_skipped() {
+        let text = "A 5\" screen \u{2014} wide.\nFirst \u{2014} then a 5\" screen.\nIt prints \"a\" and \"b \u{2014} c.\n";
+
+        assert_eq!(lines(text), [2]);
+    }
+
+    #[test]
+    fn an_em_dash_is_found_outside_a_quotation() {
+        let text = "The task runs \u{2014} then stops.\nThe page says \"run it \u{2014} then stop\" in its title.\nIt prints \"done\" \u{2014} then stops.\nRun `a \u{2014} b` here.\n> A quoted line \u{2014} as written.\nA hyphen - and an en dash \u{2013} pass.\n";
+
+        assert_eq!(lines(text), [1, 3]);
+        assert_eq!(
+            check("docs/page.md", "One \u{2014} two.")[0].to_string(),
+            "error: docs/page.md:1: The line has an em dash outside a quotation. Use a comma, a colon, or a new sentence instead."
+        );
+    }
+
+    /// Each word that the rules read from the documentation instructions,
+    /// which the list here follows.
+    #[test]
+    fn the_avoided_words_match_the_documentation_instructions() {
+        let instructions =
+            include_str!("../../../.github/instructions/documentation.instructions.md");
+
+        assert!(
+            instructions.contains(
+                "Avoid *truth*, *trust*, and *honest* as claims about the product, the verbs *earn* and *shape*, and the word *fold*."
+            ),
+            "Update AVOIDED and its tests to the words the instructions avoid."
+        );
+        assert!(
+            instructions.contains("Don't use an em dash outside a quotation."),
+            "Update the em dash rule to the instructions' writing rules."
         );
     }
 

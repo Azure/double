@@ -4,7 +4,7 @@
 //!
 //! The operation is `Tenants_List` from `Microsoft.Resources` api-version 2022-12-01, where
 //! `TenantListResult` requires `value` and leaves `nextLink` optional, in
-//! [azure-rest-api-specs@66d4f18b](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
+//! [azure-rest-api-specs@fa06e2af](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json).
 //! It also answers api-version
 //! [2021-01-01](https://github.com/Azure/azure-rest-api-specs/blob/fa06e2af4f58983b56fcafb486e902eb36601b8d/specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2021-01-01/subscriptions.json),
 //! whose `TenantIdDescription` has the same properties, and
