@@ -9,14 +9,13 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use azure_double_ambient::ServiceClock;
-use azure_double_directory::{Collection, Directory};
+use azure_double_directory::{Collection, DIRECTORY, Directory};
 use azure_double_entra::{APP_TOKEN_ISSUER, AppTokenIssuer, AppTokenRequest, IssueError};
 use azure_double_provider::registry::{Built, Declaration, CLOCK};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
     Response, Route,
     http::{Method, StatusCode},
-    registry::DIRECTORY,
     response,
 };
 use azure_double_state::{Precondition, Store};
@@ -54,7 +53,6 @@ struct Configuration {
     user_assigned: Vec<String>,
 }
 
-#[derive(Debug)]
 struct ManagedIdentity {
     directory: Arc<Directory>,
     clock: ServiceClock,
