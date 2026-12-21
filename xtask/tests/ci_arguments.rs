@@ -65,6 +65,31 @@ fn ci_runs_only_the_named_steps_and_says_how_many() {
     assert!(stdout.ends_with("ok fmt\nthe 1 step passed\n"), "{stdout}");
 }
 
+/// The CI workflow runs `lint` beside `ci`, so `ci --without-lint` leaves the linters to it.
+#[cfg(unix)]
+#[test]
+fn without_lint_runs_the_steps_that_lint_doesnt() {
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["ci", "--without-lint"])
+        .env("CARGO", succeeding_cargo("without-lint"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    let steps: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("==> "))
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(
+        steps,
+        ["build", "test", "portal-assets", "notices"],
+        "{stdout}"
+    );
+    assert!(stdout.starts_with("Runs 4 of 12 steps.\n"), "{stdout}");
+    assert!(stdout.ends_with("all 4 steps passed\n"), "{stdout}");
+}
+
 /// A shell that exported the variable for a test still gets the whole suite from a plain run.
 #[cfg(unix)]
 #[test]

@@ -22,11 +22,13 @@ jobs:
       matrix:
         entry:
           # Only the standard suite needs Node.js and the portal's packages.
-          - { task: ci, portal: true }
-          - { task: lint, portal: false }
-          - { task: verus, portal: false }
+          - { task: ci, flags: '--without-lint', portal: true }
+          - { task: lint, flags: '', portal: false }
+          - { task: verus, flags: '', portal: false }
     env:
       TASK: ${{ matrix.entry.task }}
+      # The lint job runs the linters, so the ci job runs only the steps that it doesn't.
+      FLAGS: ${{ matrix.entry.flags }}
       PORTAL: ${{ matrix.entry.portal }}
       # The image defines no PATH, so each command as dev sets the whole search path.
       DEV_PATH: /home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -83,13 +85,13 @@ jobs:
               cargo test --locked --offline -p xtask --features verus-tests --test verus -- \
                 --exact --skip verus_reports_the_verified_decision
             else
-              cargo xtask "$TASK"
+              cargo xtask "$TASK" $FLAGS
             fi
         # The build is thrown away, so it keeps no incremental state or debug information, as
         # in an acceptance run.
         run: |
           podman run --rm --pull=never --network none --volume "$HOME_VOLUME:/home/dev" --user dev --workdir /home/dev/double \
-            --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true --env TASK \
+            --env HOME=/home/dev --env PATH="$DEV_PATH" --env CARGO_NET_OFFLINE=true --env TASK --env FLAGS \
             --env CARGO_INCREMENTAL=0 --env CARGO_PROFILE_DEV_DEBUG=0 \
             "$IMAGE" bash -euo pipefail -c "$SUITE"
 
@@ -123,8 +125,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its first parent, the base, tell which files a pull request changes.
+          fetch-depth: 2
+
+      # A pull request that changes only documentation leaves the artifacts alone. The job still
+      # starts and passes, so its required check reports, but it skips the steps that take time.
+      - name: Decide whether the change can affect the artifacts
+        id: scope
+        run: bash xtask/ci/artifact-scope.sh "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
 
       - name: Prepare the toolchain and dependencies in a networked container
+        if: steps.scope.outputs.run == 'true'
         run: |
           base=$(cat xtask/ci/azure-linux-image)
           podman pull "$base"
@@ -170,6 +181,7 @@ jobs:
           podman rm --force --time 0 "$PREPARE"
 
       - name: Run the artifact tests with external networking disabled
+        if: steps.scope.outputs.run == 'true'
         env:
           SUITE: |
             # 192.0.2.1 is reserved for documentation, so no real host answers it.
@@ -216,7 +228,7 @@ jobs:
       matrix:
         entry:
           - { name: cleanup scope, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$LISTENER_IMAGE" cargo test --locked -p xtask --features engine --test hermetic_engine -- --nocapture --test-threads=1' }
-          - { name: acceptance run, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 single_runtime_acceptance' }
+          - { name: acceptance run, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 "$ACCEPTANCE_TEST"' }
           - { name: failed check, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_check_preserves_failure_and_removes_resources' }
           - { name: failed cleanup, jobs: 4, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_runtime -- --nocapture --test-threads=1 --exact failed_cleanup_makes_a_passing_check_fail' }
           - { name: concurrent worktrees, jobs: 2, command: 'DOUBLE_TEST_IMAGE="$(cat xtask/ci/azure-linux-image)" cargo test --locked -p xtask --features engine --test ci_concurrent -- --nocapture --test-threads=1' }
@@ -231,6 +243,10 @@ jobs:
       DOUBLE_CI_BUILD_JOBS: ${{ matrix.entry.jobs }}
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
+      # The `cargo xtask ci` and `cargo xtask lint` jobs run the whole suite offline on every pull request, so the
+      # acceptance run of a pull request runs one quick step through the isolated run. A push to
+      # `main` runs the whole suite through it.
+      ACCEPTANCE_TEST: ${{ github.event_name == 'pull_request' && 'quick_runtime_acceptance' || 'single_runtime_acceptance' }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

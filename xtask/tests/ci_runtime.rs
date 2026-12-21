@@ -21,6 +21,13 @@ fn runtime() -> String {
     runtime
 }
 
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives in the workspace")
+        .to_path_buf()
+}
+
 fn checked(out: &Output) -> String {
     assert!(
         out.status.success(),
@@ -56,45 +63,60 @@ fn assert_no_resources(runtime: &str, id: &str) {
     }
 }
 
-#[test]
-fn single_runtime_acceptance() {
+/// Runs `cargo xtask ci --runtime podman` and checks the run: its summary line, its saved
+/// manifest and the cleanup of every resource it made. `steps` names the steps for the run, and
+/// `None` runs the whole suite.
+fn acceptance(steps: Option<&str>, summary: &str) {
     let runtime = runtime();
-    let result = Command::new(env!("CARGO"))
-        .args(["xtask", "ci", "--runtime", &runtime])
-        .env_remove("DOUBLE_TEST_CI_STEPS")
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+    let mut command = Command::new(env!("CARGO"));
+    command.args(["xtask", "ci", "--runtime", &runtime]);
+    match steps {
+        Some(steps) => command.env("DOUBLE_TEST_CI_STEPS", steps),
+        None => command.env_remove("DOUBLE_TEST_CI_STEPS"),
+    };
+    let result = command
+        .current_dir(root())
         .output()
-        .unwrap();
+        .expect("run the isolated CI command");
     let output = String::from_utf8_lossy(&result.stdout);
-    writeln!(io::stdout().lock(), "{output}").unwrap();
+    writeln!(io::stdout().lock(), "{output}").expect("write the output");
     let id = output
         .lines()
         .find_map(|s| s.strip_prefix("Run ID: "))
         .expect("the outer run prints its ID");
     checked(&result);
-    assert!(output.contains("all 12 steps passed"));
-    let versions = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("target/hermetic")
-        .join(id)
-        .join("manifest");
+    assert!(output.contains(summary), "{output}");
+    let versions = root().join("target/hermetic").join(id).join("manifest");
     let latest = manifests::newest(&versions)
-        .unwrap()
+        .expect("read the manifest folder")
         .expect("the run saved a manifest");
-    let manifest = fs::read_to_string(latest).unwrap();
-    writeln!(io::stdout().lock(), "{manifest}").unwrap();
-    let doc: Value = serde_json::from_str(&manifest).unwrap();
+    let manifest = fs::read_to_string(latest).expect("read the manifest");
+    writeln!(io::stdout().lock(), "{manifest}").expect("write the manifest");
+    let doc: Value = serde_json::from_str(&manifest).expect("the manifest is JSON");
     assert_eq!(doc["run"], id);
     assert_eq!(doc["runtime"], runtime);
     assert!(
         doc["resources"]
             .as_array()
-            .unwrap()
+            .expect("the manifest lists its resources")
             .iter()
             .any(|r| r["kind"] == "image")
     );
     assert_no_resources(&runtime, id);
+}
+
+/// The whole suite through the isolated run. The CI workflow runs it on a push to `main`.
+#[test]
+fn single_runtime_acceptance() {
+    acceptance(None, "all 12 steps passed");
+}
+
+/// The isolated run with one quick step. The CI workflow runs it on a pull request, where the
+/// `cargo xtask ci` and `cargo xtask lint` jobs already run the whole suite offline. It still provisions the image,
+/// starts the offline container, saves the manifest and removes every resource.
+#[test]
+fn quick_runtime_acceptance() {
+    acceptance(Some("fmt"), "the 1 step passed");
 }
 
 #[expect(

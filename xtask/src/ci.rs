@@ -9,6 +9,9 @@
 //! without building the executable or running a test, so they report sooner
 //! than the whole suite.
 //!
+//! `cargo xtask ci --without-lint` runs the steps that `lint` doesn't, so the workflow
+//! runs each linter once: `lint` runs the linters and `ci` runs the rest.
+//!
 //! The tests of the isolated run check its containers and cleanup, not the
 //! workspace, so they set `DOUBLE_TEST_CI_STEPS` to a comma-separated list of
 //! step names for `cargo xtask ci --runtime podman`. The isolated run checks
@@ -116,6 +119,9 @@ pub(crate) const STEPS_VARIABLE: &str = "DOUBLE_TEST_CI_STEPS";
 /// The argument that passes the selected steps to the acceptance container.
 pub(crate) const STEPS_ARGUMENT: &str = "--steps";
 
+/// Runs the steps that `cargo xtask lint` doesn't, for a job that runs `lint` beside it.
+const WITHOUT_LINT_ARGUMENT: &str = "--without-lint";
+
 /// Runs every check, or with `--steps` the named checks, and prints each step's name and result.
 /// Only the isolated run passes `--steps`; `DOUBLE_TEST_CI_STEPS` doesn't change a plain run.
 ///
@@ -134,10 +140,23 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, Box<dyn
             writeln!(report, "Runs {} of {} steps.", steps.len(), STEPS.len())?;
             run_steps(steps, &mut report).map(|()| ExitCode::SUCCESS)
         }
+        (Some(flag), None, None) if flag == WITHOUT_LINT_ARGUMENT => {
+            let steps = STEPS.iter().filter(|step| !step.lint);
+            let mut report = io::stdout();
+            writeln!(
+                report,
+                "Runs {} of {} steps.",
+                steps.clone().count(),
+                STEPS.len()
+            )?;
+            run_steps(steps, &mut report).map(|()| ExitCode::SUCCESS)
+        }
         (Some(flag), Some(runtime), None) if flag == "--runtime" => {
             crate::run::acceptance(runtime.to_str().ok_or("expected --runtime podman")?)
         }
-        _ => Err("Usage: cargo xtask ci [--runtime podman | --steps <names>]".into()),
+        _ => Err(
+            "Usage: cargo xtask ci [--runtime podman | --steps <names> | --without-lint]".into(),
+        ),
     }
 }
 
