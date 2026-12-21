@@ -942,6 +942,52 @@ pub(crate) fn only_steps_that_route_back_are_told_questions_route_back() {
             assert!(prompt.contains(rule), "{step} lacks `{rule}`:\n{prompt}");
         }
     }
+    // No step routes a stated requirement that no source supports: scope and discovery record a
+    // gap, and the build keeps it in `unresolved` and goes on, so it is never a reason to ask.
+    let shared = walk
+        .tree
+        .work()
+        .join("factory/prompts/service-build/open-choices.md");
+    let shared = fs::read_to_string(shared).unwrap();
+    let texts = [
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-the-fake",
+    ]
+    .map(|step| (step, rendered(&walk, step)));
+    let texts = texts
+        .iter()
+        .map(|(step, text)| (*step, text.as_str()))
+        .chain([("open-choices.md", shared.as_str())]);
+    for (name, text) in texts {
+        for routing in [
+            "sends it to discovery",
+            "back to scope when it names a requirement",
+            "`select-scope` for requirements",
+        ] {
+            assert!(!text.contains(routing), "{name} says `{routing}`:\n{text}");
+        }
+    }
+    for (name, text, rule) in [
+        (
+            "open-choices.md",
+            shared.as_str(),
+            "no step asks a question about one that no source supports",
+        ),
+        (
+            "build-the-fake",
+            &rendered(&walk, "build-the-fake"),
+            "A requirement the use case states is never a reason to stop or to ask",
+        ),
+        (
+            "write-and-validate-scenarios",
+            &rendered(&walk, "write-and-validate-scenarios"),
+            "A requirement the use case states that no source supports is never a question",
+        ),
+    ] {
+        assert!(text.contains(rule), "{name} lacks `{rule}`:\n{text}");
+    }
 }
 
 /// A route back whose pointer escapes `/` as `~1` and `~` as `~0` reaches its owner. The workflow
