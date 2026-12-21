@@ -147,6 +147,7 @@ A row that names an issue has a second way to do its job in the code, and the is
 | Read the environment and declared configuration | `Environment` in [azure-double/src/environment.rs](../crates/azure-double/src/environment.rs), which the command line reads once at startup, and `graph_settings` in [azure-double/src/main.rs](../crates/azure-double/src/main.rs) for Microsoft Graph's two settings. Tests take their environment, arguments, and scratch directories from the test harness. | [clippy.toml](../clippy.toml) disallows `std::env::var`, `var_os`, `vars`, `vars_os`, `args`, `args_os`, `temp_dir`, `home_dir`, and `current_dir`. |
 | Read the location, the Azure region, or the caller's network address | `Space` in [azure-double-ambient/src/space.rs](../crates/azure-double-ambient/src/space.rs) | |
 | Keep state that a write changes under a precondition | `Store` in [azure-double-state/src/lib.rs](../crates/azure-double-state/src/lib.rs), as [State engine](#state-engine) describes | [clippy.toml](../clippy.toml) disallows `Mutex`, `RwLock`, `Condvar`, `OnceLock`, and `LazyLock`. |
+| Verify the state store's write decision | The [proof manifest](../crates/azure-double-state/verus/Cargo.toml) points at the store's library source. The local procedure uses the [verifier pins](../xtask/ci/verus.toml) to install and check Verus. | [Check the precondition proof](local-checks.md#verify-the-state-store-precondition) |
 | Declare and read a feature flag | [azure-double-flags/src/lib.rs](../crates/azure-double-flags/src/lib.rs) | [cargo xtask flags](xtask.md#cargo-xtask-flags) |
 | Report which operations of a pinned REST specification a service implements | The `spec` pins in [services.yaml](services/services.yaml), which `cargo xtask coverage` and the factory read with [azure-double-service-registry](../crates/azure-double-service-registry/src/lib.rs), the operations snapshot in [specs.json](services/specs.json), the `operation` field of `Route` in [azure-double-provider/src/lib.rs](../crates/azure-double-provider/src/lib.rs), and `// covers:` comments in HTTP tests | [cargo xtask coverage](xtask.md#cargo-xtask-coverage) |
 | Hold Microsoft Entra tenants | `Directory` in [azure-double-directory/src/lib.rs](../crates/azure-double-directory/src/lib.rs) | |
@@ -187,6 +188,7 @@ The [simulation depth proposal](design/simulation-depth.md) explains how a test 
 
 - [Why the store keeps its state in memory](design/state-store.md#decision), measured against SQLite.
 - [Versions and preconditions](design/state-store.md#versions-and-preconditions), with the HTTP header each precondition matches.
+- [Precondition proof](design/state-store.md#precondition-proof): what Verus checks for every input.
 - [Concurrency](design/state-store.md#concurrency): how a write proceeds without locks.
 - [Tests](design/state-store.md#tests): what each test checks.
 
@@ -194,61 +196,9 @@ The crate's API documentation is in its source, and `cargo doc -p azure-double-s
 
 ## Test the state engine
 
-The reference model in [support/model.rs](../crates/azure-double-state/tests/support/model.rs) is the specification. When the engine and the model disagree, fix the engine.
+The reference model in [support/model.rs](../crates/azure-double-state/tests/support/model.rs) specifies sequences of store operations. When the engine and the model disagree, fix the engine.
 
-Run the crate's tests from the repository root. [state_conditional_write.rs](../crates/azure-double-state/tests/state_conditional_write.rs) checks each precondition, restores, a snapshot from another store, and concurrent writers, [linearizability.rs](../crates/azure-double-state/tests/linearizability.rs) checks concurrent histories under thousands of thread schedules, and [reference_model.rs](../crates/azure-double-state/tests/reference_model.rs) compares the store with a [model](../crates/azure-double-state/tests/support/model.rs) of the same behavior over 1024 generated operation sequences. This run is shortened after the command; the cut lines compile the dependencies:
-
-```console
-$ cargo test --locked -p azure-double-state
-...
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.03s
-     Running unittests src/lib.rs (target/debug/build/azure-double-state/79d65cfe827e8c2f/out/azure_double_state-79d65cfe827e8c2f)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-     Running tests/linearizability.rs (target/debug/build/azure-double-state/bfdd62177aaa5441/out/linearizability-bfdd62177aaa5441)
-
-running 3 tests
-test unconditional_writes_to_different_keys_are_linearizable ... ok
-test conditional_writes_on_one_version_are_linearizable ... ok
-test restore_and_reset_during_writes_are_linearizable ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
-
-     Running tests/reference_model.rs (target/debug/build/azure-double-state/290a951185743619/out/reference_model-290a951185743619)
-
-running 1 test
-test store_matches_the_reference_model ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
-
-     Running tests/state_conditional_write.rs (target/debug/build/azure-double-state/19a536e3ca925256/out/state_conditional_write-19a536e3ca925256)
-
-running 8 tests
-test absent_precondition_fails_when_the_entry_exists ... ok
-test exists_and_matches_fail_when_the_entry_is_absent ... ok
-test saved_version_matches_immediately_after_restore ... ok
-test store_rejects_a_snapshot_of_another_store ... ok
-test version_discarded_by_a_restore_never_matches_a_later_write ... ok
-test matching_version_writes_and_issues_a_new_version ... ok
-test stale_version_fails_and_leaves_state_unchanged ... ok
-test concurrent_writers_with_one_version_have_one_winner ... ok
-
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-   Doc-tests azure_double_state
-
-running 1 test
-test crates/azure-double-state/src/lib.rs - Store (line 195) ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-
-all doctests ran in 0.30s; merged doctests compilation took 0.29s
-$ echo "exit $?"
-exit 0
-```
+Run `cargo test --locked -p azure-double-state` from the repository root. Check that the [unit test, conditional writes, concurrent histories, generated sequences and documentation example](design/state-store.md#tests) all pass with no ignored tests. This command runs ordinary Rust without Verus. [Run the proof](local-checks.md#verify-the-state-store-precondition) to check the decision over the full range of versions.
 
 A failing reference-model sequence is reduced to a minimal one and printed, and a failing linearizability run prints the schedule that reproduces it. Both tests start from a fixed seed. To check other sequences, set `PROPTEST_RNG_SEED` to another number, and to check other schedules, set `SHUTTLE_RANDOM_SEED`.
 

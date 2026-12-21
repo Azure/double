@@ -31,6 +31,7 @@ use arc_swap::ArcSwap;
 /// Each successful [`Store::put`] increments the store's version by exactly one, across all
 /// keys, and the first gets version 1. A put whose precondition fails, a delete, a restore, and
 /// a reset leave the version unchanged.
+#[cfg_attr(feature = "verus", vstd::prelude::verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version(u64);
 
@@ -55,6 +56,7 @@ impl fmt::Display for Version {
 }
 
 /// The condition a write requires of the entry it changes.
+#[cfg_attr(feature = "verus", vstd::prelude::verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precondition {
     /// The write applies in any state, like a request without a condition header.
@@ -68,12 +70,20 @@ pub enum Precondition {
 }
 
 impl Precondition {
+    #[cfg_attr(feature = "verus", vstd::prelude::verus_spec(result =>
+        ensures
+            (result == Ok(())) <==> (self == Self::None || match current {
+                None => self == Self::Absent,
+                Some(v) => self == Self::Exists || self == Self::Matches(v),
+            }),
+            result is Err ==> result == Err(PreconditionFailed { current }),
+    ))]
     fn check(self, current: Option<Version>) -> Result<(), PreconditionFailed> {
         let holds = match self {
             Self::None => true,
             Self::Absent => current.is_none(),
             Self::Exists => current.is_some(),
-            Self::Matches(version) => current == Some(version),
+            Self::Matches(version) => matches!(current, Some(found) if found.0 == version.0),
         };
         if holds {
             Ok(())
@@ -84,6 +94,7 @@ impl Precondition {
 }
 
 /// A write's precondition did not hold, and the store is unchanged.
+#[cfg_attr(feature = "verus", vstd::prelude::verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreconditionFailed {
     /// The entry's version when the write checked it, or `None` if the entry was absent.
@@ -434,6 +445,30 @@ impl<V> Store<V> {
             if Arc::ptr_eq(&previous, &current) {
                 return Ok(output);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Precondition, PreconditionFailed, Version};
+
+    #[test]
+    fn matches_distinguishes_missing_entries_and_full_width_versions() {
+        for (expected, observed) in [(0, 1 << 63), (u64::MAX, u64::MAX - 1)] {
+            let version = Version::new(expected);
+            let condition = Precondition::Matches(version);
+            assert_eq!(condition.check(Some(version)), Ok(()));
+            assert_eq!(
+                condition.check(None),
+                Err(PreconditionFailed { current: None })
+            );
+
+            let current = Some(Version::new(observed));
+            assert_eq!(
+                condition.check(current),
+                Err(PreconditionFailed { current })
+            );
         }
     }
 }

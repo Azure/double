@@ -1,0 +1,28 @@
+[package]
+name = "azure-double-state-proof"
+version = "0.1.0"
+description = "Verify the state store's write precondition with Verus"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[lib]
+name = "azure_double_state"
+path = "../src/lib.rs"
+
+[features]
+default = ["verus"]
+verus = ["dep:vstd"]
+
+[dependencies]
+arc-swap = "1.9.5"
+vstd = { version = "=0.0.0-2026-12-13-1030", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Only the verifier needs vstd and its procedural macros.
+[workspace]

@@ -1,0 +1,5 @@
+# The x86-64 Linux release includes Z3.
+version = "0.2026.12.13.c2ee748"
+x86-linux-sha256 = "89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865"
+rust = "1.100.1"
+z3 = "4.16.0"
