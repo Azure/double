@@ -12,6 +12,7 @@ use std::time::Duration;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::registry::{Built, Declaration, Handles, Registry};
 use azure_double_provider::resources::{Resources, Scopes, is_under};
 use azure_double_provider::response::json;
 use azure_double_provider::{
@@ -82,14 +83,14 @@ impl Provider for Widgets {
 
 /// A provider that dispatches through Resource Manager: `POST /relay` reads a method, a path, an
 /// optional `If-Match` and a body from its JSON body, dispatches them, and answers with the
-/// dispatched answer as it is.
-struct Relay;
+/// dispatched answer as it is. It serves `POST /relay` on its host.
+struct Relay(Host);
 
 impl Provider for Relay {
     fn routes(&self) -> Vec<Route> {
         vec![Route {
             id: "relay",
-            host: Host::ResourceManager,
+            host: self.0,
             method: Method::POST,
             path: "/relay",
             operation: None,
@@ -193,6 +194,7 @@ impl Provider for Gadgets {
 /// The running server, and the widget type it serves.
 struct Server {
     manager: SocketAddr,
+    authority: SocketAddr,
     widgets: Arc<Widgets>,
 }
 
@@ -205,9 +207,38 @@ impl Server {
             Arc::new(Faulty),
             Arc::clone(&widgets) as Arc<dyn Provider>,
             Arc::new(Gadgets),
-            Arc::new(Relay),
+            Arc::new(Relay(Host::ResourceManager)),
         ];
         let catalog = Catalog::new(&providers).expect("the providers declare no operations");
+        Self::serving(providers, catalog, widgets)
+    }
+
+    /// Starts the server with only the relay, on the authority listener, as the running service
+    /// `relay`, and a service `manager` that declares the Resource Manager host and isn't
+    /// running, so no running service serves that host.
+    fn without_a_resource_manager_service() -> Self {
+        let registry = Registry::new(vec![
+            Declaration::new("relay", "The relay on the authority host.", |_| {
+                Ok(Built::new().provider(Box::new(Relay(Host::Authority))))
+            })
+            .hosts(&[Host::Authority]),
+            Declaration::new("manager", "A Resource Manager that isn't running.", |_| {
+                Ok(Built::new())
+            })
+            .hosts(&[Host::ResourceManager]),
+        ]);
+        let (started, roster) = registry
+            .start(&["relay"], Handles::new())
+            .expect("the relay starts")
+            .into_parts();
+        let providers: Vec<Arc<dyn Provider>> = started.into_iter().map(Arc::from).collect();
+        let catalog = Catalog::new(&providers)
+            .expect("the relay declares no operations")
+            .with_roster(roster);
+        Self::serving(providers, catalog, Arc::new(Widgets::default()))
+    }
+
+    fn serving(providers: Vec<Arc<dyn Provider>>, catalog: Catalog, widgets: Arc<Widgets>) -> Self {
         let resources = Resources::default();
         resources.govern("closing", Arc::new(Closing));
         let (sender, receiver) = mpsc::channel();
@@ -222,7 +253,7 @@ impl Server {
             let listeners = vec![listener(Host::ResourceManager), listener(Host::Authority)];
             let ready = |_: &_, addresses: &[Vec<SocketAddr>]| {
                 sender
-                    .send(addresses[0][0])
+                    .send((addresses[0][0], addresses[1][0]))
                     .map_err(|_stopped| std::io::Error::other("the test stopped waiting"))
             };
             run(
@@ -240,22 +271,32 @@ impl Server {
                 ready,
             )
         });
-        let manager = receiver
+        let (manager, authority) = receiver
             .recv_timeout(STEP_LIMIT)
             .expect("the server reports it's ready");
-        Self { manager, widgets }
+        Self {
+            manager,
+            authority,
+            widgets,
+        }
     }
 
-    /// Sends `method path` with `body` and no token, and returns the answer.
+    /// Sends `method path` with `body` and no token to the Resource Manager listener, and returns
+    /// the answer.
     fn send(&self, method: &str, path: &str, body: &str) -> Answer {
-        let mut stream = TcpStream::connect(self.manager).expect("the listener accepts");
+        Self::send_to(self.manager, method, path, body)
+    }
+
+    /// Sends `method path` with `body` and no token to the listener at `address`, and returns the
+    /// answer.
+    fn send_to(address: SocketAddr, method: &str, path: &str, body: &str) -> Answer {
+        let mut stream = TcpStream::connect(address).expect("the listener accepts");
         stream
             .set_read_timeout(Some(STEP_LIMIT * 2))
             .expect("the timeout is valid");
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
              Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            self.manager,
             body.len()
         );
         stream
@@ -388,4 +429,42 @@ fn a_dispatched_write_gets_the_scopes_refusal_the_listener_gets() {
     let open = closing.replace("/closing/", "/open/");
     let written = server.dispatch("PUT", &open, "{}", None);
     assert_eq!(written.status, 201, "{}", written.body);
+}
+
+/// A dispatch of a path no route serves gets the listener's answer when no running service serves
+/// the Resource Manager host: `503 ServiceNotStarted`, naming the service that declares the host,
+/// as the listener answers the same request.
+#[test]
+fn a_dispatch_gets_the_listeners_503_when_no_service_serves_the_host() {
+    let server = Server::without_a_resource_manager_service();
+    let relayed = value!({"method": "GET", "path": "/nothing/here", "body": ""});
+    let dispatched = Server::send_to(server.authority, "POST", "/relay", &relayed.to_string());
+    let direct = server.send("GET", "/nothing/here", "");
+    assert_eq!(dispatched.status, 503, "{}", dispatched.body);
+    assert_eq!(
+        dispatched.json(),
+        value!({"error": {"code": "ServiceNotStarted", "message": "The service 'manager' is not \
+            running in this Azure Double. Start Azure Double with --service manager to run it."}})
+    );
+    assert_eq!(
+        (dispatched.status, &dispatched.body),
+        (direct.status, &direct.body)
+    );
+}
+
+/// A dispatch whose `If-Match` can't be a header value, such as one with a line break, can't form
+/// a request: it gets Azure Double's `400 InvalidDispatch`, naming the method and path, and no
+/// handler runs.
+#[test]
+fn a_dispatch_that_cant_form_a_request_gets_400_invalid_dispatch() {
+    let server = Server::start();
+    let answer = server.dispatch("PUT", WIDGET_PATH, "{}", Some("\"v1\"\r\nX-Injected: 1"));
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert_eq!(
+        answer.json(),
+        value!({"error": {"code": "InvalidDispatch", "message": format!(
+            "Azure Double can't form a request from the dispatch of PUT {WIDGET_PATH}."
+        )}})
+    );
+    assert_eq!(server.handled(), 0);
 }
