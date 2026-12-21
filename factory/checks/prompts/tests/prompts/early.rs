@@ -200,9 +200,16 @@ pub(crate) fn scenario_source_traces_to_discovery() {
 
 /// A case runs through a client discovery analyzed. A raw-protocol case names the tool that
 /// sends the request, at its exact version, and only a case whose source is a Learn page, which
-/// documents raw HTTP use, can name curl without analysis.
+/// documents raw HTTP use, can name curl without analysis. The scope selects curl here, so the
+/// selected-client rule holds.
 pub(crate) fn scenario_client_was_analyzed() {
     let tree = Tree::new("analyzed");
+    let mut scope = fixture("select-scope");
+    scope["clients"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"language": "Shell", "package": "curl", "version": "8.5.0"}));
+    let selected = [("select-scope", &scope)];
     let mut other = fixture("write-and-validate-scenarios");
     scenario(&mut other, "rg-delete")["case"]["client"] =
         json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
@@ -211,7 +218,7 @@ pub(crate) fn scenario_client_was_analyzed() {
 
     let mut raw = fixture("write-and-validate-scenarios");
     scenario(&mut raw, "rg-delete")["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
-    tree.check("write-and-validate-scenarios", &raw)
+    tree.check_with("write-and-validate-scenarios", &raw, &selected)
         .names("write-and-validate-scenarios: client-unanalyzed: rg-delete");
 
     let mut documented = fixture("write-and-validate-scenarios");
@@ -223,7 +230,7 @@ pub(crate) fn scenario_client_was_analyzed() {
     );
     raw.as_object_mut().unwrap().remove("credential_form");
     documented["scenarios"].as_array_mut().unwrap().push(raw);
-    tree.check("write-and-validate-scenarios", &documented)
+    tree.check_with("write-and-validate-scenarios", &documented, &selected)
         .passes("write-and-validate-scenarios");
 
     scenario(&mut documented, "rg-create-raw")["case"]["client"] =
@@ -237,6 +244,108 @@ pub(crate) fn scenario_client_was_analyzed() {
         scenario(&mut documented, "rg-create-or-update")["credential_form"].clone();
     tree.check("write-and-validate-scenarios", &documented)
         .passes("write-and-validate-scenarios");
+}
+
+/// Acceptance runs only the released clients the scope selected, so a locked or required case
+/// sends its request through one of them, at the selected version. A raw HTTP tool the scope
+/// didn't select fails even with a Learn source, and so does an analyzed release of a selected
+/// package at a version the scope didn't select. A case that is neither locked nor required
+/// isn't run, so it can name another sender.
+pub(crate) fn scenario_sender_was_selected() {
+    let tree = Tree::new("selected");
+    let step = "write-and-validate-scenarios";
+    let mut curl = fixture(step);
+    let mut raw = scenario(&mut curl, "rg-delete").clone();
+    raw["case"]["id"] = json!("rg-delete-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    curl["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check(step, &curl)
+        .names("write-and-validate-scenarios: client-unselected: rg-delete-raw");
+
+    let mut discovery = fixture("discover-behavior");
+    let mut later = discovery["clients"][0].clone();
+    later["client"]["version"] = json!("23.2.0");
+    discovery["clients"].as_array_mut().unwrap().push(later);
+    let mut unselected = fixture(step);
+    scenario(&mut unselected, "rg-delete")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
+    let checked = tree.check_with(step, &unselected, &[("discover-behavior", &discovery)]);
+    checked.names("write-and-validate-scenarios: client-unselected: rg-delete");
+    assert!(
+        !checked.stderr.contains("client-unanalyzed"),
+        "{}",
+        checked.stderr
+    );
+
+    let mut open = fixture(step);
+    scenario(&mut open, "rg-created-vs-existing")["case"]["client"] =
+        json!({"name": "azure-mgmt-resource", "version": "23.2.0"});
+    tree.check_with(step, &open, &[("discover-behavior", &discovery)])
+        .passes(step);
+}
+
+/// The selected-sender rule starts at contract 7. A run pinned to contract 6 revalidates the
+/// scenarios it already accepted, so a raw HTTP case whose sender the scope didn't select still
+/// passes there.
+pub(crate) fn scenario_sender_rule_starts_at_contract_7() {
+    let tree = Tree::new("selected-contract");
+    let step = "write-and-validate-scenarios";
+    let mut curl = fixture(step);
+    let mut raw = scenario(&mut curl, "rg-delete").clone();
+    raw["case"]["id"] = json!("rg-delete-raw");
+    raw["case"]["client"] = json!({"name": "curl", "version": "8.5.0"});
+    raw["case"]["source"]["location"] = json!(
+        "https://learn.microsoft.com/en-us/rest/api/resources/resource-groups/create-or-update?view=rest-resources-2021-04-01"
+    );
+    raw.as_object_mut().unwrap().remove("credential_form");
+    curl["scenarios"].as_array_mut().unwrap().push(raw);
+    tree.check_under(Some("6"), step, &curl, &[]).passes(step);
+    tree.check_under(Some("7"), step, &curl, &[])
+        .names("write-and-validate-scenarios: client-unselected: rg-delete-raw");
+}
+
+/// From contract 7 the scenarios check needs the scope, because the selected-sender rule reads
+/// it: a missing `select-scope` input, or one the runner passes as `none`, fails as
+/// `input-missing` instead of skipping the rule. Contract 6 checks without it, as before.
+pub(crate) fn scenarios_need_the_scope_from_contract_7() {
+    let tree = Tree::new("scope-required");
+    let step = "write-and-validate-scenarios";
+    let output = tree.write(step, &fixture(step));
+    let references = tree.write("input-references", &fixture("references"));
+    let discovery = tree.write("input-discover-behavior", &fixture("discover-behavior"));
+    for contract in ["6", "7"] {
+        for scope in [None, Some("none")] {
+            let mut args = vec![
+                "--workflow",
+                WORKFLOW,
+                "--step",
+                step,
+                "--output",
+                output.to_str().unwrap(),
+                "--contract",
+                contract,
+                "--input",
+                "references",
+                references.to_str().unwrap(),
+                "--input",
+                "discover-behavior",
+                discovery.to_str().unwrap(),
+            ];
+            if let Some(scope) = scope {
+                args.extend(["--input", "select-scope", scope]);
+            }
+            let checked = tree.prompts(&args);
+            if contract == "6" {
+                checked.passes(step);
+            } else {
+                checked.names("write-and-validate-scenarios: input-missing: select-scope");
+            }
+        }
+    }
 }
 
 /// A locked or required scenario names the client release that sends its request, under any
@@ -262,9 +371,14 @@ pub(crate) fn locked_scenario_names_its_client() {
     tree.check("write-and-validate-scenarios", &open)
         .passes("write-and-validate-scenarios");
 
-    // A raw-protocol case names the tool that sends the request, at its exact version. The
-    // tool sends no form a pinned client library builds, so the case names none, and the
-    // library's own case still covers the operation's forms.
+    // A raw-protocol case names the tool that sends the request, at its exact version, and the
+    // scope selects that tool. The tool sends no form a pinned client library builds, so the
+    // case names none, and the library's own case still covers the operation's forms.
+    let mut scope = fixture("select-scope");
+    scope["clients"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"language": "Shell", "package": "curl", "version": "8.5.0"}));
     let mut curl = fixture("write-and-validate-scenarios");
     let mut raw = scenario(&mut curl, "rg-delete").clone();
     raw["case"]["id"] = json!("rg-delete-raw");
@@ -274,8 +388,12 @@ pub(crate) fn locked_scenario_names_its_client() {
     );
     raw.as_object_mut().unwrap().remove("credential_form");
     curl["scenarios"].as_array_mut().unwrap().push(raw);
-    tree.check("write-and-validate-scenarios", &curl)
-        .passes("write-and-validate-scenarios");
+    tree.check_with(
+        "write-and-validate-scenarios",
+        &curl,
+        &[("select-scope", &scope)],
+    )
+    .passes("write-and-validate-scenarios");
 }
 
 /// Without a reference authorization the scenarios lock from the contract and the run goes on;
@@ -466,6 +584,65 @@ pub(crate) fn routed_back_questions_need_an_answer_or_a_gap() {
             "{}",
             checked.stderr
         );
+    }
+}
+
+/// An answer to a route back can cite a file in this repository, such as an acceptance suite's
+/// verified recipe for running a released client offline, as well as an `https://` page. A
+/// repository path the base doesn't hold, or a source that isn't a location, fails.
+pub(crate) fn routed_back_answer_cites_a_url_or_repository_file() {
+    let tree = Tree::new("answer-located");
+    let recipe = tree.work().join("tests/acceptance/key-vault/README.md");
+    fs::create_dir_all(recipe.parent().unwrap()).unwrap();
+    fs::write(&recipe, "# Run the Key Vault acceptance clients\n").unwrap();
+    let question = "How does the pinned credential get a token from a local authority offline?";
+    for step in ["select-scope", "discover-behavior"] {
+        let mut build = fixture("build-the-fake");
+        let mut needs = json!({});
+        needs[step] = json!([{ "question": question }]);
+        build["needs_evidence"] = needs;
+        let routed = [("build-the-fake", &build)];
+        let mut reply = fixture(step);
+        for good in [
+            "tests/acceptance/key-vault/README.md#L7",
+            "https://learn.microsoft.com/python/api/azure-identity/azure.identity.clientsecretcredential",
+        ] {
+            reply["evidence_answers"] = json!([{
+                "question": question,
+                "answer": "The suite's verified recipe passes the issuer's root as the transport's trust.",
+                "sources": [good]
+            }]);
+            tree.check_with(step, &reply, &routed).passes(step);
+        }
+        for bad in ["tests/acceptance/key-vault/unwritten.md", "n/a"] {
+            reply["evidence_answers"][0]["sources"] = json!([bad]);
+            tree.check_with(step, &reply, &routed)
+                .names(&format!("{step}: answer-unsourced: {question}"));
+        }
+    }
+}
+
+/// The answer-source rule starts at contract 7. A run pinned to contract 6 revalidates replies
+/// the earlier check accepted, so a source that isn't a location still passes there.
+pub(crate) fn routed_back_answer_source_rule_starts_at_contract_7() {
+    let tree = Tree::new("answer-located-contract");
+    let question = "How does the pinned credential get a token from a local authority offline?";
+    for step in ["select-scope", "discover-behavior"] {
+        let mut build = fixture("build-the-fake");
+        let mut needs = json!({});
+        needs[step] = json!([{ "question": question }]);
+        build["needs_evidence"] = needs;
+        let routed = [("build-the-fake", &build)];
+        let mut reply = fixture(step);
+        reply["evidence_answers"] = json!([{
+            "question": question,
+            "answer": "The suite's verified recipe passes the issuer's root as the transport's trust.",
+            "sources": ["the Key Vault acceptance suite"]
+        }]);
+        tree.check_under(Some("6"), step, &reply, &routed)
+            .passes(step);
+        tree.check_under(Some("7"), step, &reply, &routed)
+            .names(&format!("{step}: answer-unsourced: {question}"));
     }
 }
 

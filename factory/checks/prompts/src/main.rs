@@ -9,7 +9,7 @@
 //!   defect on standard error. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 6` to every step. A validation that passes
+//!   The service-build workflow passes `--contract 7` to every step. A validation that passes
 //!   none is checked under contract 1, which holds a step to the base fields and rules and not
 //!   to the fields and rules a later contract adds.
 //!
@@ -32,13 +32,20 @@
 //!   `console` block exited 0 and printed the output the page shows. A run that started under
 //!   contract 5 or earlier has no replay step.
 //!
+//!   From contract 7, each locked or required scenario's client is a release the scope selected,
+//!   so the scenarios check needs `--input select-scope` and reports `input-missing` without it,
+//!   and each source of an answer to the build's route back is an `https://` URL or a file in
+//!   the repository. A run that started under contract 6 or earlier keeps the senders and answer
+//!   sources its check accepted.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake routed back to
 //!   select-scope or discover-behavior, that step's check reads the build as
 //!   `--input build-the-fake FILE`, and its `evidence_answers` answer each question the build
-//!   asked it, or record a gap, with the sources read. The check also reads the step's earlier
-//!   result as `--input STEP FILE`, and fails a reply that changes any of its fields other than
+//!   asked it, or record a gap, with the sources read, from contract 7 each an `https://` URL or
+//!   a file in the repository. The check also reads the step's earlier result as
+//!   `--input STEP FILE`, and fails a reply that changes any of its fields other than
 //!   `evidence_answers` and `gaps`.
 //! - `prompts --run-acceptance --evaluation FILE` runs the `acceptance` check on the image and
 //!   suite the evaluation step recorded, prints the report, and exits with the check's status.
@@ -122,7 +129,7 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows.
-const CURRENT: u8 = 6;
+const CURRENT: u8 = 7;
 
 /// What the command line asks for.
 enum Mode {
@@ -305,7 +312,12 @@ fn check_step(
             defects.extend(scope::select(&output, &Registry::load(workflow)?));
             let use_case = input("use-case").and_then(Value::as_str);
             defects.extend(usecase::account(&output, use_case, contract >= 3));
-            defects.extend(scope::answered(&output, input("build-the-fake"), step));
+            defects.extend(scope::answered(
+                &output,
+                input("build-the-fake"),
+                step,
+                contract >= 7,
+            ));
             defects.extend(scope::kept(&output, input(step)));
         }
         "discover-behavior" => {
@@ -316,30 +328,18 @@ fn check_step(
             if contract >= 5 {
                 defects.extend(forms::discovered(&output, scope, &registry));
             }
-            defects.extend(scope::answered(&output, input("build-the-fake"), step));
+            defects.extend(scope::answered(
+                &output,
+                input("build-the-fake"),
+                step,
+                contract >= 7,
+            ));
             defects.extend(scope::kept(&output, input(step)));
         }
         "write-and-validate-scenarios" => {
-            defects.extend(scenarios::check(
-                &output,
-                input("references"),
-                input("discover-behavior"),
-            ));
-            if contract >= 5 {
-                defects.extend(scenarios::pack(&output));
-                defects.extend(forms::covered(&output, input("discover-behavior")));
-            }
-            if let Some(scope) = input("select-scope") {
-                if current {
-                    defects.extend(coverage::check(
-                        &output,
-                        scope,
-                        input("discover-behavior"),
-                        &Registry::load(workflow)?,
-                    ));
-                }
-                defects.extend(usecase::cover(&output, scope));
-            }
+            defects.extend(write_scenarios(
+                &output, workflow, contract, current, &input,
+            )?);
         }
         "build-the-fake" => {
             defects.extend(late::build(
@@ -408,6 +408,43 @@ fn replay<'v>(
             .map(|(name, _)| defect("input-missing", name))
             .collect(),
     }
+}
+
+/// The `write-and-validate-scenarios` rules, which read the scope and discovery they build on.
+/// From contract 7 the selected-sender rule needs the scope, so an absent scope is a defect
+/// rather than a skipped rule.
+fn write_scenarios<'v>(
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    current: bool,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Result<Vec<Defect>, String> {
+    let mut defects = scenarios::check(
+        output,
+        input("references"),
+        input("discover-behavior"),
+        input("select-scope").filter(|_| contract >= 7),
+    );
+    if contract >= 7 && input("select-scope").is_none() {
+        defects.push(defect("input-missing", "select-scope"));
+    }
+    if contract >= 5 {
+        defects.extend(scenarios::pack(output));
+        defects.extend(forms::covered(output, input("discover-behavior")));
+    }
+    if let Some(scope) = input("select-scope") {
+        if current {
+            defects.extend(coverage::check(
+                output,
+                scope,
+                input("discover-behavior"),
+                &Registry::load(workflow)?,
+            ));
+        }
+        defects.extend(usecase::cover(output, scope));
+    }
+    Ok(defects)
 }
 
 /// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no

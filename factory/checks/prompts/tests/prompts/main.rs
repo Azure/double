@@ -96,6 +96,18 @@ const TESTS: &[harness::Test] = &[
         early::scenario_client_was_analyzed,
     ),
     (
+        "scenario_sender_was_selected",
+        early::scenario_sender_was_selected,
+    ),
+    (
+        "scenario_sender_rule_starts_at_contract_7",
+        early::scenario_sender_rule_starts_at_contract_7,
+    ),
+    (
+        "scenarios_need_the_scope_from_contract_7",
+        early::scenarios_need_the_scope_from_contract_7,
+    ),
+    (
         "locked_scenario_names_its_client",
         early::locked_scenario_names_its_client,
     ),
@@ -126,6 +138,14 @@ const TESTS: &[harness::Test] = &[
     (
         "routed_back_questions_need_an_answer_or_a_gap",
         early::routed_back_questions_need_an_answer_or_a_gap,
+    ),
+    (
+        "routed_back_answer_cites_a_url_or_repository_file",
+        early::routed_back_answer_cites_a_url_or_repository_file,
+    ),
+    (
+        "routed_back_answer_source_rule_starts_at_contract_7",
+        early::routed_back_answer_source_rule_starts_at_contract_7,
     ),
     (
         "routed_back_reply_keeps_the_earlier_result",

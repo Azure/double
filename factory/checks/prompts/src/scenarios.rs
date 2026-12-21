@@ -61,12 +61,22 @@ fn expected<'r>(id: &str, references: Option<&'r Value>) -> Expected<'r> {
     }
 }
 
+/// Whether the scope selected the client release a case names.
+fn selected(scope: &Value, client: &Value) -> bool {
+    items(scope, "clients")
+        .iter()
+        .any(|entry| entry["package"] == client["name"] && entry["version"] == client["version"])
+}
+
 /// The scenarios follow the references input, every case cites a location discovery read, and
-/// every locked or required case names the client release that sends its request.
+/// every locked or required case names the client release that sends its request, one the scope
+/// selected. The check passes `scope` from contract 7, so a run pinned to an earlier contract
+/// keeps the senders it accepted.
 pub(crate) fn check(
     scenarios: &Value,
     references: Option<&Value>,
     discovery: Option<&Value>,
+    scope: Option<&Value>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let read = discovery.map(sources::read).unwrap_or_default();
@@ -109,7 +119,7 @@ pub(crate) fn check(
             ));
         }
         let expectation = &case["expected_result"];
-        client(id, entry, discovery, &mut defects);
+        client(id, entry, discovery, scope, &mut defects);
         if expectation.is_object() && entry["locked"].as_bool() == Some(true) {
             defects.push(defect(
                 "question-locked",
@@ -141,9 +151,16 @@ pub(crate) fn check(
     defects
 }
 
-/// A locked or required case names a client release, and that release is one discovery analyzed
-/// unless it names curl and the case's source is a Learn page that documents raw HTTP use.
-fn client(id: &str, entry: &Value, discovery: Option<&Value>, defects: &mut Vec<Defect>) {
+/// A locked or required case names a client release, and that release is one the scope selected,
+/// because acceptance runs only those. A case's release is one discovery analyzed unless it names
+/// curl and the case's source is a Learn page that documents raw HTTP use.
+fn client(
+    id: &str,
+    entry: &Value,
+    discovery: Option<&Value>,
+    scope: Option<&Value>,
+    defects: &mut Vec<Defect>,
+) {
     let case = &entry["case"];
     let state = match (
         entry["locked"].as_bool() == Some(true),
@@ -161,6 +178,19 @@ fn client(id: &str, entry: &Value, discovery: Option<&Value>, defects: &mut Vec<
             "client-missing",
             format!(
                 "{id}: the case is {state}, so it needs the client release that sends its request"
+            ),
+        ));
+    }
+    if let (Some(state), Some(scope)) = (state, scope)
+        && case["client"].is_object()
+        && !selected(scope, &case["client"])
+    {
+        defects.push(defect(
+            "client-unselected",
+            format!(
+                "{id}: the case is {state}, so its sender is a client the scope selected, and {} {} isn't one",
+                text(&case["client"], "name"),
+                text(&case["client"], "version")
             ),
         ));
     }
