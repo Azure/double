@@ -23,11 +23,12 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, Directory};
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::{
-    Ask, Bytes, Call, Decision, Host, Plane, Principal, Refusal, Response, Route, Stage, Verdict,
+    Bytes, Call, Host, Principal, Refusal, Response, Route, Stage, Verdict,
 };
 use azure_double_state::{Precondition, Store};
 use serde_json::{Map, Value, json};
 
+use crate::admission::{Asked, Checks};
 use crate::{
     api_versions, challenge, field_name, fields, gateway, holder, json_response, wrong_tenant,
 };
@@ -385,22 +386,51 @@ impl Groups {
 ///    `404 SubscriptionNotFound`, as for a resource under a resource group in an
 ///    [azure-sdk-for-python recording](https://github.com/Azure/azure-sdk-for-python/blob/600c8e7eb68d9e87973d0903beb1459274579b54/azure-mgmt-batchai/tests/recordings/test_mgmt_batchai_experiments.test_workspaces_isolation.yaml#L1-L29).
 /// 7. The subscription's state allows the operation, as [`in_state`] decides.
+///
+/// Steps 2 to 7 are [`Checks::admit`], which a route of another service can run too.
 fn admit(
     call: &Call<'_>,
     directory: &Directory,
     clock: &ServiceClock,
     scope: &str,
 ) -> Result<(), Response> {
-    let subscription = call.param("subscriptionId").unwrap_or_default();
     let missing = match api_versions(call.request.uri().query().unwrap_or_default()).as_slice() {
         [] => true,
         [version] if *version == VERSION => false,
         [version] => return Err(not_emulated(call, &format!("at api-version '{version}'"))),
         _ => return Err(not_emulated(call, "with more than one api-version")),
     };
+    Checks { directory, clock }
+        .admit(
+            call,
+            Asked {
+                action: action(call.route),
+                scope,
+                writes: writes(call.route),
+                missing_version: missing.then(|| {
+                    gateway(
+                        StatusCode::BAD_REQUEST,
+                        "MissingApiVersionParameter",
+                        "The api-version query parameter (?api-version=) is required for all requests.",
+                    )
+                }),
+            },
+        )
+        .map(drop)
+}
+
+/// What the token check of steps 2 and 3 of [`admit`] concludes about the request's caller in the
+/// subscription the route names, as the verdict the authorization point receives, or Azure
+/// Double's `501` for a token outcome that no published Azure answer covers.
+pub(crate) fn verdict(
+    call: &Call<'_>,
+    directory: &Directory,
+    clock: &ServiceClock,
+) -> Result<Verdict, Response> {
+    let subscription = call.param("subscriptionId").unwrap_or_default();
     let owner = holder(directory, subscription);
     let owner = owner.as_deref();
-    let verdict = match judge(call, directory, clock, owner) {
+    Ok(match judge(call, directory, clock, owner) {
         Found::Unsupported(case) => return Err(not_emulated(call, case)),
         Found::Refused(response) => refused(response, owner),
         Found::Verified(verified) => match owner {
@@ -422,32 +452,17 @@ fn admit(
                 Some(verified.tenant.id().to_owned()),
             )),
         },
-    };
-    if matches!(verdict, Verdict::Refused(_)) && missing {
-        return Err(not_emulated(
-            call,
-            "when both the token and the api-version fail",
-        ));
-    }
-    let principal = match call.gate.decide(Ask {
-        plane: Plane::Control,
-        host: Host::ResourceManager,
-        request: call.request,
-        action: action(call.route),
-        scope,
-        verdict,
-    }) {
-        Decision::Allow { principal, .. } => principal,
-        Decision::Deny { response, .. } => return Err(response),
-    };
-    if missing {
-        return Err(gateway(
-            StatusCode::BAD_REQUEST,
-            "MissingApiVersionParameter",
-            "The api-version query parameter (?api-version=) is required for all requests.",
-        ));
-    }
-    let state = principal
+    })
+}
+
+/// The state of `subscription` in the tenant of `principal`, as step 6 of [`admit`] reads it, or
+/// the gateway's `404 SubscriptionNotFound` when that tenant doesn't hold it.
+pub(crate) fn subscription_state(
+    directory: &Directory,
+    principal: &Principal,
+    subscription: &str,
+) -> Result<String, Response> {
+    principal
         .tenant_id
         .as_deref()
         .and_then(|tenant| directory.tenant(tenant))
@@ -461,18 +476,18 @@ fn admit(
                         .unwrap_or("Enabled")
                         .to_owned()
                 })
-        });
-    let Some(state) = state else {
-        return Err(gateway(
-            StatusCode::NOT_FOUND,
-            "SubscriptionNotFound",
-            &format!("The subscription '{subscription}' could not be found."),
-        ));
-    };
-    in_state(call, subscription, &state)
+        })
+        .ok_or_else(|| {
+            gateway(
+                StatusCode::NOT_FOUND,
+                "SubscriptionNotFound",
+                &format!("The subscription '{subscription}' could not be found."),
+            )
+        })
 }
 
-/// Whether the route may run in a subscription in `state`, as
+/// Whether an operation may run in a subscription in `state`, where `writes` says whether it
+/// changes a resource, as
 /// [Azure subscription states](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/subscription-states)
 /// describes them: every operation runs in an `Enabled` or `PastDue` subscription, and a read
 /// also runs in a `Disabled` or `Warned` one. A write to a `Disabled` subscription is
@@ -481,8 +496,13 @@ fn admit(
 /// which the gateway gives every write in such a subscription. No published response shows the
 /// refusal of a write to a `Warned` subscription or of any operation in a `Deleted` one, so those
 /// get Azure Double's `501`.
-fn in_state(call: &Call<'_>, subscription: &str, state: &str) -> Result<(), Response> {
-    match (state, writes(call.route)) {
+pub(crate) fn in_state(
+    call: &Call<'_>,
+    subscription: &str,
+    state: &str,
+    writes: bool,
+) -> Result<(), Response> {
+    match (state, writes) {
         ("Enabled" | "PastDue", _) | ("Disabled" | "Warned", false) => Ok(()),
         ("Disabled", true) => Err(json_response(
             StatusCode::CONFLICT,
@@ -758,7 +778,7 @@ fn bodiless(response: Response) -> Response {
 
 /// Azure Double's own answer to a resource-group request it doesn't emulate: `501
 /// NotImplemented`, naming the method, the path and the `case`.
-fn not_emulated(call: &Call<'_>, case: &str) -> Response {
+pub(crate) fn not_emulated(call: &Call<'_>, case: &str) -> Response {
     json_response(
         StatusCode::NOT_IMPLEMENTED,
         &json!({"error": {"code": "NotImplemented", "message": format!(
@@ -1034,6 +1054,20 @@ mod tests {
 
         let created = send_in(&groups, &gate, "PastDue", &Method::PUT, "g", &westus());
         assert_eq!(created.status(), StatusCode::CREATED);
+    }
+
+    /// The authorization point answers before the subscription's state is read: a refusing
+    /// point's answer comes for a write to a `Disabled` subscription and for a read in a
+    /// `Deleted` one, where a point that lets refusals through gets `409` and `501`.
+    #[test]
+    fn the_authorization_point_answers_before_the_subscription_state() {
+        let groups = Groups::default();
+        let refusing = Gate::new(Arc::new(RefusesEverything));
+        for (state, method) in [("Disabled", Method::PUT), ("Deleted", Method::GET)] {
+            let answer = send_in(&groups, &refusing, state, &method, "g", &westus());
+            assert_eq!(answer.status(), StatusCode::IM_A_TEAPOT, "{state} {method}");
+            assert_eq!(&**answer.body(), b"the core's answer", "{state} {method}");
+        }
     }
 
     /// The supported names are ASCII letters, digits and five marks. `½`, which Rust counts as
