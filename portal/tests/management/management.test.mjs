@@ -53,8 +53,19 @@ test("same_change_both_ways", async (t) => {
   for (const [command, inputs] of steps) {
     const flagPath = `${PREFIX}/flags/test`;
     const untouched = command === "azure-double flag set" ? await getJson(viaCli.portal, flagPath) : null;
+    const retained = command === "azure-double request show"
+      ? (await getJson(viaPortal.portal, `${PREFIX}/requests?after=0&limit=1`)).body[0]
+      : null;
     const shown = await portalRun(page, command, inputs);
     assert.equal(shown.outcome, "ok", `${command}: ${shown.text}`);
+    if (retained) {
+      assert.equal(retained.sequence, 1, JSON.stringify(retained));
+      assert.deepEqual(
+        { sequence: shown.value?.sequence, path: shown.value?.path, time: shown.value?.time },
+        { sequence: "1", path: retained.path, time: retained.time },
+        "the portal shows the entry the log holds for request 1",
+      );
+    }
     if (untouched) {
       assert.equal(untouched.status, 200);
       assert.equal(untouched.body.on, false);

@@ -528,8 +528,7 @@ impl Requests {
             })
             .ok_or_else(|| {
                 ManagementError::not_found(format!(
-                    "The request log holds no request {number}. It keeps the newest {} requests, so request {number} has left it or hasn't been answered yet. azure-double request list --after 0 lists the ones it holds.",
-                    self.slots.len()
+                    "The request log does not hold request {number}. Run azure-double request list --after 0 to read the available entries."
                 ))
             })
     }
@@ -1012,6 +1011,12 @@ mod tests {
         for missing in ["2", "3"] {
             let error = show(missing).expect_err("no request");
             assert_eq!(error.status, StatusCode::NOT_FOUND, "{missing}: {error:?}");
+            assert_eq!(
+                error.message,
+                format!(
+                    "The request log does not hold request {missing}. Run azure-double request list --after 0 to read the available entries."
+                )
+            );
         }
         record_paths(&requests, &["/c", "/d"]);
         assert_eq!(

@@ -58,7 +58,7 @@ Show one example item.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ Create an example item, or change one at the version you read.
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `--value <text>` | `value` | body | string | yes | The item's value. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -167,7 +167,7 @@ Show the service time and whether it follows the host, runs from a set instant, 
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ Set the service time, earlier or later, and keep the clock running or stopped.
 | --- | --- | --- | --- | --- | --- |
 | `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -200,7 +200,7 @@ Stop the service time at its current instant.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -215,7 +215,7 @@ Resume a stopped service time from where it stopped.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ Make the service time follow the host's time again, running.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -267,7 +267,7 @@ Show one feature flag and whether it's on.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -290,7 +290,7 @@ Turn a feature flag on or off in this running instance.
 | `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
 | `--on <true\|false>` | `on` | body | boolean | yes | Whether the flag is on in this instance: true or false. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -342,7 +342,7 @@ Show one request by its sequence, while the request log still holds it.
 | --- | --- | --- | --- | --- | --- |
 | `--sequence <text>` | `sequence` | path | string | yes | The request's sequence, as request list --after shows it or an Activity Log event's properties.requestSequence names it. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -365,7 +365,7 @@ Show the services that run and why, whether each optional integration is present
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |

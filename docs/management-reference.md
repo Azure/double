@@ -65,7 +65,7 @@ Create a local repository and pull-request fixture in an existing project, not a
 | `--project-id <text>` | `projectId` | path | string | yes | An existing project's ID. |
 | `--scenario <file>` | `scenario` | body | object | yes | A JSON fixture with actor, repository and pullRequest; see docs/services/azure-devops/fixtures.md. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ Read the current local PR fixture in the format scenario import accepts.
 | `--repository-id <text>` | `repositoryId` | path | string | yes | The imported repository's ID. |
 | `--pull-request-id <text>` | `pullRequestId` | path | string | yes | The imported pull request's number. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ Install a trusted local VSIX package in memory, without contacting the Marketpla
 | `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
 | `--package <file>` | `package` | body | object | yes | A JSON object with base64 containing the original VSIX bytes. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource
 | --- | --- | --- | --- | --- | --- |
 | `--document <file>` | `document` | body | object | yes | The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions: {"organization": {...}, "users": [...], "groups": [...], "applications": [...], "servicePrincipals": [...], "appRoleAssignments": [...], "oauth2PermissionGrants": [...], "subscriptions": [...]}. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -202,7 +202,7 @@ Show a whole tenant as a tenant document.
 | --- | --- | --- | --- | --- | --- |
 | `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -257,7 +257,7 @@ Show one resource in a tenant.
 | `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
 | `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -280,7 +280,7 @@ Create a resource in a tenant, or replace one at the version you read.
 | `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
 | `--resource <file>` | `resource` | body | object | yes | The resource as a tenant document holds it, such as a user with passwordProfile.password or a group with members@odata.bind. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -315,7 +315,7 @@ Configure the local Key Vault listener.
 | --- | --- | --- | --- | --- | --- |
 | `--document <file>` | `document` | body | object | yes | The local vault's tenant, authority, grants and `vaultName`, the one vault name the instance serves; `vaultName` is required under a wildcard Key Vault origin. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -329,7 +329,7 @@ Show the local Key Vault configuration.
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -373,7 +373,7 @@ Show one message in an inbox, with its text and HTML bodies.
 | `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
 | `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -402,7 +402,7 @@ Mark a message read and show it. Reading a message that is read changes nothing.
 | `--address <text>` | `address` | path | string | yes | The inbox's email address, such as alex.lee@contoso.example. Case doesn't matter. |
 | `--id <text>` | `id` | path | string | yes | The message's id: the whole number from 1 that 'azure-double mail list' shows. An id is unique in its inbox, and a later delivery never gets an id that the instance gave the inbox before. An import can give an id to a different message than the one that had it. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -461,7 +461,7 @@ Fill inboxes from a JSON mail document, replacing the inbox of each address it l
 | --- | --- | --- | --- | --- | --- |
 | `--document <file>` | `document` | body | object | yes | The inboxes as a mail document: {"inboxes": [{"address": "alex.lee@contoso.example", "messages": [{"from": "...", "subject": "...", "text": "..."}]}]}. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -476,7 +476,7 @@ Show every inbox as a mail document, which 'azure-double mail import' reads back
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -557,7 +557,7 @@ Show one fault rule and how many more requests it answers.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The rule's name: 1 to 63 letters, digits, and hyphens. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -593,7 +593,7 @@ Answer the next requests on a path with an error, or change such a rule at the v
 | `--count <integer>` | `count` | body | integer | yes | How many matching requests the rule answers. |
 | `--retry-after <integer>` | `retryAfter` | body | integer | no | The number of seconds the answer's Retry-After header asks the client to wait. Without it, the answer has no Retry-After header. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -630,7 +630,7 @@ Show the service time and whether it follows the host, runs from a set instant, 
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -648,7 +648,7 @@ Set the service time, earlier or later, and keep the clock running or stopped.
 | --- | --- | --- | --- | --- | --- |
 | `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -663,7 +663,7 @@ Stop the service time at its current instant.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -678,7 +678,7 @@ Resume a stopped service time from where it stopped.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -693,7 +693,7 @@ Make the service time follow the host's time again, running.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -730,7 +730,7 @@ Show one feature flag and whether it's on.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -753,7 +753,7 @@ Turn a feature flag on or off in this running instance.
 | `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
 | `--on <true\|false>` | `on` | body | boolean | yes | Whether the flag is on in this instance: true or false. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -805,7 +805,7 @@ Show one request by its sequence, while the request log still holds it.
 | --- | --- | --- | --- | --- | --- |
 | `--sequence <text>` | `sequence` | path | string | yes | The request's sequence, as request list --after shows it or an Activity Log event's properties.requestSequence names it. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -828,7 +828,7 @@ Show the services that run and why, whether each optional integration is present
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |

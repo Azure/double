@@ -2,13 +2,14 @@
 // In each operating system theme, a card's content starts at the card's padding, as it does on every
 // card, so no card opens with a band of empty space above its heading. A table keeps its words whole,
 // and a keyboard user can scroll one that is wider than the page has room for. A request list result
-// shows its sequence, the cursor a reader passes back as after, first and inside its card.
+// shows its sequence, the cursor a reader passes back as after, first and inside its card, and a
+// request show result keeps each of its values inside its card.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 import { themes } from "../../launch.mjs";
 import { startWithContent } from "./directory.mjs";
-import { portalRun, startInstance } from "./harness.mjs";
+import { getJson, portalRun, PREFIX, startInstance } from "./harness.mjs";
 import { browserIn, openPage, press, settled } from "./pages.mjs";
 
 const WIDTHS = [1280, 375];
@@ -142,25 +143,27 @@ test("tables_keep_words_whole_and_scroll_by_keyboard", async (t) => {
   assert.deepEqual(problems, []);
 });
 
-// How a result table sits in its card: its first column, the text of each cell in `column` that
-// lies outside the part of the card a reader sees, the cells that break inside a word (anywhere but
-// after a space, `&`, `=`, or `/`), and whether the table is wider than its group without scrolling.
+// How a result sits in its card: its table's first column; the text of each cell in the table's
+// `column`, or of each value of an item, that lies outside the part of the card a reader sees; the
+// values that break inside a word (anywhere but after a space, `&`, `=`, or `/`); and whether the
+// table is wider than its group without scrolling.
 function resultLayout(region, column) {
   return region.evaluate((element, column) => {
     const card = element.closest(".operation").getBoundingClientRect();
     const group = element.querySelector("[role=group]");
-    const view = group.getBoundingClientRect();
+    const table = group?.querySelector("table");
+    const view = (group ?? element).getBoundingClientRect();
     const left = Math.max(card.left, view.left);
     const right = Math.min(card.right, view.right);
-    const table = group.querySelector("table");
-    const names = [...table.tHead.rows[0].cells].map((cell) => cell.textContent);
+    const names = table ? [...table.tHead.rows[0].cells].map((cell) => cell.textContent) : [];
     const index = names.indexOf(column);
-    const hidden = index < 0 ? [`no ${column} column`] : [...table.rows].map((row) => row.cells[index]).filter((cell) => {
+    const cells = table ? (index < 0 ? [] : [...table.rows].map((row) => row.cells[index])) : [...element.querySelectorAll("dd")];
+    const hidden = cells.length === 0 ? [`no ${column ?? "values"}`] : cells.filter((cell) => {
       const box = cell.getBoundingClientRect();
       return box.left < left - 0.5 || box.right > right + 0.5;
     }).map((cell) => cell.textContent);
     const broken = [];
-    for (const cell of table.tBodies[0].querySelectorAll("td")) {
+    for (const cell of element.querySelectorAll("tbody td, dd")) {
       let top = null;
       let previous = "";
       const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
@@ -178,25 +181,48 @@ function resultLayout(region, column) {
         }
       }
     }
-    const clipped = group.scrollWidth > group.clientWidth && !["auto", "scroll"].includes(getComputedStyle(group).overflowX);
+    const clipped = Boolean(table) && group.scrollWidth > group.clientWidth && !["auto", "scroll"].includes(getComputedStyle(group).overflowX);
     return { first: names[0], hidden, broken, clipped };
   }, column);
 }
 
-test("a_request_list_result_keeps_its_sequence_inside_its_card", async (t) => {
-  const instance = await startInstance(t);
-  // A resource group write whose query value has hyphens, as an Azure client sends it.
-  const write = await fetch(new URL("/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1?api-version=2021-04-01",
+// A resource group write whose query value has hyphens, as an Azure client sends it.
+const QUERY = "api-version=2021-04-01";
+async function writeGroup(instance) {
+  const write = await fetch(new URL(`/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1?${QUERY}`,
     instance.endpoints.resourceManager), { method: "PUT" });
   await write.arrayBuffer();
+}
+
+test("a_request_list_result_keeps_its_sequence_inside_its_card", async (t) => {
+  const instance = await startInstance(t);
+  await writeGroup(instance);
   for (const theme of Object.keys(themes)) {
     await t.test(theme, async (t) => {
       const { page } = await openPage(t, instance.portal, "management.html", await browserIn(t, theme));
       await page.setViewportSize({ width: 1280, height: 800 });
       const answer = await portalRun(page, "azure-double request list", { after: "0" });
-      assert.ok(answer.value.some((entry) => entry.query === "api-version=2021-04-01"), answer.text);
+      assert.ok(answer.value.some((entry) => entry.query === QUERY), answer.text);
       const result = page.locator('form[data-command="azure-double request list"] [role=status]');
       assert.deepEqual(await resultLayout(result, "sequence"), { first: "sequence", hidden: [], broken: [], clipped: false });
+    });
+  }
+});
+
+test("a_request_show_result_keeps_its_values_inside_its_card", async (t) => {
+  const instance = await startInstance(t);
+  await writeGroup(instance);
+  const listed = await getJson(instance.portal, `${PREFIX}/requests?after=0`);
+  const entry = listed.body.find((item) => item.query === QUERY);
+  assert.ok(entry, JSON.stringify(listed.body));
+  for (const theme of Object.keys(themes)) {
+    await t.test(theme, async (t) => {
+      const { page } = await openPage(t, instance.portal, "management.html", await browserIn(t, theme));
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const answer = await portalRun(page, "azure-double request show", { sequence: String(entry.sequence) });
+      assert.deepEqual({ path: answer.value?.path, query: answer.value?.query }, { path: entry.path, query: QUERY }, answer.text);
+      const result = page.locator('form[data-command="azure-double request show"] [role=status]');
+      assert.deepEqual(await resultLayout(result), { first: undefined, hidden: [], broken: [], clipped: false });
     });
   }
 });

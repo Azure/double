@@ -438,7 +438,12 @@ fn request_show_refuses_a_sequence_the_log_does_not_hold() {
     }
     let gone = server.run(&["request", "show", "--sequence", &sequence.to_string()]);
     assert_eq!(gone.status.code(), Some(1));
-    assert!(stderr(&gone).starts_with("NotFound: "), "{}", stderr(&gone));
+    assert_eq!(
+        stderr(&gone).trim_end(),
+        format!(
+            "NotFound: The request log does not hold request {sequence}. Run azure-double request list --after 0 to read the available entries."
+        )
+    );
 }
 
 /// Each filter narrows the entries, and the filters combine.

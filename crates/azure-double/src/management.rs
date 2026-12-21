@@ -241,7 +241,10 @@ fn section(operation: &Operation, versioned: bool) -> String {
         }
     }
     let (returns, fields) = match operation.output {
-        Output::Item(fields) => ("one JSON object with these fields, and its `etag`", fields),
+        Output::Item(fields) => (
+            "one JSON object with these fields, and its `etag` if it has a version",
+            fields,
+        ),
         Output::List(fields) => (
             "a JSON array of objects with these fields, each with its `etag` if it has a version",
             fields,
