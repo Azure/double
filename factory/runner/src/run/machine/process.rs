@@ -103,7 +103,7 @@ impl Run {
         held: Option<File>,
     ) -> Result<Ended, String> {
         let mut command = Command::new(program);
-        command
+        crate::isolate::scrub(&mut command)
             .args(argv.iter().skip(1))
             .current_dir(&self.record.workdir);
         #[cfg(unix)]

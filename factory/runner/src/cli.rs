@@ -71,6 +71,10 @@ const BY: FlagSpec = FlagSpec::required("--by", "<who>");
 const ACTION: FlagSpec = FlagSpec::required("--action", "<what>");
 const REASON: FlagSpec = FlagSpec::required("--reason", "<why>");
 const COMMIT: FlagSpec = FlagSpec::required("--commit", "<commit>");
+const SOURCE: FlagSpec = FlagSpec::required("--source", "<repository>");
+const BASE: FlagSpec = FlagSpec::required("--base", "<commit>");
+const BRANCH: FlagSpec = FlagSpec::required("--branch", "<name>");
+const DIR: FlagSpec = FlagSpec::required("--dir", "<dir>");
 
 /// The line a command prints on standard output and the status it exits with, or why it failed.
 type Exit = Result<(String, u8), String>;
@@ -166,6 +170,11 @@ const COMMANDS: &[Command] = &[
         name: "summary",
         options: &[STATE, RUN],
         execute: Execute::Record(summary),
+    },
+    Command {
+        name: "isolate",
+        options: &[SOURCE, BASE, BRANCH, DIR],
+        execute: Execute::Record(isolate),
     },
 ];
 
@@ -319,6 +328,7 @@ fn begin(flags: &Flags<'_>) -> Result<Run, String> {
     let state = Path::new(flags.one(STATE));
     let workflow = Path::new(flags.one(WORKFLOW));
     let workdir = Path::new(flags.optional(WORKDIR).unwrap_or("."));
+    crate::isolate::require_isolated(workdir)?;
     let inputs = flags.all(INPUT).map(pair).collect::<Result<Vec<_>, _>>()?;
     let budget = flags.optional(BUDGET).map(units).transpose()?;
     Run::start(&Start {
@@ -439,6 +449,17 @@ fn act(flags: &Flags<'_>) -> Result<String, String> {
 
 fn summary(flags: &Flags<'_>) -> Result<String, String> {
     Ok(open(flags)?.summary())
+}
+
+/// Creates the repository a run's agents work in, as [`crate::isolate`] describes.
+fn isolate(flags: &Flags<'_>) -> Result<String, String> {
+    let (source, base) = (Path::new(flags.one(SOURCE)), flags.one(BASE));
+    let (branch, dir) = (flags.one(BRANCH), Path::new(flags.one(DIR)));
+    let id = crate::isolate::isolate(source, base, branch, dir)?;
+    Ok(format!(
+        "`{}` holds {id} and its history, on branch `{branch}`",
+        dir.display()
+    ))
 }
 
 /// Flag and value pairs admitted by the command, and the whole command line, which the record
