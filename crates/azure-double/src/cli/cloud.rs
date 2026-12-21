@@ -80,8 +80,8 @@ Commands:
               there before register stays.
   settings    Print the settings each client needs to use the running instance: the root
               trust command for one shell, environment variables, the Azure CLI and Azure
-              PowerShell commands, and a snippet for each of .NET, Python, JavaScript, Java,
-              and Go, with the gap each has. On Windows, every line is for PowerShell.
+              PowerShell commands, and a snippet for each of .NET, Python, JavaScript and Go,
+              with the gap each has. On Windows, every line is for PowerShell.
               Changes nothing.
 
 Options:

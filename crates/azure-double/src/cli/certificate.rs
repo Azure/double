@@ -515,9 +515,9 @@ fn keeps_node_file(other: &Path, ours: &Path) -> io::Result<()> {
     )
 }
 
-/// `$env:NAME = 'value'`, which PowerShell reads as setting the variable to exactly `value`.
-#[cfg(windows)]
-fn powershell_line(name: &str, value: &str) -> String {
+/// `$env:NAME = 'value'`, which PowerShell reads as setting the variable to exactly `value`,
+/// for this process and each one it starts.
+pub(crate) fn powershell_line(name: &str, value: &str) -> String {
     format!(
         "$env:{name} = {}\n",
         azure_double_tls::powershell_string(value)
@@ -532,19 +532,38 @@ fn env_settings(state: &Path, environment: &Environment) -> io::Result<ExitCode>
 }
 
 /// `export NAME='value'`, with each `'` in the value written as `'\''`, so a POSIX shell sets
-/// the variable to exactly `value`.
-#[cfg(unix)]
-fn export_line(name: &str, value: &[u8]) -> Vec<u8> {
-    let mut line = format!("export {name}='").into_bytes();
+/// the variable to exactly `value`, for itself and each program it starts.
+pub(crate) fn export_line(name: &str, value: &[u8]) -> Vec<u8> {
+    let mut line = format!("export {name}=").into_bytes();
+    line.extend(posix_quoted(value));
+    line.push(b'\n');
+    line
+}
+
+/// `word` as one word of a POSIX shell command: as it is when every character is one a shell
+/// reads as itself, otherwise in single quotes, with each `'` written as `'\''`.
+pub(crate) fn posix_word(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+=:,@%-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        String::from_utf8(posix_quoted(word.as_bytes())).unwrap_or_default()
+    }
+}
+
+/// `value` in single quotes, with each `'` written as `'\''`, which a POSIX shell reads as
+/// exactly `value`.
+fn posix_quoted(value: &[u8]) -> Vec<u8> {
+    let mut quoted = vec![b'\''];
     for &byte in value {
         if byte == b'\'' {
-            line.extend_from_slice(b"'\\''");
+            quoted.extend_from_slice(b"'\\''");
         } else {
-            line.push(byte);
+            quoted.push(byte);
         }
     }
-    line.extend_from_slice(b"'\n");
-    line
+    quoted.push(b'\'');
+    quoted
 }
 
 /// Prints the root certificate, or writes it to `out` and prints where, so a caller needs no
@@ -632,14 +651,15 @@ mod tests {
         assert!(refused_under_sudo(Some(OsStr::new(""))));
     }
 
-    #[cfg(unix)]
     #[test]
     fn export_lines_quote_for_a_posix_shell() {
         assert_eq!(export_line("A", b"/x y"), b"export A='/x y'\n");
         assert_eq!(export_line("A", b"it's"), b"export A='it'\\''s'\n");
+        assert_eq!(posix_word("/x/y-1.db"), "/x/y-1.db");
+        assert_eq!(posix_word("it's a"), "'it'\\''s a'");
+        assert_eq!(posix_word(""), "''");
     }
 
-    #[cfg(windows)]
     #[test]
     fn powershell_lines_double_every_single_quotation_mark() {
         assert_eq!(powershell_line("A", r"C:\x y"), "$env:A = 'C:\\x y'\n");

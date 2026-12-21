@@ -335,7 +335,7 @@ fn assert_azure_powershell(settings: &Value, name: &str, resource_manager: &str)
 /// gap.
 fn assert_sdks(settings: &Value, resource_manager: &str) {
     let scope = "https://management.core.windows.net/.default";
-    for sdk in ["dotnet", "python", "javascript", "java", "go"] {
+    for sdk in ["dotnet", "python", "javascript", "go"] {
         let entry = &settings["clients"][sdk];
         let snippet = entry["snippet"].as_str().expect("a snippet");
         assert!(snippet.contains(resource_manager), "{sdk}: {snippet}");
@@ -364,10 +364,17 @@ fn text_settings_print_the_shell_line_and_each_client() {
         .collect::<Vec<_>>()
         .join(" ");
     let lines: Vec<&str> = output.lines().map(str::trim).collect();
+    let set = |name: &str, value: &str| {
+        if cfg!(windows) {
+            format!("$env:{name} = '{value}'")
+        } else {
+            format!("export {name}='{value}'")
+        }
+    };
     for expected in [
         shell.to_owned(),
-        format!("AZURE_AUTHORITY_HOST={authority}"),
-        "AZURE_CORE_INSTANCE_DISCOVERY=false".to_owned(),
+        set("AZURE_AUTHORITY_HOST", authority),
+        set("AZURE_CORE_INSTANCE_DISCOVERY", "false"),
         register,
         "az cloud set --name AzureDouble".to_owned(),
         "azure-double cloud register".to_owned(),
@@ -392,7 +399,6 @@ fn text_settings_print_the_shell_line_and_each_client() {
         ".NET",
         "Python",
         "JavaScript",
-        "Java",
         "Go",
     ] {
         assert!(
@@ -536,11 +542,76 @@ fn blob_storage_and_app_configuration_are_listed_at_their_localhost_addresses_wi
             "azurePowerShell",
             "dotnet",
             "go",
-            "java",
             "javascript",
             "python"
         ],
         "Blob Storage and App Configuration answer 501, so no client snippet names them: \
          {settings}"
     );
+}
+
+/// The indented lines of the text section headed `heading`, without their indentation.
+fn section<'a>(text: &'a str, heading: &str) -> Vec<&'a str> {
+    text.lines()
+        .skip_while(|line| *line != heading)
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .map(|line| &line[2..])
+        .collect()
+}
+
+/// The printed Environment and Azure CLI lines, run as given in a POSIX shell, set each variable
+/// for every program the shell starts, to exactly the value the JSON gives, even when the state
+/// directory's path holds a space and a single quote.
+#[cfg(unix)]
+#[test]
+fn the_printed_variables_reach_a_program_the_shell_starts_exactly() {
+    let state = directory("cloud settings it's");
+    let instance = Instance::start_with(BIN, &[], &[("XDG_STATE_HOME", state.as_os_str())]);
+    let json = settings_json(&instance, &state);
+    let output = text(&printed(&instance, &state, false).stdout);
+    let mut expected: Vec<(String, String)> = Vec::new();
+    for variables in [
+        &json["environment"],
+        &json["clients"]["azureCli"]["environment"],
+    ] {
+        for (name, value) in variables.as_object().expect("variables") {
+            expected.push((name.clone(), value.as_str().expect("a value").to_owned()));
+        }
+    }
+    assert!(
+        expected
+            .iter()
+            .any(|(name, value)| name == "REQUESTS_CA_BUNDLE" && value.contains(" it's")),
+        "the bundle is in the state directory: {json}"
+    );
+    let azure_cli = section(&output, "Azure CLI:");
+    let azure_cli_variables = json["clients"]["azureCli"]["environment"]
+        .as_object()
+        .expect("variables")
+        .len();
+    let mut script: Vec<&str> = section(&output, "Environment, for every client:");
+    script.extend(&azure_cli[..azure_cli_variables]);
+    script.push("exec env");
+    let mut shell = std::process::Command::new("sh");
+    shell.arg("-c").arg(script.join("\n"));
+    for (name, _) in &expected {
+        shell.env_remove(name);
+    }
+    let run = shell.output().expect("sh runs");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{}{}",
+        text(&run.stdout),
+        text(&run.stderr)
+    );
+    let seen = text(&run.stdout);
+    for (name, value) in &expected {
+        let line = format!("{name}={value}");
+        assert!(
+            seen.lines().any(|seen| seen == line),
+            "a program the shell starts sees {line:?}, from the lines {script:?}:\n{seen}"
+        );
+    }
 }

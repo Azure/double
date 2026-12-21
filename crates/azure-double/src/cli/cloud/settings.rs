@@ -10,7 +10,7 @@ use azure_double_provider::{Host, Origins};
 use azure_double_tls::{CERTIFICATE_FILE_NAME, powershell_string};
 use serde_json::{Map, Value, json};
 
-use super::super::certificate::state_directory;
+use super::super::certificate::{export_line, posix_word, powershell_line, state_directory};
 use super::super::client::azure_cli_environment;
 use super::super::management::DEFAULT_PORTAL;
 use super::{Platform, Registration, Request, cloud_profile, running_cloud};
@@ -156,11 +156,16 @@ impl Settings<'_> {
         ]
     }
 
-    fn snippets(&self) -> [Snippet; 5] {
+    /// Each SDK's snippet, with the option names its released management library reads:
+    /// `ArmEnvironment(Uri, string)` and `ArmClientOptions.Environment` in Azure.ResourceManager
+    /// 1.14.0; `base_url` and `credential_scopes` in azure-mgmt-resource-subscriptions 1.0.0;
+    /// `endpoint` and `credentialScopes` in @azure/arm-resources-subscriptions 2.1.1; and
+    /// `cloud.Configuration`, `ServiceConfiguration{Audience, Endpoint}` and the `Cloud` field of
+    /// the `policy.ClientOptions` that `arm.ClientOptions` embeds in azcore 1.18.0.
+    fn snippets(&self) -> [Snippet; 4] {
         let resource_manager = &self.registration.resource_manager;
         let audience = &self.registration.audience;
         let authority = &self.registration.authority;
-        let graph = &self.registration.graph;
         let scope = format!("{}/.default", audience.trim_end_matches('/'));
         [
             Snippet {
@@ -189,18 +194,6 @@ impl Settings<'_> {
                     "const client = new SubscriptionClient(new DefaultAzureCredential(), {{\n  \
                      endpoint: \"{resource_manager}\",\n  \
                      credentialScopes: [\"{scope}\"],\n}});"
-                ),
-            },
-            Snippet {
-                key: "java",
-                heading: "Java (azure-resourcemanager)",
-                code: format!(
-                    "AzureEnvironment environment = new AzureEnvironment(Map.of(\n    \
-                     \"resourceManagerEndpointUrl\", \"{resource_manager}\",\n    \
-                     \"activeDirectoryEndpointUrl\", \"{authority}/\",\n    \
-                     \"activeDirectoryResourceId\", \"{audience}\",\n    \
-                     \"microsoftGraphEndpointUrl\", \"{graph}\"));\n\
-                     AzureProfile profile = new AzureProfile(environment);"
                 ),
             },
             Snippet {
@@ -321,14 +314,19 @@ impl Settings<'_> {
     }
 }
 
-/// A line that sets each variable in `platform`'s shell: `$env:NAME = 'value'` in PowerShell on
-/// Windows, and `NAME=value` elsewhere.
+/// A line that sets each variable in `platform`'s shell, for the shell and every program it
+/// starts: `$env:NAME = 'value'` in PowerShell on Windows, and `export NAME='value'` elsewhere.
 fn assignments(platform: Platform, variables: Vec<(&str, String)>) -> Vec<String> {
     variables
         .into_iter()
-        .map(|(name, value)| match platform {
-            Platform::Windows => format!("$env:{name} = {}", powershell_string(&value)),
-            Platform::Linux | Platform::MacOs => format!("{name}={value}"),
+        .map(|(name, value)| {
+            let line = match platform {
+                Platform::Windows => powershell_line(name, &value),
+                Platform::Linux | Platform::MacOs => {
+                    String::from_utf8_lossy(&export_line(name, value.as_bytes())).into_owned()
+                }
+            };
+            line.trim_end_matches('\n').to_owned()
         })
         .collect()
 }
@@ -336,24 +334,19 @@ fn assignments(platform: Platform, variables: Vec<(&str, String)>) -> Vec<String
 /// `command` as `platform`'s shell runs it, with each argument that holds a character the shell
 /// reads specially in single quotes: PowerShell's on Windows, and a POSIX shell's elsewhere.
 fn shell_command(platform: Platform, command: &[String]) -> String {
-    let plain = match platform {
-        Platform::Windows => "-_./:=",
-        Platform::Linux | Platform::MacOs => "-_./:=,+@%",
-    };
     command
         .iter()
-        .map(|argument| {
-            if !argument.is_empty()
-                && argument
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || plain.contains(character))
+        .map(|argument| match platform {
+            Platform::Windows
+                if !argument.is_empty()
+                    && argument.chars().all(|character| {
+                        character.is_ascii_alphanumeric() || "-_./:=".contains(character)
+                    }) =>
             {
                 argument.clone()
-            } else if platform == Platform::Windows {
-                powershell_string(argument)
-            } else {
-                format!("'{}'", argument.replace('\'', "'\\''"))
             }
+            Platform::Windows => powershell_string(argument),
+            Platform::Linux | Platform::MacOs => posix_word(argument),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -418,6 +411,7 @@ mod tests {
         }
         for posix in [
             "eval ",
+            "export ",
             "\n  AZURE_AUTHORITY_HOST=",
             "\n  AZURE_CORE_INSTANCE_DISCOVERY=false\n",
             "\n  REQUESTS_CA_BUNDLE=",
@@ -425,10 +419,13 @@ mod tests {
             assert!(!windows.contains(posix), "{posix:?} in {windows}");
         }
         let linux = settings(Platform::Linux).to_text();
-        assert!(
-            linux.contains("  AZURE_AUTHORITY_HOST=https://localhost:7402\n"),
-            "{linux}"
-        );
+        for line in [
+            "  export AZURE_AUTHORITY_HOST='https://localhost:7402'\n",
+            "  export AZURE_CORE_INSTANCE_DISCOVERY='false'\n",
+            "  export REQUESTS_CA_BUNDLE='C:\\state\\azure-double\\root.pem'\n",
+        ] {
+            assert!(linux.contains(line), "{line:?} in {linux}");
+        }
         assert!(
             linux.contains("  eval \"$(azure-double certificate env)\"\n"),
             "{linux}"

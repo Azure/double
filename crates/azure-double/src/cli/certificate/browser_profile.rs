@@ -570,17 +570,10 @@ fn remove_database(checked: &Checked, expected: Version) -> Result<(), String> {
     }
 }
 
-/// `path` as one word of a POSIX shell command: as it is when every character is one a shell
-/// reads as itself, otherwise in single quotes, with each `'` written as `'\''`. The path is
-/// valid UTF-8, because `database` refuses one that isn't, so the word names it exactly.
+/// `path` as one word of a POSIX shell command. The path is valid UTF-8, because `database`
+/// refuses one that isn't, so the word names it exactly.
 fn shell_word(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+=:,@%-".contains(c);
-    if !path.is_empty() && path.chars().all(plain) {
-        path.into_owned()
-    } else {
-        format!("'{}'", path.replace('\'', r"'\''"))
-    }
+    super::posix_word(&path.to_string_lossy())
 }
 
 fn changed(database: &Path) -> String {
