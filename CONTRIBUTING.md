@@ -69,7 +69,7 @@ The factory design describes the intended design. It links to the code for each 
 
 ## Build and check the Rust workspace
 
-Run `cargo xtask ci` from the repository root on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 using the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard CI suite, the same checks that the [CI workflow](.github/workflows/ci.yml) runs. The [dev container](docs/dev-container.md) supplies that environment. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
+Run `cargo xtask ci` from the repository root on [Azure Linux](https://learn.microsoft.com/en-us/azure/azure-linux/) 4 using the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). It runs the standard suite of the [CI workflow](.github/workflows/ci.yml). The [state store proof](docs/continuous-integration.md#state-store-proof) runs in a separate job, so the standard suite needs no Verus installation. The [dev container](docs/dev-container.md) supplies the standard environment. The [cargo xtask ci](docs/xtask.md#cargo-xtask-ci) section lists where the checks are defined, shows the task's output, and explains how to add a check.
 
 The `portal-assets` step (and the `xtask` package's own tests) need Node.js on `PATH` and the portal's locked packages installed: run `bash xtask/ci/prepare.sh portal` from the workspace root first, as the [portal README](portal/README.md#build-and-open-the-portal) describes. Without them, `cargo xtask ci` and `cargo test -p xtask` fail naming the missing prerequisite instead of skipping the check.
 

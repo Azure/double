@@ -2,8 +2,8 @@
 //!
 //! The step tests run the script as CI does, `bash xtask/ci/prepare.sh tools`
 //! or `bash -s system` from standard input. Stand-ins for `curl`, `sha256sum`,
-//! `tar`, `sleep`, `rustup`, `rustc`, `cargo`, `tdnf`, `nproc`, `make`, `npm`, and `uname` come
-//! first on `PATH`, so no test uses the network or waits, `sleep` records how long
+//! `tar`, `unzip`, `sleep`, `rustup`, `rustc`, `cargo`, `tdnf`, `nproc`, `make`, `npm`,
+//! and `uname` come first on `PATH`, so no test uses the network or waits. `sleep` records how long
 //! it was asked to wait, and `uname -m` names the machine architecture each test
 //! chooses. The `download` tests source the script, which defines
 //! its functions and runs no step, and call `download` with a stand-in `curl`.
@@ -241,6 +241,116 @@ fn tools_downloads_the_tools_for_the_machine_architecture() {
         scratch.lines("urls").is_empty(),
         "tools downloads on riscv64"
     );
+}
+
+#[test]
+fn only_the_verus_job_installs_unzip() {
+    for task in ["ci", "lint", "verus"] {
+        let scratch = Scratch::new("prepare-script", task);
+        scratch.stand_in("tdnf", "echo \"$*\" >> \"$SCRATCH/tdnf-calls\"");
+        let output = bash(&scratch)
+            .env("CI_TASK", task)
+            .env("PORTAL", if task == "ci" { "true" } else { "false" })
+            .args(["-s", "system"])
+            .stdin(fs::File::open(root().join(SCRIPT)).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let calls = scratch.lines("tdnf-calls");
+        let installs = |name| calls[0].split_whitespace().any(|package| package == name);
+        assert_eq!(installs("unzip"), task == "verus", "{calls:?}");
+        assert_eq!(installs("nodejs24"), task == "ci", "{calls:?}");
+    }
+}
+
+#[test]
+fn verus_tools_check_the_pinned_archive_and_fetch_both_lockfiles() {
+    let scratch = Scratch::new("prepare-script", "verus-tools");
+    stand_in_tools(&scratch, 0);
+    fs::create_dir(scratch.path("home")).unwrap();
+    scratch.stand_in("unzip", "echo \"$*\" >> \"$SCRATCH/unzip-calls\"");
+    let output = bash(&scratch)
+        .env("CI_TASK", "verus")
+        .args([SCRIPT, "tools"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let pins: toml::Table = fs::read_to_string(root().join("xtask/ci/verus.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let version = pins["version"].as_str().unwrap();
+    let url = format!(
+        "https://github.com/verus-lang/verus/releases/download/release/{version}/verus-{version}-x86-linux.zip"
+    );
+    assert!(scratch.lines("urls").contains(&url));
+    let checks = scratch.lines("checked");
+    let (sum, archive) = checks.last().unwrap().split_once("  ").unwrap();
+    assert_eq!(sum, pins["x86-linux-sha256"].as_str().unwrap());
+    assert_eq!(
+        scratch.lines("unzip-calls"),
+        [format!(
+            "-q {archive} -d {}",
+            scratch.path("home").display()
+        )]
+    );
+    let calls = scratch.lines("cargo-calls");
+    assert!(calls.iter().any(|call| call == "fetch --locked"));
+    assert!(calls.iter().any(|call| {
+        call == "fetch --locked --manifest-path crates/azure-double-state/verus/Cargo.toml"
+    }));
+}
+
+#[test]
+fn a_bad_verus_archive_fails_before_extraction() {
+    let scratch = Scratch::new("prepare-script", "verus-checksum");
+    fs::create_dir(scratch.path("home")).unwrap();
+    stand_in_uname(&scratch, "x86_64");
+    stand_in_curl(&scratch);
+    scratch.stand_in("cargo", "exit 0");
+    scratch.stand_in("unzip", "echo unpacked > \"$SCRATCH/unzip-calls\"");
+    let output = source(&scratch, "verus_tools", &[]);
+    assert!(!output.status.success());
+    assert!(text(&output.stdout).contains("FAILED"), "{output:?}");
+    assert!(!scratch.path("unzip-calls").exists());
+}
+
+#[test]
+fn the_offline_verus_job_propagates_proof_and_control_failures() {
+    let workflow = fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
+    let docs = yaml_rust2::YamlLoader::load_from_str(&workflow).unwrap();
+    let suite = docs[0]["jobs"]["ci"]["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .find_map(|step| step["env"]["SUITE"].as_str())
+        .expect("the offline suite");
+    // Stand in for the network probe so this test also runs on a connected host.
+    let script = format!("bash() {{ echo 'Network is unreachable' >&2; return 1; }}\n{suite}");
+    for (fail, status) in [("xtask", 17), ("test", 17), ("neither", 0)] {
+        let scratch = Scratch::new("prepare-script", fail);
+        scratch.stand_in(
+            "cargo",
+            r#"echo "${VERUS_Z3_PATH:-} $*" >> "$SCRATCH/cargo-calls"
+if [[ $1 == "$FAIL" ]]; then exit 17; fi"#,
+        );
+        let output = bash(&scratch)
+            .env("TASK", "verus")
+            .env("FAIL", fail)
+            .args(["-euo", "pipefail", "-c", &script])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        let solver = scratch.path("home/verus-x86-linux/z3");
+        let solver = solver.display();
+        let mut expected = vec![format!("{solver} xtask verus")];
+        if fail != "xtask" {
+            expected.push(format!(
+                "{solver} test --locked --offline -p xtask --features verus-tests --test verus -- --exact --skip verus_reports_the_verified_decision"
+            ));
+        }
+        assert_eq!(scratch.lines("cargo-calls"), expected);
+    }
 }
 
 #[test]
