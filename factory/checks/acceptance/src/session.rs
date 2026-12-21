@@ -56,6 +56,14 @@ pub struct Session {
     /// The images, environment probes, and the exit status of each runner whose results the
     /// session read.
     pub report: Value,
+    /// Each container's mounts, environment names, and capabilities, as `inventory` lists them.
+    pub inventory: Value,
+    /// The mount, setting, and capability findings `inventory` added, kept apart from the
+    /// scores because they apply whatever product runs.
+    pub policy: Vec<String>,
+    /// Why the harness couldn't remove what the session created, kept apart from the scores
+    /// because it fails the check whatever the scenarios show.
+    pub cleanup: Option<String>,
 }
 
 /// Runs the suite against `product` in its own harness run and cleans the run up.
@@ -70,9 +78,9 @@ pub fn run(product: &Product<'_>, suite: &Suite, timeout: &str) -> Result<Sessio
             error = Some(e);
             Vec::new()
         });
-    if let Err(failure) = run.cleanup() {
-        reasons.push(failure);
-    }
+    let mut policy = Vec::new();
+    let inventory = inventory(&run, &mut policy);
+    let cleanup = run.cleanup().err();
     let counts = verdict::score(suite, &cases, &mut reasons);
     Ok(Session {
         id: run.id,
@@ -80,6 +88,9 @@ pub fn run(product: &Product<'_>, suite: &Suite, timeout: &str) -> Result<Sessio
         reasons,
         error,
         report,
+        inventory,
+        policy,
+        cleanup,
     })
 }
 
@@ -252,40 +263,107 @@ pub fn exercise(
     Ok(cases)
 }
 
-/// Lists each container's mount destinations and environment names, never values, and adds a
-/// reason for any mount or any engine or credential setting.
+/// Lists each container's mount destinations, environment names, never values, and
+/// capabilities, and adds a reason for any mount, engine or credential setting, or capability
+/// outside the rule `entry` applies.
 pub fn inventory(run: &Run, reasons: &mut Vec<String>) -> Value {
     let mut entries = Vec::new();
     for name in &run.started {
         let inspected = podman(&["container", "inspect", name])
             .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
-        let container = match inspected {
-            Ok(all) => all[0].clone(),
-            Err(error) => {
-                reasons.push(error);
-                continue;
-            }
-        };
-        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-        let mounts: Vec<String> = list(&container["Mounts"])
-            .iter()
-            .map(|m| m["Destination"].as_str().unwrap_or_default().to_owned())
-            .collect();
-        let mut environment = Vec::new();
-        for setting in list(&container["Config"]["Env"])
-            .iter()
-            .filter_map(Value::as_str)
-        {
-            let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
-            if CREDENTIALS.contains(&key) || value.contains(".sock") {
-                reasons.push(format!("{name} receives {key}"));
-            }
-            environment.push(key.to_owned());
+        match inspected {
+            Ok(all) => entries.push(entry(name, &all[0], reasons)),
+            Err(error) => reasons.push(error),
         }
-        reasons.extend(mounts.iter().map(|m| format!("{name} mounts {m}")));
-        entries.push(json!({"container": name, "mounts": mounts, "environment": environment}));
     }
     json!(entries)
+}
+
+/// The capabilities no container may hold. Podman's default set has neither, so this names the
+/// two that reach network and mount configuration rather than listing the defaults, which an
+/// engine's configuration can change.
+const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
+
+/// Lists one inspected container and adds a reason for each finding.
+///
+/// Capabilities: a container adds none, holds nothing in `DENIED`, and doesn't run privileged.
+/// A record without the capability lists or the privileged flag is a finding, not an empty list.
+pub fn entry(name: &str, container: &Value, reasons: &mut Vec<String>) -> Value {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let mounts: Vec<String> = list(&container["Mounts"])
+        .iter()
+        .map(|m| m["Destination"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let mut environment = Vec::new();
+    for setting in list(&container["Config"]["Env"])
+        .iter()
+        .filter_map(Value::as_str)
+    {
+        let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
+        if CREDENTIALS.contains(&key) || value.contains(".sock") {
+            reasons.push(format!("{name} receives {key}"));
+        }
+        environment.push(key.to_owned());
+    }
+    reasons.extend(mounts.iter().map(|m| format!("{name} mounts {m}")));
+    let added = capabilities(
+        name,
+        "added",
+        container["HostConfig"].get("CapAdd"),
+        reasons,
+    );
+    if let Some(added) = added.as_ref().filter(|added| !added.is_empty()) {
+        reasons.push(format!("{name} adds capabilities {added:?}"));
+    }
+    let effective = capabilities(name, "effective", container.get("EffectiveCaps"), reasons);
+    // The reason names only the denied capabilities; the entry keeps the whole effective set.
+    let denied: Vec<&String> = effective
+        .iter()
+        .flatten()
+        .filter(|c| DENIED.contains(&c.as_str()))
+        .collect();
+    if !denied.is_empty() {
+        reasons.push(format!("{name} holds capabilities {denied:?}"));
+    }
+    // A flag that isn't a boolean is no answer, and the report records it as null.
+    let privileged = container["HostConfig"]
+        .get("Privileged")
+        .and_then(Value::as_bool);
+    match privileged {
+        Some(false) => {}
+        Some(true) => reasons.push(format!("{name} runs privileged")),
+        None => reasons.push(format!("{name}'s record has no privileged flag")),
+    }
+    json!({
+        "container": name,
+        "mounts": mounts,
+        "environment": environment,
+        "capabilities": added,
+        "effective": effective,
+        "privileged": privileged,
+    })
+}
+
+/// Reads a capability list, which Podman writes as an array of names or as null when empty,
+/// and adds a reason when the record has no such list.
+fn capabilities(
+    name: &str,
+    kind: &str,
+    value: Option<&Value>,
+    reasons: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let names = match value {
+        Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|c| c.as_str().map(str::to_owned))
+            .collect(),
+        _ => None,
+    };
+    if names.is_none() {
+        reasons.push(format!("{name}'s record has no {kind} capability list"));
+    }
+    names
 }
 
 /// Lists the names clients looked up, from the recorder's log after the boundary probe's marker.
@@ -309,4 +387,85 @@ pub fn destinations(run: &Run) -> Value {
             .filter(|l| l["name"] != MARKER)
             .collect::<Vec<_>>()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::entry;
+
+    /// An inspect record with the given added and effective capabilities.
+    fn record(added: &Value, effective: &Value) -> Value {
+        json!({
+            "Mounts": [],
+            "Config": {"Env": ["PATH=/usr/bin"]},
+            "HostConfig": {"CapAdd": added, "Privileged": false},
+            "EffectiveCaps": effective,
+        })
+    }
+
+    fn reasons(container: &Value) -> Vec<String> {
+        let mut reasons = Vec::new();
+        entry("c", container, &mut reasons);
+        reasons
+    }
+
+    #[test]
+    fn containers_add_nothing_and_hold_no_denied_capability() {
+        // Podman writes an empty list as null or as an array.
+        for empty in [json!(null), json!([])] {
+            let defaults = record(&empty, &json!(["CAP_CHOWN", "CAP_KILL"]));
+            assert_eq!(reasons(&defaults), Vec::<String>::new());
+            // The reason names only the denied capability, not the defaults held beside it.
+            for denied in ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"] {
+                let held = record(&empty, &json!(["CAP_CHOWN", denied]));
+                assert_eq!(
+                    reasons(&held),
+                    [format!("c holds capabilities [\"{denied}\"]")]
+                );
+            }
+        }
+        let added = record(&json!(["CAP_SYS_PTRACE"]), &json!(null));
+        assert_eq!(
+            reasons(&added),
+            ["c adds capabilities [\"CAP_SYS_PTRACE\"]"]
+        );
+    }
+
+    #[test]
+    fn a_record_without_capability_fields_is_a_finding() {
+        let mut missing = record(&json!(null), &json!(null));
+        missing["HostConfig"] = json!({});
+        missing.as_object_mut().unwrap().remove("EffectiveCaps");
+        assert_eq!(
+            reasons(&missing),
+            [
+                "c's record has no added capability list",
+                "c's record has no effective capability list",
+                "c's record has no privileged flag",
+            ]
+        );
+        let malformed = record(&json!("CAP_NET_ADMIN"), &json!([1]));
+        assert_eq!(reasons(&malformed).len(), 2);
+        let mut privileged = record(&json!(null), &json!(null));
+        privileged["HostConfig"]["Privileged"] = json!(true);
+        assert_eq!(reasons(&privileged), ["c runs privileged"]);
+    }
+
+    #[test]
+    fn the_report_gives_the_privileged_flag_only_as_a_boolean() {
+        let mut found = Vec::new();
+        let listed = entry("c", &record(&json!(null), &json!(null)), &mut found);
+        assert_eq!(listed["privileged"], json!(false));
+        assert_eq!(found, Vec::<String>::new());
+        for flag in [json!("false"), json!(0), json!({"value": false})] {
+            let mut odd = record(&json!(null), &json!(null));
+            odd["HostConfig"]["Privileged"] = flag.clone();
+            let mut found = Vec::new();
+            let listed = entry("c", &odd, &mut found);
+            assert_eq!(found, ["c's record has no privileged flag"], "{flag}");
+            assert_eq!(listed["privileged"], json!(null), "{flag}");
+        }
+    }
 }

@@ -15,6 +15,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod support;
+
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 const LABEL: &str = "org.azure.double.run";
 
@@ -60,13 +62,16 @@ fn edited(name: &str, copy: &str, edits: &[(&str, &str)]) -> PathBuf {
     path
 }
 
+/// The check on `suite`, writing `report`, with Podman's default capabilities whatever the
+/// engine host's settings give its containers.
 fn command(suite: &Path, report: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
     command
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)
         .arg("--report")
-        .arg(report);
+        .arg(report)
+        .env("CONTAINERS_CONF_OVERRIDE", support::defaults());
     command
 }
 
