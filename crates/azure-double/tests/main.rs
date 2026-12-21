@@ -7,6 +7,7 @@ mod support;
 
 mod addressing;
 mod app_configuration;
+mod arm_deployments;
 mod arm_resource_groups;
 mod arm_subscription_audience;
 mod arm_subscriptions;

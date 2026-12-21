@@ -40,6 +40,7 @@ services:
     provider_crate: azure-double-arm
     paths:
       - crates/azure-double/src/arm/**
+      - crates/azure-double/tests/arm_deployments.rs
       - docs/services/arm/**
       - tests/acceptance/arm/**
     spec:
