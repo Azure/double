@@ -10,11 +10,18 @@ use serde_json::{Value, json};
 
 use crate::session::{self, Product, Session, TOOLS};
 use crate::suite::Suite;
+use crate::toolchain::Cargo;
 
 /// Runs the suite against the control product, records the outcomes, the control session's
 /// environment, and its inventory under `report.control`, and adds a reason for each required
 /// scenario without a recorded failure and each inventory finding.
-pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut Vec<String>) {
+pub fn control(
+    suite: &Suite,
+    timeout: &str,
+    cargo: &Cargo,
+    report: &mut Value,
+    reasons: &mut Vec<String>,
+) {
     let args = command(suite);
     let none = std::collections::BTreeMap::new();
     let product = Product {
@@ -22,7 +29,7 @@ pub fn control(suite: &Suite, timeout: &str, report: &mut Value, reasons: &mut V
         args: &args,
         env: &none,
     };
-    match session::run(&product, suite, timeout) {
+    match session::run(&product, suite, timeout, cargo) {
         Ok(finished) => record(suite, &finished, report, reasons),
         Err(error) => reasons.push(format!("the control session didn't run: {error}")),
     }

@@ -3,6 +3,7 @@
 mod engine;
 mod isolated;
 mod manifest;
+pub(crate) mod ownership;
 mod types;
 
 use std::error::Error;

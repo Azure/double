@@ -213,10 +213,20 @@ impl Tree {
 
     /// Runs `prompts` in the copy with `args`.
     pub(crate) fn prompts(&self, args: &[&str]) -> Checked {
+        self.prompts_env(args, &[])
+    }
+
+    /// Runs `prompts` in the copy with `args` and the environment variables `vars`. The
+    /// acceptance check's opt-out from and opt-in to the build image are set only when `vars` sets
+    /// them.
+    pub(crate) fn prompts_env(&self, args: &[&str], vars: &[(&str, &str)]) -> Checked {
         let out = Command::new(env!("CARGO_BIN_EXE_prompts"))
             .args(args)
             .current_dir(self.work())
             .env("PATH", self.path())
+            .env_remove("DOUBLE_ACCEPTANCE_HOST_CARGO")
+            .env_remove("DOUBLE_ACCEPTANCE_BUILD_IMAGE")
+            .envs(vars.iter().copied())
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -233,7 +243,7 @@ impl Tree {
         output: &Value,
         inputs: &[(&str, &Value)],
     ) -> Checked {
-        let contract = if step == "build-the-fake" { "3" } else { "12" };
+        let contract = if step == "build-the-fake" { "3" } else { "13" };
         self.check_under(Some(contract), step, output, inputs)
     }
 

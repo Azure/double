@@ -28,7 +28,7 @@ shuttle = "0.9.11"
 socket2 = "0.6.5"
 time = "0.3.55"
 tokio = "1.54.1"
-toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+toml = { version = "1.2.3", default-features = false, features = ["display", "parse", "serde", "std"] }
 yaml-rust2 = { version = "0.13.2", default-features = false }
 
 [workspace.lints.rust]

@@ -339,6 +339,10 @@ const TESTS: &[harness::Test] = &[
         adapter::rejected_acceptance_keeps_its_exit_status,
     ),
     (
+        "workflow_runs_acceptance_cargo_in_the_build_image",
+        adapter::workflow_runs_acceptance_cargo_in_the_build_image,
+    ),
+    (
         "acceptance_covers_every_locked_scenario",
         contract::acceptance_covers_every_locked_scenario,
     ),

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::engine::{Run, output, podman};
 use crate::suite::Suite;
+use crate::toolchain::Cargo;
 use crate::verdict::{self, Case, Runner};
 use crate::versions;
 
@@ -70,9 +71,15 @@ pub struct Session {
     pub cleanup: Option<String>,
 }
 
-/// Runs the suite against `product` in its own harness run and cleans the run up.
-pub fn run(product: &Product<'_>, suite: &Suite, timeout: &str) -> Result<Session, String> {
-    let mut run = Run::start()?;
+/// Runs the suite against `product` in its own harness run, driven with `cargo`, and cleans the
+/// run up.
+pub fn run(
+    product: &Product<'_>,
+    suite: &Suite,
+    timeout: &str,
+    cargo: &Cargo,
+) -> Result<Session, String> {
+    let mut run = Run::start(cargo)?;
     let mut reasons = Vec::new();
     let mut report = json!({});
     let mut error = None;
@@ -357,7 +364,7 @@ const SETUP_SECONDS: u64 = 30;
 /// The capabilities no container but the address setup container may hold. Podman's default
 /// set has neither, so this names the two that reach network and mount configuration rather
 /// than listing the defaults, which an engine's configuration can change.
-const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
+pub const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
 
 /// Lists one inspected container and adds a reason for each finding.
 ///

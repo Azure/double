@@ -3,13 +3,16 @@
 //!
 //! Each test builds a workspace in a scratch folder whose one dependency, `tiny 1.0.0`, exists
 //! only as a `.crate` file the test packs. Cargo runs with its home in the scratch folder, so no
-//! test reads the account's Cargo settings or uses a network.
+//! test reads the account's Cargo settings or reaches a host other than a loopback registry the
+//! test serves.
 #[path = "support/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -107,10 +110,27 @@ fn command(scratch: &Scratch, program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+/// The bash that runs the script: on Windows, Git's, rather than whichever `bash` comes first on
+/// `PATH`.
+fn bash() -> PathBuf {
+    if cfg!(unix) {
+        return PathBuf::from("bash");
+    }
+    let out = Command::new("git")
+        .arg("--exec-path")
+        .output()
+        .expect("git runs");
+    PathBuf::from(text(&out.stdout).trim())
+        .ancestors()
+        .map(|dir| dir.join("bin").join("bash.exe"))
+        .find(|bash| bash.is_file())
+        .expect("Git has a bash")
+}
+
 /// Sources the script, points it at the cache in the scratch folder, and runs `body` in the
 /// workspace.
 fn provision(scratch: &Scratch, body: &str) -> Output {
-    command(scratch, "bash")
+    command(scratch, bash())
         .arg("-c")
         .arg(format!(
             "set -euo pipefail\nsource \"$PROVISION\"\ncache=\"$SCRATCH/cache\"\n{body}\n"
@@ -334,4 +354,193 @@ fn restoring_npm_packages_refuses_a_tarball_that_doesnt_match_the_lockfile() {
         fs::read_to_string(scratch.path("app/portal/package-lock.json")).expect("lock"),
         before
     );
+}
+
+/// Commits the workspace, as the build image's checkout is, and returns the commit and its tree.
+fn commit_app(scratch: &Scratch) -> (String, String) {
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "app",
+        ],
+    ] {
+        let ran = command(scratch, "git")
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let rev = |rev: &str| {
+        let out = command(scratch, "git")
+            .args(["rev-parse", rev])
+            .output()
+            .expect("git runs");
+        text(&out.stdout).trim().to_owned()
+    };
+    (rev("HEAD"), rev("HEAD^{tree}"))
+}
+
+/// The channel the committed `rust-toolchain.toml` pins, which the acceptance check passes in.
+fn channel() -> String {
+    let pin: toml::Table = fs::read_to_string(root().join("rust-toolchain.toml"))
+        .expect("the toolchain pin")
+        .parse()
+        .expect("the pin is TOML");
+    pin["toolchain"]["channel"]
+        .as_str()
+        .expect("a channel")
+        .to_owned()
+}
+
+/// Runs `provision.sh crates` with no input cache, as the build image's crates step does, with no
+/// proxy, so cargo reaches only the source the scratch Cargo settings name.
+fn provision_crates(scratch: &Scratch) -> Output {
+    let (commit, tree) = commit_app(scratch);
+    let mut command = command(scratch, bash());
+    for proxy in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "CARGO_HTTP_PROXY",
+        "CARGO_NET_OFFLINE",
+    ] {
+        command.env_remove(proxy);
+    }
+    command
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\nsource \"$PROVISION\"\ncache=\"$SCRATCH/cache\"\n\
+             provision_packages {commit} {tree} crates\n"
+        ))
+        .env("PROVISION", root().join(SCRIPT))
+        .env("SCRATCH", &scratch.0)
+        .env("RUSTUP_TOOLCHAIN", channel())
+        .output()
+        .expect("bash runs")
+}
+
+/// Serves a sparse registry holding `tiny 1.0.0` on a loopback port, and returns its address.
+fn serve_sparse(scratch: &Scratch, sum: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = format!(
+        "127.0.0.1:{}",
+        listener.local_addr().expect("a port").port()
+    );
+    let config = format!("{{\"dl\":\"http://{address}/crates/{{crate}}/{{version}}/download\"}}");
+    let entry = format!(
+        "{{\"name\":\"tiny\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"{sum}\",\
+         \"features\":{{}},\"yanked\":false}}\n"
+    );
+    let packed = fs::read(scratch.path("tiny-1.0.0.crate")).expect("the crate is packed");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let path = line.split(' ').nth(1).unwrap_or_default();
+            let body = match path {
+                "/config.json" => Some(config.as_bytes()),
+                "/ti/ny/tiny" => Some(entry.as_bytes()),
+                "/crates/tiny/1.0.0/download" => Some(packed.as_slice()),
+                _ => None,
+            };
+            let status = if body.is_some() {
+                "200 OK"
+            } else {
+                "404 Not Found"
+            };
+            let body = body.unwrap_or_default();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(body);
+        }
+    });
+    address
+}
+
+/// The one source kind the acceptance check accepts, a sparse registry that replaces crates.io,
+/// leaves crates that real Cargo resolves offline after `provision.sh crates` removes the
+/// settings, as the build image's acceptance commands need, even when the image already holds
+/// another registry's cache.
+#[test]
+fn a_sparse_registrys_crates_stay_usable_offline_after_provisioning() {
+    let scratch = Scratch::new("input-cache", "sparse");
+    let sum = pack_tiny(&scratch);
+    workspace(&scratch, &sum);
+    let address = serve_sparse(&scratch, &sum);
+    scratch.write(
+        "home/.cargo/config.toml",
+        &format!(
+            "[source.crates-io]\nreplace-with = \"mirror\"\n\n[source.mirror]\n\
+             registry = \"sparse+http://{address}/\"\n"
+        ),
+    );
+    // The toolchain image may already hold another registry's cache, named to sort first.
+    for kind in ["index", "cache"] {
+        scratch.write(
+            &format!("home/.cargo/registry/{kind}/0.0.0.0-0000000000000000/unrelated"),
+            "another registry's cache\n",
+        );
+    }
+    let output = provision_crates(&scratch);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(!scratch.path("home/.cargo/config.toml").exists());
+    let resolved = command(&scratch, env!("CARGO"))
+        .args(["metadata", "--offline", "--locked", "--format-version", "1"])
+        .env("RUSTUP_TOOLCHAIN", channel())
+        .output()
+        .expect("cargo runs");
+    assert!(resolved.status.success(), "{}", text(&resolved.stderr));
+}
+
+/// A vendored directory source can't survive the settings' removal, so `provision.sh crates`
+/// refuses it, pointing at the input cache, before cargo fetches anything.
+#[test]
+fn provisioning_refuses_a_directory_source_before_fetching() {
+    let scratch = Scratch::new("input-cache", "directory");
+    let sum = pack_tiny(&scratch);
+    workspace(&scratch, &sum);
+    fs::create_dir_all(scratch.path("vendor")).expect("the vendor folder");
+    let unpacked = Command::new("tar")
+        .current_dir(scratch.path("vendor"))
+        .arg("xzf")
+        .arg(scratch.path("tiny-1.0.0.crate"))
+        .status()
+        .expect("tar runs");
+    assert!(unpacked.success());
+    scratch.write(
+        "vendor/tiny-1.0.0/.cargo-checksum.json",
+        &format!("{{\"files\":{{}},\"package\":\"{sum}\"}}"),
+    );
+    scratch.write(
+        "home/.cargo/config.toml",
+        &format!(
+            "[source.crates-io]\nreplace-with = \"mirror\"\n\n[source.mirror]\n\
+             directory = \"{}\"\n",
+            scratch
+                .path("vendor")
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ),
+    );
+    let output = provision_crates(&scratch);
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("isn't a sparse registry"), "{stderr}");
+    assert!(stderr.contains("input cache"), "{stderr}");
+    assert!(scratch.path("home/.cargo/config.toml").exists(), "{stderr}");
 }

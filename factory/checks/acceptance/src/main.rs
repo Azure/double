@@ -23,15 +23,21 @@
 //! page's setup assigns, so the page's output can be compared with what the product printed.
 //! Setup that is anything but such assignments runs nothing. The report is then a transcript; its
 //! exit status is 0 when the replay ran inside the boundary, whatever the commands printed.
+//!
+//! `--build-image` runs the check's own cargo commands, the run harness and the pack validator,
+//! in the pinned build image instead of with the host's cargo; see `toolchain`.
 
 mod args;
 mod control;
 mod engine;
 mod link_local;
+#[path = "../../../../xtask/src/run/ownership.rs"]
+mod ownership;
 mod replay;
 mod session;
 mod setup;
 mod suite;
+mod toolchain;
 mod trace;
 mod verdict;
 mod versions;
@@ -46,11 +52,13 @@ use serde_json::{Value, json};
 use args::Args;
 use engine::{Run, podman};
 use session::Product;
+use toolchain::Cargo;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
-     [--timeout SECONDS] [--control]\n       \
-     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS]\n       \
-     acceptance --replay FILE --image IMAGE --suite FILE --report FILE|- [--timeout SECONDS]";
+     [--timeout SECONDS] [--control] [--build-image]\n       \
+     acceptance --evaluation FILE --report FILE|- [--timeout SECONDS] [--build-image]\n       \
+     acceptance --replay FILE --image IMAGE --suite FILE --report FILE|- [--timeout SECONDS] \
+     [--build-image]";
 
 fn main() -> ExitCode {
     match check() {
@@ -68,15 +76,40 @@ fn check() -> Result<bool, String> {
     let text =
         fs::read_to_string(&args.suite).map_err(|e| format!("{}: {e}", args.suite.display()))?;
     let suite = suite::parse(&text)?;
-    if let Some(plan) = &args.replay {
-        return replayed(&args, &suite, plan);
+    // A replay's plan is read and its setup checked before anything is provisioned, so a setup
+    // the replay refuses gives its transcript without any engine command.
+    let plan = args.replay.as_deref().map(read_plan).transpose()?;
+    if let Some(plan) = &plan
+        && let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations)
+    {
+        return refused_setup(&args, &suite, plan, &refused);
+    }
+    // Provisioning starts containers, so in build-image mode a refused address setup stops the
+    // check before it; otherwise the check refuses it just before the run starts.
+    if args.build_image {
+        addresses(&args, &suite)?;
+    }
+    // What the check created for its build image is removed when the check returns.
+    let (cargo, build) = if args.build_image {
+        let kept = args
+            .report
+            .as_ref()
+            .map(|report| report.parent().unwrap_or(Path::new("")));
+        let (cargo, build) = toolchain::build_image(kept)?;
+        (cargo, Some(build))
+    } else {
+        (Cargo::Host, None)
+    };
+    let log = build.as_ref().and_then(toolchain::Build::log);
+    if let Some(plan) = &plan {
+        return replayed(&args, &suite, plan, &cargo, log);
     }
     let pack = args
         .suite
         .parent()
         .unwrap_or(Path::new(""))
         .join(&suite.pack);
-    let (trace, untraced) = trace::trace(&suite, &pack)?;
+    let (trace, untraced) = trace::trace(&suite, &pack, &cargo)?;
     let clients: Vec<Value> = suite
         .client
         .iter()
@@ -93,15 +126,12 @@ fn check() -> Result<bool, String> {
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(&args, report, &untraced, summary, "accepted");
+        return finish(&args, report, &untraced, summary, ("accepted", log));
     }
-    // Address setup runs the operator's approved tools image on rootless Podman, so another
-    // image or a rootful engine is refused before any run or container starts.
-    suite.approved(args.tools.as_deref())?;
-    if !suite.link_local().is_empty() {
-        session::rootless()?;
+    if !args.build_image {
+        addresses(&args, &suite)?;
     }
-    let mut run = Run::start()?;
+    let mut run = Run::start(&cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     report["run"] = json!(run.id);
     report["engine"] = json!(podman(&["--version"]).unwrap_or_default());
@@ -140,30 +170,56 @@ fn check() -> Result<bool, String> {
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.
     if reasons.is_empty() && args.control {
-        control::control(&suite, &args.timeout, &mut report, &mut reasons);
+        control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
-    finish(&args, report, &reasons, &summary, "accepted")
+    finish(&args, report, &reasons, &summary, ("accepted", log))
 }
 
-/// Replays the demonstrations in the `plan` file on the product, under its setup, and reports the
-/// transcript. The verdict says only whether the replay ran inside the boundary.
-fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, String> {
-    let text = fs::read_to_string(plan).map_err(|e| format!("{}: {e}", plan.display()))?;
-    let plan: replay::Plan =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", plan.display()))?;
-    if let Err(refused) = setup::environment(&plan.setup, &plan.demonstrations) {
-        let report = json!({"suite": {"name": suite.name, "version": suite.version,
-            "file": args.suite}, "product": args.image,
-            "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
-            "demonstrations": replay::transcript(&plan, "", "")});
-        let summary = "replayed no command, because the setup isn't one the replay runs";
-        return finish(args, report, &[], summary, "replayed");
-    }
+/// Refuses the suite's address setup unless it runs the operator's approved tools image on
+/// rootless Podman, before any run or container starts.
+fn addresses(args: &Args, suite: &suite::Suite) -> Result<(), String> {
     suite.approved(args.tools.as_deref())?;
     if !suite.link_local().is_empty() {
         session::rootless()?;
     }
-    let mut run = Run::start()?;
+    Ok(())
+}
+
+/// The replay plan in the file at `path`.
+fn read_plan(path: &Path) -> Result<replay::Plan, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Reports a replay whose setup the replay refuses: setup status 2 with the reasons, and no
+/// demonstration run.
+fn refused_setup(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: &replay::Plan,
+    refused: &[String],
+) -> Result<bool, String> {
+    let report = json!({"suite": {"name": suite.name, "version": suite.version,
+        "file": args.suite}, "product": args.image,
+        "setup": {"commands": plan.setup, "status": 2, "output": refused.join("\n")},
+        "demonstrations": replay::transcript(plan, "", "")});
+    let summary = "replayed no command, because the setup isn't one the replay runs";
+    finish(args, report, &[], summary, ("replayed", None))
+}
+
+/// Replays the demonstrations in `plan`, whose setup the replay runs, on the product, and reports
+/// the transcript. The verdict says only whether the replay ran inside the boundary.
+fn replayed(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: &replay::Plan,
+    cargo: &Cargo,
+    log: Option<&Path>,
+) -> Result<bool, String> {
+    if !args.build_image {
+        addresses(args, suite)?;
+    }
+    let mut run = Run::start(cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
     let mut report = json!({"suite": {"name": suite.name, "version": suite.version,
         "file": args.suite}, "product": args.image, "run": run.id,
@@ -177,7 +233,7 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, Stri
         env: &suite.product.env,
     };
     let replayed = replay::replay(
-        &plan,
+        plan,
         &product,
         suite,
         &args.timeout,
@@ -198,19 +254,23 @@ fn replayed(args: &Args, suite: &suite::Suite, plan: &Path) -> Result<bool, Stri
         plan.demonstrations.len(),
         plan.setup.len()
     );
-    finish(args, report, &reasons, &summary, "replayed")
+    finish(args, report, &reasons, &summary, ("replayed", log))
 }
 
 /// Writes the report unless it goes to standard output only, prints it, and prints the verdict,
 /// `key` or `not key`, and its reasons to standard error. `key` also names the report's verdict
-/// field.
+/// field, and `log`, the build image's provisioning log, is named in the report as
+/// `provision_log`.
 fn finish(
     args: &Args,
     mut report: Value,
     reasons: &[String],
     summary: &str,
-    key: &str,
+    (key, log): (&str, Option<&Path>),
 ) -> Result<bool, String> {
+    if let Some(log) = log {
+        report["provision_log"] = json!(log);
+    }
     report[key] = json!(reasons.is_empty());
     report["reasons"] = json!(reasons);
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;

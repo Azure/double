@@ -3,12 +3,22 @@
 #
 #   system                   Installs the system packages and adds the dev user. Runs as root.
 #   packages <commit> <tree> Installs the tools and the locked packages. Runs as dev in /build.
+#   crates <commit> <tree>   Fetches the locked crates with the toolchain the image already has,
+#                            and downloads no tool. Fails when the image lacks the toolchain
+#                            RUSTUP_TOOLCHAIN names, or, without an input cache, when dev's
+#                            Cargo settings, in the canonical form the acceptance check writes,
+#                            don't replace crates.io with a source they define. Runs as dev in
+#                            /build.
 #   fill-system              Downloads the system packages to /out for `cargo xtask input-cache`.
 #                            Runs as root in a fresh container of the pinned image.
+#   engine-client            Installs the remote engine client, named podman, for a container
+#                            that drives the host's engine through its socket. Runs as root,
+#                            after the system step.
 #
 # When the run mounts an input cache at /input-cache, the system and packages steps install the
-# system packages, the crates, and the portal's npm packages from it and from no registry, and
-# fail naming each package the cache lacks.
+# system packages, the remote engine client, the crates, and the portal's npm packages from it
+# and from no registry, and fail naming each package the cache lacks. The engine-client step
+# then checks that the system step installed the client from the cache.
 set -euo pipefail
 
 cache=/input-cache
@@ -21,15 +31,26 @@ missing() {
     exit 1
 }
 
-# Names the image, the machine, and the system package list, so the cache keeps a separate list
+# The remote engine client that the engine-client step installs.
+engine_client_packages() {
+    printf '%s\n' podman-remote
+}
+
+# The system packages and the remote engine client, which the cache keeps together.
+cached_packages() {
+    system_packages
+    engine_client_packages
+}
+
+# Names the image, the machine, and the cached package list, so the cache keeps a separate list
 # of downloads for each.
 system_key() {
-    { cat "$here/azure-linux-image"; uname -m; system_packages; } | sha256sum | cut -d' ' -f1
+    { cat "$here/azure-linux-image"; uname -m; cached_packages; } | sha256sum | cut -d' ' -f1
 }
 
 fill_system() {
     local packages cache_dir
-    mapfile -t packages < <(system_packages)
+    mapfile -t packages < <(cached_packages)
     mkdir -p /out/packages
     # Downloads what `tdnf install` would install here, so the cache holds the same packages that
     # a run with a network installs.
@@ -208,11 +229,99 @@ provision_system() {
     else
         bash "$here/prepare.sh" system
     fi
-    useradd --create-home dev
+    # An image built from .devcontainer/Containerfile already has the dev user.
+    id dev >/dev/null 2>&1 || useradd --create-home dev
     install -d -o dev -g dev /home/dev/.cargo
     chown -R dev:dev /build
 }
 
+# Checks, without the network, that the image has the toolchain RUSTUP_TOOLCHAIN names. The
+# acceptance check reads that channel from the committed rust-toolchain.toml as TOML and passes it
+# in, so this script doesn't read rust-toolchain.toml itself.
+installed_toolchain() {
+    local channel=${RUSTUP_TOOLCHAIN:-}
+    if [[ -z $channel ]]; then
+        echo "Set RUSTUP_TOOLCHAIN to the channel rust-toolchain.toml pins." >&2
+        exit 1
+    fi
+    if ! rustup run "$channel" rustc --version >/dev/null 2>&1; then
+        echo "The image lacks the Rust toolchain $channel that rust-toolchain.toml pins. Build it from .devcontainer/Containerfile with the arguments xtask/ci/build-args.sh prints." >&2
+        exit 1
+    fi
+}
+
+# Fails unless dev's Cargo settings replace crates.io, through `[source.crates-io] replace-with`,
+# with a sparse registry they define, replace no other source, and set only [source],
+# [registries], [registry], [http] and [net], so `cargo fetch` reaches only that registry and the
+# crates it fetches stay usable once the settings are removed. A directory, local-registry, git,
+# or git-index registry source is refused: only a sparse registry's cache can be linked under
+# crates.io's name. The acceptance check reads the settings as TOML, checks the same rule, and
+# copies them in rewritten in canonical form: standard table headers with bare keys,
+# `key = value` lines, and no multi-line strings. This check reads only that form, so run
+# directly it needs settings written that way; it refuses any other form.
+configured_source() {
+    local config=$HOME/.cargo/config.toml line section="" top name="" sparse=" " other=" "
+    local header='^\[([A-Za-z0-9_.-]+)\]$'
+    local tables=' source registries registry http net '
+    local replacement='^replace-with = "([A-Za-z0-9_-]+)"$'
+    local registry='^registry = ("sparse\+https?://([^"\\]|\\.)+"|'"'sparse\+https?://[^']+'"')$'
+    local location='^(registry|directory|local-registry|git) = ("([^"\\]|\\.)+"|'"'[^']+'"')$'
+    local discarded="Use an input cache for vendored crates, or settings in the canonical form the acceptance check writes."
+    if [[ -f $config ]]; then
+        # Read in bash because the images have no awk.
+        while IFS= read -r line || [[ -n $line ]]; do
+            if [[ $line =~ $header ]]; then
+                section=${BASH_REMATCH[1]}
+                if [[ $tables != *" ${section%%.*} "* ]]; then
+                    echo "The Cargo settings set [$section], which the build image's cargo commands don't read; they may only choose where cargo fetch gets the locked crates. $discarded" >&2
+                    exit 1
+                fi
+            elif [[ $line == '['* ]]; then
+                # A header with a quoted key, such as a source named with a space, which can't
+                # be the bare-named replacement.
+                top=${line#\[} top=${top%%[.\]]*}
+                if [[ $line == '[['* || $tables != *" $top "* ]]; then
+                    echo "The Cargo settings set $line, which the build image's cargo commands don't read; they may only choose where cargo fetch gets the locked crates. $discarded" >&2
+                    exit 1
+                fi
+                section=$top.?
+            elif [[ -z $section && -n $line ]]; then
+                echo "The Cargo settings hold $line outside the tables that choose where cargo fetch gets the locked crates. $discarded" >&2
+                exit 1
+            elif [[ $line == 'replace-with = '* && $section == source.* && $section != source.crates-io ]]; then
+                echo "The Cargo settings replace the source ${section#source.}, but provisioning keeps only the replacement of crates.io. $discarded" >&2
+                exit 1
+            elif [[ $section == source.crates-io && $line =~ $replacement ]]; then
+                name=${BASH_REMATCH[1]}
+            elif [[ $section == source.* && $line =~ $registry ]]; then
+                sparse+="$section "
+            elif [[ $section == source.* && $line =~ $location ]]; then
+                other+="$section "
+            fi
+        done < "$config"
+    fi
+    if [[ -z $name || $name == crates-io || ( $sparse != *" source.$name "* && $other != *" source.$name "* ) ]]; then
+        echo "The Cargo settings don't replace crates.io with a source they define, so cargo fetch would reach crates.io. Name the source with [source.crates-io] replace-with, written in the canonical form the acceptance check writes, or use an input cache." >&2
+        exit 1
+    fi
+    if [[ $sparse != *" source.$name "* || $other == *" source.$name "* ]]; then
+        echo "The Cargo settings replace crates.io with $name, which isn't a sparse registry (registry = \"sparse+https://...\"). Provisioning removes the settings after cargo fetch, and only a sparse registry's crates stay usable offline. $discarded" >&2
+        exit 1
+    fi
+}
+
+# With dev's Cargo settings and no input cache, removes any registry cache the image already has,
+# so the cache the fetch fills is the configured mirror's alone, and the link that names it
+# crates.io's after the settings are removed can't pick another registry's.
+fresh_registry() {
+    if [[ ! -d $cache && -f $HOME/.cargo/config.toml ]]; then
+        rm -rf "$HOME/.cargo/registry"
+    fi
+}
+
+# Installs the tools and fetches the locked packages, or with `crates` as $3, only fetches the
+# locked crates with the toolchain the image has, from the input cache or the source dev's Cargo
+# settings name.
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
     export PATH="$HOME/.cargo/bin:$PATH"
@@ -222,9 +331,19 @@ provision_packages() {
             restore_npm
         fi
     fi
-    # The offline run includes the portal-assets step and the portal tests, which need the
-    # installed dependencies.
-    bash "$here/prepare.sh" tools
+    if [[ ${3:-} == crates ]]; then
+        # rustup installs no toolchain or component the image lacks.
+        export RUSTUP_AUTO_INSTALL=0
+        installed_toolchain
+        [[ -d $cache ]] || configured_source
+        fresh_registry
+        cargo fetch --locked
+    else
+        fresh_registry
+        # The offline run includes the portal-assets step and the portal tests, which need the
+        # installed dependencies.
+        bash "$here/prepare.sh" tools
+    fi
     if [[ -d $cache ]]; then
         git checkout -- portal/package-lock.json
         rm -rf "$HOME/.cache/input-cache-npm"
@@ -232,30 +351,58 @@ provision_packages() {
         rm "$HOME/.cargo/config.toml"
         # Cargo keys sparse caches by registry URL. Keep the fetched crates usable
         # under the lockfile's crates.io source after removing the mirror settings.
-        local kind dir mirror default
+        # fresh_registry emptied the registry, so each kind holds only the mirror's cache.
+        local kind dir entry
+        local -a mirror
         for kind in index cache src; do
             dir="$HOME/.cargo/registry/$kind"
-            mirror=("$dir"/*)
-            default="$dir/index.crates.io-1949cf8c6b5b557f"
-            if [[ -d ${mirror[0]} && ! -e $default ]]; then
-                ln -s "$(basename "${mirror[0]}")" "$default"
+            mirror=()
+            for entry in "$dir"/*; do
+                [[ -d $entry ]] && mirror+=("$entry")
+            done
+            if ((${#mirror[@]} > 1)); then
+                echo "Cargo fetched into more than one registry cache in $dir: ${mirror[*]##*/}. Only the configured mirror's should be there." >&2
+                exit 1
+            elif ((${#mirror[@]} == 1)); then
+                ln -s -- "${mirror[0]##*/}" "$dir/index.crates.io-1949cf8c6b5b557f"
             fi
         done
     fi
     cargo metadata --offline --locked --format-version 1 >/dev/null
 }
 
-# xtask/tests/input_cache.rs sources the script to test its functions, so the steps run only
-# when the script runs as a program.
+# With an input cache, the system step installed the client from it with every repository off.
+provision_engine_client() {
+    local packages package
+    mapfile -t packages < <(engine_client_packages)
+    if [[ -d $cache ]]; then
+        for package in "${packages[@]}"; do
+            rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
+        done
+    else
+        tdnf install -y "${packages[@]}"
+        tdnf clean all
+    fi
+    ln -sf /usr/bin/podman-remote /usr/local/bin/podman
+}
+
+main() {
+    case ${1:-} in
+        system) provision_system ;;
+        packages) cd /build && provision_packages "$2" "$3" ;;
+        crates) cd /build && provision_packages "$2" "$3" crates ;;
+        fill-system) fill_system ;;
+        engine-client) provision_engine_client ;;
+        *)
+            echo "Usage: provision.sh system|packages <commit> <tree>|crates <commit> <tree>|fill-system|engine-client" >&2
+            exit 2
+            ;;
+    esac
+}
+
+# The tests source the script to run its functions, so the steps run only when the script runs
+# as a program.
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
     return 0
 fi
-case ${1:-} in
-    system) provision_system ;;
-    packages) cd /build && provision_packages "$2" "$3" ;;
-    fill-system) fill_system ;;
-    *)
-        echo "Usage: provision.sh system|packages <commit> <tree>|fill-system" >&2
-        exit 2
-        ;;
-esac
+main "$@"

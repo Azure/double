@@ -4,18 +4,18 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::{Map, Value, json};
 
 use crate::suite::Suite;
+use crate::toolchain::Cargo;
 
 /// Checks the pack with the factory's pack validator, then traces each required scenario.
 ///
 /// Returns the trace for the report and a reason for each required scenario that has no case,
 /// has no settled expected result, or targets a client release that no suite client declares.
-pub fn trace(suite: &Suite, pack: &Path) -> Result<(Value, Vec<String>), String> {
-    let rows = validate(pack)?;
+pub fn trace(suite: &Suite, pack: &Path, cargo: &Cargo) -> Result<(Value, Vec<String>), String> {
+    let rows = validate(pack, cargo)?;
     let releases: BTreeSet<(&str, &str)> = suite
         .client
         .iter()
@@ -58,9 +58,10 @@ pub fn trace(suite: &Suite, pack: &Path) -> Result<(Value, Vec<String>), String>
 
 /// Runs the factory's pack validator, which reads the pack on standard input and prints one
 /// checked row per scenario.
-fn validate(pack: &Path) -> Result<Vec<Value>, String> {
+fn validate(pack: &Path, cargo: &Cargo) -> Result<Vec<Value>, String> {
     let input = File::open(pack).map_err(|e| format!("{}: {e}", pack.display()))?;
-    let out = Command::new("cargo")
+    let out = cargo
+        .command()
         .args([
             "run",
             "-q",

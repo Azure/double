@@ -1,10 +1,13 @@
 //! `prompts --run-acceptance` runs the acceptance check on the package the evaluation built.
 use crate::{
     stand_in,
-    support::{Tree, fixture},
+    support::{Tree, WORKFLOW, fixture, repo},
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
+use yaml_rust2::YamlLoader;
+
+const VERSION_UPDATE: &str = "factory/workflows/version-update.yaml";
 
 /// The suite the evaluation fixture names, relative to the service worktree.
 pub(crate) const SUITE: &str = "tests/acceptance/resource-groups/suite.toml";
@@ -81,4 +84,99 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     ]);
     assert_eq!(usage.code, Some(2), "{}", usage.stderr);
     assert!(usage.stderr.contains("suite"), "{}", usage.stderr);
+}
+
+/// The service build's acceptance and replay commands, and the version update's acceptance
+/// command, pass contract 13, so the acceptance check runs
+/// its cargo commands in the pinned build image. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a
+/// run on an earlier contract, or pinned to a workflow whose commands pass no contract, keeps the
+/// host's cargo unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the
+/// check runs.
+pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
+    let tree = Tree::new("adapter-image");
+    let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
+    let inputs = [
+        (
+            "{input:check-and-repair}",
+            tree.write("evaluation", &fixture("check-and-repair")),
+        ),
+        (
+            "{input:prepare-candidate}",
+            tree.write("evaluation", &fixture("check-and-repair")),
+        ),
+        (
+            "{input:write-service-docs}",
+            tree.write("docs", &fixture("write-service-docs")),
+        ),
+        (
+            "{input:run-acceptance}",
+            tree.write("acceptance", &fixture("run-acceptance")),
+        ),
+    ];
+    for (path, step, record) in [
+        (WORKFLOW, "run-acceptance", "args"),
+        (WORKFLOW, "replay-demonstrations", "replay-args"),
+        (VERSION_UPDATE, "exercise-candidate", "args"),
+    ] {
+        let text = fs::read_to_string(repo().join(path)).unwrap();
+        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+        let command = workflow["steps"]
+            .as_vec()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(step))
+            .unwrap()["command"]
+            .as_vec()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|arg| {
+                let arg = arg.as_str().unwrap();
+                inputs
+                    .iter()
+                    .find(|(name, _)| *name == arg)
+                    .map_or_else(|| arg.to_owned(), |(_, path)| path.display().to_string())
+            })
+            .collect::<Vec<_>>();
+        let at = command.iter().position(|arg| arg == "--contract").unwrap();
+        let pinned = [&command[..at], &command[at + 2..]].concat();
+        let mut earlier = command.clone();
+        "10".clone_into(&mut earlier[at + 1]);
+        let host = ("DOUBLE_ACCEPTANCE_HOST_CARGO", "1");
+        let opt_in = ("DOUBLE_ACCEPTANCE_BUILD_IMAGE", "1");
+        for (args, vars, image) in [
+            (&command, &[][..], Some(true)),
+            (&command, &[host][..], Some(false)),
+            (&command, &[opt_in][..], Some(true)),
+            (&pinned, &[][..], Some(false)),
+            (&pinned, &[opt_in][..], Some(true)),
+            (&earlier, &[][..], Some(false)),
+            (&earlier, &[opt_in][..], Some(true)),
+            (&earlier, &[host, opt_in][..], None),
+            (&command, &[host, opt_in][..], None),
+        ] {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let record = suite.with_extension(format!("toml.{record}"));
+            let _ = fs::remove_file(&record);
+            let ran = tree.prompts_env(&args, vars);
+            let Some(image) = image else {
+                assert_eq!(ran.code, Some(2), "{step} with {vars:?}: {}", ran.stderr);
+                assert!(
+                    ran.stderr.contains("DOUBLE_ACCEPTANCE_HOST_CARGO=1 and DOUBLE_ACCEPTANCE_BUILD_IMAGE=1 are both set"),
+                    "{step} with {vars:?}: {}",
+                    ran.stderr
+                );
+                assert!(!record.exists(), "{step} with {vars:?} ran acceptance");
+                continue;
+            };
+            assert_eq!(ran.code, Some(0), "{step} with {vars:?}: {}", ran.stderr);
+            let recorded: Vec<String> =
+                serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+            assert_eq!(
+                recorded.iter().any(|arg| arg == "--build-image"),
+                image,
+                "{step} {args:?} with {vars:?} ran acceptance {recorded:?}"
+            );
+        }
+    }
 }
