@@ -259,5 +259,8 @@ jobs:
             --build-arg-file "$RUNNER_TEMP/build-args" -f portal/Containerfile.test \
             -t "$image" .
 
+      # The script runs the image's checks as three groups side by side, each in a container of
+      # its own, and prints each group's lines as they come.
       - name: Check the built portal pages and management browser tests
-        run: podman run --rm --pull=never --network none --user dev "$PORTAL_CHECK_IMAGE"
+        timeout-minutes: 20
+        run: bash xtask/ci/portal-check.sh "$PORTAL_CHECK_IMAGE" "$RUNNER_TEMP"
