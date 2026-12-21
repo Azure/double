@@ -24,7 +24,7 @@ Each step declares these fields:
 | `limits` | `attempts`, `minutes` for the step, and authorized `spending` in the run's budget units. |
 | `after_interruption` | `{ mode: rerun }` for a step that changes nothing outside the run. `{ mode: verify, command: [...] }` for a step that does; the command checks whether the interrupted action took effect. |
 
-Build with `cargo build --locked -p factory-runner` and put `target/debug` on `PATH`. In a copy of the [fixture directory](tests/fixtures), a valid definition prints a summary and exits with status `0`:
+Build with `cargo build --locked -p factory-runner` and put `target/debug` on `PATH`. On Windows, [cargo xtask factory-windows](../../docs/xtask.md#cargo-xtask-factory-windows) builds `runner.exe` and the other factory programs in the dev container image instead, so the machine needs no Windows linker. In a copy of the [fixture directory](tests/fixtures), a valid definition prints a summary and exits with status `0`:
 
 ```console
 $ runner validate --workflow service-build.yaml

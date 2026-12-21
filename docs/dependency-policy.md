@@ -259,6 +259,12 @@ Copyright (c) The example-crate authors
 """
 ```
 
+## Windows factory programs
+
+[cargo xtask factory-windows](xtask.md#cargo-xtask-factory-windows) builds the factory programs for `x86_64-pc-windows-gnu`, and each executable links three pieces of third-party runtime code statically that no crate brings in: the MinGW-w64 runtime (the C start-up code, `libmingw32`, `libmingwex`, and the import libraries such as `libmsvcrt`), winpthreads (`libpthread`), and GCC's `libgcc` and `libgcc_eh`. The dev container image installs them from Rust's `rust-mingw` component, as [the dev container page](dev-container.md#build-the-factory-programs-for-windows) describes, and copies no DLL. The MinGW-w64 runtime license and the winpthreads license ask that a binary copy keep their copyright and license texts. `libgcc` is under the GNU General Public License version 3 with the GCC Runtime Library Exception, which permits shipping a program that links it under any terms, because rustc and rust-lld, not GCC, compile and link the program.
+
+The task writes `THIRD-PARTY-NOTICES.txt` beside the executables with those three texts, unchanged from their sources except for trailing whitespace: [xtask/src/notices/mingw-w64-runtime-COPYING.txt](../xtask/src/notices/mingw-w64-runtime-COPYING.txt) is `COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt`, and [xtask/src/notices/winpthreads-COPYING.txt](../xtask/src/notices/winpthreads-COPYING.txt) is `mingw-w64-libraries/winpthreads/COPYING`, both from the [mingw-w64](https://github.com/mingw-w64/mingw-w64) tag `v12.0.0`; [xtask/src/notices/gcc-COPYING.RUNTIME.txt](../xtask/src/notices/gcc-COPYING.RUNTIME.txt) is `COPYING.RUNTIME` from GCC 14.2.0. Rust's [install-mingw.sh](https://github.com/rust-lang/rust/blob/1.100.1/src/ci/scripts/install-mingw.sh) for the pinned toolchain installs that MinGW-w64 build, `x86_64-14.2.0-release-posix-seh-msvcrt-rt_v12-rev2`. When the toolchain moves to another MinGW-w64 or GCC version, replace the texts from that version's source. Keep the notices file with the programs when you copy them to another machine.
+
 ## Update dependencies
 
 Dependabot proposes new versions of the crates the workspace depends on in pull requests. CI runs `cargo xtask deny` in its `cargo xtask lint` job on each proposal. When a Dependabot pull request fails `cargo xtask deny`, fix it as the [failing check table](#fix-a-failing-check) describes, or close it and say why in a comment. [Continuous integration](continuous-integration.md) describes its schedule.

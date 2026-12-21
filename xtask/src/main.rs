@@ -14,6 +14,7 @@ mod engine;
 #[cfg(test)]
 #[path = "../tests/support/executable.rs"]
 mod executable;
+mod factory_windows;
 mod flags;
 mod guide_check;
 mod image;
@@ -86,6 +87,11 @@ Tasks:
                  samples/contoso-dotnet/.devcontainer/Containerfile, or in
                  <file>, match xtask/ci/prepare.sh, and that the release
                  workflow names one rust-crate-release revision
+  factory-windows [--out-dir <directory>]
+                 Build runner, copilot-dispatch, prompts, and acceptance for
+                 x86_64-pc-windows-gnu in the dev container image, and write
+                 each .exe and the runtime notices to target/factory-windows
+                 in the workspace, or to <directory>
   flags [<root>] Check the feature flags against the workspace version and
                  the code that reads them, in this workspace or the one at
                  <root>; docs/design/feature-flags.md has the rules
@@ -162,6 +168,7 @@ fn main() -> ExitCode {
         Some("contoso-sample") => return contoso_sample::run(args),
         Some("coverage") => coverage::run(args),
         Some("deny") => deny::run(args),
+        Some("factory-windows") => factory_windows::run(args),
         Some("image") => image::run(args),
         Some("input-cache") => input_cache::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {
