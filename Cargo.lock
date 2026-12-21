@@ -715,6 +715,7 @@ dependencies = [
 name = "factory-acceptance-check"
 version = "0.1.0"
 dependencies = [
+ "factory-build-image",
  "serde",
  "serde_json",
  "toml",
@@ -725,6 +726,14 @@ name = "factory-agent-routing"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "factory-build-image"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -759,6 +768,7 @@ dependencies = [
  "azure-double-markdown",
  "azure-double-service-registry",
  "boon",
+ "factory-build-image",
  "factory-schemas",
  "serde_json",
  "toml",

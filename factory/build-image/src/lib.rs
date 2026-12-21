@@ -1,21 +1,24 @@
-//! Where the check's own cargo commands run: the run harness, `cargo xtask run`, and the pack
-//! validator, `cargo run -p factory-schemas`.
+//! Where a factory check's own cargo commands run: the acceptance check's run harness,
+//! `cargo xtask run`, and pack validator, `cargo run -p factory-schemas`, and the `prompts`
+//! check's `cargo xtask coverage`. Every one of them builds product crates, which never build on
+//! the host, so a check runs them here in the pinned build image.
 //!
-//! With `--build-image` they run in a build image, as the CI job that drives the engine from a
-//! container does. The check provisions the image for this run with `xtask/ci/provision.sh`, the
-//! script the isolated run uses, from a clone of the worktree's committed `HEAD`. It starts from
-//! the local image [`TOOLCHAIN_IMAGE`] names, which already has the pinned toolchain, such as
-//! the dev container image, after checking that the image starts from the layers of the base
-//! image the commit pins and that its `rustc` reports the toolchain the commit pins. It
-//! provisions from that image's ID, not its tag. It never pulls an image or downloads a tool: it installs the
-//! system packages and the remote engine client from the image's own package repository, or
-//! from the input cache, and fetches the locked crates from the configured source only. Each
-//! cargo command then runs in a container of the provisioned image's ID as `dev`, mapped to the
+//! They run in a build image, as the CI job that drives the engine from a container does. The
+//! check provisions the image for this run with `xtask/ci/provision.sh`, the script the isolated
+//! run uses, from a clone of the worktree's committed `HEAD`. It starts from the local image
+//! [`TOOLCHAIN_IMAGE`] names, which already has the pinned toolchain, such as the dev container
+//! image, after checking that the image starts from the layers of the base image the commit
+//! pins and that its `rustc` reports the toolchain the commit pins. It provisions from that
+//! image's ID, not its tag. It never pulls an image or downloads a tool: it installs the system
+//! packages and the remote engine client from the image's own package repository, or from the
+//! input cache, and fetches the locked crates from the configured source only. Each cargo
+//! command then runs in a container of the provisioned image's ID as `dev`, mapped to the
 //! engine's user, with no network, the committed Rust channel with no automatic toolchain
 //! install, the worktree mounted read-only, the worktree's `target/hermetic` mounted
 //! read-write, so the harness's run storage is the worktree's own, and a build cache volume.
-//! Only the harness's containers get the engine's socket. Without the flag they run with the
-//! host's cargo.
+//! Only the harness's containers get the engine's socket. A command that must write part of the
+//! worktree or reach the network says so with an [`Access`]. [`Cargo::Host`] runs them with the
+//! host's cargo instead.
 //!
 //! Each run writes a new provisioning log named after its run ID, with every provisioning
 //! command and its output, the `rustc` probe and the target volume's creation included, the
@@ -36,6 +39,9 @@
 //! the cargo containers, the `rustc` probe, the provisioning container, the image, the volume,
 //! and the engine service it started when it returns, containers first.
 
+#[path = "../../../xtask/src/run/ownership.rs"]
+mod ownership;
+
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -49,9 +55,63 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::engine::{logged, output, podman};
-use crate::ownership;
-use crate::session;
+/// Runs a command and returns its trimmed standard output, or a description of the failure.
+///
+/// A remote engine client can fail to connect when many clients start at once. That failure
+/// happens before any request is sent, so the command is tried again, up to five times.
+///
+/// # Errors
+///
+/// The command's exit status and standard error when it fails, or why it couldn't start.
+pub fn output(command: &mut Command) -> Result<String, String> {
+    logged(command, None)
+}
+
+/// Runs a command as [`output`] does, and when `log` is given, appends to it the command, its
+/// standard output and error, and its exit status on each attempt.
+///
+/// # Errors
+///
+/// As [`output`], or why the log couldn't be written.
+pub fn logged(command: &mut Command, mut log: Option<&mut dyn Write>) -> Result<String, String> {
+    let mut attempt = 1;
+    loop {
+        let out = command
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("{command:?}: {e}"))?;
+        if let Some(log) = log.as_mut() {
+            let written = writeln!(log, "$ {command:?}")
+                .and_then(|()| log.write_all(&out.stdout))
+                .and_then(|()| log.write_all(&out.stderr))
+                .and_then(|()| writeln!(log, "[{}]", out.status))
+                .and_then(|()| log.flush());
+            written.map_err(|e| format!("the provisioning log: {e}"))?;
+        }
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if attempt == 5 || !stderr.contains("Cannot connect to Podman") {
+            let status = out.status;
+            return Err(format!(
+                "{command:?} exited with {status}: {}",
+                stderr.trim()
+            ));
+        }
+        thread::sleep(Duration::from_secs(attempt));
+        attempt += 1;
+    }
+}
+
+/// Runs `podman` with the given arguments.
+///
+/// # Errors
+///
+/// As [`output`].
+pub fn podman(args: &[&str]) -> Result<String, String> {
+    output(Command::new("podman").args(args))
+}
 
 /// Where the engine's socket is mounted in the harness's containers.
 const SOCKET: &str = "/run/podman/podman.sock";
@@ -77,7 +137,7 @@ pub enum Cargo {
     /// The host's cargo.
     Host,
     /// A container of the provisioned build image.
-    Image(Image),
+    Image(Box<Image>),
 }
 
 /// A provisioned build image and how a container of it sees the worktree and the engine.
@@ -97,11 +157,26 @@ pub struct Image {
     /// How many cargo container names the run has reserved, shared with [`Build`], which
     /// removes every one of them.
     issued: Arc<AtomicUsize>,
+    /// The worktree's root as the engine's host sees it.
+    root: PathBuf,
+    /// Where a container sees the worktree's root.
+    mount: String,
+}
+
+/// What a cargo command needs beyond the read-only worktree, the build cache, and no network.
+#[derive(Clone, Debug, Default)]
+pub struct Access {
+    /// The worktree folders, relative to its root, that the command writes.
+    pub writes: Vec<String>,
+    /// Whether the command reaches the network.
+    pub network: bool,
 }
 
 /// The engine resources, engine service, and scratch directory the check created for its build
-/// image, each removed when dropped. A resource is removed only while it carries the run's label,
-/// and stays on the cleanup list until it's removed or gone.
+/// image, each removed when dropped.
+///
+/// A resource is removed only while it carries the run's label, and stays on the cleanup list
+/// until it's removed or gone.
 #[derive(Debug, Default)]
 pub struct Build {
     id: String,
@@ -121,6 +196,7 @@ fn cargo_container(id: &str, n: impl std::fmt::Display) -> String {
 
 impl Build {
     /// The provisioning log, which the check keeps after it returns.
+    #[must_use]
     pub fn log(&self) -> Option<&Path> {
         self.log.as_deref()
     }
@@ -138,7 +214,7 @@ impl Build {
 
     /// Appends `line` to the provisioning log, if the check opened one, and reports on standard
     /// error when it can't.
-    fn note(&self, line: &str) {
+    pub fn note(&self, line: &str) {
         if let Err(e) = self.append(format!("{line}\n").as_bytes()) {
             let _ = writeln!(io::stderr(), "{e}");
         }
@@ -253,62 +329,88 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// The capabilities no container but the acceptance check's address setup container may hold.
+///
+/// Podman's default set has neither, so this names the two that reach network and mount
+/// configuration rather than listing the defaults, which an engine's configuration can change.
+pub const DENIED: [&str; 2] = ["CAP_NET_ADMIN", "CAP_SYS_ADMIN"];
+
 /// The engine options that drop each capability the acceptance inventory denies, so a container
 /// the check starts holds none of them even when the engine's default set does.
 fn dropped<'a>() -> impl Iterator<Item = &'a str> {
-    session::DENIED.iter().flat_map(|cap| ["--cap-drop", *cap])
+    DENIED.iter().flat_map(|cap| ["--cap-drop", *cap])
 }
 
 impl Cargo {
     /// A `cargo` command that runs in the check's working directory without the engine.
+    #[must_use]
     pub fn command(&self) -> Command {
-        self.cargo(false)
+        self.cargo(false, &Access::default())
     }
 
     /// A `cargo` command for the run harness, which drives the engine.
+    #[must_use]
     pub fn harness(&self) -> Command {
-        self.cargo(true)
+        self.cargo(true, &Access::default())
     }
 
-    fn cargo(&self, engine: bool) -> Command {
+    /// A `cargo` command, without the engine, that also has `access`: it writes the worktree
+    /// folders that name, and reaches the network when it asks to.
+    #[must_use]
+    pub fn with(&self, access: &Access) -> Command {
+        self.cargo(false, access)
+    }
+
+    fn cargo(&self, engine: bool, access: &Access) -> Command {
         let Self::Image(image) = self else {
             return Command::new("cargo");
         };
         // The name is reserved before the container exists, so cleanup removes it whatever
         // happens once the engine creates it.
         let n = image.issued.fetch_add(1, Ordering::SeqCst);
-        image.command(engine, &cargo_container(&image.run, n))
+        image.command(engine, &cargo_container(&image.run, n), access)
     }
 
     /// The cargo command with `engine` as [`Self::harness`] or [`Self::command`] gives it, with
     /// the container name a placeholder, for the log; it reserves no name.
-    fn shown(&self, engine: bool) -> Command {
+    #[must_use]
+    pub fn shown(&self, engine: bool) -> Command {
         match self {
             Self::Host => Command::new("cargo"),
-            Self::Image(image) => image.command(engine, &cargo_container(&image.run, "<n>")),
+            Self::Image(image) => image.command(
+                engine,
+                &cargo_container(&image.run, "<n>"),
+                &Access::default(),
+            ),
         }
     }
 }
 
 impl Image {
-    /// A `cargo` command in a container `name` of the image.
-    fn command(&self, engine: bool, name: &str) -> Command {
+    /// A `cargo` command in a container `name` of the image, with `access`.
+    fn command(&self, engine: bool, name: &str, access: &Access) -> Command {
         let mut command = Command::new("podman");
         command
             .args(["run", "--rm", "--interactive", "--pull=never"])
-            .args(["--name", name, "--label", &self.label])
-            .args([
-                "--network",
-                "none",
-                "--user",
-                "dev",
-                "--userns",
-                &self.userns,
-            ])
+            .args(["--name", name, "--label", &self.label]);
+        if !access.network {
+            command.args(["--network", "none"]);
+        }
+        command
+            .args(["--user", "dev", "--userns", &self.userns])
             .args(["--workdir", &self.workdir])
             .args(dropped());
         for volume in &self.volumes {
             command.args(["--volume", volume]);
+        }
+        for folder in &access.writes {
+            let folder = folder.trim_matches('/');
+            let host = folder
+                .split('/')
+                .fold(self.root.clone(), |dir, part| dir.join(part));
+            command
+                .arg("--volume")
+                .arg(format!("{}:{}/{folder}", host.display(), self.mount));
         }
         if engine {
             command
@@ -341,25 +443,34 @@ struct Worktree {
     hermetic: PathBuf,
 }
 
-/// The build image for the worktree that holds the current directory, as [`image`] gives it,
-/// and what the check created for it. Everything the check needs from the machine is checked
-/// before the first engine command.
+/// Provisions the build image for the worktree that holds `dir`, where cargo commands run.
+///
+/// It gives the [`Cargo`] that runs each command in the image, and the [`Build`] that holds what
+/// the check created for it. Everything the check needs from the machine is checked before the
+/// first engine command. The provisioning log, a new `provision-<run ID>.log`, goes to the
+/// folder `kept`, or, without one, to the worktree's `target/acceptance/<run ID>/`.
+///
+/// # Errors
+///
+/// What the machine lacks, or why provisioning or an engine command failed.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads its configuration from its own command line and environment; a Unix \
               socket path must stay short, so the engine service's socket lives in the system's \
               temporary directory, as the CI job's does"
 )]
-pub fn build_image(kept: Option<&Path>) -> Result<(Cargo, Build), String> {
-    let cwd = env::current_dir().map_err(|e| e.to_string())?;
+pub fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), String> {
+    let cwd = dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     let root = cwd.ancestors().find(|p| p.join(".git").exists());
-    let root = root.ok_or("the current directory is not in a worktree")?;
+    let root = root.ok_or_else(|| format!("{} is not in a worktree", dir.display()))?;
     let toolchain = env::var(TOOLCHAIN_IMAGE)
         .ok()
         .filter(|image| !image.is_empty())
         .ok_or_else(|| {
             format!(
-                "--build-image needs {TOOLCHAIN_IMAGE} to name a local image with the Rust \
+                "the build image needs {TOOLCHAIN_IMAGE} to name a local image with the Rust \
                  toolchain rust-toolchain.toml pins, such as the dev container image built from \
                  .devcontainer/Containerfile; the check downloads no toolchain"
             )
@@ -405,14 +516,6 @@ pub fn build_image(kept: Option<&Path>) -> Result<(Cargo, Build), String> {
     let _ = writeln!(io::stderr(), "Provisioning log: {}", host(&log).display());
     build.log = Some(host(&log));
     let cargo = image(&worktree, &scratch, &toolchain, &sources, &mut build)?;
-    for (role, command) in [
-        ("pack validator", cargo.shown(false)),
-        ("run harness", cargo.shown(true)),
-    ] {
-        let line = format!("The {role} runs: {command:?}");
-        let _ = writeln!(io::stderr(), "{line}");
-        build.note(&line);
-    }
     Ok((cargo, build))
 }
 
@@ -481,7 +584,7 @@ fn image(
         let _ = writeln!(io::stderr(), "{line}");
         build.note(&line);
     }
-    Ok(Cargo::Image(Image {
+    Ok(Cargo::Image(Box::new(Image {
         id,
         channel,
         label,
@@ -495,7 +598,9 @@ fn image(
         socket,
         run: build.id.clone(),
         issued: Arc::clone(&build.cargo),
-    }))
+        root: worktree.root.clone(),
+        mount,
+    })))
 }
 
 /// The commit or tree `rev` names in the repository at `dir`.
@@ -524,7 +629,7 @@ impl Sources {
     fn new(cache: Option<&OsStr>, config: Option<OsString>) -> Result<Self, String> {
         let Some(cache) = cache else {
             let config = PathBuf::from(config.ok_or(
-                "--build-image fetches the locked crates only from a configured source: set \
+                "the build image fetches the locked crates only from a configured source: set \
                  DOUBLE_CARGO_CONFIG to a Cargo settings file that names it, or \
                  DOUBLE_INPUT_CACHE to a filled input cache",
             )?);

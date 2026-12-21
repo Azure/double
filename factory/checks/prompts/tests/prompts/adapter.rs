@@ -86,12 +86,12 @@ pub(crate) fn rejected_acceptance_keeps_its_exit_status() {
     assert!(usage.stderr.contains("suite"), "{}", usage.stderr);
 }
 
-/// The service build's acceptance and replay commands, and the version update's acceptance
-/// command, pass contract 13, so the acceptance check runs
-/// its cargo commands in the pinned build image. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a
-/// run on an earlier contract, or pinned to a workflow whose commands pass no contract, keeps the
-/// host's cargo unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the
-/// check runs.
+/// Every workflow command that runs acceptance passes contract 13, so the acceptance check runs
+/// its cargo commands in the pinned build image: the service build's acceptance and replay, the
+/// docs workflow's replay, and the version update's acceptance command, which the evaluation
+/// fixture stands in for. `DOUBLE_ACCEPTANCE_HOST_CARGO=1` opts out, and a run on an earlier
+/// contract, or pinned to a workflow whose commands pass no contract, keeps the host's cargo
+/// unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in. Setting both fails before the check runs.
 pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
     let tree = Tree::new("adapter-image");
     let suite = script_acceptance(&tree, 0, &fixture("run-acceptance"));
@@ -113,12 +113,17 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
             tree.write("acceptance", &fixture("run-acceptance")),
         ),
     ];
-    for (path, step, record) in [
+    for (file, step, record) in [
         (WORKFLOW, "run-acceptance", "args"),
         (WORKFLOW, "replay-demonstrations", "replay-args"),
+        (
+            "factory/workflows/service-docs.yaml",
+            "replay-demonstrations",
+            "replay-args",
+        ),
         (VERSION_UPDATE, "exercise-candidate", "args"),
     ] {
-        let text = fs::read_to_string(repo().join(path)).unwrap();
+        let text = fs::read_to_string(repo().join(file)).unwrap();
         let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
         let command = workflow["steps"]
             .as_vec()
@@ -160,22 +165,35 @@ pub(crate) fn workflow_runs_acceptance_cargo_in_the_build_image() {
             let _ = fs::remove_file(&record);
             let ran = tree.prompts_env(&args, vars);
             let Some(image) = image else {
-                assert_eq!(ran.code, Some(2), "{step} with {vars:?}: {}", ran.stderr);
-                assert!(
-                    ran.stderr.contains("DOUBLE_ACCEPTANCE_HOST_CARGO=1 and DOUBLE_ACCEPTANCE_BUILD_IMAGE=1 are both set"),
-                    "{step} with {vars:?}: {}",
+                assert_eq!(
+                    ran.code,
+                    Some(2),
+                    "{file} {step} with {vars:?}: {}",
                     ran.stderr
                 );
-                assert!(!record.exists(), "{step} with {vars:?} ran acceptance");
+                assert!(
+                    ran.stderr.contains("DOUBLE_ACCEPTANCE_HOST_CARGO=1 and DOUBLE_ACCEPTANCE_BUILD_IMAGE=1 are both set"),
+                    "{file} {step} with {vars:?}: {}",
+                    ran.stderr
+                );
+                assert!(
+                    !record.exists(),
+                    "{file} {step} with {vars:?} ran acceptance"
+                );
                 continue;
             };
-            assert_eq!(ran.code, Some(0), "{step} with {vars:?}: {}", ran.stderr);
+            assert_eq!(
+                ran.code,
+                Some(0),
+                "{file} {step} with {vars:?}: {}",
+                ran.stderr
+            );
             let recorded: Vec<String> =
                 serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
             assert_eq!(
                 recorded.iter().any(|arg| arg == "--build-image"),
                 image,
-                "{step} {args:?} with {vars:?} ran acceptance {recorded:?}"
+                "{file} {step} {args:?} with {vars:?} ran acceptance {recorded:?}"
             );
         }
     }

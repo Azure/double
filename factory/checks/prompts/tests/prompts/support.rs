@@ -1,4 +1,7 @@
 //! A private copy of the repository files the check reads, the step fixtures, and CLI runs.
+use crate::engine::{
+    ENGINE, LOG, PINS, STAND_IN_IMAGE, STATE, TOOLCHAIN, commands, committed_pins,
+};
 use serde_json::Value;
 use std::{
     cell::OnceCell,
@@ -110,11 +113,16 @@ impl Checked {
 pub(crate) struct Tree {
     pub(crate) root: PathBuf,
     acceptance_bin: OnceCell<PathBuf>,
+    /// The folder of the stand-in engine and host cargo, and the settings that reach them.
+    engine: OnceCell<(PathBuf, Vec<(&'static str, OsString)>)>,
 }
 
 impl Drop for Tree {
     fn drop(&mut self) {
         if let Some(bin) = self.acceptance_bin.get() {
+            let _ = fs::remove_dir_all(bin);
+        }
+        if let Some((bin, _)) = self.engine.get() {
             let _ = fs::remove_dir_all(bin);
         }
         let _ = fs::remove_dir_all(&self.root);
@@ -134,6 +142,7 @@ impl Tree {
         let tree = Self {
             root,
             acceptance_bin: OnceCell::new(),
+            engine: OnceCell::new(),
         };
         for file in FILES {
             let to = tree.work().join(file);
@@ -198,6 +207,92 @@ impl Tree {
         fs::hard_link(executable, bin.join(name)).unwrap();
     }
 
+    /// Puts this test binary first on the tree's `PATH` as the stand-in engine, `podman`, and as
+    /// a host `cargo` that records each run and fails, and gives every later `prompts` run the
+    /// stand-in toolchain image, Cargo settings, and a remote stand-in engine. The tree's copy
+    /// commits `rust-toolchain.toml` and `xtask/ci/azure-linux-image` from this repository, so
+    /// the image's labels name the pins the copy commits.
+    pub(crate) fn install_engine(&self) {
+        let executable = env::current_exe().unwrap();
+        let bin = executable.with_file_name(format!(
+            "{}-engine",
+            self.root.file_name().unwrap().to_string_lossy()
+        ));
+        fs::create_dir(&bin).unwrap();
+        for name in ["podman", "cargo"] {
+            let link = bin.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            fs::hard_link(&executable, link).unwrap();
+        }
+        for file in ["rust-toolchain.toml", "xtask/ci/azure-linux-image"] {
+            let to = self.work().join(file);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(repo().join(file), to).unwrap();
+        }
+        let settings = self.root.join("cargo-config.toml");
+        fs::write(
+            &settings,
+            "[source.crates-io]\nreplace-with = \"configured\"\n\n[source.configured]\n\
+             registry = \"sparse+https://packages.example.test/index/\"\n",
+        )
+        .unwrap();
+        let vars = vec![
+            (TOOLCHAIN, OsString::from(STAND_IN_IMAGE)),
+            ("DOUBLE_CARGO_CONFIG", settings.into_os_string()),
+            (ENGINE, OsString::from("remote")),
+            (LOG, self.root.join("engine.log").into_os_string()),
+            (STATE, self.root.join("engine-state").into_os_string()),
+            (PINS, OsString::from(committed_pins(&repo()))),
+        ];
+        self.engine.set((bin, vars)).unwrap();
+    }
+
+    /// Makes the copy a Git repository, if it isn't one, and commits everything in it, since the
+    /// build image is provisioned from the worktree's `HEAD`.
+    pub(crate) fn commit_all(&self) {
+        let work = self.work();
+        for args in [
+            &["init", "--quiet"][..],
+            &["add", "--all"],
+            &[
+                "commit",
+                "--quiet",
+                "--no-verify",
+                "--allow-empty",
+                "--message",
+                "Copy",
+            ],
+        ] {
+            let out = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Factory Test",
+                    "-c",
+                    "user.email=test@example.com",
+                ])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .current_dir(&work)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    /// The commands the stand-in engine and host cargo recorded since the tree installed them.
+    pub(crate) fn engine_commands(&self) -> Vec<Vec<String>> {
+        commands(&self.root.join("engine.log"))
+    }
+
     /// `PATH` with this tree's private tools before anything built beside `prompts`.
     #[expect(
         clippy::disallowed_methods,
@@ -205,10 +300,43 @@ impl Tree {
     )]
     pub(crate) fn path(&self) -> OsString {
         let prompts = Path::new(env!("CARGO_BIN_EXE_prompts")).parent().unwrap();
-        let mut dirs: Vec<_> = self.acceptance_bin.get().cloned().into_iter().collect();
+        let mut dirs: Vec<_> = self
+            .engine
+            .get()
+            .map(|(bin, _)| bin.clone())
+            .into_iter()
+            .collect();
+        dirs.extend(self.acceptance_bin.get().cloned());
         dirs.push(prompts.to_path_buf());
         dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
         env::join_paths(dirs).unwrap()
+    }
+
+    /// Gives `command` this tree's `PATH` and build image settings. A tree that installed the
+    /// stand-in engine runs `cargo xtask coverage` in its build image. Any other tree has no
+    /// build image, so it sets `DOUBLE_PROMPTS_HOST_CARGO=1` and its checks run the coverage
+    /// stand-in workspace with the host's cargo. The acceptance check's opt-out and opt-in are
+    /// never set.
+    pub(crate) fn environment(&self, command: &mut Command) {
+        for var in [
+            "DOUBLE_ACCEPTANCE_HOST_CARGO",
+            "DOUBLE_ACCEPTANCE_BUILD_IMAGE",
+            "DOUBLE_PROMPTS_HOST_CARGO",
+            "DOUBLE_INPUT_CACHE",
+            "DOUBLE_CARGO_CONFIG",
+            TOOLCHAIN,
+        ] {
+            command.env_remove(var);
+        }
+        match self.engine.get() {
+            Some((_, settings)) => {
+                command.envs(settings.iter().map(|(name, value)| (name, value)));
+            }
+            None => {
+                command.env("DOUBLE_PROMPTS_HOST_CARGO", "1");
+            }
+        }
+        command.env("PATH", self.path());
     }
 
     /// Runs `prompts` in the copy with `args`.
@@ -217,15 +345,13 @@ impl Tree {
     }
 
     /// Runs `prompts` in the copy with `args` and the environment variables `vars`. The
-    /// acceptance check's opt-out from and opt-in to the build image are set only when `vars` sets
-    /// them.
+    /// environment is the one [`Tree::environment`] gives, with `vars` after it.
     pub(crate) fn prompts_env(&self, args: &[&str], vars: &[(&str, &str)]) -> Checked {
-        let out = Command::new(env!("CARGO_BIN_EXE_prompts"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_prompts"));
+        self.environment(&mut command);
+        let out = command
             .args(args)
             .current_dir(self.work())
-            .env("PATH", self.path())
-            .env_remove("DOUBLE_ACCEPTANCE_HOST_CARGO")
-            .env_remove("DOUBLE_ACCEPTANCE_BUILD_IMAGE")
             .envs(vars.iter().copied())
             .stdin(Stdio::null())
             .output()
@@ -355,11 +481,16 @@ pub(crate) fn scenario<'a>(scenarios: &'a mut Value, id: &str) -> &'a mut Value 
         .unwrap()
 }
 
-/// The stand-in for `cargo xtask coverage --check`: it prints the text of a `findings` file to
-/// standard error, or of a `findings-on-stdout` file to standard output, and then fails.
+/// The stand-in for `cargo xtask coverage`. With `--check` it prints the text of a `findings`
+/// file to standard error, or of a `findings-on-stdout` file to standard output, and then fails.
+/// Without it, or with `--refresh`, it writes its arguments to `docs/services/specs.json`.
 const COVERAGE_STAND_IN: &str = r#"fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    assert_eq!(args, ["coverage", "--check"]);
+    if args != ["coverage", "--check"] {
+        assert!(args == ["coverage"] || args == ["coverage", "--refresh"], "{args:?}");
+        std::fs::write("docs/services/specs.json", format!("{args:?}\n")).unwrap();
+        return;
+    }
     if let Ok(text) = std::fs::read_to_string("findings") {
         eprint!("{text}");
         std::process::exit(1);

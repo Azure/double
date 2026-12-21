@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::suite::Suite;
-use crate::toolchain::Cargo;
+use factory_build_image::Cargo;
 
 /// Checks the pack with the factory's pack validator, then traces each required scenario.
 ///

@@ -1,4 +1,5 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
+use crate::operations::Place;
 use crate::pins;
 use crate::registry::{self, Registry};
 use crate::{
@@ -670,6 +671,7 @@ pub(crate) fn owned(
     registry: &Registry,
     root: &Path,
     shared: &[String],
+    place: Place,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -721,14 +723,14 @@ pub(crate) fn owned(
             })
             .map(|file| defect("path-not-owned", file)),
     );
-    defects.extend(operations(root, commit, short));
+    defects.extend(operations(root, commit, short, place));
     defects
 }
 
-/// The findings of `cargo xtask coverage --check` at the build commit when the service has a
-/// `spec` pin there. The check runs in the working directory, so that directory must be at the
-/// build commit.
-fn operations(root: &Path, commit: &str, short: &str) -> Vec<Defect> {
+/// The findings of `cargo xtask coverage --check`, run in `place`, at the build commit when the
+/// service has a `spec` pin there. The check runs in the working directory, so that directory
+/// must be at the build commit.
+fn operations(root: &Path, commit: &str, short: &str, place: Place) -> Vec<Defect> {
     match text_at(root, commit, pins::REGISTRY) {
         Err(error) => return vec![defect("operations-check", error)],
         Ok(registry)
@@ -742,7 +744,7 @@ fn operations(root: &Path, commit: &str, short: &str) -> Vec<Defect> {
     }
     match git(root, &["rev-parse", "HEAD"]) {
         Ok(head) if String::from_utf8_lossy(&head).trim() == commit => {
-            crate::operations::build(root)
+            crate::operations::build(root, place)
         }
         Ok(head) => vec![defect(
             "operations-check",

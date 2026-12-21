@@ -99,6 +99,12 @@
 //!   unless `DOUBLE_ACCEPTANCE_BUILD_IMAGE=1` opts it in, which changes only where cargo runs.
 //!   Setting both variables exits 2.
 //!
+//!   From contract 13, `cargo xtask coverage --check`, which the build-the-fake check runs for a
+//!   service with a `spec` pin and the write-service-docs check runs for a page with an operations
+//!   table, runs inside the same build image unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, and
+//!   each finding's remedy names `prompts --xtask-coverage`, which runs the task there too. A run
+//!   on an earlier contract keeps the host's cargo and the task's own remedies.
+//!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
 //!   that routes back when no route back is active. When build-the-fake or, from contract 9,
@@ -124,6 +130,12 @@
 //!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
 //!   exits 1, as a `--details` row the matrix doesn't have prints `details-row-unknown`. Exit
 //!   status 2 is a usage or file error.
+//! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage` in the
+//!   repository that holds the working directory, inside the pinned build image unless
+//!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
+//!   `--check` writes nothing and has no network; the write mode and `--refresh` may write only
+//!   `docs/services`, and only `--refresh`, which reads the pinned specifications, reaches the
+//!   network.
 //! - `prompts --service-links DIR` checks the service folders in `DIR`, normally
 //!   `docs/services` at the top of a published stack: the registry `DIR/services.yaml` names no
 //!   service twice, each folder is a registered service's and holds its root page `README.md`,
@@ -177,7 +189,8 @@ const USAGE: &str =
        prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
                 [--contract N]
        prompts --coverage-matrix --input NAME FILE... [--details ROW]...
-       prompts --service-links DIR";
+       prompts --service-links DIR
+       prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -235,6 +248,9 @@ enum Mode {
     ServiceLinks {
         dir: PathBuf,
     },
+    XtaskCoverage {
+        flag: Option<String>,
+    },
 }
 
 #[expect(
@@ -250,11 +266,15 @@ fn arguments() -> Result<Mode, String> {
     let mut acceptance = false;
     let mut replay = false;
     let mut matrix = false;
+    let mut xtask = false;
+    let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--run-acceptance" => acceptance = true,
             "--replay-demonstrations" => replay = true,
             "--coverage-matrix" => matrix = true,
+            "--xtask-coverage" => xtask = true,
+            "--check" | "--refresh" => task_flags.push(flag),
             "--input" => {
                 let name = args.next().ok_or("`--input` needs a name and a file")?;
                 let path = args.next().ok_or("`--input` needs a name and a file")?;
@@ -275,6 +295,11 @@ fn arguments() -> Result<Mode, String> {
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
+    }
+    if xtask || !task_flags.is_empty() {
+        let modes = acceptance || replay || matrix || !flags.is_empty();
+        let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
+        return xtask_mode(xtask, task_flags, other);
     }
     let links = flags.contains_key("--service-links");
     let contract = if links {
@@ -331,6 +356,21 @@ fn arguments() -> Result<Mode, String> {
         Some(flag) => Err(format!("`{flag}` doesn't apply here")),
         None => Ok(mode),
     }
+}
+
+/// The `--xtask-coverage` mode, given with at most one of the task's `flags`, `--check` or
+/// `--refresh`, and no `other` mode, input, or value.
+fn xtask_mode(xtask: bool, mut flags: Vec<String>, other: bool) -> Result<Mode, String> {
+    if !xtask {
+        return Err("`--check` and `--refresh` apply only to `--xtask-coverage`".to_owned());
+    }
+    if other {
+        return Err("`--xtask-coverage` takes only `--check` or `--refresh`".to_owned());
+    }
+    if flags.len() > 1 {
+        return Err("give one of `--check` and `--refresh`".to_owned());
+    }
+    Ok(Mode::XtaskCoverage { flag: flags.pop() })
 }
 
 /// Reads a file as one JSON value: an unreadable file is an error, unparsable text a defect.
@@ -425,6 +465,7 @@ fn check_step(
                     &Registry::load(workflow)?,
                     &workflow::root(workflow),
                     shared,
+                    operations::place(contract),
                 ));
             }
             if contract >= 10 {
@@ -447,8 +488,8 @@ fn check_step(
             defects.extend(official::check(step, &output, workflow, contract, &input)?);
         }
         "write-service-docs" => {
-            let registry = Registry::load(workflow)?;
-            defects.extend(docs::check(&registry, &output, workflow, input));
+            let (registry, place) = (Registry::load(workflow)?, operations::place(contract));
+            defects.extend(docs::check(&registry, &output, workflow, input, place));
             defects.extend(docs::setup(&output, workflow, contract));
         }
         "publish-results" => defects.extend(late::publish(
@@ -691,6 +732,7 @@ fn main() -> ExitCode {
             contract,
         } => run::replay(&docs, &evaluation, &acceptance, contract),
         Mode::Matrix { inputs, details } => coverage_matrix(&inputs, &details),
+        Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());
             report("service-links", defects, &passed)

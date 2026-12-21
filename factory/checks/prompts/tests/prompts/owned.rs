@@ -156,7 +156,7 @@ const READ: &str = "https://learn.microsoft.com/en-us/graph/api/overview?view=gr
 /// Runs the workflow's own build-the-fake validation command on `build`, with `contract` in
 /// place of the contract the workflow passes.
 fn validate(tree: &Tree, build: &Value, contract: &str, service: &str) -> Checked {
-    validate_against(tree, build, build, contract, service)
+    validate_against(tree, build, build, contract, service, &[])
 }
 
 /// Runs the workflow's build-the-fake validation command on `build`, with scenarios that lock
@@ -167,6 +167,7 @@ fn validate_against(
     listed: &Value,
     contract: &str,
     service: &str,
+    vars: &[(&str, &str)],
 ) -> Checked {
     let mut build = build.clone();
     for entry in build["scenarios"].as_array_mut().unwrap() {
@@ -192,7 +193,7 @@ fn validate_against(
     let at = args.iter().position(|arg| arg == "--contract").unwrap();
     contract.clone_into(&mut args[at + 1]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts(&args)
+    tree.prompts_env(&args, vars)
 }
 /// The recorded Graph build changed platform files beside its own: each one outside Graph's
 /// registered paths and the workflow's shared list is a defect, and nothing else is.
@@ -245,7 +246,7 @@ fn unlisted_after(
     unlisted["scenarios"] = json!([]);
     change(&tree, &mut unlisted);
     let contract = contract.map_or_else(|| current(&tree), str::to_owned);
-    validate_against(&tree, &unlisted, &build, &contract, "graph")
+    validate_against(&tree, &unlisted, &build, &contract, "graph", &[])
 }
 
 /// Asserts that `checked` failed as an ordinary failure: exit status 1, scenarios missing, and
@@ -369,27 +370,9 @@ pub(crate) fn build_may_change_the_management_reference() {
 /// and not its own entry's other fields. A build of a pinned service also passes
 /// `cargo xtask coverage --check`.
 pub(crate) fn build_may_change_only_its_own_spec_pin() {
-    const REGISTRY: &str = "docs/services/services.yaml";
-    const SNAPSHOT: &str = "docs/services/specs.json";
     let tree = Tree::new("owned-spec-pin");
-    let (base, _) = history(&tree, &["docs/services/graph/routes.md"]);
-    let registry = fs::read_to_string(tree.work().join(REGISTRY)).unwrap();
-    let pinned = registry.replacen(
-        "      - tests/acceptance/graph/**\n",
-        "      - tests/acceptance/graph/**\n    spec:\n      name: Microsoft Graph\n",
-        1,
-    );
-    assert_ne!(
-        pinned, registry,
-        "the registry lists Graph's acceptance tests"
-    );
-    write(&tree, REGISTRY, &pinned);
-    write(
-        &tree,
-        SNAPSHOT,
-        "{\"services\": [{\"short\": \"graph\"}]}\n",
-    );
-    let own = commit(&tree.work(), "Pin Graph");
+    tree.install_engine();
+    let (base, own, pinned) = pin_graph(&tree);
     check(&tree, &base, &own, "graph").passes("build-the-fake");
 
     fs::write(
@@ -400,7 +383,7 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     let result = check(&tree, &base, &own, "graph");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert_eq!(
-        result.stderr.trim(),
+        defects(&result),
         "build-the-fake: operations-check: crates/azure-double/src/graph.rs:9 answers `GET /users`, but the pinned specification defines user_get as `GET /users/{id}`."
     );
     fs::remove_file(tree.work().join("findings")).unwrap();
@@ -410,7 +393,7 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     let result = check(&tree, &base, &own, "graph");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert_eq!(
-        result.stderr.trim(),
+        defects(&result),
         format!(
             "build-the-fake: operations-check: the working directory is at {later}, not at the build commit {own}, so `cargo xtask coverage --check` can't check the build"
         )
@@ -425,7 +408,7 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     let result = check(&tree, &base, &other_entry, "graph");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert_eq!(
-        result.stderr.trim(),
+        defects(&result),
         "build-the-fake: pin-not-owned: docs/services/specs.json: the build changes the entries of services other than graph"
     );
     write(
@@ -444,7 +427,7 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     let result = check(&tree, &base, &own_paths, "graph");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert_eq!(
-        result.stderr.trim(),
+        defects(&result),
         "build-the-fake: pin-not-owned: docs/services/services.yaml: the build changes more than the `spec` pin of graph"
     );
 
@@ -455,9 +438,50 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     let result = check(&tree, &base, &other, "graph");
     assert_eq!(result.code, Some(1), "{}", result.stderr);
     assert_eq!(
-        result.stderr.trim(),
+        defects(&result),
         "build-the-fake: pin-not-owned: docs/services/services.yaml: the build changes more than the `spec` pin of graph"
     );
+}
+
+/// The check's defect lines, without the lines that report the build image it provisioned.
+fn defects(result: &Checked) -> String {
+    result
+        .stderr
+        .lines()
+        .filter(|line| {
+            !line.starts_with("Build image run ID: ")
+                && !line.starts_with("Provisioning the build image ")
+                && !line.starts_with("Provisioning log: ")
+                && !line.starts_with("Engine socket: ")
+                && !line.starts_with("Worktree mount: ")
+                && !line.starts_with("Run storage mount: ")
+                && !line.starts_with("The coverage task runs: ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+const REGISTRY: &str = "docs/services/services.yaml";
+const SNAPSHOT: &str = "docs/services/specs.json";
+
+/// Makes the tree's copy a Git repository whose last commit, the build's, pins Graph's
+/// specification and adds Graph's snapshot entry. Returns the base, the build commit, and the
+/// pinned registry.
+pub(crate) fn pin_graph(tree: &Tree) -> (String, String, String) {
+    let (base, _) = history(tree, &["docs/services/graph/routes.md"]);
+    let registry = fs::read_to_string(tree.work().join(REGISTRY)).unwrap();
+    let pinned = registry.replacen(
+        "      - tests/acceptance/graph/**\n",
+        "      - tests/acceptance/graph/**\n    spec:\n      name: Microsoft Graph\n",
+        1,
+    );
+    assert_ne!(
+        pinned, registry,
+        "the registry lists Graph's acceptance tests"
+    );
+    write(tree, REGISTRY, &pinned);
+    write(tree, SNAPSHOT, "{\"services\": [{\"short\": \"graph\"}]}\n");
+    let own = commit(&tree.work(), "Pin Graph");
+    (base, own, pinned)
 }
 
 /// A run on a contract from before `base` returns no base, and its changed files aren't checked.
@@ -476,10 +500,23 @@ fn write(tree: &Tree, path: &str, contents: &str) {
 }
 
 fn check(tree: &Tree, base: &str, head: &str, service: &str) -> Checked {
+    check_under(tree, base, head, service, &current(tree), &[])
+}
+
+/// Runs the workflow's build-the-fake validation on the recorded build at `head` from `base`,
+/// under `contract` and with the environment variables `vars`.
+pub(crate) fn check_under(
+    tree: &Tree,
+    base: &str,
+    head: &str,
+    service: &str,
+    contract: &str,
+    vars: &[(&str, &str)],
+) -> Checked {
     let mut build = recorded();
     build["base"] = json!(base);
     build["commit"] = json!(head);
-    validate(tree, &build, &current(tree), service)
+    validate_against(tree, &build, &build, contract, service, vars)
 }
 
 fn refuses(result: &Checked, path: &str) {

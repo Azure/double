@@ -116,8 +116,8 @@ impl Walk {
 
     fn runner_command(&self) -> Command {
         let mut command = Command::new(&self.runner);
+        self.tree.environment(&mut command);
         command
-            .env("PATH", self.tree.path())
             .env("HOME", &self.tree.root)
             .env("USERPROFILE", &self.tree.root)
             .env_remove("FACTORY_RUNNER_MINUTE")
