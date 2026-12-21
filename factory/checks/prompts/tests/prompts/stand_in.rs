@@ -15,6 +15,10 @@
 //!   the script maps each step to a list of outputs, and the Nth dispatch of a step writes the
 //!   Nth output, or the last one, and reports one unit spent. It appends each order to
 //!   `<script>.log`.
+//! - Started as `<this binary> dispatch-list <script> <order>`, it is the same dispatch program
+//!   with an agent that follows the discovery prompt: it runs the `prompts --provided-operations`
+//!   command the prompt gives, if any, and records each operation it lists as a dependency of
+//!   discovery's output, taking its method, path, and source from the scope.
 //! - Given `copilot <script>` as its last arguments by `copilot-dispatch --copilot <this binary>`,
 //!   it is Copilot: it reads the work order beside its `--usage-output-file`, appends the order to
 //!   `<script>.log`, and replies with the step's next entry in the script as the dispatch
@@ -165,7 +169,61 @@ pub(crate) fn acceptance() -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap())
 }
 
-pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
+/// The `NAME: provided by SHORT` lines the prompt's `prompts --provided-operations` command prints,
+/// or none when the prompt gives no such command.
+fn listed(prompt: &str) -> Vec<(String, String)> {
+    let Some(start) = prompt.find("`prompts --provided-operations") else {
+        return Vec::new();
+    };
+    let command = &prompt[start + 1..];
+    let command = &command[..command.find('`').unwrap()];
+    let mut words = command.split_whitespace();
+    let out = Command::new(words.next().unwrap())
+        .args(words)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.rsplit_once(": provided by "))
+        .map(|(name, short)| (name.to_owned(), short.to_owned()))
+        .collect()
+}
+
+/// Records each listed operation as a dependency in `output`, as the scope gives it.
+fn follow_list(order: &Value, output: &mut Value) {
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    let scope: Value = serde_json::from_slice(
+        &fs::read(order["inputs"]["select-scope"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    let mut dependencies = Vec::new();
+    for (name, short) in listed(&prompt) {
+        let operation = scope["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|operation| operation["name"] == name.as_str())
+            .unwrap();
+        dependencies.push(json!({
+            "name": name,
+            "method": operation["method"],
+            "path": operation["path"],
+            "provided_by": short,
+            "purpose": "Answers the request the service sends for this operation",
+            "sources": [operation["source"]["location"]]
+        }));
+    }
+    output["service"] = scope["service"].clone();
+    output["dependencies"] = Value::Array(dependencies);
+}
+
+pub(crate) fn dispatch(script: &str, order: &str, follows_list: bool) -> ExitCode {
     let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
     let step = order["step"].as_str().unwrap().to_owned();
     let log = format!("{script}.log");
@@ -183,7 +241,10 @@ pub(crate) fn dispatch(script: &str, order: &str) -> ExitCode {
     drop(file);
     let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
     let outputs = script[&step].as_array().unwrap();
-    let output = &outputs[earlier.min(outputs.len() - 1)];
+    let mut output = outputs[earlier.min(outputs.len() - 1)].clone();
+    if follows_list && step == "discover-behavior" {
+        follow_list(&order, &mut output);
+    }
     fs::write(order["output"].as_str().unwrap(), output.to_string()).unwrap();
     println!("{}", json!({ "spent": 1 }));
     ExitCode::SUCCESS

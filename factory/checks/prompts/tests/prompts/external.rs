@@ -28,6 +28,33 @@ pub(crate) fn scope_with_token(provider: Option<&str>) -> Value {
     scope
 }
 
+/// The fixture scope with the operations the arm-deployments run's discovery left out, which
+/// Azure Resource Manager provides, added to its own operations.
+pub(crate) fn scope_with_arm_operations() -> Value {
+    let mut scope = fixture("select-scope");
+    scope["service"] = json!("Azure Key Vault secrets");
+    let own = scope["operations"][0].clone();
+    for (name, path) in [
+        ("Get cloud metadata", "/metadata/endpoints"),
+        ("Subscriptions_Get", "/subscriptions/{subscriptionId}"),
+        ("Subscriptions_List", "/subscriptions"),
+    ] {
+        let mut operation = own.clone();
+        operation["name"] = json!(name);
+        operation["method"] = json!("GET");
+        operation["path"] = json!(path);
+        operation["provided_by"] = json!("arm");
+        if name == "Get cloud metadata" {
+            operation["source"] = json!({
+                "location": "https://learn.microsoft.com/azure/azure-resource-manager/management/overview",
+                "retrieved_on": "2026-12-12"
+            });
+        }
+        scope["operations"].as_array_mut().unwrap().push(operation);
+    }
+    scope
+}
+
 /// The discovery fixture with the token request recorded as another service's operation.
 pub(crate) fn discovery_with_token() -> Value {
     let mut discovery = fixture("discover-behavior");
@@ -141,4 +168,38 @@ pub(crate) fn other_service_operation_needs_no_scenario() {
     scenario(&mut only, "rg-created-vs-existing")["covers"] = json!([TOKEN]);
     tree.check_with("write-and-validate-scenarios", &only, &inputs)
         .names("write-and-validate-scenarios: external-only-scenario: rg-created-vs-existing");
+}
+
+/// Discovery's prompt gets the scope's provided operations from `prompts --provided-operations`:
+/// exactly the operations that have a `provided_by`, each with the provider's short name however
+/// the scope wrote it, and `none` for a scope that has none.
+pub(crate) fn provided_operations_are_listed_for_discovery() {
+    let tree = Tree::new("provided-list");
+    let mut scope = scope_with_token(Some("Microsoft Entra ID"));
+    let mut metadata = scope["operations"][0].clone();
+    metadata["name"] = json!("Get cloud metadata");
+    metadata["provided_by"] = json!("arm");
+    scope["operations"].as_array_mut().unwrap().push(metadata);
+    let file = tree.write("scope", &scope);
+    let listed = tree.prompts(&[
+        "--provided-operations",
+        "--input",
+        "select-scope",
+        &file.display().to_string(),
+    ]);
+    assert_eq!(listed.code, Some(0), "{}", listed.stderr);
+    assert_eq!(
+        listed.stdout,
+        format!("{TOKEN}: provided by entra\nGet cloud metadata: provided by arm\n")
+    );
+
+    let own = tree.write("own", &fixture("select-scope"));
+    let none = tree.prompts(&[
+        "--provided-operations",
+        "--input",
+        "select-scope",
+        &own.display().to_string(),
+    ]);
+    assert_eq!(none.code, Some(0), "{}", none.stderr);
+    assert_eq!(none.stdout, "none\n");
 }

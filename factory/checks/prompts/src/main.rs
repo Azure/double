@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 18` to every step, and the version-update
+//!   The service-build workflow passes `--contract 19` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -162,6 +162,12 @@
 //!   `write-service-docs: provider-unregistered: OPERATION: PROVIDER` on standard error and
 //!   exits 1, as a `--details` row the matrix doesn't have prints `details-row-unknown`. Exit
 //!   status 2 is a usage or file error.
+//! - `prompts --provided-operations --input select-scope FILE` prints each scope operation that
+//!   has a `provided_by`, one per line as `NAME: provided by SHORT`, with the provider's short
+//!   name from `docs/services/services.yaml` in the working directory, or `none` when the scope
+//!   has no such operation. Discovery's prompt from contract 19 tells the agent to run it and to
+//!   record every listed operation under `external_operations` or `dependencies`. Exit status 2
+//!   is a usage or file error.
 //! - `prompts --xtask-coverage [--check | --refresh]` runs `cargo xtask coverage`, for a
 //!   maintainer rather than an agent's step, in the repository that holds the working directory, inside the pinned build image unless
 //!   `DOUBLE_PROMPTS_HOST_CARGO=1` opts out, prints what it prints, and exits with its status.
@@ -189,6 +195,7 @@ mod official;
 mod operations;
 mod pins;
 mod proof;
+mod provided;
 mod question;
 mod record;
 mod registry;
@@ -225,6 +232,7 @@ const USAGE: &str =
        prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
                 [--contract N]
        prompts --coverage-matrix [--contract N] --input NAME FILE... [--details ROW]...
+       prompts --provided-operations --input select-scope FILE
        prompts --service-links DIR
        prompts --xtask-coverage [--check | --refresh]";
 
@@ -243,8 +251,9 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
     }
 }
 
-/// The newest step contract this check knows.
-const CURRENT: u8 = trailers::FROM;
+/// The newest step contract this check knows. Contract 19 adds the list of provided operations
+/// to discovery's prompt.
+const CURRENT: u8 = 19;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -282,6 +291,9 @@ enum Mode {
         details: Vec<String>,
         contract: u8,
     },
+    Provided {
+        scope: PathBuf,
+    },
     ServiceLinks {
         dir: PathBuf,
     },
@@ -300,9 +312,7 @@ fn arguments() -> Result<Mode, String> {
     let mut inputs = Vec::new();
     let mut shared = Vec::new();
     let mut details = Vec::new();
-    let mut acceptance = false;
-    let mut replay = false;
-    let mut matrix = false;
+    let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
     let mut xtask = false;
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
@@ -310,6 +320,7 @@ fn arguments() -> Result<Mode, String> {
             "--run-acceptance" => acceptance = true,
             "--replay-demonstrations" => replay = true,
             "--coverage-matrix" => matrix = true,
+            "--provided-operations" => provided = true,
             "--xtask-coverage" => xtask = true,
             "--check" | "--refresh" => task_flags.push(flag),
             "--input" => {
@@ -334,7 +345,7 @@ fn arguments() -> Result<Mode, String> {
         }
     }
     if xtask || !task_flags.is_empty() {
-        let modes = acceptance || replay || matrix || !flags.is_empty();
+        let modes = acceptance || replay || matrix || provided || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
         return xtask_mode(xtask, task_flags, other);
     }
@@ -345,7 +356,7 @@ fn arguments() -> Result<Mode, String> {
         contract(flags.remove("--contract"))?
     };
     let mut take = |flag: &str| flags.remove(flag).ok_or(format!("`{flag}` is required"));
-    if (acceptance || replay || matrix || links) && !shared.is_empty() {
+    if (acceptance || replay || matrix || provided || links) && !shared.is_empty() {
         return Err("`--shared` applies only to a step check".to_owned());
     }
     if !matrix && !details.is_empty() {
@@ -357,6 +368,8 @@ fn arguments() -> Result<Mode, String> {
             details,
             contract,
         }
+    } else if provided {
+        provided_mode(&inputs)?
     } else if links {
         Mode::ServiceLinks {
             dir: take("--service-links")?.into(),
@@ -386,6 +399,16 @@ fn arguments() -> Result<Mode, String> {
     match flags.keys().next() {
         Some(flag) => Err(format!("`{flag}` doesn't apply here")),
         None => Ok(mode),
+    }
+}
+
+/// The `--provided-operations` mode, given only the `select-scope` input.
+fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
+    match inputs {
+        [(name, scope)] if name == "select-scope" => Ok(Mode::Provided {
+            scope: scope.clone(),
+        }),
+        _ => Err("`--provided-operations` needs `--input select-scope FILE`".to_owned()),
     }
 }
 
@@ -801,6 +824,17 @@ fn coverage_matrix(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Prints the scope operations another service provides, from the `select-scope` input.
+fn provided_operations(scope: &Path) -> Result<ExitCode, String> {
+    let scope = read_json(scope)?.map_err(|error| format!("select-scope: {error}"))?;
+    let registry = Registry::read(Path::new(registry::PATH))?;
+    io::stdout()
+        .lock()
+        .write_all(provided::list(&scope, &registry).as_bytes())
+        .map_err(|error| format!("cannot write the list: {error}"))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
 /// missing, otherwise 1.
@@ -854,6 +888,7 @@ fn main() -> ExitCode {
             details,
             contract,
         } => coverage_matrix(&inputs, &details, contract),
+        Mode::Provided { scope } => provided_operations(&scope),
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());
