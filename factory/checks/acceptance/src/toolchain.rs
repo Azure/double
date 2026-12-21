@@ -19,7 +19,9 @@
 //!
 //! Each run writes a new provisioning log named after its run ID, with every provisioning
 //! command and its output, the engine socket, the worktree mounts, both resolved cargo
-//! commands, and what cleanup removed.
+//! commands, and what cleanup removed. The check records each resource for cleanup before the
+//! engine command that creates it runs, so a failure after the engine created it, writing the
+//! log included, still removes it.
 //!
 //! The check names its engine resources and checks their ownership as the run harness does,
 //! with a run ID that no other client of the engine shares. Every resource, the cargo
@@ -100,22 +102,46 @@ impl Build {
         self.log.as_deref()
     }
 
-    /// Appends `line` to the provisioning log, if the check opened one.
-    fn note(&self, line: &str) {
-        let Some(log) = &self.log else { return };
-        let appended = fs::OpenOptions::new()
+    /// Appends `bytes` to the provisioning log, if the check opened one. The log is opened for
+    /// each append and never created again, so a log that is gone fails the append.
+    fn append(&self, bytes: &[u8]) -> Result<(), String> {
+        let Some(log) = &self.log else { return Ok(()) };
+        fs::OpenOptions::new()
             .append(true)
             .open(log)
-            .and_then(|mut file| writeln!(file, "{line}"));
-        if let Err(e) = appended {
-            let _ = writeln!(io::stderr(), "{}: {e}", log.display());
+            .and_then(|mut file| file.write_all(bytes))
+            .map_err(|e| format!("the provisioning log {}: {e}", log.display()))
+    }
+
+    /// Appends `line` to the provisioning log, if the check opened one, and reports on standard
+    /// error when it can't.
+    fn note(&self, line: &str) {
+        if let Err(e) = self.append(format!("{line}\n").as_bytes()) {
+            let _ = writeln!(io::stderr(), "{e}");
         }
     }
 
-    /// Records the `kind` resource `name` that the check just created, and fails unless it
+    /// Runs `podman` with `args`, and appends the command, its output, and its exit status to
+    /// the provisioning log.
+    fn step(&self, args: &[&str]) -> Result<String, String> {
+        let mut record = Vec::new();
+        let out = logged(Command::new("podman").args(args), Some(&mut record));
+        let kept = self.append(&record);
+        let out = out?;
+        kept?;
+        Ok(out)
+    }
+
+    /// Records the `kind` resource `name` for cleanup before the engine command that creates it
+    /// runs. Cleanup takes a resource that doesn't exist as gone, and removes one only while it
     /// carries the run's label.
-    fn created(&mut self, kind: &'static str, name: &str) -> Result<(), String> {
+    fn track(&mut self, kind: &'static str, name: &str) {
         self.resources.push((kind, name.to_owned()));
+    }
+
+    /// Fails unless the `kind` resource `name` that the check just created carries the run's
+    /// label.
+    fn created(&self, kind: &'static str, name: &str) -> Result<(), String> {
         if ownership::owned("podman", LABEL, &self.id, kind, name)? {
             Ok(())
         } else {
@@ -309,16 +335,14 @@ pub fn build_image(kept: Option<&Path>) -> Result<(Cargo, Build), String> {
     };
     let dir = log.parent().unwrap_or(Path::new(""));
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut file = fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .append(true)
         .create_new(true)
         .open(&log)
         .map_err(|e| format!("{}: {e}", log.display()))?;
     let _ = writeln!(io::stderr(), "Provisioning log: {}", host(&log).display());
     build.log = Some(host(&log));
-    let cargo = image(
-        &worktree, &scratch, &toolchain, &sources, &mut build, &mut file,
-    )?;
+    let cargo = image(&worktree, &scratch, &toolchain, &sources, &mut build)?;
     for (role, command) in [
         ("pack validator", cargo.command()),
         ("run harness", cargo.harness()),
@@ -362,7 +386,6 @@ fn image(
     toolchain: &str,
     sources: &Sources,
     build: &mut Build,
-    log: &mut File,
 ) -> Result<Cargo, String> {
     let mount = mount(&worktree.root)?;
     let mut workdir = mount.clone();
@@ -377,9 +400,10 @@ fn image(
         format!("Engine socket: {socket}, {which}, mounted only in the run harness's containers");
     let _ = writeln!(io::stderr(), "{line}");
     build.note(&line);
-    let (id, channel, user) = provision(&worktree.root, scratch, toolchain, sources, build, log)?;
+    let (id, channel, user) = provision(&worktree.root, scratch, toolchain, sources, build)?;
     let label = format!("{LABEL}={}", build.id);
     let volume = ownership::resource_name(&build.id, "volume", "acceptance-target")?;
+    build.track("volume", &volume);
     podman(&["volume", "create", "--label", &label, &volume])?;
     build.created("volume", &volume)?;
     for line in [
@@ -422,8 +446,9 @@ fn revision(dir: &Path, rev: &str) -> Result<String, String> {
 /// Where provisioning gets its packages, as the isolated run takes them: the input cache that
 /// `DOUBLE_INPUT_CACHE` names, mounted read-only at `/input-cache`, or the Cargo settings file
 /// that `DOUBLE_CARGO_CONFIG` names, read once and copied in as the `dev` user's, so
-/// `cargo fetch` reads the machine's configured package source. One of them is required, so no
-/// crate comes from a registry the machine didn't configure.
+/// `cargo fetch` reads the machine's configured package source. One of them is required, and
+/// the settings must replace crates.io with a source they define, so no crate comes from a
+/// registry the machine didn't configure.
 #[derive(Debug, Default)]
 struct Sources {
     cache: Option<String>,
@@ -440,6 +465,14 @@ impl Sources {
                  DOUBLE_INPUT_CACHE to a filled input cache",
             )?);
             let text = fs::read(&config).map_err(|e| format!("{}: {e}", config.display()))?;
+            replaced(&text).map_err(|why| {
+                format!(
+                    "{}: {why}, so cargo would fetch from crates.io; --build-image fetches the \
+                     locked crates only from the source that `[source.crates-io] replace-with` \
+                     names and the file defines",
+                    config.display()
+                )
+            })?;
             return Ok(Self {
                 cache: None,
                 config: Some(text),
@@ -472,6 +505,35 @@ impl Sources {
             (None, None) => Vec::new(),
         }
     }
+}
+
+/// Fails unless the Cargo settings `text` replace crates.io, through `[source.crates-io]
+/// replace-with`, with a source they define by its location.
+fn replaced(text: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(text).map_err(|e| format!("it isn't text: {e}"))?;
+    let table: toml::Table = text
+        .parse()
+        .map_err(|e| format!("it isn't Cargo settings: {e}"))?;
+    let sources = table.get("source").and_then(toml::Value::as_table);
+    let name = sources
+        .and_then(|sources| sources.get("crates-io"))
+        .and_then(|crates_io| crates_io.get("replace-with"))
+        .and_then(toml::Value::as_str)
+        .ok_or("it doesn't replace crates.io")?;
+    let defined = sources
+        .and_then(|sources| sources.get(name))
+        .and_then(toml::Value::as_table)
+        .is_some_and(|source| {
+            ["registry", "directory", "local-registry", "git"]
+                .iter()
+                .any(|key| source.get(*key).and_then(toml::Value::as_str).is_some())
+        });
+    if name == "crates-io" || !defined {
+        return Err(format!(
+            "it replaces crates.io with the source {name}, which it doesn't define"
+        ));
+    }
+    Ok(())
 }
 
 /// A clone of the worktree's `HEAD` in `scratch`, with its commit and tree.
@@ -605,14 +667,15 @@ fn toolchain_image(
 /// container reaches only the image's package repository and the configured crate source. The
 /// tag names the inputs, the toolchain image, the commit's tree, and the package source, and the
 /// run ID. Each engine command of the provisioning, with its output and exit status, is appended
-/// to `log`, so a successful provisioning leaves a record of what each step fetched and from where.
+/// to the provisioning log, so a successful provisioning leaves a record of what each step
+/// fetched and from where. The container and the image are recorded for cleanup before the
+/// commands that create them run.
 fn provision(
     root: &Path,
     scratch: &Path,
     toolchain: &str,
     sources: &Sources,
     build: &mut Build,
-    log: &mut File,
 ) -> Result<(String, String, (String, String)), String> {
     let (checkout, commit, tree) = checkout(root, scratch)?;
     let (verified, channel) = toolchain_image(toolchain, &checkout, &commit, &build.id)?;
@@ -627,7 +690,6 @@ fn provision(
         io::stderr(),
         "Provisioning the build image {tag} at {commit} from {toolchain}, image {verified}"
     );
-    let mut step = |args: &[&str]| logged(Command::new("podman").args(args), Some(&mut *log));
     let name = ownership::resource_name(&build.id, "container", "acceptance-provision")?;
     let label = format!("{LABEL}={}", build.id);
     let mut run = vec![
@@ -645,9 +707,10 @@ fn provision(
         run.extend(["--volume", volume]);
     }
     run.extend([verified.as_str(), "sleep", "infinity"]);
-    step(&run)?;
+    build.track("container", &name);
+    build.step(&run)?;
     build.created("container", &name)?;
-    step(&["cp", &checkout.to_string_lossy(), &format!("{name}:/build")])?;
+    build.step(&["cp", &checkout.to_string_lossy(), &format!("{name}:/build")])?;
     let script = "/build/xtask/ci/provision.sh";
     let dev = [
         "--user",
@@ -664,21 +727,21 @@ fn provision(
     } else {
         "PORTAL=false"
     };
-    step(&["exec", "--env", portal, &name, "bash", script, "system"])?;
+    build.step(&["exec", "--env", portal, &name, "bash", script, "system"])?;
     if let Some(text) = &sources.config {
         // The copy holds the text the key names, whatever the settings file holds by now.
         let config = scratch.join("config.toml");
         fs::write(&config, text).map_err(|e| format!("{}: {e}", config.display()))?;
         let settings = "/home/dev/.cargo/config.toml";
-        step(&[
+        build.step(&[
             "cp",
             &config.to_string_lossy(),
             &format!("{name}:{settings}"),
         ])?;
-        step(&["exec", &name, "chown", "dev:dev", settings])?;
+        build.step(&["exec", &name, "chown", "dev:dev", settings])?;
     }
-    step(&["exec", &name, "bash", script, "engine-client"])?;
-    step(
+    build.step(&["exec", &name, "bash", script, "engine-client"])?;
+    build.step(
         &[
             &["exec", "--env", "PORTAL=false"][..],
             &dev,
@@ -686,9 +749,10 @@ fn provision(
         ]
         .concat(),
     )?;
-    let uid = step(&["exec", &name, "id", "-u", "dev"])?;
-    let gid = step(&["exec", &name, "id", "-g", "dev"])?;
-    let committed = step(&["commit", "--change", &format!("LABEL {label}"), &name, &tag])?;
+    let uid = build.step(&["exec", &name, "id", "-u", "dev"])?;
+    let gid = build.step(&["exec", &name, "id", "-g", "dev"])?;
+    build.track("image", &tag);
+    let committed = build.step(&["commit", "--change", &format!("LABEL {label}"), &name, &tag])?;
     build.created("image", &tag)?;
     if build.remove("container", &name)? {
         build.note(&format!("cleanup: removed the container {name}"));

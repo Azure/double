@@ -20,7 +20,9 @@
 //! image each provisioning container really started from. With `BUILD_IMAGE_TEST_EDIT` set, the
 //! `system` step rewrites the Cargo settings file it names, as an edit during provisioning would.
 //! It keeps the text of the Cargo settings copied into the provisioning container, and `commit`
-//! prints [`PROVISIONED`] as the committed image's ID. Copied as `cargo`
+//! prints [`PROVISIONED`] as the committed image's ID. With `BUILD_IMAGE_TEST_BREAK` set to a
+//! command and a folder, the stand-in turns each provisioning log in that folder into a folder
+//! once that command has succeeded, so the check's next write to the log fails. Copied as `cargo`
 //! ahead of every other directory on `PATH`, it records that the host's cargo ran and fails.
 #![expect(
     clippy::unwrap_used,
@@ -104,6 +106,8 @@ const MOVED: &str = "sha256:moved";
 const EDIT: &str = "BUILD_IMAGE_TEST_EDIT";
 /// The ID the stand-in engine gives the committed image.
 const PROVISIONED: &str = "sha256:provisioned";
+/// `run` or `commit`, a tab, and the folder whose provisioning logs break once that command ran.
+const BREAK: &str = "BUILD_IMAGE_TEST_BREAK";
 
 #[expect(
     clippy::disallowed_methods,
@@ -144,6 +148,9 @@ fn main() -> ExitCode {
         a_refused_replay_setup_runs_no_engine_command,
         the_log_shows_the_mounts_socket_and_cleanup,
         settings_edited_during_provisioning_dont_reach_the_image,
+        a_log_write_failure_still_removes_what_was_created,
+        settings_that_keep_crates_io_are_refused,
+        the_crates_step_refuses_settings_that_keep_crates_io,
     ];
     tests.extend(unix_only());
     let mut failed = Vec::new();
@@ -256,6 +263,7 @@ fn podman(args: &[String]) -> ExitCode {
         ["commit", "--change", change, _, tag] => {
             created("image", tag, change.strip_prefix("LABEL ").unwrap());
             println!("{PROVISIONED}");
+            break_logs("commit");
             ExitCode::SUCCESS
         }
         ["exec", ..] if env::var_os(SCRIPTS).is_some() => contained(&words),
@@ -305,7 +313,33 @@ fn provisioning(args: &[String], words: &[&str]) -> ExitCode {
             fs::write(Path::new(&dir).join("cache"), cache).unwrap();
         }
     }
+    break_logs("run");
     ExitCode::SUCCESS
+}
+
+/// When [`BREAK`] names `command`, turns each provisioning log in the folder it names into a
+/// folder, so the check can no longer append to it. Where the check holds the log open, the
+/// replacement may not take, and its writes then still succeed.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness owns its environment, arguments, and scratch directories"
+)]
+fn break_logs(command: &str) {
+    let Ok(target) = env::var(BREAK) else { return };
+    let (at, dir) = target.split_once('\t').unwrap();
+    if at != command {
+        return;
+    }
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("provision-")
+            && path.extension() == Some(OsStr::new("log"))
+            && path.is_file()
+        {
+            let _ = fs::remove_file(&path).and_then(|()| fs::create_dir(&path));
+        }
+    }
 }
 
 /// The file where the stand-in engine keeps the label of its `kind` resource `name`.
@@ -674,6 +708,7 @@ impl StandIns {
             .env_remove(LABELS)
             .env_remove(MOVE)
             .env_remove(EDIT)
+            .env_remove(BREAK)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove(TOOLCHAIN)
@@ -1157,7 +1192,12 @@ fn the_image_tag_follows_the_provisioning_inputs(stand_ins: &StandIns) {
     assert_eq!(first.0, second.0);
     assert_ne!(first.1, second.1);
     let other = stand_ins.dir.join("other.toml");
-    fs::write(&other, "[net]\nretry = 5\n").unwrap();
+    fs::write(
+        &other,
+        "[source.crates-io]\nreplace-with = \"other\"\n\n[source.other]\n\
+         registry = \"sparse+https://other.example.test/index/\"\n",
+    )
+    .unwrap();
     let elsewhere = tag(&stand_ins.check_with(
         "remote",
         "",
@@ -1754,8 +1794,8 @@ fn the_log_shows_the_mounts_socket_and_cleanup(stand_ins: &StandIns) {
 /// keyed the image by, even when the file changes while provisioning runs.
 fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns) {
     let settings = stand_ins.dir.join("edited.toml");
-    let original = "[net]\nretry = 3\n";
-    fs::write(&settings, original).unwrap();
+    let original = fs::read_to_string(stand_ins.settings()).unwrap();
+    fs::write(&settings, &original).unwrap();
     let checked = stand_ins.check_with(
         "remote",
         "",
@@ -1769,4 +1809,133 @@ fn settings_edited_during_provisioning_dont_reach_the_image(stand_ins: &StandIns
     assert_ne!(fs::read_to_string(&settings).unwrap(), original);
     let record = stand_ins.dir.join("engine").join("record");
     assert_eq!(fs::read_to_string(record.join("config")).unwrap(), original);
+}
+
+/// A failure to write the provisioning log after the engine created the provisioning container,
+/// or committed the image, still removes what was created: each is recorded for cleanup before
+/// the command that creates it runs.
+fn a_log_write_failure_still_removes_what_was_created(stand_ins: &StandIns) {
+    for at in ["run", "commit"] {
+        let kept = fresh(stand_ins, "broken-log");
+        let report = kept.join("report.json");
+        let settings = stand_ins.settings();
+        let target = format!("{at}\t{}", kept.display());
+        let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+        command.env(ENGINE, "remote").env(SERVICE, "");
+        let vars = [
+            (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+            ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+            (BREAK, OsStr::new(&target)),
+        ];
+        let checked = stand_ins.run_suite(command, &vars, &stand_ins.suite, report.as_os_str());
+        assert!(
+            checked.stderr.contains("the provisioning log")
+                && checked.starting(&["run", "--rm"]).is_empty(),
+            "a log write failure after {at} didn't stop the check:\n{}",
+            checked.stderr
+        );
+        let engine = stand_ins.dir.join("engine");
+        for kind in ["container", "image", "volume"] {
+            let left: Vec<_> = fs::read_dir(engine.join(kind))
+                .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+                .unwrap_or_default();
+            assert!(
+                left.is_empty(),
+                "after a log write failure at {at}, the {kind}s {left:?} are left:\n{}",
+                checked.stderr
+            );
+        }
+    }
+}
+
+/// Cargo settings that don't replace crates.io with a source they define are refused before any
+/// engine command, so no provisioning step runs and no registry is reached.
+fn settings_that_keep_crates_io_are_refused(stand_ins: &StandIns) {
+    for (case, text) in [
+        ("no replacement", "[net]\nretry = 5\n"),
+        (
+            "an undefined replacement",
+            "[source.crates-io]\nreplace-with = \"mirror\"\n",
+        ),
+        (
+            "a replacement with no location",
+            "[source.crates-io]\nreplace-with = \"mirror\"\n\n[source.mirror]\n",
+        ),
+        (
+            "crates.io as its own replacement",
+            "[source.crates-io]\nreplace-with = \"crates-io\"\n",
+        ),
+    ] {
+        let dir = scripted(stand_ins);
+        let settings = stand_ins.dir.join("incomplete.toml");
+        fs::write(&settings, text).unwrap();
+        let checked =
+            stand_ins.check_scripts(&dir, &[("DOUBLE_CARGO_CONFIG", settings.as_os_str())]);
+        assert_eq!(checked.code, Some(2), "{case}: {}", checked.stderr);
+        assert!(
+            checked.stderr.contains("replace-with"),
+            "{case}: {}",
+            checked.stderr
+        );
+        assert!(
+            checked.commands.is_empty(),
+            "{case}: the engine ran {:?}",
+            checked.commands
+        );
+        let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
+        assert_eq!(reached, "", "{case}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// `provision.sh crates` without an input cache fetches only when dev's Cargo settings replace
+/// crates.io with a source they define; otherwise it fails before cargo can reach crates.io.
+fn the_crates_step_refuses_settings_that_keep_crates_io(stand_ins: &StandIns) {
+    let revision = |rev: &str| {
+        let out = Command::new("git")
+            .current_dir(&stand_ins.root)
+            .args(["rev-parse", rev])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let (commit, tree) = (revision("HEAD"), revision("HEAD^{tree}"));
+    let configured = fs::read_to_string(stand_ins.settings()).unwrap();
+    for (text, fetches) in [
+        (None, false),
+        (Some("[net]\nretry = 5\n"), false),
+        (
+            Some("[source.crates-io]\nreplace-with = \"mirror\"\n"),
+            false,
+        ),
+        (Some(configured.as_str()), true),
+    ] {
+        let dir = scripted(stand_ins);
+        if let Some(text) = text {
+            fs::create_dir_all(dir.join("home/.cargo")).unwrap();
+            fs::write(dir.join("home/.cargo/config.toml"), text).unwrap();
+        }
+        let status = Command::new(bash())
+            .arg("-c")
+            .arg(STEP)
+            .args(["step", "crates", &commit, &tree])
+            .env("STEP", "crates")
+            .env("STUBS", dir.join("stubs"))
+            .env("SOURCES", dir.join("sources"))
+            .env("STAND_IN_BUILD", &stand_ins.root)
+            .env("STAND_IN_HOME", dir.join("home"))
+            .env("STAND_IN_CACHE", "")
+            .env("PORTAL", "false")
+            .status()
+            .unwrap();
+        let reached = fs::read_to_string(dir.join("sources")).unwrap_or_default();
+        if fetches {
+            assert!(status.success(), "{text:?}");
+            assert_eq!(reached, format!("crates\t{CONFIGURED}\n"), "{text:?}");
+        } else {
+            assert!(!status.success(), "{text:?} was accepted");
+            assert_eq!(reached, "", "{text:?} reached a registry");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

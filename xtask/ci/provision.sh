@@ -5,7 +5,9 @@
 #   packages <commit> <tree> Installs the tools and the locked packages. Runs as dev in /build.
 #   crates <commit> <tree>   Fetches the locked crates with the toolchain the image already has,
 #                            and downloads no tool. Fails when the image lacks the toolchain
-#                            that rust-toolchain.toml pins. Runs as dev in /build.
+#                            that rust-toolchain.toml pins, or, without an input cache, when
+#                            dev's Cargo settings don't replace crates.io with a source they
+#                            define. Runs as dev in /build.
 #   fill-system              Downloads the system packages to /out for `cargo xtask input-cache`.
 #                            Runs as root in a fresh container of the pinned image.
 #   engine-client            Installs the remote engine client, named podman, for a container
@@ -242,8 +244,37 @@ installed_toolchain() {
     fi
 }
 
+# Fails unless dev's Cargo settings replace crates.io, through `[source.crates-io] replace-with`,
+# with a source they define by its location, so `cargo fetch` reaches only that source and never
+# falls back to crates.io.
+configured_source() {
+    local config=$HOME/.cargo/config.toml replacement
+    if [[ -f $config ]]; then
+        replacement=$(awk '
+            /^[[:space:]]*\[/ { section = $0; gsub(/[][[:space:]"]/, "", section); next }
+            /^[[:space:]]*(#|$)/ { next }
+            {
+                key = $0; sub(/[[:space:]]*=.*/, "", key); gsub(/[[:space:]"]/, "", key)
+                value = $0; sub(/^[^=]*=[[:space:]]*/, "", value); sub(/[[:space:]]*(#.*)?$/, "", value)
+                if (section == "source.crates-io" && key == "replace-with" && value ~ /^["\047][^"\047]+["\047]$/) {
+                    name = substr(value, 2, length(value) - 2)
+                }
+                if (key ~ /^(registry|directory|local-registry|git)$/ && value ~ /^["\047]/) {
+                    located[section] = 1
+                }
+            }
+            END { if (name != "" && name != "crates-io" && located["source." name]) print name }
+        ' "$config")
+    fi
+    if [[ -z ${replacement:-} ]]; then
+        echo "The Cargo settings don't replace crates.io with a source they define, so cargo fetch would reach crates.io. Name the source with [source.crates-io] replace-with, or use an input cache." >&2
+        exit 1
+    fi
+}
+
 # Installs the tools and fetches the locked packages, or with `crates` as $3, only fetches the
-# locked crates with the toolchain the image has.
+# locked crates with the toolchain the image has, from the input cache or the source dev's Cargo
+# settings name.
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
     export PATH="$HOME/.cargo/bin:$PATH"
@@ -257,6 +288,7 @@ provision_packages() {
         # rustup installs no toolchain or component the image lacks.
         export RUSTUP_AUTO_INSTALL=0
         installed_toolchain
+        [[ -d $cache ]] || configured_source
         cargo fetch --locked
     else
         # The offline run includes the portal-assets step and the portal tests, which need the
