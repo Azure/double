@@ -118,7 +118,7 @@ impl Agents {
                 });
                 org.tokens
                     .entry(token)
-                    .or_insert_with(|| Grant::new(Holder::Job, seconds));
+                    .or_insert_with(|| Grant::new(Holder::Job(request), seconds));
                 Ok(Some((request, body)))
             });
         match message {
