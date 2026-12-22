@@ -5,6 +5,7 @@
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
 //! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
+//! `<this binary> noisy <expected> <actual>` is a check program that prints a long log on failure.
 //! A plain test harness lets one binary play both parts.
 #![expect(
     clippy::unwrap_used,
@@ -253,6 +254,14 @@ const TESTS: &[harness::Test] = &[
         repair::repair_prompt_quotes_check_output_as_data,
     ),
     (
+        "repair_prompt_keeps_the_end_of_a_long_check_output",
+        repair::repair_prompt_keeps_the_end_of_a_long_check_output,
+    ),
+    (
+        "repair_prompt_carries_the_check_findings",
+        repair::repair_prompt_carries_the_check_findings,
+    ),
+    (
         "committed_work_without_its_list_is_asked_again",
         repair::committed_work_without_its_list_is_asked_again,
     ),
@@ -430,6 +439,11 @@ fn main() -> ExitCode {
         && mode == "listed"
     {
         return stand_in::listed(expected, actual);
+    }
+    if let [mode, expected, actual] = args.as_slice()
+        && mode == "noisy"
+    {
+        return stand_in::noisy(expected, actual);
     }
     if let [mode, file] = args.as_slice()
         && mode == "heartbeat"

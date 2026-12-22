@@ -3,7 +3,7 @@
 use crate::interruption::interrupt_build;
 use crate::support::{BUILD, PLAN, Scratch, commit_all, head, text};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fmt::Write as _, fs};
 
 /// A plan step, a build step, and a review step whose failure sends the work back to build.
 const REVIEWED: &str = r#"
@@ -290,6 +290,148 @@ pub(crate) fn repair_prompt_quotes_check_output_as_data() {
             && intro.contains("assigned role"),
         "the prompt does not frame the quote as data:\n{intro}"
     );
+}
+
+/// One build step with two attempts whose check, `noisy`, prints `check-stderr.txt` from the
+/// working directory on standard error when it rejects the output.
+const NOISY: &str = r#"
+name: flow
+inputs: [scope]
+required_checks: [scenarios]
+start: build
+steps:
+  - id: build
+    kind: agent
+    agent: Rowan
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [noisy, noisy, build.json, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: build }
+    limits: { attempts: 2, minutes: 5, spending: 5 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// The most bytes of one output stream a repair task quotes.
+const DETAIL: usize = 4096;
+
+/// Setup lines, longer than `DETAIL` on their own, such as a check prints while it provisions a
+/// build image before it runs the build.
+fn setup_lines() -> String {
+    let mut lines = String::new();
+    for n in 1..=100 {
+        writeln!(
+            lines,
+            "Setup {n:03}: podman run --rm --network none --volume /cache/{n:03}:/cache \
+             build-image"
+        )
+        .unwrap();
+    }
+    lines
+}
+
+/// Runs `NOISY` with a check whose standard error is `stderr`, and whose first build attempt it
+/// rejects. Returns the bytes of the prompt the second attempt received and the first attempt's
+/// repair task.
+fn second_prompt_after(test: &str, stderr: &str) -> (Vec<u8>, Value) {
+    let scratch = Scratch::new(test);
+    fs::write(scratch.work.join("flow.yaml"), NOISY).unwrap();
+    fs::write(scratch.work.join("check-stderr.txt"), stderr).unwrap();
+    let dir = scratch.root.join("checks");
+    fs::create_dir_all(&dir).unwrap();
+    let name = format!("noisy{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(std::env::current_exe().unwrap(), dir.join(name)).unwrap();
+    scratch.use_checks(&dir);
+    scratch.prompt("build", "Build `{input:scope}`.\n");
+    scratch.answers(&json!({
+        "build": [{ "output": "{\"build\": 0}\n", "spent": 1 }, { "output": BUILD, "spent": 1 }],
+    }));
+    let out = scratch.start(test, "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    let orders = scratch.dispatches();
+    let prompt = fs::read(orders[1]["prompt"].as_str().unwrap()).unwrap();
+    let repair = scratch.status(test)["repairs"][0].clone();
+    (prompt, repair)
+}
+
+/// Asserts that the prompt's repair section quotes at most `DETAIL` bytes of the check's output,
+/// besides the command line and the section's own text.
+fn assert_bounded(prompt: &str, repair: &Value) {
+    let section = &prompt[prompt.find(SECTION).expect(prompt)..];
+    let actual = repair["actual"].as_str().unwrap();
+    let command = actual.lines().next().unwrap();
+    assert!(
+        actual.len() <= command.len() + DETAIL + 100,
+        "the repair task keeps {} bytes:\n{actual}",
+        actual.len()
+    );
+    assert!(
+        section.len() <= 2 * command.len() + DETAIL + 1024,
+        "the repair section is {} bytes:\n{section}",
+        section.len()
+    );
+}
+
+/// A check that prints a long setup log before its verdict still has its verdict quoted. The
+/// repair task keeps the end of the output, where the errors are, says how much of its start it
+/// left out, and cuts only between characters, even when a character straddles the limit.
+pub(crate) fn repair_prompt_keeps_the_end_of_a_long_check_output() {
+    let setup = setup_lines();
+    let error = "error[E0425]: cannot find value `widget` in this scope\n --> src/main.rs:3:5\n\
+                 error: could not compile `widgets` (bin \"widgets\") due to 1 previous error";
+    // After the three-byte character, exactly two bytes fewer than `DETAIL`, so the limit falls
+    // inside it.
+    let filler = "cleanup: ".repeat(DETAIL / 9);
+    let filler = &filler[..DETAIL - 2 - error.len() - 1];
+    let after = format!("{filler}\n{error}");
+    assert_eq!(after.len(), DETAIL - 2);
+    let stderr = format!("{setup}\u{20ac}{after}\n");
+    let (prompt, repair) = second_prompt_after("long-check-output", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    assert!(!prompt.contains('\u{fffd}'), "{prompt}");
+    for line in error.lines() {
+        assert!(prompt.contains(line), "the prompt lacks {line:?}:\n{prompt}");
+    }
+    let marker = format!(
+        "[{} earlier bytes of standard error omitted]",
+        setup.len() + 3
+    );
+    assert!(prompt.contains(&marker), "the prompt lacks {marker:?}:\n{prompt}");
+    assert!(
+        !prompt.contains("Setup 001:") && !prompt.contains('\u{20ac}'),
+        "the prompt keeps the start of the output:\n{prompt}"
+    );
+    assert!(prompt.contains(&after), "{prompt}");
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check that reports its findings, one `step: code: detail` line each, after a long setup log
+/// has each finding quoted in the next attempt's prompt.
+pub(crate) fn repair_prompt_carries_the_check_findings() {
+    let setup = setup_lines();
+    let findings = [
+        "build: locked-not-implemented: widgets-lifecycle",
+        "build: operations-check: tests/widgets.rs:79 has a `// covers: widgets Widgets_Get` \
+         marker, but no route of widgets names that operation.",
+        "build: package-failed: cargo test -p widgets",
+    ];
+    let stderr = format!("{setup}{}\n", findings.join("\n"));
+    let (prompt, repair) = second_prompt_after("check-findings", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    for finding in findings {
+        assert!(
+            prompt.contains(finding),
+            "the prompt lacks {finding:?}:\n{prompt}"
+        );
+    }
+    assert!(
+        prompt.contains("earlier bytes of standard error omitted]"),
+        "{prompt}"
+    );
+    assert_bounded(&prompt, &repair);
 }
 
 /// One build step whose check exits 3 when the output's `items` list is empty, which opts in to
