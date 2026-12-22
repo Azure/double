@@ -25,6 +25,10 @@ const PREFIXES: [&str; 6] = [
     "UNLICENSE",
 ];
 
+/// File names, compared in uppercase, that end with one of these name a license file too, as in
+/// `MIT-LICENSE` and `Apache-LICENSE`.
+const SUFFIXES: [&str; 2] = ["-LICENSE", "-LICENCE"];
+
 /// One license or notice text and the heading that says where it came from.
 #[derive(Debug)]
 pub struct Text {
@@ -108,8 +112,16 @@ impl Overrides {
     }
 }
 
+/// Folders, compared in lowercase, that hold nothing a program links, so a license file in one
+/// doesn't apply to the program.
+const SKIPPED_FOLDERS: [&str; 7] = [
+    "benches", "examples", "fixtures", "target", "test", "testdata", "tests",
+];
+
 /// Returns the texts for `krate`: the license and notice files it ships, or
-/// its override when it ships none.
+/// its override when it ships none, followed by those its subfolders hold for
+/// parts of the crate. A file in a subfolder doesn't license the whole crate,
+/// so it never stands in for the crate's own text.
 ///
 /// # Errors
 ///
@@ -118,10 +130,17 @@ impl Overrides {
 /// can't be read as UTF-8 text.
 pub fn for_crate(krate: &Crate, overrides: &mut Overrides) -> Result<Vec<Text>, String> {
     let id = format!("{} {}", krate.name, krate.version);
-    let shipped = shipped(krate).map_err(|error| format!("{id}: {error}"))?;
+    let failed = |error: Box<dyn Error>| format!("{id}: {error}");
+    let own = own_files(krate).map_err(failed)?;
+    let nested = nested_files(&krate.directory, &own).map_err(failed)?;
+    let mut shipped = read(krate, own).map_err(failed)?;
+    let nested = read(krate, nested).map_err(failed)?;
     match (shipped.is_empty(), overrides.take(krate)) {
-        (false, None) => Ok(shipped),
-        (true, Some(text)) => Ok(vec![text]),
+        (false, None) => {
+            shipped.extend(nested);
+            Ok(shipped)
+        }
+        (true, Some(text)) => Ok([text].into_iter().chain(nested).collect()),
         (true, None) => Err(format!(
             "{id} ships no license text: its published source has no {}* file and no \
              license-file. Add a reviewed entry with the license text and its source URL \
@@ -135,9 +154,15 @@ pub fn for_crate(krate: &Crate, overrides: &mut Overrides) -> Result<Vec<Text>, 
     }
 }
 
-/// Reads the license and notice files in the crate's source directory, in
-/// file name order. Empty files don't count.
-fn shipped(krate: &Crate) -> Result<Vec<Text>, Box<dyn Error>> {
+fn named_as_license(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    PREFIXES.iter().any(|prefix| upper.starts_with(prefix))
+        || SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
+}
+
+/// The license and notice files in the crate's root folder, and its
+/// `license-file`.
+fn own_files(krate: &Crate) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut files = BTreeSet::new();
     if let Some(file) = &krate.license_file {
         files.insert(file.replace('\\', "/"));
@@ -145,11 +170,49 @@ fn shipped(krate: &Crate) -> Result<Vec<Text>, Box<dyn Error>> {
     for entry in fs::read_dir(&krate.directory)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let upper = name.to_ascii_uppercase();
-        if entry.file_type()?.is_file() && PREFIXES.iter().any(|prefix| upper.starts_with(prefix)) {
+        if entry.file_type()?.is_file() && named_as_license(&name) {
             files.insert(name);
         }
     }
+    Ok(files)
+}
+
+/// The license and notice files in the subfolders of `root` that aren't in
+/// `own`, as paths relative to `root`. The search leaves out hidden folders,
+/// [`SKIPPED_FOLDERS`], folders that are another package, and Rust source
+/// files such as `license.rs`.
+fn nested_files(root: &Path, own: &BTreeSet<String>) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut files = BTreeSet::new();
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(root.join(&folder))? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if !name.starts_with('.')
+                    && !SKIPPED_FOLDERS.contains(&name.to_ascii_lowercase().as_str())
+                    && !entry.path().join("Cargo.toml").is_file()
+                {
+                    folders.push(format!("{folder}{name}/"));
+                }
+            } else if kind.is_file()
+                && !folder.is_empty()
+                && named_as_license(&name)
+                && !name.to_ascii_lowercase().ends_with(".rs")
+            {
+                let path = format!("{folder}{name}");
+                if !own.contains(&path) {
+                    files.insert(path);
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Reads `files` of the crate, in path order. Empty files don't count.
+fn read(krate: &Crate, files: BTreeSet<String>) -> Result<Vec<Text>, Box<dyn Error>> {
     let mut texts = Vec::new();
     for file in files {
         let bytes = fs::read(krate.directory.join(&file))

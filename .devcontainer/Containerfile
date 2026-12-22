@@ -1,7 +1,8 @@
 # The Azure Double development environment on Azure Linux 4, run as the dev account.
 #
 # Building this image is the provisioning step: it downloads the system packages
-# from the Azure Linux package repositories, the Rust toolchain, and cargo-deny.
+# from the Azure Linux package repositories, the Rust toolchain with its Windows target and that
+# target's MinGW-w64 libraries, and cargo-deny.
 # Fetching crates and the advisory database into Cargo's home is the only other
 # step that uses the network. The workspace checks then run with the network off.
 #
@@ -19,6 +20,10 @@ LABEL org.azure.double.base="${AZURE_LINUX_IMAGE}" org.azure.double.toolchain="$
 # cargo xtask dev-container-pins checks that these pins match xtask/ci/prepare.sh.
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+# The SHA-256 of rust-mingw-<RUST_TOOLCHAIN>-x86_64-pc-windows-gnu.tar.xz for the toolchain in
+# rust-toolchain.toml. Update it with the toolchain, from the .sha256 file Rust publishes beside the
+# archive; the build fails while it names another toolchain's archive.
+ARG RUST_MINGW_SHA256=57952de9d26e918229a67875aac81729e18932592af6c21a2de1224594da63a6
 ARG CARGO_DENY_VERSION=0.22.3
 # Set to false to skip installing cargo-deny, which takes minutes to compile. The portal checks in CI
 # skip it, because they never run cargo deny.
@@ -29,10 +34,15 @@ ARG CARGO_REGISTRY_MIRROR=
 
 # The base image defines no PATH, so the image sets the whole search path.
 ENV PATH=/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# cargo xtask factory-windows builds the factory programs for Windows here. The toolchain's own
+# rust-lld links them with the MinGW-w64 libraries that the step installing Rust adds, so the image
+# needs no MinGW-w64 linker. link-self-contained makes rustc pass those libraries to rust-lld.
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=rust-lld \
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-self-contained=yes"
 
 # The workspace directory belongs to dev, so a volume mounted there does too.
 RUN : "${RUST_TOOLCHAIN:?pass the build arguments that xtask/ci/build-args.sh prints}" \
-    && tdnf install -y ca-certificates curl gcc git glibc-devel jq shadow-utils util-linux-script \
+    && tdnf install -y ca-certificates curl gcc git glibc-devel jq shadow-utils tar util-linux-script xz \
     && tdnf clean all \
     && useradd --create-home --uid 1000 --shell /bin/bash dev \
     && install -d -o dev -g dev /workspaces /workspaces/double
@@ -53,7 +63,18 @@ RUN mkdir -p .cargo/registry .cargo/advisory-dbs \
     && chmod +x rustup-init \
     && ./rustup-init -y --no-modify-path --profile minimal \
         --default-toolchain "$RUST_TOOLCHAIN" --component clippy --component rustfmt \
+        --component llvm-tools --target x86_64-pc-windows-gnu \
     && rm rustup-init \
+    && mingw="rust-mingw-${RUST_TOOLCHAIN}-x86_64-pc-windows-gnu.tar.xz" \
+    && curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --remote-name \
+        "https://static.rust-lang.org/dist/$mingw" \
+    && echo "${RUST_MINGW_SHA256}  $mingw" | sha256sum --check --strict \
+    && sysroot="$(rustc --print sysroot)" \
+    && tar -xJf "$mingw" --strip-components=7 --wildcards \
+        -C "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained" '*/self-contained/*.a' \
+    && rm "$mingw" \
+    && ln -s "$sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-ar" \
+        .cargo/bin/x86_64-w64-mingw32-dlltool \
     && if [ "$INSTALL_CARGO_DENY" = true ]; then \
         cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked; \
     fi \

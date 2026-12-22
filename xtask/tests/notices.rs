@@ -313,6 +313,52 @@ fn declared_license_file_ships_under_its_path() {
     );
 }
 
+/// A license file can end in `LICENSE` instead of starting with it, as the file names in
+/// `yaml-rust2` do.
+#[test]
+fn license_file_named_with_a_license_suffix_ships() {
+    let run = Run::new("license-suffix");
+
+    assert_success(&run.notices("complete", &[]));
+
+    let notices = run.read_notices("complete");
+    assert!(
+        notices.contains(
+            "--- MIT-LICENSE ---\n\n\
+             MIT License, for the transitive-dependency fixture, in a file that ends in LICENSE.\n"
+        ),
+        "the file named with a license suffix is missing:\n{notices}"
+    );
+}
+
+/// A crate can ship the license of some of its data beside that data, as `regex-syntax` does for
+/// its Unicode tables. Source files, test data and other packages in the folder don't count.
+#[test]
+fn license_file_in_a_subfolder_ships() {
+    let run = Run::new("license-subfolder");
+
+    assert_success(&run.notices("complete", &[]));
+
+    let notices = run.read_notices("complete");
+    assert!(
+        notices.contains(
+            "--- src/tables/LICENSE-TABLES ---\n\n\
+             Terms for the tables that the licensed-dependency fixture keeps in a subfolder.\n"
+        ),
+        "the license file in a subfolder is missing:\n{notices}"
+    );
+    for unexpected in [
+        "src/license.rs",
+        "tests/fixtures/LICENSE",
+        "nested-package/LICENSE",
+    ] {
+        assert!(
+            !notices.contains(unexpected),
+            "{unexpected} isn't a license of the crate:\n{notices}"
+        );
+    }
+}
+
 #[test]
 fn only_normal_dependencies_of_the_release_package_ship() {
     let run = Run::new("shipped");
@@ -336,6 +382,85 @@ fn only_normal_dependencies_of_the_release_package_ship() {
          only a development dependency turns on, and a dependency of another target \
          don't:\n{notices}"
     );
+}
+
+/// `--package` and `--target` select other builds, as `cargo xtask factory-windows` does for the
+/// Windows factory programs: the crates the package links on the named target ship with their
+/// license texts, and the release's other notices and targets don't.
+#[test]
+fn selected_packages_and_targets_list_the_crates_they_link() {
+    let run = Run::new("selection");
+    let output = run.root.join("windows-notices.txt");
+    let output_arg = output.to_str().expect("the run directory is valid UTF-8");
+
+    assert_success(&run.notices(
+        "complete",
+        &[
+            "--package",
+            "azure-double",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--output",
+            output_arg,
+        ],
+    ));
+
+    let notices = fs::read_to_string(&output).expect("the selected notices are written");
+    for expected in [
+        "Each Rust crate below is linked by at least one build of azure-double for \
+         x86_64-pc-windows-gnu.",
+        "windows-only-dependency 0.1.0\nLicense: MIT\n",
+        "Copyright (c) The windows-only-dependency authors",
+        "Copyright (c) The licensed-dependency authors",
+    ] {
+        assert!(
+            notices.contains(expected),
+            "missing {expected:?}:\n{notices}"
+        );
+    }
+    for unexpected in ["musl-only-dependency", "Example Web Font", "Rich Felker"] {
+        assert!(
+            !notices.contains(unexpected),
+            "lists {unexpected:?}:\n{notices}"
+        );
+    }
+    assert!(
+        !run.path("complete").join(NOTICES).exists(),
+        "the release notices were written"
+    );
+}
+
+#[test]
+fn selection_without_an_output_or_with_check_is_refused() {
+    let run = Run::new("selection-usage");
+
+    for args in [
+        &[
+            "--package",
+            "azure-double",
+            "--target",
+            "x86_64-pc-windows-gnu",
+        ][..],
+        &["--package", "azure-double", "--output", "out.txt"],
+        &[
+            "--check",
+            "--package",
+            "azure-double",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--output",
+            "out.txt",
+        ],
+    ] {
+        let output = run.notices("complete", args);
+
+        assert!(!output.status.success(), "{args:?} succeeded");
+        assert!(
+            stderr(&output).contains("Usage:"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    }
 }
 
 #[test]
