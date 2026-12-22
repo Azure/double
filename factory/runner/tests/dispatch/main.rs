@@ -46,6 +46,14 @@ const TESTS: &[harness::Test] = &[
         "dispatch_renders_the_step_check",
         run::dispatch_renders_the_step_check,
     ),
+    (
+        "agent_without_a_definition_gets_the_draft_check",
+        run::agent_without_a_definition_gets_the_draft_check,
+    ),
+    (
+        "rejected_agent_definition_fails_the_dispatch",
+        run::rejected_agent_definition_fails_the_dispatch,
+    ),
     #[cfg(unix)]
     (
         "rendered_check_survives_a_shell",
@@ -320,6 +328,18 @@ const TESTS: &[harness::Test] = &[
     (
         "agent_runs_the_step_check_on_its_draft",
         shipped::agent_runs_the_step_check_on_its_draft,
+    ),
+    (
+        "agent_with_a_shell_gets_the_draft_check",
+        shipped::agent_with_a_shell_gets_the_draft_check,
+    ),
+    (
+        "agent_without_a_shell_gets_no_draft_check",
+        shipped::agent_without_a_shell_gets_no_draft_check,
+    ),
+    (
+        "reply_without_a_draft_check_still_fails_the_step_check",
+        shipped::reply_without_a_draft_check_still_fails_the_step_check,
     ),
     (
         "target_base_notes_do_not_repeat_the_crate_step",

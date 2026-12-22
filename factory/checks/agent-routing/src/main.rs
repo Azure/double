@@ -2,6 +2,7 @@
 //!
 //! The check prints one JSON report and exits nonzero when it finds a problem.
 
+use factory_runner::agent;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::env;
@@ -12,12 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 const USAGE: &str = "usage: agent-routing --agents <directory> --table <file> --hooks <directory>";
-
-/// Built-in Copilot tool groups an agent definition can grant.
-const TOOLS: [&str; 5] = ["read", "search", "edit", "shell", "web"];
-
-/// Front matter fields an agent definition can set.
-const FIELDS: [&str; 2] = ["description", "tools"];
 
 #[derive(Debug)]
 struct Problem {
@@ -88,67 +83,14 @@ fn plugin_name(agents: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("{} has no name", manifest.display()))
 }
 
-fn unquote(value: &str) -> &str {
-    let value = value.trim();
-    value
-        .strip_prefix('"')
-        .and_then(|inner| inner.strip_suffix('"'))
-        .unwrap_or(value)
-}
-
-/// Checks the front matter of one definition and returns its description.
+/// Checks the front matter of one definition with the runner's reader and returns its
+/// description.
 fn definition(name: &str, text: &str, report: &mut Report) -> String {
-    let front = text
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .map_or("", |(front, _)| front);
-    let mut description = String::new();
-    let mut tools = None;
-    for line in front.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        if line.starts_with(char::is_whitespace) {
-            continue;
-        }
-        match key {
-            "description" => unquote(value).clone_into(&mut description),
-            "tools" => tools = Some(value.trim()),
-            _ => report.problem(
-                "field",
-                name,
-                format!(
-                    "{name} sets {key}; agent definitions set only {}",
-                    FIELDS.join(" and ")
-                ),
-            ),
-        }
+    let definition = agent::read(name, text);
+    for problem in definition.problems {
+        report.problem(problem.kind, name, problem.message);
     }
-    let list = tools.and_then(|list| list.strip_prefix('[')?.strip_suffix(']'));
-    let Some(list) = list else {
-        report.problem(
-            "tools",
-            name,
-            format!("{name} must list its tools, such as tools: [read, search]"),
-        );
-        return description;
-    };
-    for tool in list.split(',').map(unquote).filter(|tool| !tool.is_empty()) {
-        if !TOOLS.contains(&tool) {
-            report.problem(
-                "tools",
-                name,
-                format!(
-                    "{name} grants {tool}; grants are limited to {}",
-                    TOOLS.join(", ")
-                ),
-            );
-        }
-    }
-    if description.is_empty() {
-        report.problem("field", name, format!("{name} has no description"));
-    }
-    description
+    definition.description
 }
 
 /// Reads each `*.agent.md` file and returns its description by agent type.

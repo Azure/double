@@ -728,6 +728,7 @@ dependencies = [
 name = "factory-agent-routing"
 version = "0.1.0"
 dependencies = [
+ "factory-runner",
  "serde_json",
 ]
 
