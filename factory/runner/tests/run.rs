@@ -2149,8 +2149,9 @@ fn a_failure_asks_its_target_for_new_work_on_a_later_walk() {
 /// A prompt template keeps, from each section, the part the run's own workflow routes: the
 /// first part when one of the step's branches takes the section's pointer, and the `else` part
 /// otherwise, without the marker lines. A section that no `end if` closes, a section opened
-/// inside another, a second `else` in one section, or an opening marker without its closing
-/// `-->` stops the dispatch and names the lines.
+/// inside another, a second `else` in one section, an opening, dividing, or closing marker
+/// without its closing `-->`, or a marker line of none of those forms stops the dispatch and
+/// names the lines.
 #[test]
 fn a_prompt_keeps_the_sections_its_workflow_routes() {
     let s = Scratch::new("prompt-sections");
@@ -2202,6 +2203,23 @@ fn a_prompt_keeps_the_sections_its_workflow_routes() {
             "Scope.\n<!-- if branch /outcome_needed\nHold.\n",
             "line 2 has `<!-- if branch /outcome_needed`, an opening marker without its closing \
              ` -->`",
+        ),
+        (
+            "unfinished-else",
+            "<!-- if input scope -->\nScope.\n<!-- else\nNo scope.\n<!-- end if -->\n",
+            "line 3 has `<!-- else`, a dividing marker without its closing ` -->`",
+        ),
+        (
+            "unfinished-end",
+            "<!-- if input scope -->\nScope.\n<!-- end if\nDone.\n<!-- if input scope -->\n\
+             Again.\n<!-- end if -->\n",
+            "line 3 has `<!-- end if`, a closing marker without its closing ` -->`",
+        ),
+        (
+            "misspelled",
+            "<!-- if input scope -->\nScope.\n<!-- end -->\nDone.\n",
+            "line 3 has `<!-- end -->`, a section marker that is none of \
+             `<!-- if CONDITION -->`, `<!-- else -->`, and `<!-- end if -->`",
         ),
     ] {
         fs::write(prompts.join("choose.md"), template).unwrap();
