@@ -36,7 +36,7 @@ When the run ends:
 
 ## Send the request
 
-Start a coding agent, such as GitHub Copilot CLI or Claude Code, at the root of a checkout of this repository. Paste the request, with your own issue number and scope. The agent does the work that the rest of this page describes: it writes the inputs, runs the factory, and files and posts what the request names. Ask it for the input folder, the state folder, and the run ID, which you need to check its work.
+Start a coding agent, such as GitHub Copilot CLI, at the root of a checkout of this repository. Paste the request, with your own issue number and scope. The agent does the work that the rest of this page describes: it writes the inputs, runs the factory, and files and posts what the request names. Ask it for the input folder, the state folder, and the run ID, which you need to check its work.
 
 The machine needs these, because the agent uses them:
 
@@ -149,7 +149,7 @@ The example run failed at `build-the-fake` after the step used its attempt limit
 
 The code it built registers the released agent and runs the script step, and is in [draft pull request #568](https://github.com/Azure/double/pull/568). Its five released-agent tests pass on one arm64 Mac with the commits replayed onto `main`. CI skips them, and the factory's acceptance step never ran. The step failed because the service's registered paths had no acceptance folder ([#565](https://github.com/Azure/double/issues/565)). The run also found two other factory defects: a check that matches a generated value inside unrelated text ([#566](https://github.com/Azure/double/issues/566)), and failures on an arm64 Mac ([#567](https://github.com/Azure/double/issues/567)).
 
-`runner summary` for the run, with the actions taken after it ended:
+The block below is an excerpt of `runner summary` for the run. It leaves out the three `runner act` commands and the matching list of actions after the run ended. Those actions replayed the run's commits onto `main`. The [run's account on #394](https://github.com/Azure/double/issues/394#issuecomment-7934453746) has the full summary.
 
 ```markdown
 ### Workflow run `azure-devops-agent-1`
@@ -158,27 +158,8 @@ Commands, in the order they ran:
 
 1. Started the run at 2026-12-22T00:59:18Z:
    `runner run --state STATE --run azure-devops-agent-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir WORKDIR --input service=<path> --input use-case=<path> --input target-base=<path> --input versions=<path> --input references=<path> -- copilot-dispatch (3 arguments not shown)`
-2. Recorded action 1 at 2026-12-22T02:30:07Z:
-   `runner act --state STATE --run azure-devops-agent-1 --by Claude --action "Replayed a run commit onto main" --reason "The run's base held local merges of unmerged factory fixes" --commit 4708238455e33c530ffbe42677b74af9e8c6755f`
-3. Recorded action 2 at 2026-12-22T02:30:07Z:
-   `runner act --state STATE --run azure-devops-agent-1 --by Claude --action "Replayed a run commit onto main" --reason "The run's base held local merges of unmerged factory fixes" --commit ca4fa7fd308998932f2ec3b196558e5fd17376b0`
-4. Recorded action 3 at 2026-12-22T02:30:07Z:
-   `runner act --state STATE --run azure-devops-agent-1 --by Claude --action "Replayed a run commit onto main" --reason "The run's base held local merges of unmerged factory fixes" --commit 5b1b385f20e5c9c29723c2b7415bf8bf78c1201e`
+...
 
 Terminal state: failed at step `build-the-fake` (`attempts`). The run continues after a corrected input after diagnosis.
-
-Actions after the run ended:
-
-1. Claude, after the run failed:
-   - Action: Replayed a run commit onto main
-   - Why: The run's base held local merges of unmerged factory fixes
-   - Commit: 4708238455e33c530ffbe42677b74af9e8c6755f
-2. Claude, after the run failed:
-   - Action: Replayed a run commit onto main
-   - Why: The run's base held local merges of unmerged factory fixes
-   - Commit: ca4fa7fd308998932f2ec3b196558e5fd17376b0
-3. Claude, after the run failed:
-   - Action: Replayed a run commit onto main
-   - Why: The run's base held local merges of unmerged factory fixes
-   - Commit: 5b1b385f20e5c9c29723c2b7415bf8bf78c1201e
+...
 ```
