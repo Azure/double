@@ -12,6 +12,8 @@ With the factory plugin loaded, a contributor can ask, "Build Service Bus with i
 
 The [service build](workflows/service-build.md) takes one service from a customer use case to a published coverage report. If Microsoft provides an official emulator or local runtime for the service, even one that serves only some of the selected operations, the factory can [use it](workflows/official-integration.md) rather than rebuild the service. For an official emulator, the build request names whether the factory integrates the emulator, builds a double, or does both, as [Services with an official emulator](../design/official-emulators.md) describes.
 
+To have an agent build a feature Azure Double lacks from one request, see [Build a missing feature in one run](one-shot.md).
+
 ```mermaid
 flowchart TD
     Scope["Select scope"] -->|double, or no official implementation| Discover["Discover behavior"]
