@@ -1359,9 +1359,9 @@ impl<'a> ReadyMachine<'a> {
     }
 }
 
-/// `start` prints its addresses and client settings, and nothing about trust, cloud registration,
-/// or name resolution: its output is the same on a machine that's ready for its addressing as on
-/// one that isn't, where `status` reports the gaps.
+/// `start` prints its addresses and client settings, the `az cloud register` example included,
+/// without reporting whether the machine is ready: its output is the same on a machine that's
+/// ready for its addressing as on one that isn't, where `status` reports the gaps.
 #[test]
 fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
     for (addressing, options) in ADDRESSINGS {

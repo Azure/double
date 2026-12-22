@@ -91,13 +91,30 @@ Run the first three from the repository root:
 cargo test --locked -p azure-double --features engine --test certificate_env_curl --test certificate_env_dotnet --test certificate_browser_profile
 ```
 
-The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time:
+The `trust_store` tests change the trust store of the system they run on, so run them only inside a disposable container, never on your own machine. They refuse to run outside a container or as a user other than root, and they must run one at a time. Some of them compare where the served names resolve through the container's default resolver, so run them with networking disabled: a query that leaves the container would make the result depend on outside DNS. Fetch the crates first, with network access, then run the tests with `--network none`, as the [trust store job](continuous-integration.md) of the CI workflow does for every pull request and every push to `main`.
 
-```shell
-cargo test --locked -p azure-double --features trust-store --test trust_store -- --test-threads=1
+Run these blocks in one Bash session at the repository root on an x86-64 Linux host with Podman. Build the [dev image](dev-container.md) with the guide's `podman build` command, give it a tag unique to this run, and set `image` to that tag. The first container fetches the locked crates into a new volume:
+
+```bash
+set -o pipefail
+registry=double-trust-store-$(cat /proc/sys/kernel/random/uuid)
+podman volume create "$registry"
+podman run --rm --volume "$registry:/home/dev/.cargo/registry" \
+  --volume "$PWD:/workspaces/double:ro" --workdir /workspaces/double \
+  "$image" cargo fetch --locked
 ```
 
-For every pull request and every push to `main`, the [trust store job](continuous-integration.md) of the CI workflow runs this command as root in a container built from the dev container image.
+The second runs the tests as root, with the `dev` account's toolchain and those crates, and no network. The checkout is read-only, so the build goes to the container's `/tmp` and is removed with it. The last command removes the crates' volume:
+
+```bash
+podman run --rm --network none --user root \
+  --volume "$registry:/home/dev/.cargo/registry" \
+  --volume "$PWD:/workspaces/double:ro" --workdir /workspaces/double \
+  --env RUSTUP_HOME=/home/dev/.rustup --env CARGO_HOME=/home/dev/.cargo \
+  --env CARGO_TARGET_DIR=/tmp/target --env CARGO_NET_OFFLINE=true \
+  "$image" cargo test --locked -p azure-double --features trust-store --test trust_store -- --test-threads=1
+podman volume rm "$registry"
+```
 
 Each target prints its test totals. Check that the run reports no failed or ignored tests.
 
