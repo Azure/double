@@ -114,6 +114,22 @@
         "count": { "type": "number", "multipleOf": 0.01, "maximum": 9007199254740993 }
       }
     },
+    "unused": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "string", "$defs": { "unused": { "const": 9007199254740993 } } }
+      }
+    },
+    "annotated": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "string", "x-note": { "const": 9007199254740993 } }
+      }
+    },
     "listed": {
       "type": "object",
       "required": ["cause", "clears", "n"],

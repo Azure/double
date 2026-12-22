@@ -1890,16 +1890,19 @@ fn validate_compares_listed_numbers_by_value() {
 
 /// Holds beside or in schemas that compare numbers. `runner validate` accepts equal numbers
 /// written as an integer and as a decimal, up to 2^53, and a number that no schema it reads
-/// compares. It refuses, with the number and where it is, an integer beyond 2^53, a decimal that
-/// rounds when read, such as `9007199254740993.0` or `0.10000000000000001`, also nested in a
-/// listed value, behind a reference, in a bound, in a property a condition compares, and in a
-/// listed block; a number smaller than 2^-53, where dividing by a step underflows; and a step
-/// that isn't a whole number. Each refused schema but the last allows no value as JSON Schema
-/// compares its numbers, and some value as a double compares them.
+/// compares, also one in a definition that nothing references or under a keyword that JSON
+/// Schema doesn't define. It refuses, with the number and where it is, an integer beyond 2^53, a
+/// decimal that rounds when read, such as `9007199254740993.0` or `0.10000000000000001`, also
+/// nested in a listed value, behind a reference, in a bound, in a property a condition compares,
+/// and in a listed block; a number smaller than 2^-53, where dividing by a step underflows; and a
+/// step that isn't a whole number. Each refused schema but the last allows no value as JSON
+/// Schema compares its numbers, and some value as a double compares them.
 const EXACT: &[(&str, Option<&str>)] = &[
     ("/one/block", None),
     ("/largest/block", None),
     ("/unread/block", None),
+    ("/unused/block", None),
+    ("/annotated/block", None),
     (
         "/beyond/block",
         Some(
