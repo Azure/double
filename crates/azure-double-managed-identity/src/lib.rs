@@ -2,6 +2,10 @@
 //! Microsoft's [IMDS token documentation](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token)
 //! and [App Service endpoint reference](https://learn.microsoft.com/en-us/azure/app-service/overview-managed-identity#rest-endpoint-reference).
 //!
+//! The provider serves the Instance Metadata Service and App Service token paths on the managed
+//! identity listener, and issues tokens through the Microsoft Entra authority for the managed
+//! identities configured for the host.
+//!
 //! [Run the managed identity listener](https://github.com/Azure/double/blob/main/docs/start-azure-double.md#run-the-managed-identity-listener)
 //! describes the listener.
 
