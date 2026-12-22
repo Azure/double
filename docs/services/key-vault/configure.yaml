@@ -21,8 +21,8 @@ settings:
         summary: The imported tenant's synthetic ID.
         values: The imported tenant's synthetic ID.
       - name: '`authority`'
-        summary: The test issuer's local HTTP or HTTPS origin.
-        values: The test issuer's HTTP or HTTPS origin at `localhost` or `127.0.0.1`, with a trailing slash. Discovery and signing-key requests use IPv4 loopback. IPv6 origins such as `http://[::1]:7402/` are rejected at configuration time.
+        summary: The test issuer's loopback origin or Azure Double's sign-in origin.
+        values: 'The test issuer''s HTTP or HTTPS origin at `localhost` or `127.0.0.1`, or the origin of the sign-in authority Azure Double serves, such as `https://login.team.localhost:7402/` under [`--addressing named`](../../start-azure-double.md#choose-the-addressing), with a trailing slash. Discovery and signing-key requests use IPv4 loopback or the address of the authority''s own listener. The vault rejects every other host at configuration time, including another name under the same suffix and IPv6 origins such as `http://[::1]:7402/`.'
       - name: '`grants`'
         summary: Maps user, service principal or group IDs to secret permissions.
         values: An object mapping user, service-principal object or direct-member group IDs, in any letter case, to arrays of `set`, `get`, `list`, `delete`, `recover`, `purge`, `backup` or `restore` permissions.
