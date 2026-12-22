@@ -17,6 +17,7 @@ Use `azure-double` from a terminal or a script to start Azure Double, check test
 | Add Azure Double as a cloud to the Azure CLI and Azure PowerShell, or remove it | [Register Azure Double as a cloud](#register-azure-double-as-a-cloud) |
 | Print the settings each client needs to use the running instance | [Print client settings](#print-client-settings) |
 | Check that this machine is ready for the running instance's addressing | [Check readiness](#check-readiness) |
+| Set a machine up for the default addressing or for Azure Double's own cloud, and undo it | [Use the default addressing](start-azure-double.md#use-the-default-addressing) or [use Azure Double's own cloud](start-azure-double.md#use-azure-doubles-own-cloud) |
 | Read help, the version, or an error from a script | [Read CLI output](cli-output.md) |
 
 ## Install the CLI
