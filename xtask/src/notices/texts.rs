@@ -25,6 +25,10 @@ const PREFIXES: [&str; 6] = [
     "UNLICENSE",
 ];
 
+/// File names, compared in uppercase, that end with one of these name a license file too, as in
+/// `MIT-LICENSE` and `Apache-LICENSE`.
+const SUFFIXES: [&str; 2] = ["-LICENSE", "-LICENCE"];
+
 /// One license or notice text and the heading that says where it came from.
 #[derive(Debug)]
 pub struct Text {
@@ -146,7 +150,10 @@ fn shipped(krate: &Crate) -> Result<Vec<Text>, Box<dyn Error>> {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let upper = name.to_ascii_uppercase();
-        if entry.file_type()?.is_file() && PREFIXES.iter().any(|prefix| upper.starts_with(prefix)) {
+        if entry.file_type()?.is_file()
+            && (PREFIXES.iter().any(|prefix| upper.starts_with(prefix))
+                || SUFFIXES.iter().any(|suffix| upper.ends_with(suffix)))
+        {
             files.insert(name);
         }
     }

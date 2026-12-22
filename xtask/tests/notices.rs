@@ -313,6 +313,24 @@ fn declared_license_file_ships_under_its_path() {
     );
 }
 
+/// A license file can end in `LICENSE` instead of starting with it, as the file names in
+/// `yaml-rust2` do.
+#[test]
+fn license_file_named_with_a_license_suffix_ships() {
+    let run = Run::new("license-suffix");
+
+    assert_success(&run.notices("complete", &[]));
+
+    let notices = run.read_notices("complete");
+    assert!(
+        notices.contains(
+            "--- MIT-LICENSE ---\n\n\
+             MIT License, for the transitive-dependency fixture, in a file that ends in LICENSE.\n"
+        ),
+        "the file named with a license suffix is missing:\n{notices}"
+    );
+}
+
 #[test]
 fn only_normal_dependencies_of_the_release_package_ship() {
     let run = Run::new("shipped");
