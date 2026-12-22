@@ -626,6 +626,142 @@ pub(crate) fn agent_without_a_shell_gets_no_draft_check() {
     assert_eq!(status["status"], "complete", "{status}");
 }
 
+/// The contract the production build-the-fake step's check passes in `flow`.
+fn production_contract(flow: &str) -> String {
+    let (_, rest) = flow.split_once(", --contract, \"").unwrap();
+    rest.split_once('"').unwrap().0.to_owned()
+}
+
+/// Dispatches the production build-the-fake step, with its prompt and inputs, and its check
+/// pinned to `contract` or else at the production contract, once to `agent` under the shipped
+/// agent definitions, and returns the prompt it rendered and the step's contract. The stand-in
+/// agent exits without a reply, so no check runs.
+fn build_prompt(
+    scratch: &Scratch,
+    run: &str,
+    agent: &str,
+    contract: Option<&str>,
+) -> (String, String) {
+    let work = scratch.work.clone();
+    copy_inputs(&work);
+    let agents = "factory/com.github.copilot/agents";
+    fs::create_dir_all(work.join(agents)).unwrap();
+    for entry in fs::read_dir(repo().join(agents)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), work.join(agents).join(entry.file_name())).unwrap();
+    }
+    production_prompt(&work);
+    let flow = workflow(&work);
+    let production = production_contract(&flow);
+    let contract = contract.unwrap_or(&production).to_owned();
+    let pinned = flow.replace(
+        &format!(", --contract, \"{production}\","),
+        &format!(", --contract, \"{contract}\","),
+    );
+    fs::write(
+        work.join("flow.yaml"),
+        pinned.replace("agent: Rowan", &format!("agent: {agent}")),
+    )
+    .unwrap();
+    let base = commit_all(&work, "Base");
+
+    let binary = prompts_binary();
+    scratch.use_checks(binary.parent().unwrap());
+    scratch.answers(&json!({ "build": [{ "exit": 1 }] }));
+    let file = |name: &str, value: &Value| {
+        let path = scratch.root.join(name);
+        fs::write(&path, value.to_string()).unwrap();
+        path
+    };
+    let scenarios = file("scenarios.json", &json!({ "scenarios": [] }));
+    let crates = json!({ "base": base, "commit": base, "crates": [] });
+    let crates = file("crates.json", &crates);
+    let registration = json!({ "service": "graph", "base": base, "commit": base });
+    let registration = file("registration.json", &registration);
+    let discovery = file("discovery.json", &json!({ "read": [READ] }));
+    let scope = file("scope.json", &json!({ "service": "graph" }));
+    let target = scratch.root.join("target-base.txt");
+    fs::write(&target, format!("{base}\n")).unwrap();
+    let given = [
+        ("write-and-validate-scenarios", scenarios),
+        ("build-protocol-crates", crates),
+        ("register-service", registration),
+        ("discover-behavior", discovery),
+        ("select-scope", scope),
+        ("target-base", target),
+    ];
+    let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
+        .map(String::from)
+        .to_vec();
+    for (name, file) in &given {
+        args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = scratch.launch(run, &args);
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["build"], "{shown}");
+    let prompt = scratch.dispatches()[0]["prompt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (fs::read_to_string(prompt).unwrap(), contract)
+}
+
+/// The production build agent, whose definition grants `shell`, gets the build prompt's draft
+/// check section from contract 20: the draft's path in the worktree's `target/factory-draft`
+/// folder, and the build step's check on that draft with `--draft`.
+pub(crate) fn build_agent_gets_the_draft_check() {
+    let scratch = Scratch::new("shipped-build-shell");
+    let (prompt, contract) = build_prompt(&scratch, "shipped-build-shell", "Rowan", None);
+    assert!(prompt.contains(DRAFT_HEADING), "{prompt}");
+    let draft = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("1. Write your draft of the output to `"))
+        .and_then(|rest| rest.strip_suffix("`."))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    assert!(
+        Path::new(draft).ends_with("target/factory-draft/build.json"),
+        "{prompt}"
+    );
+    let command = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| line.ends_with(" --draft"))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    let program = Path::new(command.split(' ').next().unwrap());
+    assert_eq!(program.file_stem().unwrap(), "prompts", "{command}");
+    assert!(program.is_absolute(), "{command}");
+    for wanted in [
+        " --step build-the-fake ".to_owned(),
+        format!(" --output {draft} "),
+        format!(" --contract {contract} "),
+    ] {
+        assert!(command.contains(&wanted), "{wanted:?} is not in {command}");
+    }
+    assert!(
+        !prompt.contains("{check}") && !prompt.contains("{draft}"),
+        "{prompt}"
+    );
+    let pinned = Scratch::new("shipped-build-pinned");
+    let (prompt, _) = build_prompt(&pinned, "shipped-build-pinned", "Rowan", Some("20"));
+    assert!(prompt.contains(DRAFT_HEADING), "{prompt}");
+}
+
+/// A build agent whose definition grants no `shell`, and a build run pinned to a contract before
+/// 20, get none of the build prompt's draft check section.
+pub(crate) fn build_without_a_shell_or_before_contract_20_gets_no_draft_check() {
+    let scratch = Scratch::new("shipped-build-no-shell");
+    let (prompt, _) = build_prompt(&scratch, "shipped-build-no-shell", "Sage", None);
+    has_no_draft_check(&prompt);
+    assert!(prompt.contains("\n## Output\n"), "{prompt}");
+    assert!(!scratch.work.join("target/factory-draft").exists());
+
+    let older = Scratch::new("shipped-build-older");
+    let (prompt, _) = build_prompt(&older, "shipped-build-older", "Rowan", Some("19"));
+    has_no_draft_check(&prompt);
+    assert!(prompt.contains("\n## Output\n"), "{prompt}");
+}
+
 /// The check the runner runs after the reply still decides the step of an agent that gets no
 /// draft check: a reply that paraphrases a requirement fails it with `requirement-narrowed`, and
 /// the corrected reply on the next attempt passes.
