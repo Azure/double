@@ -10,9 +10,10 @@ pub(crate) struct Progress {
     pub(crate) total: usize,
     /// The steps whose latest counted result passed.
     pub(crate) passed: usize,
-    /// The step the run is at, or `None` once it is complete or abandoned.
+    /// The step the run is at, as `CALL/STEP` inside a called workflow, or `None` once it is
+    /// complete or abandoned.
     pub(crate) current: Option<String>,
-    /// The run is unfinished, but the step the record names is not a step of its workflow.
+    /// The run is unfinished, but the step the record names is not in the run's workflows.
     pub(crate) lost: bool,
     /// The workflow's name, when it is a valid identifier.
     pub(crate) workflow: Option<String>,
@@ -49,9 +50,10 @@ impl Run {
                     .map_or(&self.record.current, |pending| &pending.step),
             ),
         };
-        // Only a valid id of a step the workflow declares is shown; the record's text is not.
+        // The record's text is shown only when it is a path of valid ids that the run's workflows
+        // declare.
         let current = named
-            .filter(|id| identifier(id) && self.workflow.steps.iter().any(|step| step.id == **id))
+            .filter(|path| path.split('/').all(identifier) && self.located(path).is_ok())
             .cloned();
         let lost = named.is_some() && current.is_none();
         let passed = if self.record.status == Status::Complete {
