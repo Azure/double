@@ -362,7 +362,8 @@ fn with_paths_stay_below_the_current_directory() {
 }
 
 /// A `submit` writes each name in `writes` below the run's folder, and a name with an empty, `.`,
-/// or `..` part, or an absolute one, fails the case before it submits and names the file.
+/// or `..` part, a backslash, or an absolute one, fails the case before it submits and names the
+/// file.
 #[test]
 fn submit_writes_only_plain_names_below_the_run() {
     let dir = scratch_cases("workflows-writes");
@@ -378,6 +379,7 @@ fn submit_writes_only_plain_names_below_the_run() {
     let refused = [
         "client-view//list.json",
         "client-view/./list.json",
+        "client-view\\list.json",
         "./list.json",
         "client-view/",
         "../list.json",
