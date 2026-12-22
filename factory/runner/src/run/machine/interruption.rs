@@ -92,6 +92,7 @@ impl Run {
             interrupted: true,
             asked_again: false,
             head: pending.head,
+            asked_about: None,
             revalidated: None,
             route: None,
         });

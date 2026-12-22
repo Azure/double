@@ -325,6 +325,10 @@ pub(crate) struct StepResult {
     /// inputs can tell whether the step has committed work since it first began.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) head: Option<String>,
+    /// The commit the step was asked to describe, set with `asked_again`, so that the step
+    /// isn't asked about that commit again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) asked_about: Option<String>,
     /// Set when `revalidate` turned this passing result into a failing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,

@@ -101,6 +101,7 @@ impl Run {
             interrupted: false,
             asked_again: asked.is_some(),
             head: pending.head.clone(),
+            asked_about: asked,
             revalidated: None,
             route,
         });

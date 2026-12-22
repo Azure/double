@@ -281,6 +281,14 @@ const TESTS: &[harness::Test] = &[
         repair::resumed_attempt_without_any_commits_fails_the_attempt,
     ),
     (
+        "commit_already_asked_about_is_not_asked_again",
+        repair::commit_already_asked_about_is_not_asked_again,
+    ),
+    (
+        "commits_of_a_failed_attempt_are_asked_about",
+        repair::commits_of_a_failed_attempt_are_asked_about,
+    ),
+    (
         "interrupted_answer_is_not_asked_again",
         repair::interrupted_answer_is_not_asked_again,
     ),

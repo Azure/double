@@ -84,8 +84,9 @@ impl Run {
     /// The commit the step is asked to describe when the check of `pending` exited `UNLISTED`:
     /// the step opts in with `ask_again_after_commit`, so its attempts recorded the `HEAD` they
     /// began at, `HEAD` has moved since the first of them on the same inputs, so the step's work
-    /// is committed, and this attempt doesn't itself answer an ask. `None` otherwise, and the
-    /// failure counts as any other.
+    /// is committed, no earlier result of the step was asked about the commit `HEAD` names, and
+    /// this attempt doesn't itself answer an ask. `None` otherwise, and the failure counts as
+    /// any other.
     pub(super) fn ask_again(&self, pending: &Pending, unlisted: bool) -> Option<String> {
         let current = pending
             .head
@@ -98,6 +99,11 @@ impl Run {
             .filter(|result| result.step == pending.step && result.inputs == pending.inputs)
             .find_map(|result| result.head.as_deref())
             .unwrap_or(current);
-        self.head().filter(|now| now != first)
+        let asked = |now: &String| {
+            self.record.results.iter().any(|result| {
+                result.step == pending.step && result.asked_about.as_ref() == Some(now)
+            })
+        };
+        self.head().filter(|now| now != first && !asked(now))
     }
 }
