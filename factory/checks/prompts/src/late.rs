@@ -11,7 +11,6 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::Path,
     process::{Command, Stdio},
 };
@@ -242,28 +241,18 @@ pub(crate) const PACKAGE_RECORD_FROM: u8 = 26;
 /// from [`PACKAGE_RECORD_FROM`], `package.record`. An output no run retains has no attempt to
 /// hold them to.
 fn cited(evaluation: &Value, attempt: &Attempt, contract: u8) -> Vec<Defect> {
-    let written = |path: &str| {
-        let inside = path.starts_with(&attempt.run) && !path.split('/').any(|part| part == "..");
-        let file = fs::metadata(attempt.state.join(path))
-            .ok()
-            .filter(|file| inside && file.is_file())?;
-        let earlier = attempt
-            .began
-            .is_some_and(|began| file.modified().is_ok_and(|at| at < began));
-        Some(!earlier)
-    };
     let mut defects = Vec::new();
     for entry in items(evaluation, "scenarios") {
         let path = text(entry, "artifact");
         let detail = format!("{}: {path}", text(entry, "id"));
-        match written(path) {
+        match attempt.wrote(path) {
             None => defects.push(defect("evaluation-file-missing", detail)),
             Some(false) => defects.push(defect("evaluation-file-stale", detail)),
             Some(true) => {}
         }
     }
     match evaluation["package"]["record"].as_str() {
-        Some(path) => match written(path) {
+        Some(path) => match attempt.wrote(path) {
             None => defects.push(defect("package-record-missing", path)),
             Some(false) => defects.push(defect("package-record-stale", path)),
             Some(true) => {}

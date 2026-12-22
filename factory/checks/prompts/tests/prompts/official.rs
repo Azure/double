@@ -2,12 +2,14 @@
 //! Azure App Configuration emulator 1.2.0 serving the key-value API to azure-appconfiguration
 //! 1.7.1.
 use crate::{
+    late::{BEFORE, DURING, STARTED, retain},
     support::{Checked, ROUTING, Tree, checked, repo},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
 use std::{
     env, fs,
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -77,7 +79,20 @@ fn check_at(
     output: &Value,
     inputs: &[(&str, &Value)],
 ) -> Checked {
-    let output = tree.write(step, output).display().to_string();
+    let output = tree.write(step, output);
+    check_file(tree, contract, step, &output, inputs)
+}
+
+/// Checks the output at `output` as `step`'s output under `contract`, with `inputs` replacing
+/// the step's fixture inputs.
+fn check_file(
+    tree: &Tree,
+    contract: &str,
+    step: &str,
+    output: &Path,
+    inputs: &[(&str, &Value)],
+) -> Checked {
+    let output = output.display().to_string();
     let mut args: Vec<String> = ["--workflow", WORKFLOW, "--step", step, "--output", &output]
         .into_iter()
         .map(str::to_owned)
@@ -910,4 +925,176 @@ pub(crate) fn official_limitation_rules_keep_their_contract() {
     check_at(&tree, "5", step, &omitted, &given).passes(step);
     check_at(&tree, ROUTING, step, &omitted, &given)
         .names(&format!("{step}: package-unsupported: {item}"));
+}
+
+/// The run that retains the client test, which the service build's call step runs inside it.
+const RUN: &str = "runs/oi";
+
+/// Where run `oi` keeps the client test's output and the prompt of the attempt that wrote it.
+const VIEW_OUTPUT: &str = "runs/oi/steps/integrate-before-double/test-client-view/1";
+const VIEW_PROMPT: &str = "runs/oi/dispatch/integrate-before-double/test-client-view/1/prompt.md";
+
+/// The record of run `oi` while the call step's client test attempt is pending.
+fn view_pending() -> Value {
+    json!({
+        "pending": { "step": "integrate-before-double/test-client-view", "prompt": VIEW_PROMPT },
+        "results": []
+    })
+}
+
+/// The record of run `oi` once it keeps the client test's result.
+fn view_recorded() -> Value {
+    json!({ "results": [{
+        "step": "integrate-before-double/test-client-view",
+        "output": VIEW_OUTPUT,
+        "prompt": VIEW_PROMPT
+    }] })
+}
+
+/// Checks `view` as the runner does in run `oi`: the attempt's prompt is written when it
+/// begins, and `record` cites it.
+fn check_view_in_run(tree: &Tree, view: &Value, record: &Value) -> Checked {
+    retain(tree, "runs/oi/record/1.json", &record.to_string(), STARTED);
+    retain(tree, VIEW_PROMPT, "Test what the client sees", STARTED);
+    retain(tree, VIEW_OUTPUT, &view.to_string(), DURING);
+    let output = tree.root.join("state").join(VIEW_OUTPUT);
+    check_file(tree, ROUTING, "test-client-view", &output, &[])
+}
+
+/// The client test fixture citing, for each scenario, a client run output in run `oi`, last
+/// modified at `seconds`.
+fn client_ran(tree: &Tree, seconds: u64) -> Value {
+    let mut view = fixture("test-client-view");
+    for scenario in view["scenarios"].as_array_mut().unwrap() {
+        let id = scenario["case"]["id"].as_str().unwrap();
+        let cited = format!("{RUN}/client-view/{id}.json");
+        retain(tree, &cited, "{}", seconds);
+        scenario["artifact"] = json!(cited);
+    }
+    view
+}
+
+/// A client test that ran nothing still reports passes, citing client runs it never wrote.
+pub(crate) fn client_view_citing_no_run_is_named() {
+    let tree = tree("client-hollow");
+    check_view_in_run(&tree, &fixture("test-client-view"), &view_pending()).names(
+        "test-client-view: client-file-missing: appconfig-set-get: \
+         runs/app-configuration/client-view/appconfig-set-get.json",
+    );
+
+    // A file another run wrote is not this run's client output.
+    let mut borrowed = client_ran(&tree, DURING);
+    let other = "runs/other/client-view/appconfig-list.json";
+    retain(&tree, other, "{}", DURING);
+    borrowed["scenarios"][1]["artifact"] = json!(other);
+    check_view_in_run(&tree, &borrowed, &view_pending()).names(&format!(
+        "test-client-view: client-file-missing: appconfig-list: {other}"
+    ));
+}
+
+/// Client outputs written before the attempt began are from an earlier attempt or step, whether
+/// the attempt is pending or the runner checks its kept result again.
+pub(crate) fn client_view_from_before_the_attempt_is_named() {
+    let tree = tree("client-earlier");
+    let stale = client_ran(&tree, BEFORE);
+    let named = format!(
+        "test-client-view: client-file-stale: appconfig-delete: {RUN}/client-view/appconfig-delete.json"
+    );
+    check_view_in_run(&tree, &stale, &view_pending()).names(&named);
+    check_view_in_run(&tree, &stale, &view_recorded()).names(&named);
+}
+
+/// Client outputs the attempt wrote pass, both while it is pending and once the run keeps it.
+pub(crate) fn client_view_run_in_the_attempt_passes() {
+    let tree = tree("client-written");
+    let view = client_ran(&tree, DURING);
+    check_view_in_run(&tree, &view, &view_pending()).passes("test-client-view");
+    check_view_in_run(&tree, &view, &view_recorded()).passes("test-client-view");
+}
+
+/// A client run output is in the run's `client-view` folder, where the prompt has the agent write
+/// it, so a fresh file the runner wrote, such as the attempt's own prompt or the run's record,
+/// isn't one.
+pub(crate) fn client_view_citing_runner_files_is_named() {
+    let tree = tree("client-runner-files");
+    let elsewhere = format!("{RUN}/steps/appconfig-delete.json");
+    retain(&tree, &elsewhere, "{}", DURING);
+    for cited in [VIEW_PROMPT, "runs/oi/record/1.json", elsewhere.as_str()] {
+        let mut view = client_ran(&tree, DURING);
+        view["scenarios"][1]["artifact"] = json!(cited);
+        check_view_in_run(&tree, &view, &view_pending()).names(&format!(
+            "test-client-view: client-file-missing: appconfig-list: {cited}"
+        ));
+    }
+}
+
+/// A pinned image runs only when a command calls one of its controls, so an empty command group
+/// for an image integrates nothing: both the integration and the client test that ran none of
+/// its commands fail. A package that isn't an image may leave the group empty.
+pub(crate) fn image_with_no_command_is_named() {
+    let tree = tree("no-commands");
+    let mut controls = fixture("expose-controls");
+    let commands = controls["commands"].take();
+    for command in commands.as_array().unwrap() {
+        let omitted = controls["omitted"].as_array_mut().unwrap();
+        omitted.push(json!({ "control": command["control"], "reason": "No command calls it." }));
+    }
+    controls["commands"] = json!([]);
+    check(&tree, "expose-controls", &controls, &[]).names("expose-controls: commands-empty: ");
+    let mut view = fixture("test-client-view");
+    view["commands"] = json!([]);
+    let given = [("expose-controls", &controls)];
+    check(&tree, "test-client-view", &view, &given).names("test-client-view: commands-empty: ");
+
+    let mut package = fixture("select-package");
+    package["package"]["location"] =
+        json!("https://example.com/app-configuration-emulator-1.2.0.tar.gz");
+    let given = [("select-package", &package)];
+    check(&tree, "expose-controls", &controls, &given).passes("expose-controls");
+}
+
+/// Only a location that is a container image reference, whose first part names a registry host,
+/// needs a command: a path, a drive, a package URL, a Git remote, or a URL doesn't.
+pub(crate) fn image_is_a_registry_reference() {
+    let tree = tree("image-reference");
+    let mut controls = fixture("expose-controls");
+    let commands = controls["commands"].take();
+    for command in commands.as_array().unwrap() {
+        let omitted = controls["omitted"].as_array_mut().unwrap();
+        omitted.push(json!({ "control": command["control"], "reason": "No command calls it." }));
+    }
+    controls["commands"] = json!([]);
+    let images = [
+        "localhost:5000/x",
+        "localhost/x:1.0",
+        "registry:5000/x",
+        "mcr.microsoft.com/x@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "mcr.microsoft.com/x:tag",
+    ];
+    let others = [
+        "./x/y",
+        "../x",
+        "C:/x",
+        "pkg:npm/x",
+        "git@host:org/repo",
+        "https://mcr.microsoft.com/x",
+        "x/y",
+    ];
+    let cases = images
+        .map(|location| (location, true))
+        .into_iter()
+        .chain(others.map(|location| (location, false)));
+    for (location, image) in cases {
+        let mut package = fixture("select-package");
+        package["package"]["location"] = json!(location);
+        let given = [("select-package", &package)];
+        let checked = check(&tree, "expose-controls", &controls, &given);
+        if image {
+            checked.names(&format!(
+                "expose-controls: commands-empty: select-package pins the image {location}"
+            ));
+        } else {
+            checked.passes("expose-controls");
+        }
+    }
 }
