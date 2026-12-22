@@ -30,7 +30,7 @@ const pages = [
     `<p>The tenants, users, groups, applications, and service principals the directory service holds, in their Microsoft Graph form, and the Azure subscriptions in each tenant.</p>
       ${status}`, "directory"],
   ["faults.html", "Faults",
-    `<p>Rules that answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, so you can test how your app retries.</p>
+    `<p>Rules that answer matching requests with an error, such as Microsoft Graph's 429 Too Many Requests, or hold them for a delay, so you can test how your app retries and copes with a slow service.</p>
       ${status}`, "faults"],
   ["flags.html", "Feature flags",
     `<p>Flags that keep functionality in preview off until you turn it on. Functionality in preview is experimental: it can change or go away in any release.</p>
