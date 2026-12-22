@@ -32,7 +32,7 @@ fn requested(request: &str) -> Requested<'_> {
         let Some(value) = line.trim().strip_prefix("Outcome:") else {
             continue;
         };
-        let value = value.trim().trim_matches('`');
+        let value = value_of(value);
         if !OUTCOMES.contains(&value) {
             return Requested::Unclear(format!("`{value}`, which isn't an outcome"));
         }
@@ -44,6 +44,12 @@ fn requested(request: &str) -> Requested<'_> {
         named = Some(value);
     }
     named.map_or(Requested::Absent, Requested::Named)
+}
+
+/// The value an `Outcome:` line names, given the rest of the line after `Outcome:`: all of it,
+/// trimmed and out of backticks. A request names an outcome only when this is one.
+fn value_of(rest: &str) -> &str {
+    rest.trim().trim_matches('`')
 }
 
 /// Why the run holds at scope selection, and the outcomes a new request can name.
@@ -197,19 +203,23 @@ pub(crate) fn check(scope: &Value, request: Option<&str>) -> Vec<Defect> {
     defects
 }
 
-/// The values `clears` writes on `Outcome:` lines, each whole: the word after `Outcome:`, which
-/// may be in backticks, up to the first character that can't be part of an outcome, so
-/// `Outcome: double-only` names `double-only` and not `double`.
+/// The values `clears` writes on `Outcome:` lines, each read as the request reads the line a
+/// person copies from it: everything after `Outcome:` to the end of its code span, when a
+/// backtick opens one just before `Outcome:`, or else to the end of the line, so
+/// `Outcome: double-only` names `double-only` and `Outcome: official/both` names
+/// `official/both`, neither of them an outcome. A bare `Outcome:` names nothing.
 fn cleared(clears: &str) -> BTreeSet<&str> {
     clears
-        .split("Outcome:")
-        .skip(1)
-        .map(|after| {
-            let value = after.trim_start().trim_start_matches('`');
-            let end = value
-                .find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
-                .unwrap_or(value.len());
-            &value[..end]
+        .match_indices("Outcome:")
+        .filter_map(|(at, tag)| {
+            let rest = &clears[at + tag.len()..];
+            let line = rest.lines().next().unwrap_or_default();
+            let copied = if clears[..at].ends_with('`') {
+                line.split('`').next().unwrap_or_default()
+            } else {
+                line
+            };
+            Some(value_of(copied)).filter(|value| !value.is_empty())
         })
         .collect()
 }

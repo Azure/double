@@ -402,8 +402,8 @@ const END: &str = "<!-- end if -->";
 /// a line `<!-- else -->`, and closes at a line `<!-- end if -->`. Its first part applies when
 /// one of `step`'s branches in the run's workflow has `when: POINTER`, or when the step reads
 /// input `NAME`, required or optional; its `else` part applies otherwise. The marker lines are
-/// dropped. Sections don't nest; a stray, repeated, or unclosed marker, or a condition of
-/// another kind, is an error that names its line.
+/// dropped. Sections don't nest; a stray, repeated, or unclosed marker, an opening marker
+/// without its closing ` -->`, or a condition of another kind, is an error that names its line.
 fn sections(template: &str, step: &Step) -> Result<String, String> {
     let applies = |condition: &str| {
         if let Some(pointer) = condition.strip_prefix("branch ") {
@@ -424,6 +424,11 @@ fn sections(template: &str, step: &Step) -> Result<String, String> {
         let opened = marker
             .strip_prefix("<!-- if ")
             .and_then(|rest| rest.strip_suffix(" -->"));
+        if opened.is_none() && (marker.starts_with("<!-- if ") || marker == "<!-- if") {
+            return Err(format!(
+                "line {number} has `{marker}`, an opening marker without its closing ` -->`"
+            ));
+        }
         match (opened, marker, open) {
             (Some(_), _, Some((at, ..))) => {
                 return Err(format!(
