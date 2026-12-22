@@ -157,20 +157,79 @@ fn request(operation: &Value) -> Option<(String, String)> {
     Some((words[at].trim_end_matches(':').to_owned(), route(path)))
 }
 
-/// The entry in `found` that a scope operation refers to: one in the same protocol whose `key`
-/// field equals the operation's name, or, for HTTP, that sends the same method to the same route.
+/// The method and route a recorded HTTP entry gives in its own `method` and `path`.
+fn sent(entry: &Value) -> Option<(String, String)> {
+    let method = text(entry, "method").trim();
+    let path = text(entry, "path");
+    (protocol(entry) == "http" && !method.is_empty() && !path.trim().is_empty())
+        .then(|| (method.to_uppercase(), route(path)))
+}
+
+/// The entry in `found` that a scope operation refers to: one in the same protocol that, when
+/// both name a request, sends the same method to the same route, and otherwise whose `key` field
+/// equals the operation's name. Two HTTP operations that share a name, as Service Bus's and
+/// Resource Manager's `Subscriptions_Get` do, are different operations when their requests differ.
 pub(crate) fn matching<'v>(operation: &Value, found: &'v [Value], key: &str) -> Option<&'v Value> {
     let name = text(operation, "name");
     let spoken = protocol(operation);
     let wanted = request(operation);
     found.iter().find(|entry| {
         protocol(entry) == spoken
-            && (text(entry, key) == name
-                || wanted.as_ref().is_some_and(|(method, path)| {
-                    text(entry, "method").eq_ignore_ascii_case(method)
-                        && route(text(entry, "path")) == *path
-                }))
+            && match (&wanted, sent(entry)) {
+                (Some(wanted), Some(sent)) => *wanted == sent,
+                _ => text(entry, key) == name,
+            }
     })
+}
+
+/// How a defect names a scope operation: its method and path, or its protocol and name, and the
+/// service that answers it.
+fn described(operation: &Value) -> String {
+    let method = text(operation, "method").trim();
+    let path = text(operation, "path").trim();
+    let request = if protocol(operation) == "http" && !method.is_empty() && !path.is_empty() {
+        format!("{} {path}", method.to_uppercase())
+    } else {
+        format!("{} {}", protocol(operation), text(operation, "name"))
+    };
+    match text(operation, "provided_by").trim() {
+        "" => format!("{request} answered by this service"),
+        provider => format!("{request} provided by {provider}"),
+    }
+}
+
+/// `operation-ambiguous` for each entry discovery records as another service's that more than
+/// one scope operation refers to, because they share its name and no method and path tell them
+/// apart. Each such entry is returned so that no operation it names is judged by it.
+fn ambiguous<'v>(
+    operations: &[Value],
+    discovery: &'v Value,
+    defects: &mut Vec<Defect>,
+) -> Vec<&'v Value> {
+    let mut found = Vec::new();
+    for entry in external::entries(Some(discovery)) {
+        let claimants: Vec<String> = operations
+            .iter()
+            .filter(|operation| matching(operation, std::slice::from_ref(entry), "name").is_some())
+            .map(described)
+            .collect();
+        if let [first @ .., last] = claimants.as_slice()
+            && !first.is_empty()
+        {
+            defects.push(defect(
+                "operation-ambiguous",
+                format!(
+                    "{}: discovery's entry matches {} scope operations, {} and {last}; give \
+                     each its method and path in select-scope and here, which tell them apart",
+                    text(entry, "name"),
+                    claimants.len(),
+                    first.join(", ")
+                ),
+            ));
+            found.push(entry);
+        }
+    }
+    found
 }
 
 /// Whether a released client discovery analyzed at a pinned commit records the call it sends
@@ -442,12 +501,15 @@ pub(crate) fn discover(
         }
     }
     let operations = items(&discovery["contract"], "operations");
+    let unclear = ambiguous(items(scope, "operations"), discovery, &mut defects);
     for operation in items(scope, "operations") {
         let name = text(operation, "name");
         let provider = text(operation, "provided_by").trim();
         if let Some(entry) = external::entry(operation, discovery) {
-            defects.extend(external::mismatch(operation, entry, registry));
-            defects.extend(external::untraced(operation, discovery));
+            if !unclear.iter().any(|seen| std::ptr::eq(*seen, entry)) {
+                defects.extend(external::mismatch(operation, entry, registry));
+                defects.extend(external::untraced(operation, discovery));
+            }
             continue;
         }
         if !provider.is_empty() {

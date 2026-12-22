@@ -55,6 +55,109 @@ pub(crate) fn scope_with_arm_operations() -> Value {
     scope
 }
 
+/// The operation ID that Service Bus's topic-subscription read and Resource Manager's
+/// subscription read both publish.
+const SHARED: &str = "Subscriptions_Get";
+
+/// Service Bus's topic-subscription read, which this service answers.
+const TOPIC_SUBSCRIPTION: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ServiceBus/namespaces/{namespaceName}/topics/{topicName}/subscriptions/{subscriptionName}";
+
+/// Resource Manager's subscription read, which a released client sends to Resource Manager.
+const SUBSCRIPTION: &str = "/subscriptions/{subscriptionId}";
+
+/// A Service Bus scope with both operations named [`SHARED`]: the topic-subscription read this
+/// service answers, and the subscription read Resource Manager provides.
+fn scope_with_shared_name() -> Value {
+    let mut scope = fixture("select-scope");
+    scope["service"] = json!("Azure Service Bus");
+    let mut own = scope["operations"][0].clone();
+    own["name"] = json!(SHARED);
+    own["method"] = json!("GET");
+    own["path"] = json!(TOPIC_SUBSCRIPTION);
+    let mut provided = own.clone();
+    provided["path"] = json!(SUBSCRIPTION);
+    provided["provided_by"] = json!("arm");
+    let operations = scope["operations"].as_array_mut().unwrap();
+    operations.push(own);
+    operations.push(provided);
+    scope
+}
+
+/// The discovery of that scope: the topic-subscription read in this service's contract, and the
+/// subscription read under `external_operations`, provided by Resource Manager.
+fn discovery_with_shared_name() -> Value {
+    let mut discovery = fixture("discover-behavior");
+    discovery["service"] = json!("Azure Service Bus");
+    discovery["contract"]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "operation_id": SHARED,
+            "method": "GET",
+            "path": TOPIC_SUBSCRIPTION,
+            "api_version": "2022-09-01",
+            "long_running": false,
+            "pageable": false,
+            "examples": []
+        }));
+    discovery["external_operations"] = json!([{
+        "name": SHARED,
+        "method": "GET",
+        "path": SUBSCRIPTION,
+        "provided_by": "arm",
+        "sources": [CALLER]
+    }]);
+    discovery
+}
+
+/// Two scope operations that share an operation ID are told apart by their method and path:
+/// discovery's entry for Resource Manager's read leaves it to Resource Manager and claims nothing
+/// of the read this service answers, which still needs a scenario.
+pub(crate) fn shared_name_joins_external_entry_by_request() {
+    let tree = Tree::new("shared-name-request");
+    let scope = scope_with_shared_name();
+    let discovery = discovery_with_shared_name();
+    tree.check("select-scope", &scope).passes("select-scope");
+    tree.check_with("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .passes("discover-behavior");
+
+    let inputs = [("select-scope", &scope), ("discover-behavior", &discovery)];
+    let scenarios = fixture("write-and-validate-scenarios");
+    tree.check_with("write-and-validate-scenarios", &scenarios, &inputs)
+        .names(&format!(
+            "write-and-validate-scenarios: scope-uncovered: {SHARED}"
+        ));
+    let mut covered = scenarios;
+    scenario(&mut covered, "rg-create-or-update")["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(SHARED));
+    tree.check_with("write-and-validate-scenarios", &covered, &inputs)
+        .passes("write-and-validate-scenarios");
+}
+
+/// When discovery's entry gives a name two scope operations share, and they give no method and
+/// path to tell them apart, as a scope can under contract 1, the check names both operations
+/// instead of picking one.
+pub(crate) fn shared_name_without_request_is_ambiguous() {
+    let tree = Tree::new("shared-name-ambiguous");
+    let mut scope = scope_with_shared_name();
+    for operation in scope["operations"].as_array_mut().unwrap() {
+        if operation["name"] == SHARED {
+            let operation = operation.as_object_mut().unwrap();
+            operation.remove("method");
+            operation.remove("path");
+        }
+    }
+    let discovery = discovery_with_shared_name();
+    tree.check_pinned("discover-behavior", &discovery, &[("select-scope", &scope)])
+        .names(&format!(
+            "discover-behavior: operation-ambiguous: {SHARED}: discovery's entry matches \
+             2 scope operations, http {SHARED} answered by this service and http {SHARED} \
+             provided by arm"
+        ));
+}
+
 /// The discovery fixture with the token request recorded as another service's operation.
 pub(crate) fn discovery_with_token() -> Value {
     let mut discovery = fixture("discover-behavior");

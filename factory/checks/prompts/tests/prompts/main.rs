@@ -855,6 +855,14 @@ const TESTS: &[harness::Test] = &[
         external::other_service_operation_needs_no_scenario,
     ),
     (
+        "shared_name_joins_external_entry_by_request",
+        external::shared_name_joins_external_entry_by_request,
+    ),
+    (
+        "shared_name_without_request_is_ambiguous",
+        external::shared_name_without_request_is_ambiguous,
+    ),
+    (
         "own_request_to_another_service_is_a_dependency",
         providers::own_request_to_another_service_is_a_dependency,
     ),

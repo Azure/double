@@ -269,7 +269,7 @@
       }
     },
     "external_operations": {
-      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation in the same protocol is discovered here when its name equals this entry's, or, for HTTP, its method and path do.",
+      "description": "Operations the released clients call on another service, such as the token endpoint, the OpenID configuration, or ARM cloud metadata. Each gives the service that provides it and the released client source that sends it. A request this service sends itself belongs under dependencies. This service's build never implements them, and that service's run writes their scenarios. A scope operation in the same protocol is discovered here when, for HTTP, its method and path equal this entry's, or, when either gives none, its name does.",
       "type": "array",
       "items": {
         "type": "object",
@@ -314,7 +314,7 @@
       }
     },
     "dependencies": {
-      "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation in the same protocol is discovered here when its name equals this entry's, or, for HTTP, its method and path do.",
+      "description": "Requests this service itself sends to another service, such as a resource server fetching the authority's signing keys from the jwks_uri its OpenID configuration lists. No released client sends them, so each cites the Microsoft documentation that says the service sends it. This service's build sends the request to the provider and never answers it, and the provider's run writes its scenarios. A scope operation in the same protocol is discovered here when, for HTTP, its method and path equal this entry's, or, when either gives none, its name does.",
       "type": "array",
       "items": {
         "type": "object",
