@@ -464,7 +464,7 @@ A reader that follows the log, such as a view that draws each request as it's an
 | `client` | The first product token of the request's `User-Agent` header ([RFC 9110, section 10.1.5](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.5)): the text before the first `/` or space, such as `curl` for `curl/8.5.0` or `azsdk-net-Security.KeyVault.Secrets` for an Azure SDK for .NET client. Absent when the request has no `User-Agent`, or when that token is longer than 64 characters or holds anything but letters, digits, `.`, `_`, and `-`, so a version, a comment, or other free text never reaches the log. |
 | `correlationId` | The GUID in the answer's `x-ms-correlation-request-id`, when it carried one. |
 
-The list without `--after` keeps the fields in the table above, so its columns don't change. Start with `--after 0`, then pass the sequence of the last entry you read. If a page is empty, poll again with the same cursor.
+Without `--after`, the list, its table, and the `--request-log` file show only the fields under [Request log](#request-log), so their columns don't change. Start with `--after 0`, then pass the sequence of the last entry you read. If a page is empty, poll again with the same cursor.
 
 A request takes its sequence when its answer is ready and enters the log a moment later. A page stops before an earlier request that can still enter the log. Filters can omit entries, and polling can't recover entries the ring has overwritten: once a request leaves the log, the next page starts at the oldest one the log still holds.
 
