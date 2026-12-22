@@ -257,6 +257,10 @@ impl Run {
                 continue;
             }
             let id = self.record.current.clone();
+            if let Some(call) = self.unreturned(&id) {
+                self.returned(&call, &id)?;
+                continue;
+            }
             let inputs = match self.resolve(&id)? {
                 Ok(inputs) => inputs,
                 Err(missing) => {

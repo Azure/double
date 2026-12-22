@@ -169,6 +169,15 @@ impl Run {
             .map(Some)
     }
 
+    /// The call step that hasn't yet taken the output of `id`, the step of its workflow whose
+    /// transition to `complete` is the last one saved: a run that stopped after that save resumes
+    /// by returning the output, without running `id` again.
+    pub(super) fn unreturned(&self, id: &str) -> Option<String> {
+        let last = self.record.transitions.last()?;
+        let call = caller(id)?;
+        (last.from == id && last.to == COMPLETE && last.passed).then(|| call.to_owned())
+    }
+
     /// Records the output of `last`, the step that completed the workflow call step `call` runs,
     /// as `call`'s next result, and checks it with `call`'s check.
     pub(super) fn returned(&mut self, call: &str, last: &str) -> Result<(), String> {

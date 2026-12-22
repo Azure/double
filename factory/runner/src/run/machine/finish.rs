@@ -382,7 +382,8 @@ impl Run {
                 return self.block(from, Cause::MissingChecks, when, None);
             }
             // A step of a called workflow completes that workflow, and its call step checks the
-            // returned output. The record is saved first, so a resumed run returns it again.
+            // returned output. The record is saved first, so a run that stops here resumes by
+            // returning it (`unreturned`), not by running the step again.
             if let Some(call) = caller(from) {
                 self.save()?;
                 return self.returned(call, from);

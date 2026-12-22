@@ -203,7 +203,7 @@ A `workflow` step, a call step, runs the workflow it names inside the same run: 
 
 - A step of the called workflow reads that workflow's input `NAME` from the call step's input of the same name when the call step passes it, from the value the call step derives when it lists `NAME` in `derived_inputs`, and from the run's own inputs otherwise. A derived value is kept at `runs/RUN/steps/CALL/NAME/N`.
 - Each step of the called workflow reserves and spends from the run's budget under its own limits. The call step reserves nothing.
-- When a step of the called workflow reaches `complete`, the runner checks that the called workflow's required checks passed, then keeps that step's output as the call step's next result and checks it with the call step's `validation`. The call step's transitions take the run on from there. The call step's `attempts` limit counts its results on the same inputs.
+- When a step of the called workflow reaches `complete`, the runner checks that the called workflow's required checks passed, then keeps that step's output as the call step's next result and checks it with the call step's `validation`. The call step's transitions take the run on from there. The call step's `attempts` limit counts its results on the same inputs. A run that stopped after that step passed and before the call step's result was saved resumes by checking the same output: the step isn't dispatched again and nothing more is reserved.
 - When a step of the called workflow blocks, the run blocks at that step's path, with its cause, `resume_when`, and `hold`, so `next` and `run` show what clears it. `supply` walks the run again from the start step: a step whose inputs didn't change is reused, including a step of the called workflow. A call step whose inputs changed, including an input its workflow takes from the run, runs its workflow again from its start step, where each step with unchanged inputs is reused.
 - A failed check inside the called workflow follows that workflow's transitions and limits, so a repair loop there blocks the whole run on `attempts` at its own step.
 - Work that was dispatched for a step of the called workflow when the runner stopped is interrupted work like any other: `run` resumes it at the same path under the step's `after_interruption` rule, and the called workflow's passed steps are reused.
@@ -251,7 +251,7 @@ For each step, or only for `STEP`, it takes the result that the current walk ran
   - It takes the step's `failure` transition. When that transition is `blocked`, the run blocks, as after a first failed check.
   - Otherwise the next `runner run` dispatches the repair as the step's next attempt, under the step's attempt, time, and spending limits. The work order carries the repair task.
   - Steps before it keep their results and don't run again.
-  - Each later passed result that read the rejected output, directly or through another such result, is marked `"revalidated": "reset"`. It goes back to pending, so its step runs again on the repaired output.
+  - Each later passed result that read the rejected output, directly or through another such result, is marked `"revalidated": "reset"`. It goes back to pending, so its step runs again on the repaired output. A later passed result of a call step that runs the rejected or reset step, directly or through another call step, is reset the same way, because it returned an output of that workflow.
   - The budget doesn't change until the repair is dispatched.
 
 `revalidate` prints `{"revalidate": ...}`, the entry it recorded, and exits:
