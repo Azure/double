@@ -45,6 +45,14 @@ const TESTS: &[harness::Test] = &[
         "dispatch_renders_the_step_check",
         run::dispatch_renders_the_step_check,
     ),
+    (
+        "agent_without_a_definition_gets_the_draft_check",
+        run::agent_without_a_definition_gets_the_draft_check,
+    ),
+    (
+        "rejected_agent_definition_fails_the_dispatch",
+        run::rejected_agent_definition_fails_the_dispatch,
+    ),
     #[cfg(unix)]
     (
         "rendered_check_survives_a_shell",

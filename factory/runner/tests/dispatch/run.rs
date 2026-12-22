@@ -115,6 +115,75 @@ pub(crate) fn dispatch_renders_the_step_check() {
     );
 }
 
+/// A step check whose program and arguments the scratch tree passes for the answer `widgets`.
+const SCOPE_CHECK: &str = "[git, diff, --no-index, --quiet, \"{input:scope}\", \"{output}\"]";
+
+/// A template whose draft check is a section of its own between two others.
+const SECTIONED: &str = "Intro.\n\n## Check your draft\nWrite `{draft}`.\nRun {check}\nThen reply.\n\n\
+                         ## Output\nReturn it.\n";
+
+/// Writes agent `name`'s definition where the runner reads it in the scratch working tree.
+fn define_agent(scratch: &Scratch, name: &str, text: &str) {
+    let dir = scratch.work.join("factory/com.github.copilot/agents");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(format!("{name}.agent.md")), text).unwrap();
+}
+
+/// A step whose agent has no definition in the working tree gets its draft check section as
+/// the template has it, with `{check}` and `{draft}` rendered.
+pub(crate) fn agent_without_a_definition_gets_the_draft_check() {
+    let scratch = Scratch::new("undefined-agent");
+    one_step(&scratch, SCOPE_CHECK);
+    scratch.prompt("only", SECTIONED);
+    scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
+    let out = scratch.start("undefined", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let prompt = read(&scratch.dispatches()[0]["prompt"]);
+    let draft = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("Write `")?.strip_suffix("`."))
+        .unwrap_or_else(|| panic!("{prompt}"));
+    assert!(
+        Path::new(draft).ends_with("target/factory-draft/only.json"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.starts_with("Intro.\n\n## Check your draft\nWrite `"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with(" --draft\nThen reply.\n\n## Output\nReturn it.\n"),
+        "{prompt}"
+    );
+}
+
+/// A step whose agent's definition the agent reader rejects, one that lists its tools as a
+/// block or lists none, fails the run with the reader's error, which names the definition, and
+/// the agent never runs.
+pub(crate) fn rejected_agent_definition_fails_the_dispatch() {
+    for (case, tools) in [("block", "tools:\n  - shell\n"), ("untooled", "")] {
+        let scratch = Scratch::new(&format!("rejected-agent-{case}"));
+        one_step(&scratch, SCOPE_CHECK);
+        scratch.prompt("only", SECTIONED);
+        define_agent(
+            &scratch,
+            "sage",
+            &format!("---\ndescription: \"Writes scenarios.\"\n{tools}---\n\n# Sage\n"),
+        );
+        scratch.answers(&json!({ "only": [{ "output": "widgets\n", "spent": 1 }] }));
+        let out = scratch.start("rejected", "20");
+        let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+        assert!(!out.status.success(), "{case}: {shown}");
+        assert!(
+            shown.contains("sage.agent.md")
+                && shown.contains("must list its tools, such as tools: [read, search]"),
+            "{case}: {shown}"
+        );
+        assert!(scratch.dispatches().is_empty(), "{case}: {shown}");
+    }
+}
+
 /// The rendered `{check}` is one shell command whatever the path holds: a folder with a space and
 /// a `$` reaches the check as the same words, and the check finds the draft there.
 #[cfg(unix)]
