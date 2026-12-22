@@ -66,17 +66,20 @@ fn descends(root: &Path, from: &str, to: &str) -> Result<bool, String> {
 }
 
 /// Defects for taking the commit that the target-base text `to` names in place of the one `from`
-/// names, in the repository at `root`. Each must name its commit by full ID: a branch name
-/// resolves to wherever the branch is now, which may already hold the update.
+/// names, in the repository at `root`. Each must name its commit by the commit's own full ID: a
+/// branch name resolves to wherever the branch is now, which may already hold the update, and an
+/// annotated tag's ID, which Git peels to the commit it tags, isn't a commit's.
 pub(crate) fn check(root: &Path, from: &str, to: &str) -> Result<Vec<Defect>, String> {
-    let named: Vec<Defect> = [("--from", from), ("--to", to)]
-        .into_iter()
-        .map(|(flag, text)| (flag, first_line(text)))
+    let names = [("--from", first_line(from)), ("--to", first_line(to))];
+    let not_commit =
+        |flag: &str, name: &str| defect("target-base-not-commit", format!("{flag}: {name}"));
+    let symbolic: Vec<Defect> = names
+        .iter()
         .filter(|(_, name)| !full_id(name))
-        .map(|(flag, name)| defect("target-base-not-commit", format!("{flag}: {name}")))
+        .map(|&(flag, name)| not_commit(flag, name))
         .collect();
-    if !named.is_empty() {
-        return Ok(named);
+    if !symbolic.is_empty() {
+        return Ok(symbolic);
     }
     let resolve = |text: &str| crates::start(root, text);
     let (from, to) = match (resolve(from), resolve(to)) {
@@ -87,6 +90,15 @@ pub(crate) fn check(root: &Path, from: &str, to: &str) -> Result<Vec<Defect>, St
             return Ok(errors.map(unresolved).collect());
         }
     };
+    let peeled: Vec<Defect> = names
+        .iter()
+        .zip([&from, &to])
+        .filter(|((_, name), commit)| *name != commit.as_str())
+        .map(|(&(flag, name), _)| not_commit(flag, name))
+        .collect();
+    if !peeled.is_empty() {
+        return Ok(peeled);
+    }
     if !descends(root, &from, &to)? {
         let detail = format!("{to} doesn't descend from the run's target base {from}");
         return Ok(vec![defect("update-not-descendant", detail)]);

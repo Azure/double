@@ -276,8 +276,9 @@
 //!   `update.rs`, the newer files that the procedure for a run in progress in
 //!   `docs/factory/README.md` lists. Exit status 1 prints one
 //!   `target-base-update: CODE: DETAIL` line per defect: `target-base-not-commit` when the
-//!   first line of `--from` or `--to` isn't a full commit ID, `target-base-unresolved`,
-//!   `update-not-descendant`, or `path-not-factory` for each other path the update changes.
+//!   first line of `--from` or `--to` isn't a commit's full ID, such as a branch name or an
+//!   annotated tag's ID, `target-base-unresolved`, `update-not-descendant`, or
+//!   `path-not-factory` for each other path the update changes.
 //!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
