@@ -2,7 +2,7 @@
 //! its own service's `spec` pin and its own entry in the snapshot, which `cargo xtask coverage`
 //! reads.
 
-use azure_double_service_registry::services;
+use azure_double_service_registry::{services, shared};
 use serde_json::Value;
 use yaml_rust2::Yaml;
 
@@ -28,7 +28,7 @@ pub(crate) fn pinned(short: &str, registry: &str) -> bool {
 /// fails with its reason.
 pub(crate) fn registry_change(short: &str, before: &str, after: &str) -> Option<String> {
     let outside = |text: &str| -> Result<Vec<Yaml>, String> {
-        Ok(services(text)?
+        let mut services: Vec<Yaml> = services(text)?
             .into_iter()
             .map(|service| match service {
                 Yaml::Hash(mut entry) if entry_is(&entry, short) => {
@@ -37,7 +37,12 @@ pub(crate) fn registry_change(short: &str, before: &str, after: &str) -> Option<
                 }
                 other => other,
             })
-            .collect())
+            .collect();
+        // The shared files are every build's, so no build may change them.
+        services.push(Yaml::Array(
+            shared(text)?.into_iter().map(Yaml::String).collect(),
+        ));
+        Ok(services)
     };
     match (outside(before), outside(after)) {
         (Ok(before), Ok(after)) if before == after => None,

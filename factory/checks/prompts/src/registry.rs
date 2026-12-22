@@ -23,6 +23,7 @@ struct Service {
 /// The services the registry lists.
 pub(crate) struct Registry {
     services: Vec<Service>,
+    shared: Vec<String>,
 }
 
 /// The path pattern rules and matching, shared with `cargo xtask coverage`.
@@ -82,7 +83,14 @@ impl Registry {
                 provider_crate,
             });
         }
-        Ok(Self { services })
+        let shared = azure_double_service_registry::shared(text)
+            .map_err(|error| format!("{file}: {error}"))?;
+        Ok(Self { services, shared })
+    }
+
+    /// The files every service build may change, from the registry's `shared` list.
+    pub(crate) fn shared(&self) -> &[String] {
+        &self.shared
     }
 
     /// The short name of the service `name` refers to: its short name, its name, or an alias,

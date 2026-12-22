@@ -13,14 +13,17 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build and version-update workflows pass `--contract 22` to every step. A
-//!   validation that passes none is checked under contract 1, which holds a step to the base
-//!   fields and rules and not to the fields and rules a later contract adds.
+//!   The service-build workflow passes `--contract 25` to every step, and the version-update
+//!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
+//!   holds a step to the base fields and rules and not to the fields and rules a later contract
+//!   adds.
 //!
 //!   From contract 4, build-the-fake returns `base`, the commit its build started from, and
 //!   every file its commit changed since `base` lies in the paths the registry lists for the
-//!   service the scenarios describe, or matches a `--shared` path: a file any service build may
-//!   change. A path is a repository-relative file, or a directory followed by `/**`. Contract 4
+//!   service the scenarios describe, or matches a shared path: a file any service build may
+//!   change. From contract 25 the shared paths are the registry's `shared` list and `--shared`
+//!   is refused; an earlier contract reads each `--shared PATH`. A path is a repository-relative
+//!   file, or a directory followed by `/**`. Contract 4
 //!   also requires select-scope to list the Portal pages the build adds in `portal_pages`, and
 //!   discover-behavior to list each client's documentation pages in `documentation`.
 //!
@@ -310,10 +313,11 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`ROUTING`]. Contract 19 adds the list of provided
-/// operations to discovery's prompt, contract 20 adds the step check to the prompts of the agent
-/// steps, and contract 21 registers a new service before its build.
-const CURRENT: u8 = ROUTING;
+/// The newest step contract this check knows. Contract 19 adds the list of provided operations
+/// to discovery's prompt, contract 20 adds the step check to the prompts of the agent steps,
+/// contract 21 registers a new service before its build, contract 22 is [`ROUTING`], and
+/// contract 25 reads the shared files from the registry.
+const CURRENT: u8 = 25;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -891,12 +895,26 @@ fn build_the_fake<'v>(
                 ));
             }
         }
+        // From contract 25 the shared files come from the registry, so a pinned workflow
+        // that still passes `--shared` can't widen or narrow them.
+        let registered = contract >= 25;
+        if registered && !shared.is_empty() {
+            return Err(
+                "`--shared` isn't accepted from contract 25; list shared files under `shared` \
+                 in docs/services/services.yaml"
+                    .to_owned(),
+            );
+        }
         defects.extend(late::owned(
             output,
             input("write-and-validate-scenarios"),
             &registry,
             &workflow::root(workflow),
-            shared,
+            if registered {
+                registry.shared()
+            } else {
+                shared
+            },
             if draft {
                 None
             } else {

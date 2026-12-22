@@ -624,3 +624,92 @@ fn the_full_check_runs_the_layout_rules_and_the_staged_check_leaves_them_out() {
         "{broken}"
     );
 }
+
+/// A registry with Graph and Key Vault, whose `paths` hold the test files in `graph` and `vault`,
+/// and a `shared` list of `shared`.
+fn registry(graph: &[&str], vault: &[&str], shared: &[&str]) -> String {
+    let list = |paths: &[&str]| {
+        paths
+            .iter()
+            .map(|path| ["      - ", path, "\n"].concat())
+            .collect::<String>()
+    };
+    let shared: String = shared
+        .iter()
+        .map(|path| ["  - ", path, "\n"].concat())
+        .collect();
+    format!(
+        "shared:\n{shared}services:\n  - short: graph\n    name: Graph\n    paths:\n{}  - short: key-vault\n    name: Key Vault\n    paths:\n{}",
+        list(graph),
+        list(vault)
+    )
+}
+
+#[test]
+fn a_test_file_needs_one_owner_in_the_registry() {
+    let scratch = Scratch::new("owners");
+    fs::create_dir_all(scratch.dir.join("crates/azure-double/tests")).unwrap();
+    fs::create_dir_all(scratch.dir.join("docs/services")).unwrap();
+    let graph = "crates/azure-double/tests/graph_bearer.rs";
+    let vault = "crates/azure-double/tests/key_vault_backup.rs";
+    let platform = "crates/azure-double/tests/cli.rs";
+    for file in [graph, vault, platform] {
+        scratch.stage(file, "\n");
+    }
+    scratch.stage(
+        "docs/services/services.yaml",
+        &registry(&[graph], &[], &[platform]),
+    );
+
+    let unowned = scratch.xtask(&["lint-content"]);
+
+    let output = text(&unowned);
+    assert_eq!(unowned.status.code(), Some(1), "{output}");
+    assert!(
+        output.contains(&format!("error: {vault}:1: No service's `paths` and no `shared` entry in docs/services/services.yaml match this test file")),
+        "{output}"
+    );
+    assert!(!output.contains(&format!("{graph}:")), "{output}");
+    assert!(!output.contains(&format!("{platform}:")), "{output}");
+    assert!(
+        output.contains("break the content rules in 1 place"),
+        "{output}"
+    );
+
+    scratch.stage(
+        "docs/services/services.yaml",
+        &registry(&[graph], &[vault], &[platform]),
+    );
+
+    let owned = scratch.xtask(&["lint-content"]);
+
+    assert_eq!(owned.status.code(), Some(0), "{}", text(&owned));
+}
+
+#[test]
+fn a_test_file_that_two_owners_match_is_reported_with_both() {
+    let scratch = Scratch::new("owners-two");
+    fs::create_dir_all(scratch.dir.join("crates/azure-double/tests")).unwrap();
+    fs::create_dir_all(scratch.dir.join("docs/services")).unwrap();
+    let file = "crates/azure-double/tests/graph_bearer.rs";
+    scratch.stage(file, "\n");
+    scratch.stage(
+        "docs/services/services.yaml",
+        &registry(
+            &[file],
+            &["crates/azure-double/tests/**"],
+            &["crates/azure-double/tests/graph_bearer.rs"],
+        ),
+    );
+
+    let output = scratch.xtask(&["lint-content"]);
+
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains(&format!(
+            "error: {file}:1: 3 owners match this test file: graph, key-vault, shared."
+        )),
+        "{out}"
+    );
+}

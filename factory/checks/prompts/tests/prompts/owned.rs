@@ -1,5 +1,5 @@
 //! The build changes only the files its service occupies, as `docs/services/services.yaml` lists
-//! them, and the shared files the workflow's build-the-fake validation passes as `--shared`. The
+//! them, and the shared files the registry's `shared` list gives from contract 25. The
 //! output a real Microsoft Graph build returned is replayed against a Git repository whose
 //! commit changes the same paths that build's commit changed.
 use crate::support::{Checked, Tree, WORKFLOW, repo};
@@ -169,13 +169,28 @@ fn validate_against(
     service: &str,
     vars: &[(&str, &str)],
 ) -> Checked {
+    validate_shared(tree, build, listed, contract, service, vars, &[])
+}
+
+/// Like `validate_against`, with a `--shared` argument for each of `shared`, as a workflow
+/// pinned to contract 24 or earlier passes.
+fn validate_shared(
+    tree: &Tree,
+    build: &Value,
+    listed: &Value,
+    contract: &str,
+    service: &str,
+    vars: &[(&str, &str)],
+    shared: &[&str],
+) -> Checked {
     let registration =
         json!({ "service": service, "base": build["base"], "commit": build["base"] });
     let based = Based {
         crates: build["base"].as_str().unwrap_or_default(),
         registration: Some(&registration),
     };
-    validate_based(tree, build, listed, contract, service, vars, &based)
+    let passed = Passed { vars, shared };
+    validate_based(tree, build, listed, contract, service, &passed, &based)
 }
 
 /// The commits a build-the-fake check reads the build's start from: the protocol crates'
@@ -197,7 +212,17 @@ pub(crate) fn check_based(
     let mut build = recorded();
     build["base"] = json!(base);
     build["commit"] = json!(head);
-    validate_based(tree, &build, &build, contract, service, &[], based)
+    let passed = Passed {
+        vars: &[],
+        shared: &[],
+    };
+    validate_based(tree, &build, &build, contract, service, &passed, based)
+}
+
+/// The environment variables and the `--shared` paths a validation passes besides its inputs.
+struct Passed<'a> {
+    vars: &'a [(&'a str, &'a str)],
+    shared: &'a [&'a str],
 }
 
 fn validate_based(
@@ -206,7 +231,7 @@ fn validate_based(
     listed: &Value,
     contract: &str,
     service: &str,
-    vars: &[(&str, &str)],
+    passed: &Passed<'_>,
     based: &Based<'_>,
 ) -> Checked {
     let mut build = build.clone();
@@ -247,9 +272,13 @@ fn validate_based(
         .collect();
     let at = args.iter().position(|arg| arg == "--contract").unwrap();
     contract.clone_into(&mut args[at + 1]);
+    for path in passed.shared {
+        args.extend(["--shared".to_owned(), (*path).to_owned()]);
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    tree.prompts_env(&args, vars)
+    tree.prompts_env(&args, passed.vars)
 }
+
 /// The recorded Graph build changed platform files beside its own: each one outside Graph's
 /// registered paths and the workflow's shared list is a defect, and nothing else is.
 pub(crate) fn build_changes_only_its_service_files() {
@@ -267,6 +296,82 @@ pub(crate) fn build_changes_only_its_service_files() {
         .collect();
     let wanted: BTreeSet<&str> = wanted.iter().map(String::as_str).collect();
     assert_eq!(found, wanted);
+}
+
+/// From contract 25 the shared files come from the registry's `shared` list, so the workflow
+/// passes no `--shared`; an earlier contract reads only what the workflow passes.
+pub(crate) fn shared_files_come_from_the_registry_from_contract_25() {
+    let tree = Tree::new("owned-shared-registry");
+    let (base, head) = history(&tree, CHANGED);
+    let mut build = recorded();
+    build["commit"] = json!(head);
+    build["base"] = json!(base);
+    let shared = [
+        "Cargo.lock",
+        "crates/azure-double/Cargo.toml",
+        "crates/azure-double/src/main.rs",
+    ];
+
+    let earlier = validate(&tree, &build, "24", "graph");
+    let current = validate(&tree, &build, "25", "graph");
+
+    for path in shared {
+        let defect = format!("build-the-fake: path-not-owned: {path}");
+        assert!(
+            earlier.stderr.lines().any(|line| line == defect),
+            "{}",
+            earlier.stderr
+        );
+        assert!(
+            !current.stderr.lines().any(|line| line == defect),
+            "{}",
+            current.stderr
+        );
+    }
+}
+
+/// From contract 25 the check refuses a `--shared` argument, so a workflow can't widen or
+/// narrow the shared files the registry lists.
+pub(crate) fn shared_argument_is_refused_from_contract_25() {
+    let tree = Tree::new("owned-shared-refused");
+    let (base, head) = history(&tree, &within());
+    let mut build = recorded();
+    build["commit"] = json!(head);
+    build["base"] = json!(base);
+    let refused = validate_shared(&tree, &build, &build, "25", "graph", &[], &["Cargo.lock"]);
+    assert_eq!(refused.code, Some(2), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains(
+            "`--shared` isn't accepted from contract 25; list shared files under `shared` in docs/services/services.yaml"
+        ),
+        "{}",
+        refused.stderr
+    );
+}
+
+/// A build that adds a path to the registry's `shared` list widens what every build may change,
+/// so the check fails it with `pin-not-owned`, at contract 25 and under an earlier contract.
+pub(crate) fn a_build_cannot_change_the_shared_list() {
+    let tree = Tree::new("owned-shared-pin");
+    let (base, own, pinned) = pin_graph(&tree);
+    let widened = pinned.replacen(
+        "shared:\n  - Cargo.lock\n",
+        "shared:\n  - Cargo.lock\n  - crates/azure-double/src/server/**\n",
+        1,
+    );
+    assert_ne!(widened, pinned, "the registry lists Cargo.lock first");
+    write(&tree, REGISTRY, &widened);
+    let head = commit(&tree.work(), "Add a shared path");
+    assert_ne!(head, own);
+    for contract in ["25", "24"] {
+        let result = check_under(&tree, &base, &head, "graph", contract, &[]);
+        assert_eq!(result.code, Some(1), "{contract}: {}", result.stderr);
+        assert_eq!(
+            defects(&result),
+            "build-the-fake: pin-not-owned: docs/services/services.yaml: the build changes more than the `spec` pin of graph",
+            "{contract}"
+        );
+    }
 }
 
 /// A build changes only Graph's own files and the shared files.
@@ -448,7 +553,12 @@ pub(crate) fn split_trailers_fail() {
         checked.stderr
     );
     assert!(!checked.stderr.contains("Second <"), "{}", checked.stderr);
-    validate(&tree, &build, "17", "graph").passes("build-the-fake");
+    let pinned = [
+        "Cargo.lock",
+        "crates/azure-double/Cargo.toml",
+        "crates/azure-double/src/main.rs",
+    ];
+    validate_shared(&tree, &build, &build, "17", "graph", &[], &pinned).passes("build-the-fake");
 }
 
 /// A body that repeats a co-author, as a squash merge's message does, passes when the final

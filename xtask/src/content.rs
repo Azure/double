@@ -11,6 +11,7 @@ mod cloud_names;
 mod final_newline;
 mod layout;
 mod links;
+mod owners;
 mod pins;
 mod scripts;
 mod wording;
@@ -132,6 +133,12 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     // check doesn't see whole.
     if scope == Scope::Tree {
         findings.extend(layout(root, scope, &paths)?);
+        // The registry gives each test file its owner. A repository without one has none to check.
+        if paths.iter().any(|path| path == owners::REGISTRY)
+            && let Some(registry) = read(root, scope, owners::REGISTRY)?
+        {
+            findings.extend(owners::check(&paths, &String::from_utf8_lossy(&registry)));
+        }
     }
     // A link names another file, which the staged check may not see, so only
     // the full check reads the links, after it has every page.
