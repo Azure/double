@@ -96,6 +96,15 @@
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
 //!   output.
 //!
+//!   From contract 30, the check-and-repair output's `package.record` is the JSON record its
+//!   own package run wrote when it exited, `{"exit": STATUS, "image": DIGEST}`. An evaluation
+//!   whose record is missing, older than the attempt, not that JSON, without an integer `exit`,
+//!   or with exit 0 and an image other than `package.image` didn't finish: the check reports
+//!   `evaluation-unfinished` and exits 4, and judges none of the package and scenario results,
+//!   so the runner asks the evaluation again instead of sending the build back. A finished
+//!   record with a non-zero `exit` fails `package-failed`. A run that started under an earlier
+//!   contract judges every result and exits 1.
+//!
 //!   From contract 9, a step that routes back accepts a question result: the output
 //!   `agent-dispatch` writes when the agent's reply ends by asking the operator a question,
 //!   `{"reply_question": Q, ...}` with the same question asked at one of the step's route-back
@@ -553,8 +562,9 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28,
 /// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
-/// scope, contract 38 fails a build that reads the process environment or holds a credential
-/// constant, contract 42, [`guides::FROM`], reconciles the service page with the
+/// scope, contract 30 reports an evaluation whose package run didn't finish as unfinished rather
+/// than as failures, contract 38 fails a build that reads the process environment or holds a
+/// credential constant, contract 42, [`guides::FROM`], reconciles the service page with the
 /// repository's guides, contract 43, [`driver::FROM`], routes a defect in the locked
 /// scenarios' comparison from the build back to the scenarios step, contract 44,
 /// [`review::FROM`], holds a review's result to its maintainer line, contract 48,
@@ -1763,9 +1773,13 @@ fn main() -> ExitCode {
                 let own_output = step == "check-and-repair"
                     && contract >= OWN_OUTPUT_FROM
                     && !defects.is_empty()
-                    && defects
+                    // An unfinished evaluation judged no result, so nothing names the build.
+                    && (defects
                         .iter()
-                        .all(|found| OWN_OUTPUT_CODES.contains(&found.code));
+                        .any(|found| found.code == "evaluation-unfinished")
+                        || defects
+                            .iter()
+                            .all(|found| OWN_OUTPUT_CODES.contains(&found.code)));
                 let status = report(
                     &step,
                     defects,
