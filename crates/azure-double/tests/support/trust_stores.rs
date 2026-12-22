@@ -1,5 +1,5 @@
-//! A snapshot of every trust store a Debian, Ubuntu, Fedora, or Azure Linux system keeps, for
-//! tests that check which commands change them.
+//! A snapshot of every trust store a Debian, Ubuntu, Fedora, or Azure Linux system keeps, or of
+//! any other files, for tests that check which commands change them.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,9 +24,15 @@ const TRUST_STORES: [&str; 9] = [
 /// Every file, link, and directory in the trust stores, with its mode and contents, its link
 /// target, or why it couldn't be read.
 pub fn trust_stores() -> BTreeMap<PathBuf, String> {
+    snapshot(TRUST_STORES)
+}
+
+/// Every file, link, and directory at or under each of `paths`, recorded as [`trust_stores`]
+/// records them.
+pub fn snapshot<P: AsRef<Path>>(paths: impl IntoIterator<Item = P>) -> BTreeMap<PathBuf, String> {
     let mut found = BTreeMap::new();
-    for store in TRUST_STORES {
-        record(Path::new(store), &mut found);
+    for path in paths {
+        record(path.as_ref(), &mut found);
     }
     found
 }

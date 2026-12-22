@@ -1,8 +1,10 @@
 //! Runs `azure-double certificate trust`, `untrust`, and `rotate` against the system trust store
 //! of the container the tests run in, and `azure-double status`, which reads that trust
-//! store and the container's name resolution. They change that trust store, so they build only
-//! with the `trust-store` feature, refuse to run outside a container or as a user other than
-//! root, and must run one at a time:
+//! store and the container's name resolution. It also runs `azure-double start` on a machine
+//! that's ready for its addressing and on one that isn't, and checks that `start` prints the same
+//! on both and changes nothing outside Azure Double's state. They change that trust store, so they
+//! build only with the `trust-store` feature, refuse to run outside a container or as a user other
+//! than root, and must run one at a time:
 //!
 //! ```text
 //! cargo test -p azure-double --features trust-store --test trust_store -- --test-threads=1
@@ -35,16 +37,19 @@ mod trust_stores;
 #[path = "support/unseeded.rs"]
 mod unseeded;
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::net::ToSocketAddrs as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use child::{Child, HANG_LIMIT};
 use instance::Instance;
 use serde_json::Value;
-use trust_stores::{changes, trust_stores};
+use trust_stores::{changes, snapshot, trust_stores};
 
 /// Where Azure Linux 4 keeps the certificates a person adds, the bundle it builds, and the
 /// command that rebuilds its stores.
@@ -135,15 +140,23 @@ impl TrustStoreClaim {
     }
 
     fn run(&self, args: &[&str], variables: &[(&str, &str)]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_azure-double"))
+        self.command(args)
+            .envs(variables.iter().copied())
+            .output()
+            .expect("azure-double starts")
+    }
+
+    /// The command that runs `azure-double` with `args`, with its state where the claim keeps
+    /// it.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = unseeded::command(env!("CARGO_BIN_EXE_azure-double"));
+        command
             .args(args)
             .env_remove("SUDO_UID")
             .env("XDG_STATE_HOME", &self.state_home)
             .env(BUILD_TIME.0, BUILD_TIME.1)
-            .envs(variables.iter().copied())
-            .stdin(Stdio::null())
-            .output()
-            .expect("azure-double starts")
+            .stdin(Stdio::null());
+        command
     }
 
     fn state(&self) -> PathBuf {
@@ -1163,4 +1176,291 @@ fn status_names_start_when_no_instance_answers() {
         !claim.state().join("installation-root.pem").exists(),
         "status creates no installation root"
     );
+}
+
+/// The portal's default address. The tests below start Azure Double on its default ports, so
+/// every start serves the same addresses and prints the same lines when nothing else differs.
+const DEFAULT_PORTAL: &str = "http://127.0.0.1:7400/";
+
+/// The line `start` prints last, once every listener accepts connections.
+const READY_LINE: &str = "Press Ctrl+C to stop.\n";
+
+/// Each addressing, by a name for its test directory and the options that select it.
+const ADDRESSINGS: [(&str, &[&str]); 2] = [("default", &[]), ("named", &["--addressing", "named"])];
+
+/// Root's home directory, the home of every command these tests run.
+const HOME: &str = "/root";
+
+/// Where the Azure CLI and Azure PowerShell keep their configuration in root's home directory:
+/// the Azure CLI's clouds and its selection, Azure PowerShell's environments and contexts, and
+/// PowerShell's profile, settings, and modules.
+const CLIENT_CONFIGURATION: [&str; 5] = [
+    "/root/.azure",
+    "/root/.Azure",
+    "/root/.config/powershell",
+    "/root/.local/share/powershell",
+    "/root/.cache/powershell",
+];
+
+/// Each name a start serves at under either addressing, and one vault's name, which the tests
+/// look up to see where they resolve.
+const SERVED_NAMES: [&str; 5] = [
+    "localhost",
+    "management.azure-double.localhost",
+    "login.azure-double.localhost",
+    "graph.azure-double.localhost",
+    DEFAULT_VAULT_SAMPLE,
+];
+
+/// A stand-in for the Azure CLI. It answers the commands `cloud register` runs, and keeps the
+/// cloud it registers and the one it selects in `clouds.config` and `config` in its
+/// configuration directory, as the Azure CLI does. It records each run in `{runs}`.
+const AZURE_CLI_STAND_IN: &str = r#"#!/bin/sh
+printf 'az %s\n' "$*" >> '{runs}'
+configuration="${AZURE_CONFIG_DIR:-$HOME/.azure}"
+case "$1 $2" in
+'version --output') ;;
+'cloud list') echo '[{"name": "AzureCloud", "isActive": true}]' ;;
+'cloud register')
+  shift 2
+  mkdir -p "$configuration"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --name) printf '[%s]\n' "$2"; shift 2 ;;
+    --skip-endpoint-discovery) shift ;;
+    *) printf '%s = %s\n' "$(echo "${1#--}" | tr - _)" "$2"; shift 2 ;;
+    esac
+  done >> "$configuration/clouds.config" ;;
+'cloud set')
+  mkdir -p "$configuration"
+  printf '[cloud]\nname = %s\n' "$4" > "$configuration/config" ;;
+*) echo "this stand-in doesn't answer az $*" >&2; exit 2 ;;
+esac
+"#;
+
+/// A stand-in for PowerShell without Az.Accounts, which `cloud register` skips. It records each
+/// run in `{runs}`.
+const POWERSHELL_STAND_IN: &str = r#"#!/bin/sh
+printf 'pwsh %s\n' "$*" >> '{runs}'
+echo 'azure-double:absent'
+"#;
+
+/// Stand-ins for the Azure CLI and PowerShell, first on the `PATH` of each command that gets
+/// [`Clients::variables`], so `cloud register` has a client to register the cloud in, and each
+/// run of either is recorded.
+struct Clients {
+    path: String,
+    /// The Azure CLI's configuration directory, by `AZURE_CONFIG_DIR`.
+    configuration: PathBuf,
+    /// The record of each run of either stand-in.
+    runs: PathBuf,
+}
+
+impl Clients {
+    fn new(claim: &TrustStoreClaim) -> Self {
+        let directory = claim.state_home.join("clients");
+        let programs = directory.join("bin");
+        fs::create_dir_all(&programs).expect("the stand-in directory is created");
+        let clients = Self {
+            path: format!(
+                "{}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                programs.display()
+            ),
+            configuration: directory.join("azure-cli"),
+            runs: directory.join("runs.log"),
+        };
+        let runs = clients.runs.display().to_string();
+        for (program, script) in [("az", AZURE_CLI_STAND_IN), ("pwsh", POWERSHELL_STAND_IN)] {
+            executable::write_executable(&programs.join(program), &script.replace("{runs}", &runs));
+        }
+        clients
+    }
+
+    fn variables(&self) -> [(&'static str, &OsStr); 3] {
+        [
+            ("PATH", OsStr::new(&self.path)),
+            ("HOME", OsStr::new(HOME)),
+            ("AZURE_CONFIG_DIR", self.configuration.as_os_str()),
+        ]
+    }
+}
+
+/// Runs `azure-double start` with `options` on the default ports, with the stand-in clients, until
+/// it prints that it's ready; calls `serving` while it serves; then interrupts it as Ctrl+C does.
+/// Returns its standard output and its standard error.
+fn start_until_interrupted(
+    claim: &TrustStoreClaim,
+    clients: &Clients,
+    options: &[&str],
+    serving: impl FnOnce(),
+) -> (String, String) {
+    let mut start = Child::spawn(
+        claim
+            .command(&["start"])
+            .args(options)
+            .envs(clients.variables())
+            .env_remove("AZURE_DOUBLE_GRAPH_AUTHORITY")
+            .env_remove("AZURE_DOUBLE_GRAPH_SEED"),
+    );
+    let mut printed = String::new();
+    while !printed.ends_with(READY_LINE) {
+        printed.push_str(&start.line());
+    }
+    serving();
+    let interrupted = Command::new("sh")
+        .args(["-c", "kill -INT \"$0\""])
+        .arg(start.id().to_string())
+        .status()
+        .expect("sh runs");
+    assert!(interrupted.success());
+    let (exit, rest, stderr) = start.exit_within(HANG_LIMIT);
+    assert_eq!(exit.code(), Some(0), "{stderr}");
+    (printed + &rest, stderr)
+}
+
+/// A machine that's ready for an addressing: the installation root trusted, every name the
+/// instance serves resolving to loopback through the resolver setting `status` names, and the
+/// cloud registered by `cloud register`. Dropping it untrusts the root and puts the resolver
+/// setting back. The registration stays, in the test's own directory.
+struct ReadyMachine<'a> {
+    _trusted: Trusted<'a>,
+    _resolver: SystemFile,
+}
+
+impl<'a> ReadyMachine<'a> {
+    fn new(claim: &'a TrustStoreClaim, clients: &Clients, options: &[&str]) -> Self {
+        let trusted = Trusted::new(claim);
+        let resolver = Nsswitch::set(RESOLVER_SETTING);
+        start_until_interrupted(claim, clients, options, || {
+            let registered = claim
+                .command(&["cloud", "register", "--portal", DEFAULT_PORTAL])
+                .envs(clients.variables())
+                .output()
+                .expect("azure-double starts");
+            assert_eq!(
+                registered.status.code(),
+                Some(0),
+                "{}{}",
+                text(&registered),
+                String::from_utf8_lossy(&registered.stderr)
+            );
+        });
+        let selected = fs::read_to_string(clients.configuration.join("config"))
+            .expect("the Azure CLI selected a cloud");
+        assert!(selected.starts_with("[cloud]\nname = "), "{selected}");
+        assert!(
+            claim.state().join("cloud-registration.json").exists(),
+            "register records what it added"
+        );
+        Self {
+            _trusted: trusted,
+            _resolver: resolver,
+        }
+    }
+}
+
+/// `start` prints its addresses and client settings, and nothing about trust, cloud registration,
+/// or name resolution: its output is the same on a machine that's ready for its addressing as on
+/// one that isn't, where `status` reports the gaps.
+#[test]
+fn start_prints_the_same_on_a_ready_machine_as_on_an_unready_one() {
+    for (addressing, options) in ADDRESSINGS {
+        let claim = TrustStoreClaim::new(&format!("start-output-{addressing}"));
+        let clients = Clients::new(&claim);
+        let unready = start_until_interrupted(&claim, &clients, options, || {
+            let (code, report) = status(&claim, DEFAULT_PORTAL);
+            assert_eq!(code, Some(1), "{report}");
+            assert_eq!(report["ready"], false, "{report}");
+        });
+        let ready_machine = ReadyMachine::new(&claim, &clients, options);
+        let ready = start_until_interrupted(&claim, &clients, options, || {
+            let (code, report) = status(&claim, DEFAULT_PORTAL);
+            assert_eq!(code, Some(0), "{report}");
+            assert_eq!(report["ready"], true, "{report}");
+        });
+        drop(ready_machine);
+
+        assert_eq!(ready, unready, "start {options:?}");
+        let (stdout, stderr) = ready;
+        assert_eq!(stderr, "", "start {options:?}");
+        for step in [
+            "trust",
+            "status",
+            "nsswitch",
+            "resolv",
+            "/etc/hosts",
+            "registered",
+        ] {
+            assert!(
+                !stdout.to_lowercase().contains(step),
+                "start {options:?} names no readiness step ({step}):\n{stdout}"
+            );
+        }
+    }
+}
+
+/// Everything outside Azure Double's state that `start` could change: every file, link, and
+/// directory under `/etc`, which holds the system trust store and the files that set name
+/// resolution, and in the other trust stores; the clients' configuration and the stand-ins' runs;
+/// and where each served name resolves, under a key that starts with `lookup`.
+fn outside_state(clients: &Clients) -> BTreeMap<PathBuf, String> {
+    let mut found = snapshot(["/etc"]);
+    found.extend(trust_stores());
+    found.extend(snapshot(CLIENT_CONFIGURATION));
+    found.extend(snapshot([&clients.configuration, &clients.runs]));
+    for name in SERVED_NAMES {
+        let answer = match (name, 0).to_socket_addrs() {
+            Ok(addresses) => {
+                let mut addresses: Vec<String> =
+                    addresses.map(|address| address.ip().to_string()).collect();
+                addresses.sort();
+                addresses.dedup();
+                addresses.join(" ")
+            }
+            Err(error) => format!("no address: {error}"),
+        };
+        found.insert(PathBuf::from(format!("lookup {name}")), answer);
+    }
+    found
+}
+
+/// Checks that `start` with `options` changes nothing outside Azure Double's state while it
+/// serves and after it stops, on the `machine` the test set up.
+fn assert_start_changes_nothing(
+    claim: &TrustStoreClaim,
+    clients: &Clients,
+    options: &[&str],
+    machine: &str,
+) {
+    let before = outside_state(clients);
+    let mut serving = Vec::new();
+    start_until_interrupted(claim, clients, options, || {
+        serving = changes(&before, &outside_state(clients));
+    });
+    let stopped = changes(&before, &outside_state(clients));
+    assert_eq!(
+        serving,
+        Vec::<String>::new(),
+        "while start {options:?} serves on the {machine} machine"
+    );
+    assert_eq!(
+        stopped,
+        Vec::<String>::new(),
+        "after start {options:?} stops on the {machine} machine"
+    );
+}
+
+/// `start` changes no trust store, no client's configuration, and no name's resolution, and runs
+/// neither client, on a machine that's ready for its addressing and on one that isn't, the first
+/// time it runs and creates the installation root, and after.
+#[test]
+fn start_changes_nothing_outside_its_state() {
+    for (addressing, options) in ADDRESSINGS {
+        let claim = TrustStoreClaim::new(&format!("start-outside-{addressing}"));
+        let clients = Clients::new(&claim);
+        assert_start_changes_nothing(&claim, &clients, options, "unready");
+        let ready = ReadyMachine::new(&claim, &clients, options);
+        assert_start_changes_nothing(&claim, &clients, options, "ready");
+        drop(ready);
+    }
 }
