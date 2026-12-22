@@ -54,7 +54,7 @@ A requirement with no covering required scenario and no `unsupported` entry fail
 
 Every form in `{input:discover-behavior}`'s `credential_forms` reaches the build on each operation it lists, so cover each form on each of those operations:
 
-- Give every locked or required scenario whose client sends a form to an operation it covers a `credential_form` naming that form's `id`, with that form's client release as the case's `client`. A raw-protocol case through a tool such as curl names no form; it doesn't cover the pinned client's forms. A scenario that leaves it out, names a form discovery didn't record, or names another client release's form fails the step.
+- Give every locked or required scenario whose client sends a form to an operation it covers a `credential_form` naming that form's `id`, with that form's client release as the case's `client`. A raw-protocol tool that `{input:select-scope}` selected, such as curl, is one of these clients when `{input:discover-behavior}` records a form for its release: a case through that tool names that release's form, such as the header the case writes, and covers only that form, never a form another client sends. A scenario that leaves it out, names a form discovery didn't record, or names another client release's form fails the step.
 - A locked or required scenario that names the form and covers the operation covers that pair. An open scenario doesn't, because acceptance doesn't run it.
 - When the build won't accept a form, add an `unsupported` entry with the form's `id` as `item`, the `reason`, and the `sources` that `{input:discover-behavior}` read that show it. An `unsupported` entry for a whole operation covers every form it receives.
 
