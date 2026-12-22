@@ -772,10 +772,10 @@ fn a_pending_group_delete_counts_as_present_and_a_finished_one_answers_404() {
     assert_eq!(polled.status, 404, "the delete finished: {}", polled.body);
 }
 
-/// An api-version the route doesn't declare, a repeated one, or none gets the route's declared
-/// refusal, with every version sent, before the token check, the authorization point and the
-/// handler. A request with neither a token nor a version gets Azure Double's `501`, as the
-/// resource group routes answer it.
+/// An api-version the route doesn't declare, or a repeated one, gets the route's declared
+/// refusal, with every version sent, before the token check and the authorization point. A
+/// missing one gets it after both. The handler never runs. A request with neither a token nor a
+/// version gets Azure Double's `501`, as the resource group routes answer it.
 #[test]
 fn an_undeclared_api_version_gets_the_declared_refusal_before_the_handler_runs() {
     let server = Server::start(Arc::new(NoWidgetRole));

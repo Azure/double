@@ -95,7 +95,7 @@ When such a request is rejected for its `api-version` depends on what it sent. I
 |---|---|---|
 | A value the route doesn't declare | Before the token check and the authorization point | The route's refusal, whatever the token or the caller's roles |
 | More than one, even of declared values | Before the token check and the authorization point | The route's refusal, whatever the token or the caller's roles |
-| None | After the token check and the authorization point, and before the subscription and resource group checks | For a request from a client with no token or a refused one, Azure Double's `501 NotImplemented`. Otherwise, the authorization point's answer to a caller it denies, such as `403 AuthorizationFailed`, and the route's refusal to a caller it allows |
+| None | After the token check and the authorization point, and before the checks that the subscription and resource group exist | For a request from a client with no token or a refused one, Azure Double's `501 NotImplemented`. Otherwise, the authorization point's answer to a caller it denies, such as `403 AuthorizationFailed`, and the route's refusal to a caller it allows, except that a `PUT` into a resource group whose delete is in progress gets `409 ResourceGroupBeingDeleted`, as [Report resources under resource groups](#report-resources-under-resource-groups) describes |
 
 The resource group routes don't declare access and answer these cases as [Create and read resource groups](services/arm/README.md#create-and-read-resource-groups) describes.
 
