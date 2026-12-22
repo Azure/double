@@ -630,6 +630,43 @@ pub(crate) fn build_the_fake_runs_the_package_build_in_the_build_image() {
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 }
 
+/// Two package builds of fixture crates with the same name and different sources, run at once
+/// while the caller sets one shared `CARGO_TARGET_DIR`, each report their own tree's result, and
+/// neither writes to the shared folder: each fixture build the stand-in engine runs builds in a
+/// target folder of its own, so neither overwrites the other's build output.
+pub(crate) fn same_named_package_builds_keep_their_own_target_folder() {
+    let compiles = Tree::new("package-shared-compiles");
+    let fails = Tree::new("package-shared-fails");
+    let shared = compiles.root.join("shared-target");
+    let build = |tree: Tree, source: &'static str| {
+        let shared = shared.clone();
+        move || {
+            tree.install_engine();
+            let (base, own) = package_graph(&tree, source);
+            tree.set_env("CARGO_TARGET_DIR", shared);
+            let result = check_claim(&tree, &base, &own, "passed", &[]);
+            (tree, result)
+        }
+    };
+    let (compiled, failed) = std::thread::scope(|scope| {
+        let compiled = scope.spawn(build(compiles, COMPILES));
+        let failed = scope.spawn(build(fails, FAILS_TEST));
+        (compiled.join().unwrap(), failed.join().unwrap())
+    });
+    assert!(
+        !shared.exists(),
+        "a fixture build wrote to the shared CARGO_TARGET_DIR {}",
+        shared.display()
+    );
+    compiled.1.passes("build-the-fake");
+    assert_eq!(failed.1.code, Some(1), "{}", failed.1.stderr);
+    assert!(
+        failed.1.stderr.contains("left: 41"),
+        "the failing tree's build doesn't report its own test: {}",
+        failed.1.stderr
+    );
+}
+
 /// Setting both `DOUBLE_PROMPTS_HOST_CARGO=1` and `DOUBLE_PROMPTS_BUILD_IMAGE=1` is an error that
 /// names both, for the step check under an earlier and the current contract and for
 /// `prompts --xtask-coverage`, and nothing runs cargo.

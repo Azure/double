@@ -154,6 +154,10 @@ const TESTS: &[harness::Test] = &[
         image::build_the_fake_runs_the_package_build_in_the_build_image,
     ),
     (
+        "same_named_package_builds_keep_their_own_target_folder",
+        image::same_named_package_builds_keep_their_own_target_folder,
+    ),
+    (
         "draft_build_check_skips_the_package_build",
         image::draft_build_check_skips_the_package_build,
     ),
