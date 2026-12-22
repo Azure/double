@@ -159,6 +159,16 @@ Requests to the listener's own origin, such as `https://localhost:7404/`, still 
 
 Each answer below comes from a local test run. Each row's details link the Microsoft page that describes the answer, or say Azure Double defines it where Microsoft documents no answer for that case.
 
+Resource Manager checks a vault request before Key Vault reads it, in this order. The first check that fails gives the answer, so a row in the table applies only when every earlier check passes:
+
+1. The api-version. A repeated one, or one the vault routes don't serve, gets `400 UnsupportedApiVersion` whatever the token, as test [a_vault_api_version_is_checked_before_the_token](../../../crates/azure-double/tests/arm_resource_groups.rs) shows.
+2. The token, checked for the tenant that holds the subscription. A missing, expired or other-tenant token gets Resource Manager's `401`. Any token that fails otherwise, and a missing or expired token for a subscription no tenant holds, gets Azure Double's `501`. A failed token on a request without an api-version also gets `501`. Tests [a_refused_vault_caller_gets_the_same_answer_whether_the_group_exists](../../../crates/azure-double/tests/arm_resource_groups.rs), [a_token_that_fails_otherwise_gets_501_for_a_vault](../../../crates/azure-double/tests/arm_resource_groups.rs) and [a_vault_api_version_is_checked_before_the_token](../../../crates/azure-double/tests/arm_resource_groups.rs) show these answers.
+3. The authorization point, which by default keeps the token check's verdict.
+4. A request with a valid token and no api-version gets `400 UnsupportedApiVersion`, as test [resource_manager_answers_api_versions_tokens_and_unserved_vault_operations](../../../crates/azure-double/tests/key_vault_endpoint.rs) shows.
+5. The subscription. With a valid token, a subscription no tenant holds gets `404 SubscriptionNotFound`, as test [resource_manager_checks_the_caller_the_subscription_and_the_vault_document](../../../crates/azure-double/tests/key_vault_endpoint.rs) shows, and the subscription's state can refuse the request, as test [a_vault_request_follows_the_subscription_state](../../../crates/azure-double/tests/arm_resource_groups.rs) shows.
+6. The resource group. A group that doesn't exist gets `404 ResourceGroupNotFound`, as test [a_vault_request_into_a_missing_group_answers_404_and_creates_nothing](../../../crates/azure-double/tests/arm_resource_groups.rs) shows.
+7. Key Vault's own checks of the name and the document.
+
 <!-- table:answers-and-their-sources:start -->
 | Request | Summary | Details |
 | --- | --- | --- |
