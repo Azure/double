@@ -48,9 +48,9 @@ impl Drop for Walk {
 }
 
 impl Walk {
-    /// Copies `name`, its schemas and the shared schemas they cite, and starts a run with each of
-    /// `inputs` as a file named after itself. `failing` command steps exit 1; every other step
-    /// passes when its output equals `pass/<step>.json`.
+    /// Copies `name`, each workflow it calls, their schemas and the shared schemas they cite, and
+    /// starts a run with each of `inputs` as a file named after itself. `failing` command steps
+    /// exit 1; every other step passes when its output equals `pass/<step>.json`.
     pub(crate) fn new(name: &str, test: &str, failing: &[&str], inputs: &[&str]) -> Self {
         Self::budgeted(name, test, failing, inputs, Some("100000"))
     }
@@ -96,34 +96,7 @@ impl Walk {
             }
         }
         fs::write(work.join("pass/differs.json"), "{}\n").unwrap();
-        let source = fs::read_to_string(workflows().join(format!("{name}.yaml"))).unwrap();
-        let mut workflow = to_value(&YamlLoader::load_from_str(&source).unwrap()[0]);
-        for step in workflow["steps"].as_array_mut().unwrap() {
-            let id = step["id"].as_str().unwrap().to_owned();
-            let pass = format!("pass/{id}.json");
-            if step.get("command").is_some() {
-                let command = if failing.contains(&id.as_str()) {
-                    json!([
-                        "git",
-                        "diff",
-                        "--no-index",
-                        "--quiet",
-                        "pass/differs.json",
-                        &pass
-                    ])
-                } else {
-                    json!(["git", "hash-object", &pass])
-                };
-                step["command"] = command;
-                step["validation"] = json!(["git", "hash-object", "{output}"]);
-                fs::write(work.join(&pass), "{\"command\": true}\n").unwrap();
-            } else {
-                step["validation"] =
-                    json!(["git", "diff", "--no-index", "--quiet", pass, "{output}"]);
-            }
-        }
-        // JSON is YAML, so the runner reads the edited copy as written.
-        fs::write(work.join("workflow.yaml"), workflow.to_string()).unwrap();
+        copy(name, "workflow.yaml", &work, failing);
         for input in inputs {
             fs::write(work.join(input), format!("{input}\n")).unwrap();
         }
@@ -231,6 +204,46 @@ impl Walk {
                 )
             })
             .collect()
+    }
+}
+
+/// Writes production workflow `name` to `file` in `work` with each validation and command
+/// replaced with a `git` stand-in, and each workflow its call steps run to `<name>.yaml` beside
+/// it, where the runner reads a called workflow.
+fn copy(name: &str, file: &str, work: &Path, failing: &[&str]) {
+    let source = fs::read_to_string(workflows().join(format!("{name}.yaml"))).unwrap();
+    let mut workflow = to_value(&YamlLoader::load_from_str(&source).unwrap()[0]);
+    let mut called = Vec::new();
+    for step in workflow["steps"].as_array_mut().unwrap() {
+        let id = step["id"].as_str().unwrap().to_owned();
+        let pass = format!("pass/{id}.json");
+        if let Some(child) = step["workflow"].as_str() {
+            called.push(child.to_owned());
+        }
+        if step.get("command").is_some() {
+            let command = if failing.contains(&id.as_str()) {
+                json!([
+                    "git",
+                    "diff",
+                    "--no-index",
+                    "--quiet",
+                    "pass/differs.json",
+                    &pass
+                ])
+            } else {
+                json!(["git", "hash-object", &pass])
+            };
+            step["command"] = command;
+            step["validation"] = json!(["git", "hash-object", "{output}"]);
+            fs::write(work.join(&pass), "{\"command\": true}\n").unwrap();
+        } else {
+            step["validation"] = json!(["git", "diff", "--no-index", "--quiet", pass, "{output}"]);
+        }
+    }
+    // JSON is YAML, so the runner reads the edited copy as written.
+    fs::write(work.join(file), workflow.to_string()).unwrap();
+    for child in called {
+        copy(&child, &format!("{child}.yaml"), work, failing);
     }
 }
 

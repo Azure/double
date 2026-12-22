@@ -986,6 +986,156 @@ fn start_without_any_budget_is_refused() {
     assert!(s.state.read_dir().unwrap().next().is_none());
 }
 
+/// Prepares from the scope, then calls the `checking` workflow, which `checking.yaml` beside it
+/// defines, with the prepared output.
+const CALLER: &str = r#"
+name: caller
+inputs: [scope]
+required_checks: [scenarios]
+start: prepare
+steps:
+  - id: prepare
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: call, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: call
+    kind: workflow
+    workflow: checking
+    inputs: [prepare]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// Reviews the output its caller passes as `prepare` with the `notes` the run supplies, and
+/// checks the review with the `VALIDATION` the test sets.
+const CHECKING: &str = r"
+name: checking
+inputs: [prepare, notes]
+required_checks: [reviewed]
+start: review
+steps:
+  - id: review
+    kind: agent
+    agent: Sage
+    inputs: [prepare, notes]
+    output_schema: result.schema.json
+    validation: VALIDATION
+    checks: [reviewed]
+    transitions: { success: complete, failure: review }
+    limits: { attempts: 2, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+";
+
+/// The called workflow, checked by `program` with its output as the argument.
+fn checking(program: &str) -> String {
+    let validation = serde_json::to_string(&[program, "{output}"]).unwrap();
+    CHECKING.replace("VALIDATION", &validation)
+}
+
+/// Runs `runner start` for run `r` of `caller.yaml` with `inputs`.
+fn start_caller(s: &Scratch, inputs: &[&str]) -> Output {
+    fs::write(s.work.join("caller.yaml"), CALLER).unwrap();
+    let state = s.state.to_str().unwrap();
+    let mut args = vec!["start", "--state", state, "--run", "r"];
+    args.extend(["--workflow", "caller.yaml", "--budget", "9"]);
+    for input in inputs {
+        args.extend(["--input", input]);
+    }
+    s.runner(&args)
+}
+
+/// `start` keeps the text of each workflow a call step runs, beside the run's own, and pins its
+/// check programs. An input the called workflow takes and its call step doesn't pass belongs to
+/// the run, so `start` and `supply` take it; one the call step passes doesn't.
+#[test]
+fn start_keeps_each_called_workflow_with_its_inputs_and_checks() {
+    let s = Scratch::new("called");
+    let runner = env!("CARGO_BIN_EXE_runner");
+    let called = checking(runner);
+    fs::write(s.work.join("checking.yaml"), &called).unwrap();
+    fs::write(s.work.join("notes.txt"), "notes\n").unwrap();
+
+    let passed = start_caller(&s, &["scope=scope.txt", "prepare=scope.txt"]);
+    assert_eq!(passed.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&passed.stderr),
+        "`prepare` is not an input of workflow `caller` or an input a workflow it calls takes \
+         from the run\n"
+    );
+    assert!(!s.state.join("runs/r").exists());
+
+    let out = start_caller(&s, &["scope=scope.txt", "notes=notes.txt"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let status = s.status("r");
+    assert_eq!(status["children"], json!({ "checking": called }));
+    assert_eq!(status["inputs"], json!({ "notes": 1, "scope": 1 }));
+    let pinned = status["checks"][runner]["sha256"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(pinned.len(), 64, "{status}");
+
+    let notes = s.root.join("notes.txt");
+    fs::write(&notes, "more notes\n").unwrap();
+    let input = format!("notes={}", notes.display());
+    let said = s.ok("r", "supply", &["--input", &input]);
+    assert_eq!(said.trim(), "input `notes` changed");
+}
+
+/// `start` refuses a call step whose workflow it can't run: one missing beside the definition,
+/// an invalid one, a file that defines another workflow, and a workflow that calls itself
+/// through another. Each refusal leaves no run behind.
+#[test]
+fn start_refuses_a_called_workflow_it_cannot_run() {
+    let s = Scratch::new("uncallable");
+    let called = checking("git");
+    let cases = [
+        (
+            None,
+            "cannot read workflow `checking`, which step `call` calls, from `",
+        ),
+        (
+            Some(called.replace("start: review", "start: missing")),
+            "workflow `checking`, which step `call` calls, is invalid:\n\
+             start step `missing` does not exist",
+        ),
+        (
+            Some(called.replace("name: checking", "name: other")),
+            "checking.yaml` defines workflow `other`, but step `call` calls `checking`",
+        ),
+        (
+            Some(called.replace(
+                "kind: agent\n    agent: Sage",
+                "kind: workflow\n    workflow: caller",
+            )),
+            "step `review` calls workflow `caller`, which is already running: `caller` calls \
+             `checking` calls `caller`",
+        ),
+    ];
+    for (text, refusal) in cases {
+        if let Some(text) = &text {
+            fs::write(s.work.join("checking.yaml"), text).unwrap();
+        }
+        let out = start_caller(&s, &["scope=scope.txt"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(refusal), "{refusal}: {stderr}");
+        assert!(!s.state.join("runs/r").exists(), "{refusal}");
+    }
+}
+
 /// Prepares from the scope, then needs a client package before Sage writes scenarios.
 const PACKAGED: &str = r#"
 name: packaged

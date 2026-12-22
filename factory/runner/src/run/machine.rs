@@ -84,6 +84,8 @@ pub(crate) struct Run {
     version: u64,
     pub(crate) record: Record,
     workflow: Workflow,
+    /// Each workflow a call step runs, by name, as the record keeps it.
+    children: BTreeMap<String, Workflow>,
     /// The step this process stops before, for `runner run --stop-before`. Not recorded.
     stop_before: Option<String>,
     /// Whether the record holds a resuming command that no saved version has yet.
@@ -95,11 +97,17 @@ impl Run {
         let store = Store::open(state, id)?;
         let (version, record) = store.load()?;
         let workflow = parse(&record.workflow)?;
+        let children = record
+            .children
+            .iter()
+            .map(|(name, text)| Ok((name.clone(), parse(text)?)))
+            .collect::<Result<_, String>>()?;
         Ok(Self {
             store,
             version,
             record,
             workflow,
+            children,
             stop_before: None,
             resumed_unsaved: false,
         })
@@ -153,11 +161,22 @@ impl Run {
         let budget = budget
             .or(workflow.budget)
             .ok_or("the workflow sets no budget, so give the run's budget with --budget <units>")?;
+        let mut called = BTreeMap::new();
+        children(
+            &workflow,
+            folder,
+            &mut vec![workflow.name.clone()],
+            &mut called,
+        )?;
+        let (texts, children): (BTreeMap<_, _>, BTreeMap<_, _>) = called
+            .into_iter()
+            .map(|(name, (text, child))| ((name.clone(), text), (name, child)))
+            .unzip();
         // Every input is checked and read before the run directory exists, so a mistake in
         // the command line leaves nothing behind.
         let supplied = inputs
             .iter()
-            .map(|(name, file)| Ok((name, read_input(&workflow, name, file)?)))
+            .map(|(name, file)| Ok((name, read_input(&workflow, &children, name, file)?)))
             .collect::<Result<Vec<_>, String>>()?;
         let mut run = Self {
             store: Store::create(state, id)?,
@@ -165,6 +184,7 @@ impl Run {
             record: Record {
                 run: id.to_owned(),
                 workflow: text,
+                children: texts,
                 workdir: std::path::absolute(workdir).map_err(|error| error.to_string())?,
                 status: Status::Running,
                 current: workflow.start.clone(),
@@ -185,6 +205,7 @@ impl Run {
                 walk: None,
             },
             workflow,
+            children,
             stop_before: None,
             resumed_unsaved: false,
         };
@@ -578,15 +599,89 @@ impl Run {
     }
 }
 
-/// Reads an input file after checking that the workflow defines the input.
-fn read_input(workflow: &Workflow, name: &str, file: &Path) -> Result<Vec<u8>, String> {
-    if !workflow.inputs.iter().any(|input| input == name) {
+/// Reads an input file after checking that the run takes the input: an input of the workflow,
+/// or of a workflow a call step runs that the call step doesn't pass, which `start` and `supply`
+/// supply to the whole run.
+fn read_input(
+    workflow: &Workflow,
+    children: &BTreeMap<String, Workflow>,
+    name: &str,
+    file: &Path,
+) -> Result<Vec<u8>, String> {
+    let callers = std::iter::once(workflow).chain(children.values());
+    let from_run = |step: &Step| {
+        let called = step.workflow.as_deref();
+        let child = called.and_then(|name| children.get(name));
+        child.is_some_and(|child| {
+            child.inputs.iter().any(|input| input == name)
+                && !step.inputs.iter().flatten().any(|passed| passed == name)
+        })
+    };
+    let taken = workflow.inputs.iter().any(|input| input == name)
+        || callers.flat_map(|caller| &caller.steps).any(from_run);
+    if !taken {
+        let called = if children.is_empty() {
+            ""
+        } else {
+            " or an input a workflow it calls takes from the run"
+        };
         return Err(format!(
-            "`{name}` is not an input of workflow `{}`",
+            "`{name}` is not an input of workflow `{}`{called}",
             workflow.name
         ));
     }
     fs::read(file).map_err(|error| format!("cannot read input `{name}`: {error}"))
+}
+
+/// Reads, checks, and parses each workflow that `workflow`'s call steps run, and each that those
+/// run in turn, from `<name>.yaml` in `folder`, beside the definition, into `found`. `calling`
+/// holds the workflows already running on the way here, so a workflow that calls itself,
+/// directly or through another, is refused.
+fn children(
+    workflow: &Workflow,
+    folder: &Path,
+    calling: &mut Vec<String>,
+    found: &mut BTreeMap<String, (String, Workflow)>,
+) -> Result<(), String> {
+    for step in &workflow.steps {
+        let Some(name) = step.workflow.as_deref() else {
+            continue;
+        };
+        let id = &step.id;
+        if calling.iter().any(|caller| caller == name) {
+            let chain = calling.join("` calls `");
+            return Err(format!(
+                "step `{id}` calls workflow `{name}`, which is already running: `{chain}` calls `{name}`"
+            ));
+        }
+        if found.contains_key(name) {
+            continue;
+        }
+        let file = folder.join(format!("{name}.yaml"));
+        let text = fs::read_to_string(&file).map_err(|error| {
+            let file = file.display();
+            format!(
+                "cannot read workflow `{name}`, which step `{id}` calls, from `{file}`: {error}"
+            )
+        })?;
+        crate::validate::validate_text(&text, folder).map_err(|findings| {
+            let findings = findings.join("\n");
+            format!("workflow `{name}`, which step `{id}` calls, is invalid:\n{findings}")
+        })?;
+        let child = parse(&text)?;
+        if child.name != name {
+            return Err(format!(
+                "`{}` defines workflow `{}`, but step `{id}` calls `{name}`",
+                file.display(),
+                child.name
+            ));
+        }
+        calling.push(name.to_owned());
+        children(&child, folder, calling, found)?;
+        calling.pop();
+        found.insert(name.to_owned(), (text, child));
+    }
+    Ok(())
 }
 
 /// Makes `path` absolute and resolves `..` and symbolic links in the part of it that exists.

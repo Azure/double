@@ -17,6 +17,10 @@ pub(crate) struct Record {
     pub(crate) run: String,
     /// The workflow definition's full text, so a later edit to the file can't change this run.
     pub(crate) workflow: String,
+    /// The full text of each workflow a call step runs, directly or through another call step,
+    /// by name, read when the run starts for the same reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) children: BTreeMap<String, String>,
     pub(crate) workdir: PathBuf,
     pub(crate) status: Status,
     pub(crate) current: String,

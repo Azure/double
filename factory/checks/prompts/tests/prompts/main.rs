@@ -1142,6 +1142,10 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_evidence_return_keeps_a_scope_saved_without_flags,
     ),
     (
+        "evidence_return_keeps_a_scope_a_newer_check_rejects",
+        walk::evidence_return_keeps_a_scope_a_newer_check_rejects,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),

@@ -72,11 +72,11 @@ fn opened(program: &str, workdir: &Path) -> Option<(Check, File)> {
 }
 
 impl Run {
-    /// Every check program the workflow names, once each.
+    /// Every check program the workflow and the workflows its call steps run name, once each.
     fn programs(&self) -> BTreeSet<String> {
-        self.workflow
-            .steps
-            .iter()
+        std::iter::once(&self.workflow)
+            .chain(self.children.values())
+            .flat_map(|workflow| &workflow.steps)
             .filter_map(program)
             .map(str::to_owned)
             .collect()
