@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 25` to every step, and the version-update
+//!   The service-build workflow passes `--contract 26` to every step, and the version-update
 //!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -167,6 +167,12 @@
 //!   citing that authorization, else the first run with no result holds it, an official result
 //!   needs no `cases`, and the check compares numbers as they read.
 //!
+//!   A check-and-repair output a run retains cites only files that attempt wrote under the
+//!   run's folder, relative to the state directory: each scenario's `artifact`, failing
+//!   `evaluation-file-missing` or `evaluation-file-stale`, and `package.record`, failing
+//!   `package-record-missing` or `package-record-stale`. From contract 26, `package.record` is
+//!   required.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -316,8 +322,9 @@ pub(crate) const ROUTING: u8 = 22;
 /// The newest step contract this check knows. Contract 19 adds the list of provided operations
 /// to discovery's prompt, contract 20 adds the step check to the prompts of the agent steps,
 /// contract 21 registers a new service before its build, contract 22 is [`ROUTING`], and
-/// contract 25 reads the shared files from the registry.
-const CURRENT: u8 = 25;
+/// contract 25 reads the shared files from the registry, and contract 26 requires the
+/// evaluation to name the record of its own package run.
+const CURRENT: u8 = late::PACKAGE_RECORD_FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -671,12 +678,7 @@ fn check_step(
                 defects.extend(late::unlisted(&output, &root, &defects));
             }
         }
-        "check-and-repair" => {
-            defects.extend(late::evaluate(
-                &output,
-                input("write-and-validate-scenarios"),
-            ));
-        }
+        "check-and-repair" => defects.extend(check_and_repair(&output, retained, &input, contract)),
         "run-acceptance" => defects.extend(run_acceptance(&output, retained, &input)),
         "replay-demonstrations" => defects.extend(replay(&output, &input, workflow, contract)),
         step if version::STEPS.contains(&step) => {
@@ -926,6 +928,18 @@ fn build_the_fake<'v>(
         defects.extend(trailers::check(output, &workflow::root(workflow)));
     }
     Ok(defects)
+}
+
+/// Holds an evaluation to its scenarios and to the files its own attempt wrote.
+fn check_and_repair<'v>(
+    output: &Value,
+    retained: &Path,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+    contract: u8,
+) -> Vec<Defect> {
+    let attempt = record::attempt(retained, "check-and-repair");
+    let scenarios = input("write-and-validate-scenarios");
+    late::evaluate(output, scenarios, attempt.as_ref(), contract)
 }
 
 /// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no

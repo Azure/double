@@ -379,6 +379,30 @@ const TESTS: &[harness::Test] = &[
         late::generated_value_copied_into_a_scenario_fails,
     ),
     (
+        "hollow_evaluation_is_named",
+        late::hollow_evaluation_is_named,
+    ),
+    (
+        "evaluation_from_before_the_attempt_is_named",
+        late::evaluation_from_before_the_attempt_is_named,
+    ),
+    (
+        "evaluation_written_in_the_attempt_passes",
+        late::evaluation_written_in_the_attempt_passes,
+    ),
+    (
+        "recorded_evaluation_from_before_its_attempt_is_named",
+        late::recorded_evaluation_from_before_its_attempt_is_named,
+    ),
+    (
+        "recorded_evaluation_is_not_held_to_a_later_attempt",
+        late::recorded_evaluation_is_not_held_to_a_later_attempt,
+    ),
+    (
+        "earlier_contract_checks_cited_files_without_a_package_record",
+        late::earlier_contract_checks_cited_files_without_a_package_record,
+    ),
+    (
         "acceptance_accepts_the_evaluated_image",
         late::acceptance_accepts_the_evaluated_image,
     ),

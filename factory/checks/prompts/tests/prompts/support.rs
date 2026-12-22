@@ -46,7 +46,7 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "25";
+pub(crate) const CONTRACT: &str = "26";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
@@ -582,6 +582,23 @@ impl Tree {
     /// Checks `output` as `step`'s output with the step's fixture inputs.
     pub(crate) fn check(&self, step: &str, output: &Value) -> Checked {
         self.check_with(step, output, &[])
+    }
+
+    /// Checks `output` under `contract` where a runner keeps it, at `retained`.
+    pub(crate) fn check_retained(
+        &self,
+        contract: &str,
+        step: &str,
+        output: &Value,
+        retained: &Path,
+    ) -> Checked {
+        fs::create_dir_all(retained.parent().unwrap()).unwrap();
+        fs::write(retained, output.to_string()).unwrap();
+        let mut args = self.step_args(Some(contract), step, output, &[], &[]);
+        let at = args.iter().position(|arg| arg == "--output").unwrap();
+        args[at + 1] = retained.display().to_string();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.prompts_env(&args, &[])
     }
 }
 

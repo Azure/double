@@ -12,6 +12,10 @@
       "required": ["command", "result", "image", "suite"],
       "properties": {
         "command": { "$ref": "common.schema.json#/$defs/text" },
+        "record": {
+          "description": "The log this evaluation's own package command wrote, a file under the run's folder.",
+          "$ref": "common.schema.json#/$defs/artifact"
+        },
         "result": { "enum": ["passed", "failed"] },
         "image": { "type": "string", "pattern": "^(sha256:)?[0-9a-f]{64}$" },
         "suite": {

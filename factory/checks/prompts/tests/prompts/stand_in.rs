@@ -223,6 +223,36 @@ fn follow_list(order: &Value, output: &mut Value) {
     output["dependencies"] = Value::Array(dependencies);
 }
 
+/// The evaluating agent's part: writes, under the order's run, each file the scripted evaluation
+/// cites, and cites it there.
+fn retain_evidence(order: &Value, output: &mut Value) {
+    if order["step"] != "check-and-repair" || !output.is_object() {
+        return;
+    }
+    let state = Path::new(order["output"].as_str().unwrap())
+        .ancestors()
+        .find(|dir| dir.ends_with("runs"))
+        .and_then(Path::parent)
+        .unwrap()
+        .to_path_buf();
+    let run = format!("runs/{}/", order["run"].as_str().unwrap());
+    let write = |cited: &mut Value| {
+        if let Some(path) = cited.as_str() {
+            let path = path.replacen("runs/check/", &run, 1);
+            let file = state.join(&path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "{}").unwrap();
+            *cited = Value::String(path);
+        }
+    };
+    if let Some(scenarios) = output["scenarios"].as_array_mut() {
+        for entry in scenarios {
+            write(&mut entry["artifact"]);
+        }
+    }
+    write(&mut output["package"]["record"]);
+}
+
 pub(crate) fn dispatch(script: &str, order: &str, follows_list: bool) -> ExitCode {
     let order: Value = serde_json::from_slice(&fs::read(order).unwrap()).unwrap();
     let step = order["step"].as_str().unwrap().to_owned();
@@ -245,6 +275,7 @@ pub(crate) fn dispatch(script: &str, order: &str, follows_list: bool) -> ExitCod
     if follows_list && step == "discover-behavior" {
         follow_list(&order, &mut output);
     }
+    retain_evidence(&order, &mut output);
     fs::write(order["output"].as_str().unwrap(), output.to_string()).unwrap();
     println!("{}", json!({ "spent": 1 }));
     ExitCode::SUCCESS
@@ -271,7 +302,8 @@ pub(crate) fn copilot(args: &[String], script: &str) -> ExitCode {
     drop(file);
     let script: Value = serde_json::from_slice(&fs::read(script).unwrap()).unwrap();
     let outputs = script[&step].as_array().unwrap();
-    let entry = &outputs[earlier.min(outputs.len() - 1)];
+    let mut entry = outputs[earlier.min(outputs.len() - 1)].clone();
+    retain_evidence(&order, &mut entry);
     let reply = entry
         .as_str()
         .map_or_else(|| format!("```json\n{entry}\n```\n"), str::to_owned);

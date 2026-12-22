@@ -1,6 +1,7 @@
 //! Rules for the build, evaluation, acceptance, and published outputs against the locked scenarios.
 use crate::operations::Place;
 use crate::pins;
+use crate::record::Attempt;
 use crate::registry::{self, Registry};
 use crate::{
     Defect, defect,
@@ -10,6 +11,7 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     path::Path,
     process::{Command, Stdio},
 };
@@ -204,11 +206,59 @@ fn unresolved(build: &Value, cases: &BTreeMap<&str, &Value>) -> Vec<Defect> {
     defects
 }
 
-/// The evaluation passed every locked scenario it ran and every locked required scenario with
-/// fresh values. The suite excludes an open scenario, so a result for one isn't a failure.
-/// Without the scenarios to say which are locked, every result counts.
-pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Defect> {
+/// From this contract, an evaluation names the record its own package run left.
+pub(crate) const PACKAGE_RECORD_FROM: u8 = 26;
+
+/// The files the evaluation cites are ones its attempt wrote: each scenario's `artifact` and,
+/// from [`PACKAGE_RECORD_FROM`], `package.record`. An output no run retains has no attempt to
+/// hold them to.
+fn cited(evaluation: &Value, attempt: &Attempt, contract: u8) -> Vec<Defect> {
+    let written = |path: &str| {
+        let inside = path.starts_with(&attempt.run) && !path.split('/').any(|part| part == "..");
+        let file = fs::metadata(attempt.state.join(path))
+            .ok()
+            .filter(|file| inside && file.is_file())?;
+        let earlier = attempt
+            .began
+            .is_some_and(|began| file.modified().is_ok_and(|at| at < began));
+        Some(!earlier)
+    };
     let mut defects = Vec::new();
+    for entry in items(evaluation, "scenarios") {
+        let path = text(entry, "artifact");
+        let detail = format!("{}: {path}", text(entry, "id"));
+        match written(path) {
+            None => defects.push(defect("evaluation-file-missing", detail)),
+            Some(false) => defects.push(defect("evaluation-file-stale", detail)),
+            Some(true) => {}
+        }
+    }
+    match evaluation["package"]["record"].as_str() {
+        Some(path) => match written(path) {
+            None => defects.push(defect("package-record-missing", path)),
+            Some(false) => defects.push(defect("package-record-stale", path)),
+            Some(true) => {}
+        },
+        None if contract >= PACKAGE_RECORD_FROM => defects.push(defect(
+            "package-record-missing",
+            "package.record names no file",
+        )),
+        None => {}
+    }
+    defects
+}
+
+/// The evaluation passed every locked scenario it ran and every locked required scenario with
+/// fresh values, and cites files its `attempt` wrote. The suite excludes an open scenario, so a
+/// result for one isn't a failure. Without the scenarios to say which are locked, every result
+/// counts.
+pub(crate) fn evaluate(
+    evaluation: &Value,
+    scenarios: Option<&Value>,
+    attempt: Option<&Attempt>,
+    contract: u8,
+) -> Vec<Defect> {
+    let mut defects = attempt.map_or_else(Vec::new, |attempt| cited(evaluation, attempt, contract));
     if text(&evaluation["package"], "result") != "passed" {
         defects.push(defect(
             "package-failed",
