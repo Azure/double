@@ -1240,6 +1240,10 @@ const TESTS: &[harness::Test] = &[
         walk::in_flight_run_takes_newer_files_but_keeps_its_contract,
     ),
     (
+        "resumed_run_builds_on_a_verified_factory_update",
+        walk::resumed_run_builds_on_a_verified_factory_update,
+    ),
+    (
         "pinned_publication_skips_the_inventory",
         walk::pinned_publication_skips_the_inventory,
     ),
