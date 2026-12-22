@@ -32,7 +32,7 @@ ENV PATH=/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 
 # The workspace directory belongs to dev, so a volume mounted there does too.
 RUN : "${RUST_TOOLCHAIN:?pass the build arguments that xtask/ci/build-args.sh prints}" \
-    && tdnf install -y ca-certificates curl gcc git glibc-devel shadow-utils util-linux-script \
+    && tdnf install -y ca-certificates curl gcc git glibc-devel jq shadow-utils util-linux-script \
     && tdnf clean all \
     && useradd --create-home --uid 1000 --shell /bin/bash dev \
     && install -d -o dev -g dev /workspaces /workspaces/double
