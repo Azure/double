@@ -95,7 +95,7 @@ On **Directory**, **Faults**, and **Feature flags**, an edit of a versioned reso
 
 The **Management** page lists every management operation the running instance declares. The **Management operations** table shows each operation's command, its request, and whether it changes state. Below the table, each service has a heading with one form per operation:
 
-- Each input has a field named after it. A JSON document input has a text area and a file picker.
+- Each input has a field named after it. A JSON document input has a text area and a file picker. The hint under a field names the input's command option, which stays on one line in a narrow window.
 - An operation that keeps versions also has **Version (if-match)**. Leave it empty to create something new. An operation that keeps no versions, such as `azure-double example item import`, has no such box and its **Command** line never has `--if-match`.
 - **Command** shows the command line that sends the same request, and updates as you type.
 - **Run** sends the request and shows the answer: a table for a list, and names and values for one item. **Run** puts path fields in the URL path and sends the other filled-in fields of a read operation as query parameters, in the order the operation declares them, as its command does. For example, **Run** on `azure-double request list` with **status** `404` and **limit** `5` sends `GET /api/management/requests?status=404&limit=5`.

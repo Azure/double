@@ -893,6 +893,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .field { display: grid; gap: .25rem; max-width: 40rem; margin-block: .75rem; }
 .field label, .label, legend { font-weight: var(--fontWeightSemibold); }
 .hint { color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); line-height: var(--lineHeightBase200); }
+.hint code { white-space: nowrap; }
 input:not([type=checkbox], [type=file]), select, textarea {
   inline-size: 100%;
   min-block-size: 2rem;

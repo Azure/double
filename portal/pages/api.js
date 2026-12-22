@@ -257,10 +257,15 @@ export function shown(operation, value) {
 
 export const empty = (title, detail) => h("div", { className: "empty" }, h("p", { className: "empty-title" }, title), h("p", {}, detail));
 
-// A labelled control, with an optional hint that describes it.
+// A command option, such as `--name`. The capturing group makes `split` return the options too.
+const OPTION = /(?<![\w-])(--\w+(?:-\w+)*)/;
+
+// A labelled control, with an optional hint that describes it. A command option in the hint is code,
+// which the style sheet keeps on one line.
 export function field(label, control, hint) {
   control.id ||= uid("field");
-  const note = hint && h("span", { className: "hint", id: uid("hint") }, hint);
+  const note = hint && h("span", { className: "hint", id: uid("hint") },
+    hint.split(OPTION).map((part, index) => (index % 2 ? h("code", {}, part) : part)));
   if (note) control.setAttribute("aria-describedby", note.id);
   return h("div", { className: "field" }, h("label", { for: control.id }, label), note, control);
 }
