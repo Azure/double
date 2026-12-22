@@ -371,6 +371,14 @@ const TESTS: &[harness::Test] = &[
         late::generated_value_in_scenarios_fails,
     ),
     (
+        "generated_value_inside_an_identifier_passes",
+        late::generated_value_inside_an_identifier_passes,
+    ),
+    (
+        "generated_value_copied_into_a_scenario_fails",
+        late::generated_value_copied_into_a_scenario_fails,
+    ),
+    (
         "acceptance_accepts_the_evaluated_image",
         late::acceptance_accepts_the_evaluated_image,
     ),

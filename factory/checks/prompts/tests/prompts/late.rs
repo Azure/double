@@ -207,6 +207,45 @@ pub(crate) fn generated_value_in_scenarios_fails() {
         .names("check-and-repair: generated-value-seen: eastus");
 }
 
+/// A short generated value inside a longer identifier, here `18` in a GUID, isn't a copy of it.
+pub(crate) fn generated_value_inside_an_identifier_passes() {
+    let tree = Tree::new("generated-inside");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["generated"][0]["value"] = json!("18");
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["case"]["initial_state"] =
+        json!("The job runs task D9BAFED4-0B18-4F58-968D-86655B4D2CE9.");
+    tree.check_with(
+        "check-and-repair",
+        &evaluation,
+        &[("write-and-validate-scenarios", &scenarios)],
+    )
+    .passes("check-and-repair");
+}
+
+/// A generated value is seen when a scenario field holds it, as a string or a number, or a longer
+/// string holds it as a whole token.
+pub(crate) fn generated_value_copied_into_a_scenario_fails() {
+    let tree = Tree::new("generated-copied");
+    let mut evaluation = fixture("check-and-repair");
+    evaluation["generated"][0]["value"] = json!("18");
+    for copy in [
+        json!("18"),
+        json!(18),
+        json!("The script exits with code 18."),
+        json!("D9BAFED4-0B18-4F58 exits 18"),
+    ] {
+        let mut scenarios = fixture("write-and-validate-scenarios");
+        scenarios["scenarios"][0]["case"]["initial_state"] = copy;
+        tree.check_with(
+            "check-and-repair",
+            &evaluation,
+            &[("write-and-validate-scenarios", &scenarios)],
+        )
+        .names("check-and-repair: generated-value-seen: 18");
+    }
+}
+
 pub(crate) fn acceptance_accepts_the_evaluated_image() {
     let tree = Tree::new("acceptance");
     let mut report = fixture("run-acceptance");
