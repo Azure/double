@@ -414,7 +414,7 @@ pub(crate) fn repair_prompt_keeps_the_end_of_a_long_check_output() {
 }
 
 /// A check that reports its findings, one `step: code: detail` line each, after a long setup log
-/// has each finding quoted in the next attempt's prompt.
+/// has each finding quoted in the next attempt's prompt, and the setup log left out.
 pub(crate) fn repair_prompt_carries_the_check_findings() {
     let setup = setup_lines();
     let findings = [
@@ -433,10 +433,75 @@ pub(crate) fn repair_prompt_carries_the_check_findings() {
             "the prompt lacks {finding:?}:\n{prompt}"
         );
     }
+    assert!(!prompt.contains("Setup "), "{prompt}");
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check that prints its findings and then more output, longer than `DETAIL` on its own, such
+/// as the teardown of its build image, has every finding quoted and none of its other output.
+/// The repair task says that it left the other output out, and how much of it.
+pub(crate) fn repair_prompt_quotes_only_findings_before_trailing_output() {
+    let setup = setup_lines();
+    let findings = [
+        "build: locked-not-implemented: widgets-lifecycle",
+        "build: package-failed: cargo test -p widgets: 2 tests failed",
+    ];
+    let teardown: String = (1..=100)
+        .map(|n| format!("Teardown {n:03}: podman rm --force --volumes build-{n:03}\n"))
+        .collect();
+    assert!(teardown.len() > DETAIL);
+    let stderr = format!("{setup}{}\n{teardown}", findings.join("\n"));
+    let (prompt, repair) = second_prompt_after("findings-then-output", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    for finding in findings {
+        assert!(
+            prompt.contains(finding),
+            "the prompt lacks {finding:?}:\n{prompt}"
+        );
+    }
     assert!(
-        prompt.contains("earlier bytes of standard error omitted]"),
-        "{prompt}"
+        !prompt.contains("Setup ") && !prompt.contains("Teardown "),
+        "the prompt quotes output that is not a finding:\n{prompt}"
     );
+    assert!(
+        prompt.contains("other bytes of standard error omitted]"),
+        "the prompt doesn't say it left output out:\n{prompt}"
+    );
+    assert_bounded(&prompt, &repair);
+}
+
+/// A check whose findings are longer than `DETAIL` together has its last findings quoted whole,
+/// and the repair task says how many earlier findings it left out.
+pub(crate) fn repair_prompt_keeps_the_last_whole_findings() {
+    let findings: Vec<String> = (1..=60)
+        .map(|n| {
+            let line = format!("build: operations-check: finding {n:03} ");
+            format!("{line}{}", "x".repeat(100 - line.len()))
+        })
+        .collect();
+    // Forty 100-byte lines and the 39 line breaks between them fit in `DETAIL`; 41 lines don't.
+    let stderr = format!("{}\n", findings.join("\n"));
+    let (prompt, repair) = second_prompt_after("many-findings", &stderr);
+
+    let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
+    assert!(
+        prompt.contains("[20 earlier finding lines omitted]\n"),
+        "the prompt lacks the count of findings left out:\n{prompt}"
+    );
+    for (index, finding) in findings.iter().enumerate() {
+        if index < 20 {
+            assert!(
+                !prompt.contains(&format!("finding {:03} ", index + 1)),
+                "{prompt}"
+            );
+        } else {
+            assert!(
+                prompt.contains(finding.as_str()),
+                "the prompt lacks {finding:?} whole:\n{prompt}"
+            );
+        }
+    }
     assert_bounded(&prompt, &repair);
 }
 

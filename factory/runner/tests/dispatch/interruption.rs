@@ -87,6 +87,41 @@ pub(crate) fn failure_before_starting_uses_no_attempt() {
     assert_eq!(status["budget"]["spent"], 6);
 }
 
+/// A dispatch program that prints a long log before its error and exits before it reports
+/// starting the work has its error quoted: the runner keeps the end of the program's error
+/// output, where the error is, and says how many bytes of its start it left out.
+pub(crate) fn long_dispatch_error_keeps_its_end() {
+    let scratch = Scratch::new("long-error");
+    let log: String = (1..=100)
+        .map(|n| {
+            format!("Loading {n:03}: agent-host profile /opt/agent-host/profiles/{n:03}.json\n")
+        })
+        .collect();
+    let error = "agent-host: error: the model quota for this subscription is exhausted";
+    scratch.answers(&json!({
+        "plan": [{ "silent": true, "exit": 1, "stderr": format!("{log}{error}") }],
+    }));
+    let out = scratch.start("long-error", "20");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("\n{error}")),
+        "the error lacks {error:?}:\n{stderr}"
+    );
+    let marker = format!(
+        "[{} earlier bytes of standard error omitted]\n",
+        log.len() + error.len() - 4096
+    );
+    assert!(
+        stderr.contains(&marker),
+        "the error lacks {marker:?}:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("Loading 001:"),
+        "the error keeps the start of the output:\n{stderr}"
+    );
+}
+
 /// A dispatch program the runner can't find spends nothing and uses no attempt, and the error
 /// names the program and says a program named without a folder is looked up on PATH.
 pub(crate) fn missing_dispatch_program_names_path() {

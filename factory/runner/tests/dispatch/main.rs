@@ -118,6 +118,10 @@ const TESTS: &[harness::Test] = &[
         interruption::failure_before_starting_uses_no_attempt,
     ),
     (
+        "long_dispatch_error_keeps_its_end",
+        interruption::long_dispatch_error_keeps_its_end,
+    ),
+    (
         "missing_dispatch_program_names_path",
         interruption::missing_dispatch_program_names_path,
     ),
@@ -260,6 +264,14 @@ const TESTS: &[harness::Test] = &[
     (
         "repair_prompt_carries_the_check_findings",
         repair::repair_prompt_carries_the_check_findings,
+    ),
+    (
+        "repair_prompt_quotes_only_findings_before_trailing_output",
+        repair::repair_prompt_quotes_only_findings_before_trailing_output,
+    ),
+    (
+        "repair_prompt_keeps_the_last_whole_findings",
+        repair::repair_prompt_keeps_the_last_whole_findings,
     ),
     (
         "committed_work_without_its_list_is_asked_again",
