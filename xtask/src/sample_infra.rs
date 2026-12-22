@@ -250,15 +250,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_warning_from_the_compiler_fails_the_check() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = Scratch::new("warning");
         let script = directory.0.join("bicep");
-        std::fs::write(
+        crate::executable::write_executable(
             &script,
             "#!/bin/sh\necho 'main.bicep(1,1) : Warning BCP081: no types.' >&2\necho '{\"resources\": []}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let error = check(&script.into_os_string(), Path::new("main.bicep"))
             .unwrap_err()
             .to_string();
@@ -268,15 +265,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_compiled_template_that_declares_only_served_resources_passes() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = Scratch::new("served");
         let script = directory.0.join("bicep");
-        std::fs::write(
+        crate::executable::write_executable(
             &script,
             "#!/bin/sh\necho '{\"resources\": [{\"type\": \"Microsoft.Resources/resourceGroups\", \"apiVersion\": \"2024-11-01\"}]}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let report = check(&script.into_os_string(), Path::new("main.bicep")).unwrap();
         assert!(
             report.contains("Microsoft.Resources/resourceGroups@2024-11-01"),
