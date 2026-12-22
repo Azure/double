@@ -97,6 +97,8 @@ The `trust_store` tests change the trust store of the system they run on, so run
 cargo test --locked -p azure-double --features trust-store --test trust_store -- --test-threads=1
 ```
 
+For every pull request and every push to `main`, the [trust store job](continuous-integration.md) of the CI workflow runs this command as root in a container built from the dev container image.
+
 Each target prints its test totals. Check that the run reports no failed or ignored tests.
 
 ## Release file tests
