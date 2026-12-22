@@ -312,6 +312,8 @@ $ azure-double certificate names --addressing named --name-suffix other.localhos
 
 A client trusts the root that issues the certificate with [`azure-double certificate env`, `export`, or `trust`](cli.md#manage-the-installation-root); until it does, it refuses the HTTPS listeners, as curl does with exit status `60`.
 
+[`azure-double init`](cli.md#create-a-seed-for-the-azure-cli) takes the same `--addressing` and `--name-suffix` options, and names Resource Manager's service principal in the seed for that cloud's audiences. Start with the options that you initialized with, so the seed's tenant signs in to Resource Manager.
+
 ## Serve a listener over HTTPS
 
 Some released clients ask for sign-in metadata, keys, and tokens only over HTTPS. Configure the client with Azure Double's local base address, for example through a [`GraphServiceClient` constructor that takes a base address](https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/5.99.0/src/Microsoft.Graph/GraphServiceClient.cs#L30-L93). An application that can't override a public endpoint doesn't reach Azure Double through that endpoint. See [Clients that refuse HTTP](design/values.md#clients-that-refuse-http).

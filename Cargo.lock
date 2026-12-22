@@ -2398,6 +2398,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "azure-double-cloud",
  "azure-double-flags",
  "azure-double-markdown",
  "azure-double-service-registry",

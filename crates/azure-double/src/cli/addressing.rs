@@ -1,6 +1,6 @@
-//! How Azure Double names its services, which `start` and `certificate names` share. The default
-//! serves each service at `https://localhost:<port>` with the public cloud's identities. Azure
-//! Double's own cloud, chosen with `--addressing named`, serves each service at
+//! How Azure Double names its services, which `start`, `certificate names`, and `init` share.
+//! The default serves each service at `https://localhost:<port>` with the public cloud's
+//! identities. Azure Double's own cloud, chosen with `--addressing named`, serves each service at
 //! `https://<service>.<name-suffix>:<port>` with identities derived from the name suffix.
 
 use azure_double_provider::Host;

@@ -111,6 +111,59 @@ fn rejects_unknown_arguments_before_creating_anything() {
 }
 
 #[test]
+fn rejects_an_invalid_addressing_before_creating_anything() {
+    let directory = directory("addressing");
+    let target = directory.to_str().expect("a UTF-8 path");
+    for (arguments, problem) in [
+        (
+            vec!["init", "--addressing", "public", "--directory", target],
+            "Invalid addressing \"public\".",
+        ),
+        (
+            vec!["init", "--directory", target, "--addressing"],
+            "Missing a value for \"--addressing\".",
+        ),
+        (
+            vec![
+                "init",
+                "--name-suffix",
+                "team.localhost",
+                "--directory",
+                target,
+            ],
+            "--name-suffix needs --addressing named",
+        ),
+        (
+            vec![
+                "init",
+                "--addressing",
+                "named",
+                "--name-suffix",
+                "example.com",
+                "--directory",
+                target,
+            ],
+            "The name suffix 'example.com' must be a lowercase DNS name that ends in .localhost",
+        ),
+    ] {
+        let output = Command::new(BIN)
+            .args(&arguments)
+            .output()
+            .expect("the initializer runs");
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(problem), "{arguments:?}: {error}");
+        assert!(
+            error
+                .trim_end()
+                .ends_with("Run 'azure-double init --help' for usage."),
+            "{arguments:?}: {error}"
+        );
+        assert!(!directory.exists());
+    }
+}
+
+#[test]
 fn help_names_the_directory_option_and_creates_nothing() {
     let output = Command::new(BIN)
         .args(["init", "--help"])

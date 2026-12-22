@@ -379,6 +379,94 @@ fn a_scope_without_a_resource_asks_the_clouds_graph_on_sign_in_and_refresh() {
     }
 }
 
+/// The seed `azure-double init` writes for an addressing names Resource Manager's service
+/// principal under each audience the cloud metadata publishes there, with and without its final
+/// `/`, in the metadata's order. The seed's application gets a token for each audience, as the
+/// Azure CLI asks for it, and lists the seed's subscription with it.
+#[test]
+fn an_initialized_seed_signs_in_for_each_audience_its_cloud_publishes() {
+    let state = StateHome::new("addressing-initialized-seed");
+    for (addressing, management) in [
+        (
+            &["--addressing", "named", "--name-suffix", "team.localhost"][..],
+            "management.team.localhost",
+        ),
+        (&[][..], "localhost"),
+    ] {
+        let (path, seed) = initialize(&state, addressing, management);
+        let application = &seed["applications"][0];
+        let credential = (
+            seed["organization"]["id"].as_str().expect("a tenant ID"),
+            application["appId"].as_str().expect("an application ID"),
+            application["passwordCredentials"][0]["secretText"]
+                .as_str()
+                .expect("a password"),
+        );
+        let origin = format!("https://{management}:0");
+        let mut args = addressing.to_vec();
+        args.extend([
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            &origin,
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-port",
+            "0",
+            "--key-vault-port",
+            "0",
+            "--seed",
+            &path,
+        ]);
+        let server = Server::start(&state, &args);
+        server.stop_clock_at(ISSUED);
+        let (port, authority) = (
+            port_of(&server, "resourceManager"),
+            port_of(&server, "authority"),
+        );
+        let trusts_root = client(&export_root(BIN, &state));
+        let metadata = published(get_at(&trusts_root, management, port, METADATA));
+        let audiences: Vec<&str> = metadata["authentication"]["audiences"]
+            .as_array()
+            .expect("published audiences")
+            .iter()
+            .map(|audience| audience.as_str().expect("an audience"))
+            .collect();
+
+        let principal = seed["servicePrincipals"]
+            .as_array()
+            .expect("service principals")
+            .iter()
+            .find(|principal| principal["appId"] == RESOURCE_MANAGER_APPLICATION)
+            .expect("Resource Manager's service principal");
+        let mut names = vec![RESOURCE_MANAGER_APPLICATION];
+        names.extend(
+            audiences
+                .iter()
+                .flat_map(|audience| [*audience, audience.trim_end_matches('/')]),
+        );
+        assert_eq!(
+            principal["servicePrincipalNames"],
+            json!(names),
+            "{management}"
+        );
+        for audience in audiences {
+            let resource = audience.trim_end_matches('/');
+            let bearer = token_as(&trusts_root, authority, credential, resource);
+            let listed = subscriptions(&trusts_root, (management, port), &bearer);
+            assert_eq!(
+                listed["value"].as_array().map(Vec::len),
+                Some(1),
+                "{audience}: {listed}"
+            );
+            assert_eq!(
+                listed["value"][0]["displayName"], "Contoso Test",
+                "{audience}: {listed}"
+            );
+        }
+    }
+}
+
 /// A vault created through the Resource Manager is served at `<vault>.vault.<suffix>` on the Key
 /// Vault listener whatever its origin names, so that listener's leaf from the installation root
 /// covers `*.vault.<suffix>` even when the origin is a concrete name such as `localhost`, and a
@@ -860,20 +948,31 @@ fn claims(token: &str) -> Value {
 /// A bearer header with a client-credentials token for `resource` from the authority at
 /// `localhost:<authority>`, signed in as the client [`import_signing_client`] imports.
 fn token(trusts_root: &Arc<ClientConfig>, authority: u16, resource: &str) -> String {
+    token_as(trusts_root, authority, (TENANT, CLIENT, SECRET), resource)
+}
+
+/// A bearer header with a client-credentials token for `resource` from the authority at
+/// `localhost:<authority>`, signed in to `tenant` as `client` with `secret`.
+fn token_as(
+    trusts_root: &Arc<ClientConfig>,
+    authority: u16,
+    (tenant, client, secret): (&str, &str, &str),
+    resource: &str,
+) -> String {
     let form = format!(
-        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope={resource}%2F.default"
+        "grant_type=client_credentials&client_id={client}&client_secret={secret}&scope={resource}%2F.default"
     );
     let (status, head, body) = request_at(
         trusts_root,
         "localhost",
         authority,
         "POST",
-        &format!("/{TENANT}/oauth2/v2.0/token"),
+        &format!("/{tenant}/oauth2/v2.0/token"),
         &[("Content-Type", "application/x-www-form-urlencoded")],
         form.as_bytes(),
     );
     let body = String::from_utf8_lossy(&body);
-    assert_eq!(status, 200, "{head}\n{body}");
+    assert_eq!(status, 200, "{resource}: {head}\n{body}");
     let body: Value = serde_json::from_str(&body).expect("a token response");
     let token = body["access_token"].as_str().expect("an access token");
     format!("Bearer {token}")
@@ -939,6 +1038,40 @@ fn published((status, body): (u16, Vec<u8>)) -> Value {
     let body = String::from_utf8_lossy(&body);
     assert_eq!(status, 200, "{body}");
     serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"))
+}
+
+/// Runs `azure-double init` with `addressing` into a new directory in `state` named for
+/// `management`, and returns the seed's path and the seed.
+fn initialize(state: &StateHome, addressing: &[&str], management: &str) -> (String, Value) {
+    let directory = state.path().join(format!("seed-{management}"));
+    let directory = directory.to_str().expect("a UTF-8 path");
+    let mut args = vec!["init", "--directory", directory];
+    args.extend(addressing);
+    stdout(&run(&args));
+    let path = format!("{directory}/tenant.json");
+    let seed = serde_json::from_slice(&std::fs::read(&path).expect("the seed exists"))
+        .expect("the seed is JSON");
+    (path, seed)
+}
+
+/// The subscriptions the Resource Manager at `host`:`port` lists for `bearer`.
+fn subscriptions(
+    trusts_root: &Arc<ClientConfig>,
+    (host, port): (&str, u16),
+    bearer: &str,
+) -> Value {
+    let (status, head, body) = request_at(
+        trusts_root,
+        host,
+        port,
+        "GET",
+        "/subscriptions?api-version=2022-12-01",
+        &[("Accept", "application/json"), ("Authorization", bearer)],
+        b"",
+    );
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 200, "{head}\n{body}");
+    serde_json::from_str(&body).expect("the subscriptions")
 }
 
 /// How a command that ran to its end exited, and what it printed.
