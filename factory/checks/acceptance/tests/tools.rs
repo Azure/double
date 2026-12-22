@@ -1,28 +1,28 @@
 //! Runs the tools program's control and hold modes on this machine. They need no container.
 //! Only the engine tests in `tests/acceptance.rs` run address setup, in a disposable namespace.
 
-use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-/// Waits for the program to listen on `address`, trying 20 times; false if it exits first.
-fn listening(program: &mut Child, address: SocketAddr) -> bool {
-    for _ in 0..20 {
-        if program
-            .try_wait()
-            .expect("read the program's status")
-            .is_some()
-        {
-            return false;
-        }
-        if TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok() {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    false
+/// The port the control listener reports, which it listens on by then; `None` if it exits or
+/// reports nothing within 10 seconds.
+fn reported_port(program: &mut Child) -> Option<u16> {
+    let output = program.stdout.take()?;
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(output).read_line(&mut line);
+        let _ = send.send(line);
+    });
+    let line = receive.recv_timeout(Duration::from_secs(10)).ok()?;
+    line.trim_end()
+        .strip_prefix("control listening on port ")?
+        .parse()
+        .ok()
 }
 
 /// Connects to `address`, sends a request, and says what the listener did with the connection.
@@ -68,30 +68,25 @@ fn hold_mode_runs_until_stopped() {
 
 #[test]
 fn control_mode_closes_each_connection_on_both_loopback_addresses() {
-    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-        .expect("find a free port")
-        .port();
+    // The listener chooses its own port: one chosen here could be taken before it binds.
     let mut control = Command::new(env!("CARGO_BIN_EXE_acceptance-tools"))
-        .args(["control", &port.to_string()])
-        .stdout(Stdio::null())
+        .args(["control", "0"])
+        .stdout(Stdio::piped())
         .spawn()
         .expect("start the control listener");
-    let addresses = [
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ]
-    .map(|address| SocketAddr::new(address, port));
-    // The listener binds 127.0.0.1 before ::1, so a connection to 127.0.0.1 doesn't show that
-    // ::1 is ready.
-    let ready = addresses
-        .iter()
-        .all(|&address| listening(&mut control, address));
-    let answers = addresses.map(answer);
+    let answers = reported_port(&mut control).map(|port| {
+        [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ]
+        .map(|address| answer(SocketAddr::new(address, port)))
+    });
     let exited = control.try_wait().expect("read the listener's status");
     let _ = control.kill();
     let _ = control.wait();
-    assert!(ready, "the control listener didn't listen: {exited:?}");
     assert_eq!(exited, None, "the control listener exited");
-    assert_eq!(answers, ["closed", "closed"]);
+    assert_eq!(
+        answers.expect("the control listener reported no port"),
+        ["closed", "closed"]
+    );
 }

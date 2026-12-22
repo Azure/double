@@ -336,7 +336,7 @@ The scoring tests and the specification pack tests start no containers, and they
 cargo test --locked -p factory-acceptance-check --bin acceptance --test trace --test refused
 ```
 
-The unit tests of the probes, the name recorder, the control listener, and the address parser in [tools.rs](src/tools.rs) and [link_local.rs](src/link_local.rs) also start no containers, and neither does [tests/tools.rs](tests/tools.rs), which runs the tools program on this machine. It waits until 127.0.0.1 and `::1` each accept a connection to the control listener, checks that the listener closes each connection on both addresses, and checks that the holder runs until it's stopped. It doesn't start the address setup, which changes a network namespace; only the engine tests in [tests/acceptance.rs](tests/acceptance.rs) run that, in a disposable namespace:
+The unit tests of the probes, the name recorder, the control listener, and the address parser in [tools.rs](src/tools.rs) and [link_local.rs](src/link_local.rs) also start no containers, and neither does [tests/tools.rs](tests/tools.rs), which runs the tools program on this machine. It starts the control listener on port 0, reads the port the listener prints once it listens, checks that the listener closes each connection on 127.0.0.1 and `::1`, and checks that the holder runs until it's stopped. It doesn't start the address setup, which changes a network namespace; only the engine tests in [tests/acceptance.rs](tests/acceptance.rs) run that, in a disposable namespace:
 
 ```console
 cargo test --locked -p factory-acceptance-check --bin acceptance-tools --test tools
