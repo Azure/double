@@ -1047,3 +1047,55 @@ pub(crate) fn status_four_without_opting_in_takes_the_failure_transition() {
         ["build", "evaluate", "build", "evaluate"]
     );
 }
+
+/// An evaluation answer that waits two seconds for a shared slot and then works past the
+/// evaluation's limit, which the tests shorten to five seconds, so the runner stops it with no
+/// output and no exit status.
+fn stopped_at_its_limit() -> Value {
+    json!({ "slot": [2000], "work": 30000, "output": REVIEW, "spent": 1 })
+}
+
+/// An evaluation that the runner stops at its time limit, while its package run still waits,
+/// didn't finish either: a step with `retry_unfinished` is dispatched again as its own step,
+/// counted against its own attempts, and the repair says why the attempt stopped.
+pub(crate) fn evaluation_stopped_at_its_limit_retries_its_own_step() {
+    let scratch = evaluated_in("stopped-at-limit", EVALUATED);
+    scratch.minute("1");
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [stopped_at_its_limit(), { "output": REVIEW, "spent": 1 }],
+    }));
+    let out = scratch.start("stopped-at-limit", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "evaluate"]
+    );
+    let repairs = &scratch.dispatches()[2]["repairs"];
+    assert!(
+        repairs[0]["actual"]
+            .as_str()
+            .unwrap()
+            .contains("5 minute limit"),
+        "{repairs}"
+    );
+}
+
+/// Without `retry_unfinished`, an evaluation stopped at its time limit takes the failure
+/// transition back to build, as any failed attempt does.
+pub(crate) fn evaluation_stopped_at_its_limit_without_opting_in_returns_to_build() {
+    let workflow = EVALUATED.replace("    retry_unfinished: true\n", "");
+    assert_ne!(workflow, EVALUATED);
+    let scratch = evaluated_in("stopped-not-opted-in", &workflow);
+    scratch.minute("1");
+    scratch.answers(&json!({
+        "build": [{ "output": BUILD, "spent": 1 }, { "output": BUILD, "spent": 1 }],
+        "evaluate": [stopped_at_its_limit(), { "output": REVIEW, "spent": 1 }],
+    }));
+    let out = scratch.start("stopped-not-opted-in", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "build", "evaluate"]
+    );
+}

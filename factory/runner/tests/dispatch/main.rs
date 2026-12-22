@@ -330,6 +330,14 @@ const TESTS: &[harness::Test] = &[
         repair::status_four_without_opting_in_takes_the_failure_transition,
     ),
     (
+        "evaluation_stopped_at_its_limit_retries_its_own_step",
+        repair::evaluation_stopped_at_its_limit_retries_its_own_step,
+    ),
+    (
+        "evaluation_stopped_at_its_limit_without_opting_in_returns_to_build",
+        repair::evaluation_stopped_at_its_limit_without_opting_in_returns_to_build,
+    ),
+    (
         "resumed_attempt_on_earlier_commits_is_asked_again",
         repair::resumed_attempt_on_earlier_commits_is_asked_again,
     ),
