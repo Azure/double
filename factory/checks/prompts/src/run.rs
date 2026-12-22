@@ -125,6 +125,112 @@ fn package(evaluation: &Path) -> Result<(Option<String>, String), String> {
     Ok((image, suite.to_owned()))
 }
 
+/// Where, inside the run's folder, the client tests keep the report of their run.
+const CLIENT_REPORT: &str = "client-view/client-tests.json";
+
+/// Runs the released clients of the suite the controls name against the emulator image the
+/// package selection pinned by digest, through `acceptance` with the control run, offline. Keeps
+/// the report at `client-view/client-tests.json` in the folder of the run that retains the
+/// package selection, prints it, and exits 0 whether or not the scenarios passed: the report is
+/// the evidence a later step classifies. When the clients can't run (no `acceptance`, no engine,
+/// no local image, no pinned image, no suite, or no run) it leaves no report, prints nothing, says
+/// why on standard error, and exits 2.
+pub(crate) fn client_tests(
+    package: &Path,
+    controls: &Path,
+    contract: u8,
+) -> Result<ExitCode, String> {
+    let ran = crate::record::folder(package)
+        .ok_or_else(|| format!("no run retains {}", package.display()))
+        .and_then(|run| {
+            let kept = run.join(CLIENT_REPORT);
+            match fs::remove_file(&kept) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(format!("cannot remove {}: {error}", kept.display()));
+                }
+                _ => {}
+            }
+            run_clients(package, controls, contract, &kept)
+        });
+    match ran {
+        Ok(report) => {
+            io::stdout()
+                .lock()
+                .write_all(&report)
+                .map_err(|error| format!("cannot print the report: {error}"))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(why) => {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "prompts: the client tests didn't run: {why}"
+            );
+            Ok(ExitCode::from(2))
+        }
+    }
+}
+
+/// Runs the client tests and keeps their report at `kept`; returns the report.
+fn run_clients(
+    package: &Path,
+    controls: &Path,
+    contract: u8,
+    kept: &Path,
+) -> Result<Vec<u8>, String> {
+    let image = pinned(&json(package)?)?;
+    let suite = text(&json(controls)?, "suite").to_owned();
+    if suite.is_empty() {
+        return Err("the controls name no suite".to_owned());
+    }
+    let report = scratch("client-tests");
+    let mut command = acceptance_check(contract)?;
+    command
+        .args(["--image", &image, "--suite", &suite, "--report"])
+        .arg(&report)
+        .arg("--control")
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+    let status = command
+        .status()
+        .map_err(|error| format!("cannot start `acceptance`: {error}"));
+    let written = fs::read(&report);
+    let _ = fs::remove_file(&report);
+    match status?.code() {
+        Some(0 | 1) => {}
+        Some(code) => return Err(format!("`acceptance` couldn't run the suite (exit {code})")),
+        None => return Err("`acceptance` was stopped".to_owned()),
+    }
+    let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))?;
+    if let Some(dir) = kept.parent() {
+        fs::create_dir_all(dir)
+            .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    }
+    fs::write(kept, &written)
+        .map_err(|error| format!("cannot write {}: {error}", kept.display()))?;
+    Ok(written)
+}
+
+/// The image the package selection pinned, as `NAME@DIGEST`: its `package.location` without a
+/// tag, and its `package.digest`. A tag can move to another image; a digest can't.
+fn pinned(selection: &Value) -> Result<String, String> {
+    if !crate::official::image(selection) {
+        return Err("the package selection pins no container image".to_owned());
+    }
+    let package = &selection["package"];
+    let digest = text(package, "digest");
+    if !digest.starts_with("sha256:") {
+        return Err("the package selection records no image digest".to_owned());
+    }
+    let location = text(package, "location");
+    let name = location.split_once('@').map_or(location, |(name, _)| name);
+    let path_start = name.find('/').map_or(0, |slash| slash + 1);
+    let name = match name[path_start..].rfind(':') {
+        Some(tag) => &name[..path_start + tag],
+        None => name,
+    };
+    Ok(format!("{name}@{digest}"))
+}
+
 /// A file in the temporary directory for this process, named for `purpose`.
 #[expect(
     clippy::disallowed_methods,

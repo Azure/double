@@ -244,7 +244,7 @@ fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
 /// joined by at least one `.`, or a single such label with a port, each optionally followed by
 /// `:<port>`. So a relative path such as `./x/y` or `../x`, a drive such as `C:/x`, a package
 /// URL such as `pkg:npm/x`, and a Git remote such as `git@host:org/repo` aren't images.
-fn image(package: &Value) -> bool {
+pub(crate) fn image(package: &Value) -> bool {
     let location = text(&package["package"], "location");
     let Some((host, _)) = location.split_once('/') else {
         return false;

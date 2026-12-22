@@ -77,7 +77,8 @@ fn acceptance_args(tree: &Tree) -> Vec<String> {
 
 /// Whether `args` give `flag` followed by `value`.
 fn gives(args: &[String], flag: &str, value: &str) -> bool {
-    args.windows(2).any(|pair| pair[0] == flag && pair[1] == value)
+    args.windows(2)
+        .any(|pair| pair[0] == flag && pair[1] == value)
 }
 
 /// The client tests run the suite on the image pinned by digest, offline in the build image with
@@ -160,7 +161,10 @@ pub(crate) fn client_tests_need_a_pinned_image_and_a_suite() {
     let tree = Tree::new("client-run-inputs");
     script_acceptance(&tree, 0, &report(true));
     let mut unpinned = returned("select-package");
-    unpinned["package"].as_object_mut().unwrap().remove("digest");
+    unpinned["package"]
+        .as_object_mut()
+        .unwrap()
+        .remove("digest");
     let mut installer = returned("select-package");
     installer["package"]["location"] = json!("app-configuration-emulator");
     let mut unsuited = controls();
