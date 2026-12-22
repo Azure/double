@@ -10,6 +10,7 @@ use azure_double_provider::{
 };
 use serde_json::json;
 
+mod agent;
 mod commits;
 mod declaration;
 mod extensions;
@@ -26,6 +27,7 @@ use protocol::{error, json_response, organization_url};
 /// The Azure DevOps project provider. All state belongs to this provider instance.
 #[derive(Debug)]
 pub struct DevOps {
+    agents: agent::Agents,
     projects: Projects,
     scenarios: scenarios::Scenarios,
     extensions: extensions::Extensions,
@@ -43,104 +45,15 @@ impl DevOps {
     #[must_use]
     pub fn with_clock(randomness: Randomness, clock: ServiceClock) -> Self {
         Self {
+            agents: agent::Agents::new(randomness.clone(), clock.clone()),
             git: git::Git::new(&randomness, clock.clone()),
             projects: Projects::new(randomness),
             scenarios: scenarios::Scenarios::new(clock),
             extensions: extensions::Extensions::new(),
         }
     }
-}
 
-impl Provider for DevOps {
-    fn routes(&self) -> Vec<Route> {
-        let mut routes: Vec<_> = [
-            (
-                "devops.locations",
-                Method::OPTIONS,
-                "/{organization}/_apis/Location",
-            ),
-            (
-                "devops.coreLocations",
-                Method::OPTIONS,
-                "/{organization}/_apis/core",
-            ),
-            ("devops.gitLocations", Method::OPTIONS, "/{organization}/_apis/git"),
-            (
-                "devops.resourceAreas",
-                Method::GET,
-                "/{organization}/_apis/resourceAreas",
-            ),
-            (
-                "devops.projects.create",
-                Method::POST,
-                "/{organization}/_apis/projects",
-            ),
-            (
-                "devops.projects.list",
-                Method::GET,
-                "/{organization}/_apis/projects",
-            ),
-            (
-                "devops.projects.get",
-                Method::GET,
-                "/{organization}/_apis/projects/{projectId}",
-            ),
-            (
-                "devops.operations.get",
-                Method::GET,
-                "/{organization}/_apis/operations/{operationId}",
-            ),
-            ("devops.pullRequest.get", Method::GET,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
-            ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
-            ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
-            ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),
-            ("devops.refs.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
-            ("devops.refs.update", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
-            ("devops.pushes.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes"),
-            ("devops.pushes.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"),
-            ("devops.commits.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}"),
-            ("devops.items.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items"),
-            ("devops.pullRequests.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
-            ("devops.pullRequests.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
-            ("devops.reviewers.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
-            ("devops.reviewers.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
-            ("devops.reviewer.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.reviewer.put", Method::PUT, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.reviewer.delete", Method::DELETE, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.threads.get", Method::GET,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
-            ("devops.threads.create", Method::POST,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
-            ("devops.reviewers.reset", Method::PATCH,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
-            ("devops.reviewer.flag", Method::PATCH,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.extension.asset", Method::GET,
-                "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}"),
-            ("devops.extension.rootAsset", Method::GET,
-                "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}"),
-        ]
-        .into_iter()
-        .map(|(id, method, path)| Route {
-            id,
-            method,
-            path,
-            operation: None,
-            host: Host::DevOps,
-        })
-        .collect();
-        routes.extend([Route {
-            id: "devops.local.context",
-            method: Method::GET,
-            host: Host::Portal,
-            path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
-            operation: None,
-        }]);
-        routes
-    }
-
-    fn handle(&self, call: &Call<'_>) -> Response {
+    fn handle_projects(&self, call: &Call<'_>) -> Response {
         match call.route {
             "devops.extension.asset" | "devops.extension.rootAsset" => {
                 return self.extensions.asset(call);
@@ -240,6 +153,103 @@ impl Provider for DevOps {
                 call.route,
             ),
         }
+    }
+}
+
+impl Provider for DevOps {
+    fn routes(&self) -> Vec<Route> {
+        let mut routes: Vec<_> = [
+            (
+                "devops.locations",
+                Method::OPTIONS,
+                "/{organization}/_apis/Location",
+            ),
+            (
+                "devops.coreLocations",
+                Method::OPTIONS,
+                "/{organization}/_apis/core",
+            ),
+            ("devops.gitLocations", Method::OPTIONS, "/{organization}/_apis/git"),
+            (
+                "devops.resourceAreas",
+                Method::GET,
+                "/{organization}/_apis/resourceAreas",
+            ),
+            (
+                "devops.projects.create",
+                Method::POST,
+                "/{organization}/_apis/projects",
+            ),
+            (
+                "devops.projects.list",
+                Method::GET,
+                "/{organization}/_apis/projects",
+            ),
+            (
+                "devops.projects.get",
+                Method::GET,
+                "/{organization}/_apis/projects/{projectId}",
+            ),
+            (
+                "devops.operations.get",
+                Method::GET,
+                "/{organization}/_apis/operations/{operationId}",
+            ),
+            ("devops.pullRequest.get", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
+            ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
+            ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
+            ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),
+            ("devops.refs.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
+            ("devops.refs.update", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/refs"),
+            ("devops.pushes.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes"),
+            ("devops.pushes.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pushes/{pushId}"),
+            ("devops.commits.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/commits/{commitId}"),
+            ("devops.items.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/items"),
+            ("devops.pullRequests.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
+            ("devops.pullRequests.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests"),
+            ("devops.reviewers.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewers.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewer.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.reviewer.put", Method::PUT, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.reviewer.delete", Method::DELETE, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.threads.get", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
+            ("devops.threads.create", Method::POST,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/threads"),
+            ("devops.reviewers.reset", Method::PATCH,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
+            ("devops.reviewer.flag", Method::PATCH,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
+            ("devops.extension.asset", Method::GET,
+                "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}"),
+            ("devops.extension.rootAsset", Method::GET,
+                "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}"),
+        ]
+        .into_iter()
+        .map(|(id, method, path)| Route {
+            id,
+            method,
+            path,
+            operation: None,
+            host: Host::DevOps,
+        })
+        .collect();
+        routes.extend([Route {
+            id: "devops.local.context",
+            method: Method::GET,
+            host: Host::Portal,
+            path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
+            operation: None,
+        }]);
+        routes.extend(agent::routes());
+        routes
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        self.agents
+            .handle(call)
+            .unwrap_or_else(|| self.handle_projects(call))
     }
 
     fn management(&self) -> Vec<Operation> {

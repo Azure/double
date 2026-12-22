@@ -33,12 +33,13 @@ mod tenancy;
 #[cfg(test)]
 mod tests;
 mod versions;
+use azure_double_provider::secret::opaque;
 pub use declaration::{APP_TOKEN_ISSUER, SERVICE, declaration};
 pub use directory::{DirectoryRead, KeyCredential, TenantRead};
 use issuance::v2_issuer;
 pub use issuance::{AppTokenIssuer, AppTokenRequest, IssueError, TokenResponse};
 use protocol::form;
-use respond::{append, code_response, error, json_response, opaque, redirect, timestamp};
+use respond::{append, code_response, error, json_response, redirect, timestamp};
 use scopes::consented;
 use signing::SigningKey;
 use spare::Spare;

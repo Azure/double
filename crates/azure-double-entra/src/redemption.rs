@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use azure_double_provider::{Call, Host, Response, http::StatusCode};
+use azure_double_provider::{Call, Host, Response, http::StatusCode, secret::opaque};
 use azure_double_state::Precondition;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::digest;
@@ -12,7 +12,7 @@ use super::{
     DirectoryRead, Entra, Grant, TenantRead, assertions, form_body,
     issuance::{TokenVersion, v2_issuer},
     requests_client_info,
-    respond::{error, json_response, opaque, unknown_client},
+    respond::{error, json_response, unknown_client},
     scopes::{consented, delegated},
     tenancy, text, unsupported_claims, value, versions,
 };

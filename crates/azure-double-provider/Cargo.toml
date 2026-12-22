@@ -13,15 +13,16 @@ azure-double-ambient = { version = "0.1.0", path = "../azure-double-ambient" }
 azure-double-cloud = { version = "0.1.0", path = "../azure-double-cloud" }
 azure-double-state = { version = "0.1.0", path = "../azure-double-state" }
 azure-double-tls = { version = "0.1.0", path = "../azure-double-tls" }
+base64 = { workspace = true }
 bytes = "1.12.2"
 http = "1.6.0"
 httparse = "1.10.1"
+ring = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 rcgen = { workspace = true }
-ring = { workspace = true }
 
 [lints]
 workspace = true

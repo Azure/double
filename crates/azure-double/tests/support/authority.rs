@@ -186,6 +186,12 @@ impl CertificateKey {
         URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, &self.certificate))
     }
 
+    /// The public key's modulus and exponent, big-endian without leading zeros.
+    pub fn public_components(&self) -> (Vec<u8>, Vec<u8>) {
+        let public = ring::rsa::PublicKeyComponents::<Vec<u8>>::from(self.pair.public());
+        (public.n, public.e)
+    }
+
     /// A JWT with `header` and `claims`, signed with this key and SHA-256: PKCS #1 v1.5 padding when
     /// the header's `alg` is RS256, and PSS padding otherwise.
     #[expect(

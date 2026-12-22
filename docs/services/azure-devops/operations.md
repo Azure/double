@@ -1,6 +1,6 @@
 # Azure DevOps operation coverage
 
-The [provider](../../../crates/azure-double-devops/src/lib.rs) registers the following routes on `Host::DevOps`. Ordinary operations require API version `7.1` in the query string or `Accept` header. The three discovery `OPTIONS` routes also accept an omitted version, as sent by the released client. An explicit unsupported version returns `501`. Discovery advertises a maximum and released version of `7.1`, allowing the unmodified client to negotiate down from its generated `7.2-preview` requests.
+The [provider](../../../crates/azure-double-devops/src/lib.rs) registers the following routes on `Host::DevOps`. Apart from the [agent routes](#self-hosted-agents), ordinary operations require API version `7.1` in the query string or `Accept` header. The three discovery `OPTIONS` routes also accept an omitted version, as sent by the released client. An explicit unsupported version returns `501`. Discovery advertises a maximum and released version of `7.1`, allowing the unmodified client to negotiate down from its generated `7.2-preview` requests.
 
 The suites use `azure-devops-node-api` 17.0.2. Rows that refer to the extension suite identify the separate checks that require the Request Review VSIX; they do not imply those checks run in the default project and Git suites. A local client check is not a comparison with the live service; see [evidence and boundaries](evidence.md).
 
@@ -18,6 +18,23 @@ Paths are relative to the organization URL.
 | `GET /_apis/operations/{operationId}` | Return the completed operation and a local project-result URL; [Operations - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/operations/operations/get?view=azure-devops-rest-7.1) | Client-tested; live-service comparison unresolved | [Project suite](../../../tests/clients/azure-devops/projects.test.js) |
 | `GET /_apis/projects` | List only the current organization's projects, without capabilities, filters or pagination; [Projects - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/list?view=azure-devops-rest-7.1) | Client-tested; live-service comparison unresolved | [Git suite](../../../tests/clients/azure-devops/git.test.js) |
 | `GET /_apis/projects/{projectId}` | Retrieve this organization's stored metadata by ID or exact name; include capabilities only with `includeCapabilities=true`; [Projects - Get](https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/get?view=azure-devops-rest-7.1) | Client-tested by ID and exact name; capabilities tested by ID only | [Project suite](../../../tests/clients/azure-devops/projects.test.js), [Git suite](../../../tests/clients/azure-devops/git.test.js), [SDK `getProject`](https://github.com/microsoft/azure-devops-node-api/blob/a20f0d5876ce27811bbbc72f40f33fcd3ed61b22/api/CoreApi.ts#L767-L807) |
+
+## Self-hosted agents
+
+Paths are relative to the organization URL. The routes follow the [released agent source](https://github.com/microsoft/azure-pipelines-agent/tree/v5.282.0) and don't check `api-version`. A caller sends the fictional personal access token `azure-double-local` as a Basic password, or a token the organization issued, and gets `401` otherwise. Never send a real token. Issued tokens last one hour on the [service clock](../../management.md#service-time). Registering an agent takes a personal access token; an issued token gets `403`. The tests send synthetic requests, don't compare with the live service, and don't run a released client against these routes. Connection data reports the deployment type `hosted`, which the [agent reads](https://github.com/microsoft/azure-pipelines-agent/blob/v5.282.0/src/Microsoft.VisualStudio.Services.Agent/Util/ServerUtil.cs) as Azure DevOps Services. Azure Double chooses these without a published source: the 300 seconds an assertion may start ahead of the service clock, `7.2` as the highest location version, `TaskAgentExistsException` with `409`, `400` for a `poolName` or `agentName` that isn't UTF-8, `403` for an issued token, and `500` `RandomSourceUnavailable`.
+
+### Registration
+
+The source is [agent registration](../../../crates/azure-double-devops/src/agent/registration.rs).
+
+| Method and path or suffix | Local behavior and source | Status | Evidence |
+|---|---|---|---|
+| `GET /_apis/connectionData` | Return fixed service identities and this organization's local location service | Tested with synthetic requests; live-service comparison unresolved | [agent tests](../../../crates/azure-double/tests/devops_agents.rs) |
+| `OPTIONS /_apis/` | Advertise the pool and agent route locations | Tested with synthetic requests; live-service comparison unresolved | [agent tests](../../../crates/azure-double/tests/devops_agents.rs) |
+| `GET /_apis/distributedtask/pools` | Return the one pool, `Default` with id `1`, optionally filtered by `poolName`; a value that isn't UTF-8 returns `400` | Tested with synthetic requests; live-service comparison unresolved | [agent tests](../../../crates/azure-double/tests/devops_agents.rs) |
+| `GET /_apis/distributedtask/pools/{poolId}/agents` | List registered agents, optionally filtered by `agentName`; another pool id returns `404`, and a value that isn't UTF-8 returns `400` | Tested with synthetic requests; live-service comparison unresolved | [agent tests](../../../crates/azure-double/tests/devops_agents.rs) |
+| `POST /_apis/distributedtask/pools/{poolId}/agents` | Register an agent and its RSA public key, with a personal access token only; a used name returns `409` | Tested with synthetic requests; live-service comparison unresolved | [agent tests](../../../crates/azure-double/tests/devops_agents.rs) |
+| `POST /_apis/oauth2/token` | Client credentials grant for a JWT assertion signed by a registered key; refusals use the [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) error body; if the operating system's random source fails, returns `500` `RandomSourceUnavailable` | Tested with synthetic requests; live-service comparison unresolved | [agent tests](../../../crates/azure-double/tests/devops_agents.rs) |
 
 ## Git and review
 

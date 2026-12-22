@@ -18,6 +18,7 @@ mod certificate;
 mod cli;
 mod client;
 mod cloud_settings;
+mod devops_agents;
 mod directory;
 mod entra;
 mod entra_alias;
