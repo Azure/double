@@ -192,6 +192,10 @@ impl Run {
             // A call step's result returns an output of its workflow, so it falls with any
             // result of that workflow.
             let read = later.inputs.values().any(|cited| revoked.contains(cited));
+            if read && let Some(recovery) = &later.recovery {
+                revoked.insert(recovery.clone());
+                later.revalidated = Some(Revalidated::Reset);
+            }
             if later.passed && (read || callers.contains(&later.step)) {
                 later.passed = false;
                 later.revalidated = Some(Revalidated::Reset);

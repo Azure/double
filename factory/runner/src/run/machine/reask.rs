@@ -9,14 +9,23 @@ use super::evidence::resolve;
 use super::process::{Ended, checked, limit};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
+use serde_json::Value;
 use std::{collections::BTreeMap, fs::File};
 
 /// The exit status with which a check says that the output it rejected leaves out only a list
-/// describing work the step committed. Any other failing status is an ordinary failure.
+/// describing work the step committed.
 pub(super) const UNLISTED: i32 = 3;
 
-/// A failed check paired with its detail, and whether the check exited `UNLISTED`.
-type Validated = (Option<(Vec<String>, String)>, bool);
+/// A refused output whose validator separately checked a recovery request on standard output.
+const RECOVERY: i32 = 5;
+
+/// A failed check can report either committed work or separately checked evidence questions.
+pub(super) enum Signal {
+    Unlisted,
+    Recovery(Value),
+}
+
+type Validated = (Option<(Vec<String>, String)>, Option<Signal>);
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
 /// commit that holds the step's work.
@@ -52,14 +61,18 @@ impl Run {
             ),
             None => self.spawn(validation, Some(bytes), limit(step)?),
         };
-        let unlisted = matches!(
-            &ended,
-            Ok(Ended::Exited(status, ..)) if status.code() == Some(UNLISTED)
-        );
+        let signal = match &ended {
+            Ok(Ended::Exited(status, stdout, _)) => match status.code() {
+                Some(UNLISTED) => Some(Signal::Unlisted),
+                Some(RECOVERY) => serde_json::from_slice(stdout).ok().map(Signal::Recovery),
+                _ => None,
+            },
+            _ => None,
+        };
         let failure = checked(&step.id, validation, ended)
             .1
             .map(|detail| (validation.to_vec(), detail));
-        Ok((failure, unlisted))
+        Ok((failure, signal))
     }
 
     /// The commit `HEAD` names in the working directory, or `None` when it names none, such as

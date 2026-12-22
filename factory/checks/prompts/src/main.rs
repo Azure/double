@@ -658,7 +658,7 @@ fn answer_clients<'v>(
     defects
 }
 
-/// Checks one step's output under `contract`; the defects, or an error that stops the check.
+/// Checks one step's output under `contract`, returning defects and any separate recovery request.
 fn check_step(
     workflow: &Path,
     step: &str,
@@ -667,13 +667,13 @@ fn check_step(
     inputs: &[(String, PathBuf)],
     shared: &[String],
     draft: bool,
-) -> Result<Vec<Defect>, String> {
+) -> Result<(Vec<Defect>, Option<Value>), String> {
     let schema = workflow::output_schema(workflow, step)?;
     let mut defects = Vec::new();
     let retained = output;
     let output = match read_json(output)? {
         Ok(value) => value,
-        Err(error) => return Ok(vec![defect("output-not-json", error)]),
+        Err(error) => return Ok((vec![defect("output-not-json", error)], None)),
     };
     if contract >= ROUTING {
         let text = fs::read_to_string(retained)
@@ -688,7 +688,7 @@ fn check_step(
     };
     if let Some(asked) = question::asked(&output, step, workflow, contract, &input)? {
         defects.extend(asked);
-        return Ok(defects);
+        return Ok((defects, None));
     }
     if !ROUTED.contains(&step) {
         defects.extend(schema::validate(&schema, &output, contract)?);
@@ -770,7 +770,12 @@ fn check_step(
         "publish-results" => defects.extend(publish_results(&output, &input, contract)),
         _ => {}
     }
-    Ok(defects)
+    let recovery = if step == "write-and-validate-scenarios" && !draft {
+        question::recovery(&output, &schema, contract, &defects)?
+    } else {
+        None
+    };
+    Ok((defects, recovery))
 }
 
 /// The `publish-results` rules: the result reports what acceptance and the scenarios show, from
@@ -1235,16 +1240,22 @@ fn main() -> ExitCode {
             shared,
             draft,
         } => check_step(&workflow, &step, &output, contract, &inputs, &shared, draft).map(
-            |defects| {
+            |(defects, recovery)| {
                 if draft {
                     skipped(&step, contract);
                 }
                 let kind = if draft { "draft" } else { "output" };
-                report(
+                let status = report(
                     &step,
                     defects,
                     &format!("step `{step}` {kind} passed its checks"),
-                )
+                );
+                if let Some(request) = recovery {
+                    let _ = writeln!(io::stdout().lock(), "{request}");
+                    ExitCode::from(question::RECOVERY)
+                } else {
+                    status
+                }
             },
         ),
         Mode::Acceptance {

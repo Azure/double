@@ -1940,6 +1940,91 @@ pub(crate) fn no_request_client_routes_back_to_scope() {
     );
 }
 
+pub(crate) fn failed_scenarios_route_valid_evidence_to_discovery() {
+    const STEP: &str = "write-and-validate-scenarios";
+    let request = json!({ "needs_evidence": {
+        "discover-behavior": [{ "question": LIST_QUESTION }]
+    } });
+    let mut rejected = request.clone();
+    rejected["scenarios"] = json!([]);
+    let answers = [
+        (
+            "discover-behavior",
+            vec![
+                fixture("discover-behavior"),
+                discovery_answering_the_list_question(),
+            ],
+        ),
+        (STEP, vec![rejected, fixture(STEP)]),
+    ];
+    let walk = Walk::new("walk-scenarios-recovery", &fixture("references"), &answers);
+    let run = "rg-scenarios-recovery";
+    let out = checked(&walk.run(run));
+    let steps = walk.steps();
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        STEP,
+        "discover-behavior",
+        STEP,
+        "build-protocol-crates",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(steps, expected, "{}{}", out.stdout, out.stderr);
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let orders = walk.orders();
+    let read = |file: &Value| -> Value {
+        serde_json::from_slice(&fs::read(file.as_str().unwrap()).unwrap()).unwrap()
+    };
+    assert_eq!(read(&orders[3]["inputs"][STEP]), request);
+    assert_eq!(
+        read(&orders[4]["inputs"]["discover-behavior"]),
+        discovery_answering_the_list_question(),
+    );
+    assert!(orders[4]["inputs"].get(STEP).is_none());
+    let status: Value = serde_json::from_str(&walk.runner(run, "status", &[])).unwrap();
+    let attempts: Vec<_> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == STEP)
+        .collect();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0]["passed"], false);
+    assert_eq!(attempts[0]["route"], "back");
+    assert_eq!(attempts[1]["passed"], true);
+    assert_eq!(read(&orders[6]["inputs"][STEP]), fixture(STEP));
+}
+
+pub(crate) fn failed_scenarios_retry_without_valid_evidence() {
+    const STEP: &str = "write-and-validate-scenarios";
+    let answers = [(
+        STEP,
+        vec![
+            json!({ "scenarios": [] }),
+            json!({ "needs_evidence": { "discover-behavior": [{ "question": " " }] } }),
+            json!({ "needs_evidence": {
+                "write-service-docs": [{ "question": LIST_QUESTION }]
+            } }),
+        ],
+    )];
+    let walk = Walk::new(
+        "walk-scenarios-no-recovery",
+        &fixture("references"),
+        &answers,
+    );
+    let out = checked(&walk.run("rg-scenarios-no-recovery"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        walk.steps(),
+        ["select-scope", "discover-behavior", STEP, STEP, STEP],
+    );
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], STEP);
+    assert_eq!(blocked["blocked"]["cause"], "attempts");
+}
+
 /// A scenarios rerun that asks a question and then drops coverage still fails the coverage
 /// check: after the route back, the rerun reads the last scenario set the step wrote, not the
 /// question, as the set it replaces.

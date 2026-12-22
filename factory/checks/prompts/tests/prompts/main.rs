@@ -363,6 +363,14 @@ const TESTS: &[harness::Test] = &[
         walk::no_request_client_routes_back_to_scope,
     ),
     (
+        "failed_scenarios_route_valid_evidence_to_discovery",
+        walk::failed_scenarios_route_valid_evidence_to_discovery,
+    ),
+    (
+        "failed_scenarios_retry_without_valid_evidence",
+        walk::failed_scenarios_retry_without_valid_evidence,
+    ),
+    (
         "rerun_after_a_question_keeps_the_coverage_check",
         walk::rerun_after_a_question_keeps_the_coverage_check,
     ),

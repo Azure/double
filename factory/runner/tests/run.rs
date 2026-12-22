@@ -4169,6 +4169,10 @@ const BOTH: &str = r#"{"needs_evidence": {"scope": [{"question": "Which API vers
 /// A scratch folder for the `TWO_WAYS` workflow, run through scope and discovery to the build's
 /// first dispatch.
 fn two_ways(test: &str) -> Scratch {
+    two_ways_under(test, TWO_WAYS)
+}
+
+fn two_ways_under(test: &str, workflow: &str) -> Scratch {
     let s = Scratch::new(test);
     fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
     let needs =
@@ -4176,7 +4180,7 @@ fn two_ways(test: &str) -> Scratch {
     let build = format!(r#"{{"type":"object","properties":{{"needs_evidence":{needs}}}}}"#);
     fs::write(s.work.join("build.schema.json"), build).unwrap();
     fs::write(s.work.join("request.txt"), "widgets\n").unwrap();
-    s.start("r", TWO_WAYS, "100", &["request=request.txt"]);
+    s.start("r", workflow, "100", &["request=request.txt"]);
     s.next("r");
     s.submit("r", "scope", "{}", "1");
     s.next("r");
@@ -4212,6 +4216,132 @@ fn route_back_visits_every_step_asked() {
     }
     s.submit("r", "build", "{}", "1");
     assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_recovery_route_is_pinned_bounded_and_revoked_with_its_inputs() {
+    let s = Scratch::new("route-back-failed-check");
+    fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+    let schema = json!({"type": "object", "properties": {
+        "needs_evidence": {"type": "object", "properties": {
+            "scope": {"type": "array"}, "discover": {"type": "array"}
+        }}
+    }});
+    fs::write(s.work.join("build.schema.json"), schema.to_string()).unwrap();
+    let workflow = TWO_WAYS
+        .replace(
+            "inputs: [scope]\n    output_schema: any.schema.json\n    validation: [git, hash-object, \"{output}\"]",
+            "inputs: [scope]\n    output_schema: any.schema.json\n    validation: [git, diff, --no-index, --quiet, expected.json, \"{output}\"]",
+        )
+        .replace(
+            "output_schema: build.schema.json\n    validation: [git, hash-object, \"{output}\"]",
+            "output_schema: build.schema.json\n    validation: [sh, -c, 'cat request.json; exit 5']",
+        )
+        .replace("        - when: /needs_evidence/discover\n          to: discover\n          route_back: 1\n", "");
+    fs::write(s.work.join("expected.json"), "{}").unwrap();
+    let request = s.work.join("request.json");
+    fs::write(
+        &request,
+        r#"{"needs_evidence":{"discover":[{"question":"Does it page?"}]}}"#,
+    )
+    .unwrap();
+    s.start("r", &workflow, "100", &["request=scope.txt"]);
+    for step in ["scope", "discover", "build"] {
+        assert_eq!(s.next("r")["step"], step);
+        s.submit("r", step, "{}", "1");
+    }
+    assert_eq!(s.next("r")["step"], "build");
+    let configured = json!({"needs_evidence": {"scope": [{"question": "Which version?"}]}});
+    fs::write(request, configured.to_string()).unwrap();
+    s.submit("r", "build", "{}", "1");
+    let asking = s.next("r");
+    assert_eq!(asking["step"], "scope");
+    let envelope = fs::read(asking["inputs"]["build"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&envelope).unwrap(),
+        configured
+    );
+    s.submit("r", "scope", "{}", "1");
+    assert_eq!(s.next("r")["step"], "build");
+    s.submit("r", "build", "{}", "1");
+    assert_eq!(s.next("r")["blocked"]["cause"], "attempts");
+
+    fs::write(s.work.join("expected.json"), r#"{"updated":true}"#).unwrap();
+    let state = s.state.to_str().unwrap();
+    let out = s.runner(&[
+        "revalidate",
+        "--state",
+        state,
+        "--run",
+        "r",
+        "--step",
+        "discover",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(s.results("r", "scope")[1]["revalidated"], "reset");
+}
+
+#[cfg(unix)]
+#[test]
+fn losing_submit_cannot_replace_the_winning_recovery_route_back() {
+    let check = r#"read -r answer; if [ "$answer" = slow ]; then touch waiting; while [ ! -f resume ]; do sleep 0.02; done; fi; printf '{"needs_evidence":{"scope":[{"question":"%s"}]}}' "$answer"; exit 5"#;
+    let workflow = TWO_WAYS.replace(
+        "output_schema: build.schema.json\n    validation: [git, hash-object, \"{output}\"]",
+        &format!(
+            "output_schema: build.schema.json\n    validation: [sh, -c, {}]",
+            json!(check)
+        ),
+    );
+    let s = two_ways_under("route-back-competing", &workflow);
+    let slow = s.root.join("slow.json");
+    let fast = s.root.join("fast.json");
+    fs::write(&slow, "slow\n").unwrap();
+    fs::write(&fast, "fast\n").unwrap();
+    let state = s.state.to_str().unwrap();
+    let submit = |path: &Path| {
+        s.runner(&[
+            "submit",
+            "--state",
+            state,
+            "--run",
+            "r",
+            "--step",
+            "build",
+            "--output",
+            path.to_str().unwrap(),
+            "--spent",
+            "1",
+        ])
+    };
+    std::thread::scope(|threads| {
+        let loser = threads.spawn(|| submit(&slow));
+        for _ in 0..500 {
+            if s.work.join("waiting").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let ready = s.work.join("waiting").exists();
+        let winner = ready.then(|| submit(&fast));
+        fs::write(s.work.join("resume"), "").unwrap();
+        let winner = winner.expect("the competing check never started");
+        assert!(winner.status.success(), "{winner:?}");
+        let output = loser.join().unwrap();
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("the run record changed"),
+            "{output:?}"
+        );
+    });
+    let order = s.next("r");
+    let bytes = fs::read(order["inputs"]["build"].as_str().unwrap()).unwrap();
+    let request: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(request["needs_evidence"]["scope"][0]["question"], "fast");
 }
 
 /// At the limit, the blocked run names the open questions for every step the build asked, not

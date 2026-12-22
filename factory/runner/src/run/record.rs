@@ -301,6 +301,9 @@ pub(crate) struct StepResult {
     pub(crate) attempt: u32,
     pub(crate) inputs: BTreeMap<String, String>,
     pub(crate) output: Option<String>,
+    /// Separately checked questions from a failed result, not an accepted step output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt: Option<String>,
     /// The file the attempt's dispatch program reported giving the agent in place of a prompt
@@ -329,12 +332,24 @@ pub(crate) struct StepResult {
     /// isn't asked about that commit again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) asked_about: Option<String>,
-    /// Set when `revalidate` turned this passing result into a failing one.
+    /// Set when `revalidate` rejected this result or an output it read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,
     /// Set when the result took a `route_back` branch, or answered one and went on or returned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) route: Option<Route>,
+}
+
+impl StepResult {
+    pub(crate) fn route_input(&self) -> Option<&str> {
+        if self.passed {
+            self.output.as_deref()
+        } else if self.revalidated.is_none() {
+            self.recovery.as_deref()
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -483,7 +498,7 @@ impl Store {
                     return Err(format!("run `{run}` already exists"));
                 }
                 // A stopped start may have kept inputs, but nothing else.
-                refuse_reserved(&dir, run, &["steps", "dispatch"])?;
+                refuse_reserved(&dir, run, &["steps", "recoveries", "dispatch"])?;
                 return Ok(store);
             }
             Ok(_) => return Err(holds(run, "record")),
@@ -607,6 +622,20 @@ impl Store {
         let cited = format!("runs/{}/steps/{step}", self.run);
         let number = claim(&self.path(&cited), first, bytes)
             .map_err(|error| format!("cannot retain an output of step `{step}`: {error}"))?;
+        Ok(format!("{cited}/{number}"))
+    }
+
+    /// Keeps a recovery request under its result number without replacing a concurrent request.
+    pub(crate) fn keep_recovery(
+        &self,
+        step: &str,
+        result: usize,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let cited = self.cite(&format!("recoveries/{step}/{result}"));
+        let number = claim(&self.path(&cited), 1, bytes).map_err(|error| {
+            format!("cannot retain a recovery request of step `{step}`: {error}")
+        })?;
         Ok(format!("{cited}/{number}"))
     }
 
@@ -735,7 +764,7 @@ fn refuse_reserved(dir: &Path, run: &str, names: &[&str]) -> Result<(), String> 
 /// The checks before this start claims the run by creating `record`. A `record` that appears
 /// meanwhile means another start claimed the run first, and the names found are its own.
 fn refuse_unclaimed(dir: &Path, run: &str) -> Result<(), String> {
-    refuse_reserved(dir, run, &["steps", "inputs", "dispatch"]).map_err(|error| {
+    refuse_reserved(dir, run, &["steps", "recoveries", "inputs", "dispatch"]).map_err(|error| {
         match fs::symlink_metadata(dir.join("record")) {
             Ok(meta) if meta.is_dir() => format!("run `{run}` already exists"),
             _ => error,

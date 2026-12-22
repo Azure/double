@@ -5,7 +5,7 @@
 //! routes back, that step researches the question, and the asking step runs again with the
 //! answer in its inputs.
 use crate::{
-    Defect, defect,
+    Defect, defect, schema,
     scope::{self, items, text},
     workflow,
 };
@@ -14,6 +14,39 @@ use std::path::Path;
 
 /// The defect code that names a question the run can't answer.
 const QUESTION: &str = "reply-asks-question";
+
+pub(crate) const RECOVERY: u8 = 5;
+
+/// A failed scenarios check can certify just the evidence questions, without certifying the
+/// scenarios. Use their existing schema, and don't ask again about an answer or gap.
+pub(crate) fn recovery(
+    output: &Value,
+    schema: &Path,
+    contract: u8,
+    defects: &[Defect],
+) -> Result<Option<Value>, String> {
+    if contract < 9
+        || defects.is_empty()
+        || defects.iter().any(|found| found.code == QUESTION)
+        || output.get("reply_question").is_some()
+    {
+        return Ok(None);
+    }
+    let Some(needs) = output.get("needs_evidence") else {
+        return Ok(None);
+    };
+    if !needs.as_object().is_some_and(|targets| {
+        targets.values().any(|items| {
+            items
+                .as_array()
+                .is_some_and(|questions| !questions.is_empty())
+        })
+    }) || !schema::validate_at(schema, "/properties/needs_evidence", needs, contract)?.is_empty()
+    {
+        return Ok(None);
+    }
+    Ok(Some(json!({ "needs_evidence": needs })))
+}
 
 /// The defects of `output` when it is a question result, or `None` when it isn't one. Before
 /// contract 9, and under any contract for a step with no route back, a question result fails as
