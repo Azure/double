@@ -36,7 +36,7 @@ Azure Double stores the agent's public key and later verifies each RS256 client 
 
 ## Install the Task and Queue a Job
 
-The worker downloads each task from the service. With Node.js 20, Git and `zip`, build `CmdLine` 2.283.0 from a pinned commit of the [azure-pipelines-tasks](https://github.com/microsoft/azure-pipelines-tasks) repository and wrap its zip in the JSON document `devops task install` reads:
+The worker downloads each task from the service. With Node.js 20, Git and `zip`, build `CmdLine` 2.283.0 from a pinned commit of the [azure-pipelines-tasks](https://github.com/microsoft/azure-pipelines-tasks) repository and wrap its zip in the JSON document `devops task install` reads. The task folder's `.npmrc` and lockfile contain the URL of a Microsoft feed that asks for authentication, so these commands delete `.npmrc` and change the lockfile's URLs to the registry in `NPM_REGISTRY`, or to the public npm registry when it isn't set. Where an administrator requires an approved registry, set `NPM_REGISTRY` to its URL before you run them, and stop if that registry can't serve the packages:
 
 ```bash
 git init -q tasks
@@ -46,6 +46,9 @@ git fetch -q --depth 1 origin cb06f28c1c42e5b8649e3d05393d72432f6ee737
 git sparse-checkout set --no-cone Tasks/CmdLineV2
 git checkout -q FETCH_HEAD
 cd Tasks/CmdLineV2
+rm .npmrc
+registry=${NPM_REGISTRY:-https://registry.npmjs.org}
+sed -i.bak "s#https://[^\"]*/npm/registry/#${registry%/}/#" package-lock.json
 npm ci --no-audit --no-fund
 npx --no-install tsc -p .
 zip -qr ../../../cmdline.zip task.json task.loc.json cmdline.js icon.png Strings node_modules -x 'node_modules/.bin/*'
