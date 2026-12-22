@@ -28,6 +28,11 @@ pub(crate) struct Registry {
 /// The path pattern rules and matching, shared with `cargo xtask coverage`.
 pub(crate) use azure_double_service_registry::{matches, pattern};
 
+/// The path pattern of the acceptance suite of the service `short`.
+pub(crate) fn acceptance(short: &str) -> String {
+    format!("tests/acceptance/{short}/**")
+}
+
 /// `name` in the form registry entries are compared in.
 fn folded(name: &str) -> String {
     name.trim().to_lowercase()
@@ -120,6 +125,11 @@ impl Registry {
             .iter()
             .find(|service| service.short == short)
             .map_or(&[], |service| service.paths.as_slice())
+    }
+
+    /// Whether the service `short` lists its acceptance folder among its paths.
+    pub(crate) fn owns_acceptance(&self, short: &str) -> bool {
+        self.paths(short).contains(&acceptance(short))
     }
 
     /// The crate directory explicitly registered to this service, if any.

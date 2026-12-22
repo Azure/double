@@ -847,6 +847,10 @@ const TESTS: &[harness::Test] = &[
         register::registration_is_idempotent,
     ),
     (
+        "registration_gives_a_served_service_its_acceptance_folder",
+        register::registration_gives_a_served_service_its_acceptance_folder,
+    ),
+    (
         "registration_refuses_a_taken_name",
         register::registration_refuses_a_taken_name,
     ),
