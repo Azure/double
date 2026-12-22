@@ -55,8 +55,9 @@ const VAULTS_DOCS: &str =
     "https://github.com/Azure/double/blob/main/docs/services/key-vault/vaults.md";
 
 /// The order in which glibc asks sources for a host when `/etc/nsswitch.conf` doesn't exist or
-/// has no `hosts` line, as nsswitch.conf(5) gives it.
-const GLIBC_DEFAULT_HOSTS: &str = "dns [!UNAVAIL=return] files";
+/// has no `hosts` line: the hosts file, then DNS, since glibc 2.35 (`nss/nss_database.c`, glibc
+/// bug 28700). Earlier releases asked DNS first.
+const GLIBC_DEFAULT_HOSTS: &str = "files dns";
 
 /// The socket through which nss-resolve asks systemd-resolved, as nss-resolve(8) names it.
 /// Without it, nss-resolve answers that it's unavailable.
@@ -1544,7 +1545,7 @@ mod tests {
         assert_eq!(
             default_order.state,
             State::Unknown,
-            "glibc's default order asks dns first"
+            "glibc's default order asks dns after the hosts file, which can't list every vault"
         );
         assert!(
             default_order.detail.contains("glibc's default order"),
@@ -1596,6 +1597,16 @@ mod tests {
         };
         let line = "127.0.0.1 management.team.localhost\n";
         assert_eq!(check(Some("hosts: files dns\n"), line).state, State::Ready);
+        assert_eq!(
+            check(None, line).state,
+            State::Ready,
+            "glibc's default order reads the hosts file first"
+        );
+        assert_eq!(
+            check(None, "").state,
+            State::Unknown,
+            "glibc's default order then asks dns"
+        );
         assert_eq!(
             check(Some("hosts: dns files\n"), line).state,
             State::Unknown,
