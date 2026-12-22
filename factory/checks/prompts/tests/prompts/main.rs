@@ -1408,6 +1408,14 @@ const TESTS: &[harness::Test] = &[
         official::image_with_no_command_is_named,
     ),
     (
+        "image_is_a_registry_reference",
+        official::image_is_a_registry_reference,
+    ),
+    (
+        "client_view_citing_runner_files_is_named",
+        official::client_view_citing_runner_files_is_named,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),

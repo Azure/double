@@ -1012,6 +1012,22 @@ pub(crate) fn client_view_run_in_the_attempt_passes() {
     check_view_in_run(&tree, &view, &view_recorded()).passes("test-client-view");
 }
 
+/// A client run output is in the run's `client-view` folder, where the prompt has the agent write
+/// it, so a fresh file the runner wrote, such as the attempt's own prompt or the run's record,
+/// isn't one.
+pub(crate) fn client_view_citing_runner_files_is_named() {
+    let tree = tree("client-runner-files");
+    let elsewhere = format!("{RUN}/steps/appconfig-delete.json");
+    retain(&tree, &elsewhere, "{}", DURING);
+    for cited in [VIEW_PROMPT, "runs/oi/record/1.json", elsewhere.as_str()] {
+        let mut view = client_ran(&tree, DURING);
+        view["scenarios"][1]["artifact"] = json!(cited);
+        check_view_in_run(&tree, &view, &view_pending()).names(&format!(
+            "test-client-view: client-file-missing: appconfig-list: {cited}"
+        ));
+    }
+}
+
 /// A pinned image runs only when a command calls one of its controls, so an empty command group
 /// for an image integrates nothing: both the integration and the client test that ran none of
 /// its commands fail. A package that isn't an image may leave the group empty.
@@ -1035,4 +1051,50 @@ pub(crate) fn image_with_no_command_is_named() {
         json!("https://example.com/app-configuration-emulator-1.2.0.tar.gz");
     let given = [("select-package", &package)];
     check(&tree, "expose-controls", &controls, &given).passes("expose-controls");
+}
+
+/// Only a location that is a container image reference, whose first part names a registry host,
+/// needs a command: a path, a drive, a package URL, a Git remote, or a URL doesn't.
+pub(crate) fn image_is_a_registry_reference() {
+    let tree = tree("image-reference");
+    let mut controls = fixture("expose-controls");
+    let commands = controls["commands"].take();
+    for command in commands.as_array().unwrap() {
+        let omitted = controls["omitted"].as_array_mut().unwrap();
+        omitted.push(json!({ "control": command["control"], "reason": "No command calls it." }));
+    }
+    controls["commands"] = json!([]);
+    let images = [
+        "localhost:5000/x",
+        "localhost/x:1.0",
+        "registry:5000/x",
+        "mcr.microsoft.com/x@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "mcr.microsoft.com/x:tag",
+    ];
+    let others = [
+        "./x/y",
+        "../x",
+        "C:/x",
+        "pkg:npm/x",
+        "git@host:org/repo",
+        "https://mcr.microsoft.com/x",
+        "x/y",
+    ];
+    let cases = images
+        .map(|location| (location, true))
+        .into_iter()
+        .chain(others.map(|location| (location, false)));
+    for (location, image) in cases {
+        let mut package = fixture("select-package");
+        package["package"]["location"] = json!(location);
+        let given = [("select-package", &package)];
+        let checked = check(&tree, "expose-controls", &controls, &given);
+        if image {
+            checked.names(&format!(
+                "expose-controls: commands-empty: select-package pins the image {location}"
+            ));
+        } else {
+            checked.passes("expose-controls");
+        }
+    }
 }

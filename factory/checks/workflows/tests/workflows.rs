@@ -361,6 +361,45 @@ fn with_paths_stay_below_the_current_directory() {
     }
 }
 
+/// A `submit` writes each name in `writes` below the run's folder, and a name with an empty, `.`,
+/// or `..` part, or an absolute one, fails the case before it submits and names the file.
+#[test]
+fn submit_writes_only_plain_names_below_the_run() {
+    let dir = scratch_cases("workflows-writes");
+    fs::copy(plan(), dir.join("plan.json")).unwrap();
+    let success = dir.join("cases/success.json");
+    let case_with = |writes: &[&str]| {
+        let mut case: Value = serde_json::from_slice(&fs::read(&success).unwrap()).unwrap();
+        case["actions"][2]["submit"]["writes"] = json!(writes);
+        fs::write(&success, case.to_string()).unwrap();
+        check_from(&dir, &workflow(), &["plan.json"])
+    };
+    let plain = case_with(&["client-view/list.json"]);
+    let refused = [
+        "client-view//list.json",
+        "client-view/./list.json",
+        "./list.json",
+        "client-view/",
+        "../list.json",
+        "/list.json",
+        "",
+    ]
+    .map(|name| (name, case_with(&[name])));
+    fs::remove_dir_all(&dir).unwrap();
+    let (out, report) = plain;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}\n{report:#}");
+    for (name, (out, report)) in refused {
+        assert_eq!(out.status.code(), Some(1), "{name}: {report:#}");
+        assert_eq!(case(&report, "success")["passed"], false, "{name}: {report:#}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!("cannot write `{name}`: name it below the run's folder")),
+            "{name}: {stderr}"
+        );
+    }
+}
+
 /// The copy stays below the current directory. A `--with` path that is a symbolic link to a
 /// file outside it, or a copied directory that holds such a link, fails each case before it
 /// starts and names the link, so nothing is read through it. A link that stays below the
