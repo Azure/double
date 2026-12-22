@@ -133,6 +133,33 @@ impl Served {
         }
     }
 
+    /// The managed identity listener's answer to a token request without the header its endpoint
+    /// requires, or `None` for any other request.
+    fn identity_refusal<B>(
+        &self,
+        host: Host,
+        request: &Request<B>,
+    ) -> Option<(Response<Full<Bytes>>, Answerer)> {
+        if host != Host::ManagedIdentity {
+            return None;
+        }
+        let path = request.uri().path();
+        if path == APP_SERVICE_TOKEN_PATH
+            && !carries_secret(request.headers(), self.identity_header.as_deref())
+        {
+            return Some((identity_header_refused(), Answerer::IdentityHeader));
+        }
+        if path == IMDS_TOKEN_PATH
+            && request
+                .headers()
+                .get("metadata")
+                .is_none_or(|value| value.as_bytes() != b"true")
+        {
+            return Some((metadata_header_missing(), Answerer::MetadataHeader));
+        }
+        None
+    }
+
     /// Answers a request that arrived on the listener for `host`, and says what answered it.
     async fn answer(
         &self,
@@ -159,22 +186,9 @@ impl Served {
                 .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
             return (intercepted.map(Full::new), by);
         }
-        if host == Host::ManagedIdentity
-            && request.uri().path() == APP_SERVICE_TOKEN_PATH
-            && !carries_secret(request.headers(), self.identity_header.as_deref())
-        {
+        if let Some(refused) = self.identity_refusal(host, &request) {
             discard(request.into_body()).await;
-            return (identity_header_refused(), Answerer::IdentityHeader);
-        }
-        if host == Host::ManagedIdentity
-            && request.uri().path() == IMDS_TOKEN_PATH
-            && request
-                .headers()
-                .get("metadata")
-                .is_none_or(|value| value.as_bytes() != b"true")
-        {
-            discard(request.into_body()).await;
-            return (metadata_header_missing(), Answerer::MetadataHeader);
+            return refused;
         }
         let (provider, id, template, params) =
             match self
