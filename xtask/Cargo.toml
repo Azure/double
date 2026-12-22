@@ -65,7 +65,9 @@ flate2 = "1.1.11"
 # serde_derive already builds it, so it adds no crate, and it saves writing a Rust lexer.
 # span-locations gives each token its line.
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
-serde_json = { workspace = true }
+# The package registry rule parses NuGet configuration, and finds a lockfile source's line from its raw JSON.
+roxmltree = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11.3"
 # Decodes Rust string literals without a separate lexer or a new package; serde_derive uses it.
 syn = { version = "3.0.10", default-features = false, features = ["parsing"] }

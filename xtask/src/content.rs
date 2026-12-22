@@ -13,6 +13,7 @@ mod layout;
 mod links;
 mod owners;
 mod pins;
+mod registries;
 mod scripts;
 mod wording;
 
@@ -156,7 +157,8 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         // The cloud name rule finds a test module's file from the file that
         // declares it, which the staged check may not see.
         let product = scope == Scope::Tree && cloud_names::applies(path);
-        if !newline && !documentation && !shebang && !linked && !pinned && !product {
+        let registry = registries::applies(path);
+        if !newline && !documentation && !shebang && !linked && !pinned && !product && !registry {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -168,10 +170,11 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
-        if !documentation && !linked && !pinned && !product {
+        if !documentation && !linked && !pinned && !product && !registry {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
+        findings.extend(registries::check(path, &text));
         if documentation {
             findings.extend(wording::check(path, &text));
         }

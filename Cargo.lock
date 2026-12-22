@@ -2407,6 +2407,7 @@ dependencies = [
  "flate2",
  "proc-macro2",
  "regex",
+ "roxmltree",
  "rustix",
  "serde_json",
  "sha2",
