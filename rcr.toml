@@ -86,6 +86,55 @@ artifact-check-command = [
 # release's files.
 assets = ["target/release-assets/*"]
 
+# The versions that the documentation prints for Azure Double follow the manifest: a release
+# sets them to the release version, and the commit that starts the next version sets them to that.
+# The capture takes a `-next.<n>` too, so a pre-release build that has set them can set them again.
+# A test lists every reference, checks each against the manifest, and finds the versions that no
+# reference covers. The `-next.<n>` examples name the build of a stated version, so they stay as written.
+[[version-references]]
+file = "docs/building.md"
+pattern = '(\d+\.\d+\.\d+(?:-next\.\d+)?)-dev'
+
+[[version-references]]
+file = "docs/building.md"
+pattern = 'azure-double v(\d+\.\d+\.\d+(?:-next\.\d+)?) \('
+
+[[version-references]]
+file = "docs/cli-output.md"
+pattern = '(\d+\.\d+\.\d+(?:-next\.\d+)?)-dev'
+
+[[version-references]]
+file = "docs/cli-output.md"
+pattern = 'a release prints its version, such as `(\d+\.\d+\.\d+(?:-next\.\d+)?)`'
+
+[[version-references]]
+file = "docs/container-image.md"
+pattern = '"version": "(\d+\.\d+\.\d+(?:-next\.\d+)?)"'
+
+[[version-references]]
+file = "docs/install-cli.md"
+pattern = '(\d+\.\d+\.\d+(?:-next\.\d+)?)-dev'
+
+[[version-references]]
+file = "docs/releases.md"
+pattern = '(\d+\.\d+\.\d+(?:-next\.\d+)?)-dev'
+
+[[version-references]]
+file = "docs/xtask.md"
+pattern = '(\d+\.\d+\.\d+(?:-next\.\d+)?)-dev'
+
+[[version-references]]
+file = "docs/xtask.md"
+pattern = 'azure-double-(\d+\.\d+\.\d+(?:-next\.\d+)?)-(?:aarch64|x86_64)'
+
+[[version-references]]
+file = "docs/xtask.md"
+pattern = 'workspace version (\d+\.\d+\.\d+(?:-next\.\d+)?),'
+
+[[version-references]]
+file = "docs/xtask.md"
+pattern = 'azure-double (\d+\.\d+\.\d+(?:-next\.\d+)?)(?:`|$)'
+
 # A stable release also publishes its two container images as one multi-architecture image,
 # ghcr.io/azure/double:<version>, with the tags <major>.<minor> and latest. The images are the
 # files that the build jobs built and artifact-check ran. The release job logs in with its

@@ -159,7 +159,9 @@ The build and release-files jobs run on dry runs too, so a dry run's `rcr-releas
 
 A stable release also publishes its container image to `ghcr.io/azure/double`. rust-crate-release does it, as the `[[container]]` table of [rcr.toml](../rcr.toml) configures, after it creates the GitHub Release. It takes the two image files that the build jobs built and `artifact-check` ran, `azure-double-<version>-linux-amd64.tar.gz` and `-arm64.tar.gz`, from the files the release retains, so the registry gets the images the release attaches, not a rebuild. The release tool's [container image documentation](https://github.com/dblock/rust-crate-release/blob/v0.5.0/docs/cli.md#container-images) describes the configuration. It pushes them as one multi-architecture image under three tags: the version, such as `0.1.0`, its `<major>.<minor>`, such as `0.1`, and `latest`.
 
-The README's and the Docker page's installation blocks pull `ghcr.io/azure/double:latest`, which only a stable release moves, so a release changes no documentation and a next pre-release is never pulled. `<major>.<minor>` and `latest` stay where they are when the registry already holds a higher version, and a version's own tag is never replaced. A [next pre-release](#next-pre-releases) publishes no image. A dry run reads both image files and the registry's tags without writing, so it finds an unreadable image or a version tag that already holds another image before the real release creates a tag.
+The README's and the Docker page's installation blocks pull `ghcr.io/azure/double:latest`, which only a stable release moves, so a release changes no installation block and a next pre-release is never pulled. `<major>.<minor>` and `latest` stay where they are when the registry already holds a higher version, and a version's own tag is never replaced. A [next pre-release](#next-pre-releases) publishes no image. A dry run reads both image files and the registry's tags without writing, so it finds an unreadable image or a version tag that already holds another image before the real release creates a tag.
+
+The versions that the documentation prints for Azure Double, such as the `0.1.1-dev` of a source build, follow the manifest. The `[[version-references]]` entries of [rcr.toml](../rcr.toml) list them, so the release commit sets them to the release version and the commit that starts the next version sets them to that one. `cargo test -p xtask --test doc_versions` checks that every entry matches and holds the manifest's version, and that no version that the documentation prints is missing from the list. A new example that prints a version fails it until `rcr.toml` lists the example. The `-next.<n>` examples name the build of a version that the text states, so they stay as written.
 
 The first push creates the package. Check in the repository's package settings that it is public and linked to the repository, and ask an organization owner when it isn't. If the push fails after the GitHub Release exists, follow [Recover a failed run](#recover-a-failed-run): rerunning publishes only what the registry lacks.
 
@@ -199,22 +201,22 @@ Replace `v0.1.0-next.3` with the tag that the first command prints. Every line m
 
 Every build reports one version, from one rule in [crates/azure-double/build/version.rs](../crates/azure-double/build/version.rs). `azure-double --version` prints it, `/api/status` reports it as `version`, and [cargo xtask package](xtask.md#cargo-xtask-package), [cargo xtask image](xtask.md#cargo-xtask-image), and [cargo xtask artifact-check](xtask.md#cargo-xtask-artifact-check) name the release files with it. [cargo xtask version](xtask.md#cargo-xtask-version) prints the version of a build of the checkout. A build of an unstamped manifest, with no matching release tag and no nonempty `AZURE_DOUBLE_VERSION`, says that no release names it, so it can't pass for the release of its manifest version. The stable-release build sets `AZURE_DOUBLE_VERSION` to the release version before its tag exists, and a stamped manifest keeps its exact version.
 
-The rule takes the first case that applies, where `0.1.0` stands for the version in `crates/azure-double/Cargo.toml`:
+The rule takes the first case that applies, where `X.Y.Z` stands for the version in `crates/azure-double/Cargo.toml`:
 
 | Build | Version |
 | --- | --- |
-| `AZURE_DOUBLE_VERSION` is set and not empty | Its value. It must be the manifest's version, or a development version of it, such as `0.1.0-dev+local`, or the build fails. |
-| The manifest's version has a pre-release, such as the `0.1.0-next.3` of a [next pre-release](#next-pre-releases) or a checked-out `v0.1.0-next.3` tag | The manifest's version, exactly. |
-| No Git commit, such as a source archive, a folder inside another repository, or a checkout that Git refuses to read | `0.1.0-dev` |
-| A commit with the tag `v0.1.0`, with no changed tracked file | `0.1.0` |
-| Any other commit, with no changed tracked file | `0.1.0-dev+<commit>`, such as `0.1.0-dev+3f2c9a1b4d5e` |
-| Any other commit, with a changed tracked file | `0.1.0-dev+<commit>.dirty`, such as `0.1.0-dev+3f2c9a1b4d5e.dirty` |
+| `AZURE_DOUBLE_VERSION` is set and not empty | Its value. It must be the manifest's version, or a development version of it, such as `X.Y.Z-dev+local`, or the build fails. |
+| The manifest's version has a pre-release, such as the `X.Y.Z-next.3` of a [next pre-release](#next-pre-releases) or a checked-out `vX.Y.Z-next.3` tag | The manifest's version, exactly. |
+| No Git commit, such as a source archive, a folder inside another repository, or a checkout that Git refuses to read | `X.Y.Z-dev` |
+| A commit with the tag `vX.Y.Z`, with no changed tracked file | `X.Y.Z` |
+| Any other commit, with no changed tracked file | `X.Y.Z-dev+<commit>`, such as `0.1.1-dev+3f2c9a1b4d5e` |
+| Any other commit, with a changed tracked file | `X.Y.Z-dev+<commit>.dirty`, such as `0.1.1-dev+3f2c9a1b4d5e.dirty` |
 
-`<commit>` is the first 12 hex digits of the checked-out commit. A clean commit of an unstamped manifest with no `v0.1.0` tag in either checkout gets the same version in every clone, shallow or full, on a laptop or in CI. The tag case depends on the clone: a shallow clone without the `v0.1.0` tag gives the tagged commit `0.1.0-dev+<commit>`, while a full clone that has the tag gives it `0.1.0`. A staged or unstaged change to a tracked file makes the build dirty. An untracked file doesn't. The `-dev` pre-release sorts before the release `0.1.0` and its `-next.<n>` builds.
+`<commit>` is the first 12 hex digits of the checked-out commit. A clean commit of an unstamped manifest with no `vX.Y.Z` tag in either checkout gets the same version in every clone, shallow or full, on a laptop or in CI. The tag case depends on the clone: a shallow clone without the `vX.Y.Z` tag gives the tagged commit `X.Y.Z-dev+<commit>`, while a full clone that has the tag gives it `X.Y.Z`. A staged or unstaged change to a tracked file makes the build dirty. An untracked file doesn't. The `-dev` pre-release sorts before the release `X.Y.Z` and its `-next.<n>` builds.
 
-A container image tag can't hold `+`, so the image of a development version has the tag of its version with `-` in place of `+`, such as `localhost/azure-double:0.1.0-dev-3f2c9a1b4d5e`. The image file keeps the version, such as `azure-double-0.1.0-dev+3f2c9a1b4d5e-linux-amd64.tar.gz`.
+A container image tag can't hold `+`, so the image of a development version has the tag of its version with `-` in place of `+`, such as `localhost/azure-double:0.1.1-dev-3f2c9a1b4d5e`. The image file keeps the version, such as `azure-double-0.1.1-dev+3f2c9a1b4d5e-linux-amd64.tar.gz`.
 
-The executable's build script reads no Git, so it uses `AZURE_DOUBLE_VERSION` or the cases without a commit. `cargo xtask package` sets `AZURE_DOUBLE_VERSION` to the version that names its files, so the executable it packages reports the same version. Without a nonempty `AZURE_DOUBLE_VERSION`, a plain `cargo build`, `cargo run`, `cargo test`, or `cargo install` of an unstamped manifest reports `0.1.0-dev`, and of a stamped manifest, such as `0.1.0-next.3`, reports that version exactly.
+The executable's build script reads no Git, so it uses `AZURE_DOUBLE_VERSION` or the cases without a commit. `cargo xtask package` sets `AZURE_DOUBLE_VERSION` to the version that names its files, so the executable it packages reports the same version. Without a nonempty `AZURE_DOUBLE_VERSION`, a plain `cargo build`, `cargo run`, `cargo test`, or `cargo install` of an unstamped manifest reports `0.1.1-dev`, and of a stamped manifest, such as `X.Y.Z-next.3`, reports that version exactly.
 
 ## Recover a failed run
 

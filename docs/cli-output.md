@@ -123,11 +123,11 @@ To keep a screen reader from reading the art, run `azure-double --help 2>/dev/nu
 
 ## Print the version
 
-The version line has two fields separated by one space, so a script can split it. The second is the [build version](releases.md#build-versions): a release prints its version, such as `0.1.0`, and a build of a commit that no release names prints a development version, such as `0.1.0-dev+3f2c9a1b4d5e` from `cargo xtask package`, or `0.1.0-dev` from a plain `cargo build`:
+The version line has two fields separated by one space, so a script can split it. The second is the [build version](releases.md#build-versions): a release prints its version, such as `0.1.1`, and a build of a commit that no release names prints a development version, such as `0.1.1-dev+3f2c9a1b4d5e` from `cargo xtask package`, or `0.1.1-dev` from a plain `cargo build`:
 
 ```console
 $ ./target/debug/azure-double --version
-azure-double 0.1.0-dev
+azure-double 0.1.1-dev
 $ echo "exit $?"
 exit 0
 ```

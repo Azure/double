@@ -71,6 +71,8 @@ toml = { workspace = true }
 yaml-rust2 = { workspace = true }
 
 [dev-dependencies]
+# Matches the patterns of the version references in rcr.toml, as rust-crate-release does.
+regex = "1.13.2"
 rustix = { workspace = true, features = ["process"] }
 
 [lints]
