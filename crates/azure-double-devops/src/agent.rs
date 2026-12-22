@@ -1,7 +1,6 @@
 //! Self-hosted agent pools: registration, the listener's OAuth token, sessions, job messages,
 //! and the job's timeline, logs and completion event, as the released Azure Pipelines agent
-//! 5.282.0 sends them. See
-//! docs/services/azure-devops/operations.md.
+//! 5.282.0 sends them. See docs/services/azure-devops/agents.md.
 
 mod jobs;
 mod registration;
