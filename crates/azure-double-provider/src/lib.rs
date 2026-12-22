@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use azure_double_cloud::CloudProfile;
 
 pub use azure_double_cloud as cloud;
+pub use azure_double_portal_extension as portal_extension;
 pub use bytes::Bytes;
 pub use http;
 pub use rustls;
@@ -108,6 +109,16 @@ pub trait Provider: Send + Sync {
 
     /// The command group this provider adds to the `azure-double` command line, if any.
     fn command_group(&self) -> Option<CommandGroup> {
+        None
+    }
+
+    /// What this provider adds to the portal, with the provider's name: tabs on a resource's
+    /// panel, pages, a header action, places for search to look, and the built files that draw
+    /// them. Azure Double reads it once, when it starts, and lists and serves it only for a
+    /// provider that is part of the executable. A declaration that breaks a rule is left out and
+    /// its problem is written to standard error and shown in the portal; it never stops the
+    /// executable or another provider. The default adds nothing.
+    fn portal(&self) -> Option<(&'static str, portal_extension::PortalExtension)> {
         None
     }
 

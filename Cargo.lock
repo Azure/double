@@ -306,6 +306,7 @@ version = "0.1.0"
 dependencies = [
  "azure-double-ambient",
  "azure-double-cloud",
+ "azure-double-portal-extension",
  "azure-double-state",
  "azure-double-tls",
  "base64 0.23.1",

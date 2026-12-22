@@ -12,6 +12,7 @@ COPY --chown=dev:dev factory factory
 COPY --chown=dev:dev xtask xtask
 COPY --chown=dev:dev samples/contoso-dotnet/launcher samples/contoso-dotnet/launcher
 COPY --chown=dev:dev portal/dist portal/dist
+COPY --chown=dev:dev portal/extensions/dist portal/extensions/dist
 RUN . /etc/os-release && test "$ID" = azurelinux && test "$VERSION_ID" = 4.0 && \
     cargo fetch --locked && \
     cargo build --offline --locked --release -p azure-double -p azure-double-provider-example

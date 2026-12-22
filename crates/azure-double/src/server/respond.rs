@@ -8,13 +8,15 @@ use std::sync::Arc;
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
 use azure_double_provider::authority;
+use azure_double_provider::portal_extension::{File, PortalExtensions};
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Host, IMDS_TOKEN_PATH, Origins, Provider,
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
-    ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue, USER_AGENT,
+    ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue, USER_AGENT,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{Method, Request, Response, StatusCode};
 
@@ -42,6 +44,8 @@ pub(super) struct Served {
     service_clock: ServiceClock,
     /// The App Service secret that the managed identity listener checks.
     identity_header: Option<String>,
+    /// What the installed providers add to the portal, and the providers left out.
+    extensions: PortalExtensions,
 }
 
 impl Served {
@@ -52,6 +56,7 @@ impl Served {
         providers: Vec<Arc<dyn Provider>>,
         services: Services,
         identity_header: Option<String>,
+        extensions: PortalExtensions,
     ) -> Self {
         Self {
             dispatcher: Arc::new(Dispatcher {
@@ -67,6 +72,7 @@ impl Served {
             clock: SystemClock::new(),
             service_clock: services.service_clock,
             identity_header,
+            extensions,
         }
     }
 
@@ -282,8 +288,8 @@ impl Served {
         (response, by, service)
     }
 
-    /// Answers a portal request that no provider route matched: the status report or an embedded
-    /// file.
+    /// Answers a portal request that no provider route matched: the status report, what the
+    /// providers add to the portal and their files, or an embedded file.
     fn portal(&self, method: &Method, path: &str) -> (Response<Full<Bytes>>, Answerer) {
         // Hyper sends HEAD with the response headers and no body.
         if method != Method::GET && method != Method::HEAD {
@@ -303,6 +309,15 @@ impl Served {
             );
             return (response, Answerer::Portal);
         }
+        if path == "/api/portal/extensions" {
+            return (extension_list(&self.extensions), Answerer::Portal);
+        }
+        if let Some(file) = path.strip_prefix("/extensions/") {
+            return match manage::decode(file).and_then(|file| self.extensions.file(&file)) {
+                Some(file) => (extension_file(&file), Answerer::Portal),
+                None => (not_found(), Answerer::Unrouted),
+            };
+        }
         let Some(asset) = assets::find(path) else {
             return (not_found(), Answerer::Unrouted);
         };
@@ -312,6 +327,29 @@ impl Served {
             .insert(CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
         (response, Answerer::Portal)
     }
+}
+
+/// Answers with what the installed providers add to the portal, and the providers whose
+/// declarations were left out. The list follows the executable, so no cache keeps it.
+fn extension_list(extensions: &PortalExtensions) -> Response<Full<Bytes>> {
+    let mut response = full(azure_double_provider::response::json(
+        StatusCode::OK,
+        &extensions.descriptor(),
+    ));
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
+}
+
+/// Answers with a file of an installed provider or of the extension host, in the type its
+/// extension gives, which a browser never reads as another type.
+fn extension_file(file: &File) -> Response<Full<Bytes>> {
+    let mut response = Response::new(Full::new(Bytes::from_static(file.bytes)));
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(file.content_type()));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
 }
 
 /// The status report of the hosts at `origins`. `addressing` says how they're named: `named` for

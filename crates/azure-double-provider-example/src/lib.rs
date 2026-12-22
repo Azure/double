@@ -29,7 +29,9 @@
 //! `/{tenant}/discovery/instance`, the path of MSAL's instance discovery request, and each answers
 //! with its own service's name, so a test can see which of the two receives the request. It also
 //! adds the `example` command group, and five management operations that list, show, set, import,
-//! and delete items in its own store.
+//! and delete items in its own store. In the portal it adds one header action, whose module
+//! announces that the provider is installed, so a test can see a provider's addition reach the
+//! portal through the extension host.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -38,6 +40,7 @@ use std::process::ExitCode;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
+use azure_double_provider::portal_extension::{File, HeaderAction, PortalExtension};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
     APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
@@ -280,6 +283,29 @@ impl Provider for Example {
 
     fn management(&self) -> Vec<Operation> {
         manage::operations()
+    }
+
+    fn portal(&self) -> Option<(&'static str, PortalExtension)> {
+        const FILES: &[File] = &[File::new(
+            "header.js",
+            include_bytes!("../portal/header.js"),
+        )];
+        Some((
+            "example",
+            PortalExtension {
+                title: "Example",
+                summary: "The provider that tests the provider contract.",
+                resource_views: &[],
+                header: Some(HeaderAction {
+                    id: "about",
+                    label: "Example provider",
+                    module: "header.js",
+                }),
+                pages: &[],
+                search: &[],
+                files: FILES,
+            },
+        ))
     }
 
     /// Importing only creates items, so it keeps no version worth sending back in `If-Match`.
