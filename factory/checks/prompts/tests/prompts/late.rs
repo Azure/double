@@ -30,10 +30,14 @@ fn retain(tree: &Tree, cited: &str, text: &str, seconds: u64) {
 /// Checks `evaluation` as the runner does in run `r1`: the attempt's prompt is written when it
 /// begins, and `record` cites it.
 fn check_in_run(tree: &Tree, evaluation: &Value, record: &Value) -> Checked {
+    check_in_run_under(CONTRACT, tree, evaluation, record)
+}
+
+fn check_in_run_under(contract: &str, tree: &Tree, evaluation: &Value, record: &Value) -> Checked {
     retain(tree, "runs/r1/record/1.json", &record.to_string(), STARTED);
     retain(tree, PROMPT, "Check and repair", STARTED);
     let retained = tree.root.join("state").join(Path::new(OUTPUT));
-    tree.check_retained(CONTRACT, "check-and-repair", evaluation, &retained)
+    tree.check_retained(contract, "check-and-repair", evaluation, &retained)
 }
 
 const PROMPT: &str = "runs/r1/dispatch/check-and-repair/1/prompt.md";
@@ -99,8 +103,49 @@ pub(crate) fn evaluation_written_in_the_attempt_passes() {
     let tree = Tree::new("written");
     let evaluation = evaluated(&tree, DURING);
     check_in_run(&tree, &evaluation, &pending()).passes("check-and-repair");
-    let recorded = json!({ "results": [{ "output": OUTPUT, "prompt": PROMPT }] });
-    check_in_run(&tree, &evaluation, &recorded).passes("check-and-repair");
+    check_in_run(&tree, &evaluation, &recorded()).passes("check-and-repair");
+}
+
+fn recorded() -> Value {
+    json!({ "results": [{ "output": OUTPUT, "prompt": PROMPT }] })
+}
+
+/// A kept result is checked again against its attempt, with no attempt pending.
+pub(crate) fn recorded_evaluation_from_before_its_attempt_is_named() {
+    let tree = Tree::new("recorded-stale");
+    let stale = evaluated(&tree, BEFORE);
+    check_in_run(&tree, &stale, &recorded()).names(&format!(
+        "check-and-repair: evaluation-file-stale: rg-delete: {EVIDENCE}/rg-delete.json"
+    ));
+}
+
+/// A later attempt's later prompt doesn't make a kept result's files stale.
+pub(crate) fn recorded_evaluation_is_not_held_to_a_later_attempt() {
+    let tree = Tree::new("recorded-earlier");
+    let evaluation = evaluated(&tree, DURING);
+    let later = "runs/r1/dispatch/check-and-repair/2/prompt.md";
+    retain(&tree, later, "Check and repair", DURING + 60);
+    let mut record = recorded();
+    record["pending"] = json!({ "step": "check-and-repair", "prompt": later });
+    check_in_run(&tree, &evaluation, &record).passes("check-and-repair");
+}
+
+/// A run pinned before contract 26 isn't asked for `package.record`, but the files its
+/// evaluation cites are still checked.
+pub(crate) fn earlier_contract_checks_cited_files_without_a_package_record() {
+    let tree = Tree::new("contract-25");
+    let mut evaluation = evaluated(&tree, DURING);
+    evaluation["package"]
+        .as_object_mut()
+        .unwrap()
+        .remove("record");
+    check_in_run_under("25", &tree, &evaluation, &pending()).passes("check-and-repair");
+
+    let missing = format!("{EVIDENCE}/never-written.json");
+    scenario(&mut evaluation, "rg-delete")["artifact"] = json!(missing);
+    check_in_run_under("25", &tree, &evaluation, &pending()).names(&format!(
+        "check-and-repair: evaluation-file-missing: rg-delete: {missing}"
+    ));
 }
 
 pub(crate) fn build_never_changes_an_expectation() {
