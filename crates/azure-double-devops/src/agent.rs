@@ -1,20 +1,25 @@
-//! Self-hosted agent pools: registration and the listener's OAuth token, as the released Azure
-//! Pipelines agent 5.282.0 sends them. See
+//! Self-hosted agent pools: registration, the listener's OAuth token, sessions, job messages,
+//! and the task a job runs, as the released Azure Pipelines agent
+//! 5.282.0 sends them. See
 //! docs/services/azure-devops/operations.md.
 
+mod jobs;
 mod registration;
 
 use registration::{locations, pools};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_provider::http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use azure_double_provider::http::{HeaderValue, Method, StatusCode};
-use azure_double_provider::{Call, Host, Response, Route};
+use azure_double_provider::{
+    Call, Host, Manage, ManagementError, Operation, Reply, Response, Route,
+};
 use azure_double_state::{Precondition, Store};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use crate::protocol::{error, service_time};
 
@@ -23,6 +28,8 @@ const POOL_ID: u64 = 1;
 const TOKEN_LIFETIME: i64 = 3600;
 /// The one personal access token the agent routes accept, so a real one is never taken.
 const MARKER: &str = "azure-double-local";
+/// How long a renewal locks a job request for its agent.
+const LOCK_SECONDS: i64 = 300;
 /// How far ahead of the service clock an agent's client assertion may start.
 const CLOCK_SKEW_SECONDS: i64 = 300;
 
@@ -59,6 +66,41 @@ pub(crate) fn routes() -> Vec<Route> {
             Method::POST,
             "/{organization}/_apis/distributedtask/pools/{poolId}/agents",
         ),
+        (
+            "devops.agent.sessions.create",
+            Method::POST,
+            "/{organization}/_apis/distributedtask/pools/{poolId}/sessions",
+        ),
+        (
+            "devops.agent.sessions.delete",
+            Method::DELETE,
+            "/{organization}/_apis/distributedtask/pools/{poolId}/sessions/{sessionId}",
+        ),
+        (
+            "devops.agent.messages.get",
+            Method::GET,
+            "/{organization}/_apis/distributedtask/pools/{poolId}/messages",
+        ),
+        (
+            "devops.agent.messages.delete",
+            Method::DELETE,
+            "/{organization}/_apis/distributedtask/pools/{poolId}/messages/{messageId}",
+        ),
+        (
+            "devops.agent.requests.update",
+            Method::PATCH,
+            "/{organization}/_apis/distributedtask/pools/{poolId}/jobrequests/{requestId}",
+        ),
+        (
+            "devops.agent.tasks.get",
+            Method::GET,
+            "/{organization}/_apis/distributedtask/tasks/{taskId}",
+        ),
+        (
+            "devops.agent.tasks.zip",
+            Method::GET,
+            "/{organization}/_apis/distributedtask/tasks/{taskId}/{versionString}",
+        ),
     ]
     .into_iter()
     .map(|(id, method, path)| Route {
@@ -89,6 +131,9 @@ struct Organization {
     id: String,
     agents: BTreeMap<u64, Agent>,
     tokens: BTreeMap<String, Grant>,
+    sessions: BTreeMap<String, u64>,
+    jobs: BTreeMap<u64, Job>,
+    tasks: BTreeMap<String, Arc<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -102,14 +147,67 @@ struct Agent {
 /// A token the organization issued, refused from `expires` on, in service time.
 #[derive(Clone, Copy, Debug)]
 struct Grant {
+    holder: Holder,
     expires: i64,
 }
 
 impl Grant {
-    fn new(now: i64) -> Self {
+    fn new(holder: Holder, now: i64) -> Self {
         Self {
+            holder,
             expires: now + TOKEN_LIFETIME,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Holder {
+    Listener(u64),
+    Job,
+}
+
+#[derive(Clone, Debug)]
+struct Job {
+    project: String,
+    plan: String,
+    timeline: String,
+    id: String,
+    step: String,
+    script: String,
+    agent: Option<u64>,
+    delivered: bool,
+    acknowledged: bool,
+    token: Option<String>,
+    result: Option<String>,
+    feed: Vec<String>,
+    records: BTreeMap<String, Value>,
+    logs: BTreeMap<u64, Arc<String>>,
+}
+
+impl Job {
+    fn summary(&self, request: u64) -> Map<String, Value> {
+        let records: Vec<_> = self.records.values().cloned().collect();
+        let log: String = self.logs.values().map(|text| text.as_str()).collect();
+        let state = match (&self.result, self.delivered) {
+            (Some(_), _) => "completed",
+            (None, true) => "inProgress",
+            (None, false) => "queued",
+        };
+        json!({
+            "requestId": request,
+            "jobId": self.id,
+            "planId": self.plan,
+            "timelineId": self.timeline,
+            "script": self.script,
+            "state": state,
+            "result": self.result,
+            "feed": self.feed,
+            "records": records,
+            "log": log,
+        })
+        .as_object()
+        .expect("a job is an object")
+        .clone()
     }
 }
 
@@ -140,7 +238,7 @@ impl Database {
 
 enum Caller {
     Basic,
-    Token,
+    Token(Holder),
 }
 
 impl Agents {
@@ -195,6 +293,15 @@ impl Agents {
             ("pools", _) => pools(call),
             ("agents.list", _) => self.list_agents(call, organization),
             ("agents.add", Caller::Basic) => self.add_agent(call, organization),
+            ("tasks.get" | "tasks.zip", _) => self.task(call, organization),
+            (_, Caller::Token(Holder::Listener(agent))) => match route {
+                "sessions.create" => self.create_session(call, organization, agent),
+                "sessions.delete" => self.delete_session(call, organization, agent),
+                "messages.get" => self.message(call, organization, agent),
+                "messages.delete" => self.acknowledge(call, organization, agent),
+                "requests.update" => self.update_request(call, organization, agent),
+                _ => forbidden(),
+            },
             _ => forbidden(),
         };
         Some(response)
@@ -223,7 +330,7 @@ impl Agents {
                 self.read(organization, |org| org.tokens.get(token.trim()).copied())
             && service_time(&self.clock).is_ok_and(|(_, now)| now < grant.expires)
         {
-            return Ok(Caller::Token);
+            return Ok(Caller::Token(grant.holder));
         }
         let mut response = error(
             StatusCode::UNAUTHORIZED,
@@ -239,6 +346,20 @@ impl Agents {
         );
         Err(response)
     }
+
+    pub(crate) fn manage(&self, call: &Manage<'_>) -> Option<Result<Reply, ManagementError>> {
+        let organization = call.text("organization").unwrap_or_default();
+        Some(match call.operation {
+            "devops.job.queue" => self.queue(call, organization),
+            "devops.job.show" => self.show(call, organization),
+            "devops.task.install" => self.install(call, organization),
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn operations() -> Vec<Operation> {
+    jobs::operations()
 }
 
 fn bad_request(message: &str) -> Response {
@@ -257,13 +378,13 @@ fn forbidden() -> Response {
 mod tests {
     use azure_double_ambient::{Randomness, ServiceClock};
 
-    use super::Agents;
+    use super::{Agents, Holder};
 
     #[test]
     fn the_same_seed_issues_different_access_tokens() {
         let token = || {
             Agents::new(Randomness::from_seed(42), ServiceClock::new())
-                .grant("contoso", 0)
+                .grant("contoso", Holder::Listener(1), 0)
                 .expect("the operating system has random bytes")
         };
         assert_ne!(token(), token());

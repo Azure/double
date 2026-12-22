@@ -259,13 +259,24 @@ impl Provider for DevOps {
             extensions::operation(),
             extensions::list_operation(),
         ]
+        .into_iter()
+        .chain(agent::operations())
+        .collect()
     }
 
     fn unversioned_operations(&self) -> &'static [&'static str] {
-        &["devops.scenario.import", "devops.extension.install"]
+        &[
+            "devops.scenario.import",
+            "devops.extension.install",
+            "devops.job.queue",
+            "devops.task.install",
+        ]
     }
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
+        if let Some(reply) = self.agents.manage(call) {
+            return reply;
+        }
         match call.operation {
             "devops.extension.install" => self.extensions.install(call),
             "devops.extension.list" => Ok(self.extensions.list_managed(call)),

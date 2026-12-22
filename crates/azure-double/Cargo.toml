@@ -61,6 +61,8 @@ aws-lc-rs = { workspace = true }
 rcgen = { workspace = true }
 ring = { workspace = true }
 rustls = { workspace = true }
+# Builds the pipeline task packages the Azure DevOps agent tests install.
+zip = { workspace = true }
 
 [features]
 # Enables the test targets that need tools outside the Rust toolchain.
