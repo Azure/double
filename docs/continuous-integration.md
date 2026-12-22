@@ -30,7 +30,7 @@ The offline job sets `VERUS_Z3_PATH` to the bundled solver and runs [cargo xtask
 
 The [Samples workflow](../.github/workflows/samples.yml) checks the samples under `samples/`. It runs on a pull request or a push to `main` that touches a sample or something every sample builds on: the Rust crates, the pinned base image and toolchain, the `.cargo` settings, the factory, the portal's built pages, `xtask`, or the workflow itself. It also runs on demand from the Actions tab. A change that touches none of those runs no sample job.
 
-Each sample is one entry in the workflow's matrix, and one job runs [`cargo xtask sample <name> test`](xtask.md#cargo-xtask-sample) for it. To add a sample, add it to the table in [xtask/src/sample.rs](../xtask/src/sample.rs) and one entry to the matrix. A test checks that the two lists name the same samples.
+Each sample is one entry in the workflow's matrix, and one job runs [`cargo xtask sample <name> infra`](xtask.md#cargo-xtask-sample) and [`cargo xtask sample <name> test`](xtask.md#cargo-xtask-sample) for it. The job installs a pinned Bicep CLI for `infra`, and checks the download against its SHA-256 checksum. To add a sample, add it to the table in [xtask/src/sample.rs](../xtask/src/sample.rs) and one entry to the matrix. A test checks that the two lists name the same samples.
 
 For the Contoso Expenses sample, the task builds the sample's dev container image from its Containerfile, then runs the sample's tests in that image with no network. The image has no browser, so the browser tests skip there and the HTTP tests run.
 

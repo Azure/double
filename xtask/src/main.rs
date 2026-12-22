@@ -28,6 +28,7 @@ mod release;
 mod run;
 mod rust_files;
 mod sample;
+mod sample_infra;
 mod version;
 mod verus;
 mod workspace_lints;
@@ -130,11 +131,12 @@ Tasks:
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
   run            Manage one worktree's hermetic run (cargo xtask run for usage)
-  sample <name> build|test
+  sample <name> build|test|run|infra
                  Build the dev container image of a sample, or build it and
                  run the sample's tests in it with no network, with Podman.
-                 samples/<name> names the sample, and the Samples workflow
-                 runs each one
+                 infra compiles the sample's Bicep file with the Bicep CLI
+                 and checks what it declares. samples/<name> names the
+                 sample, and the Samples workflow runs each one
   version        Print the version that a build of this checkout reports and
                  that names its release files; docs/releases.md has the rule
   verus          Verify the state store's write precondition offline.

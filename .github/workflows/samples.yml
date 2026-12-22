@@ -61,6 +61,23 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install --profile minimal
 
+      - name: Install the pinned Bicep CLI
+        env:
+          BICEP_VERSION: v0.50.24
+          BICEP_SHA256: 34ed5bae619f0f3ed2a131ea8b297a4a7236ca848ff31118a36732b52885a01f
+        run: |
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/bicep" \
+            "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64"
+          echo "${BICEP_SHA256}  ${RUNNER_TEMP}/bicep" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/bicep"
+          echo "BICEP=$RUNNER_TEMP/bicep" >> "$GITHUB_ENV"
+
+      - name: Check the infrastructure of ${{ matrix.entry.name }}
+        env:
+          SAMPLE: ${{ matrix.entry.name }}
+        run: cargo xtask sample "$SAMPLE" infra
+
       - name: Check ${{ matrix.entry.name }}
         env:
           SAMPLE: ${{ matrix.entry.name }}
