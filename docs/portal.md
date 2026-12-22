@@ -210,7 +210,7 @@ The **Faults** page sets rules that make a listener answer the next matching req
 
 The pictures in this section come from `node portal/scripts/capture-faults-screenshots.mjs`.
 
-![Faults page in the light theme with one fictional rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
+![Faults page in the light theme with a rule that answers 429 and a rule that delays writes by 1500 ms, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
 
 1. **Set a rule** holds the rule's fields.
 2. **Command** shows the `azure-double fault set` command that saves the same rule.
