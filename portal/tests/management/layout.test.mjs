@@ -53,6 +53,52 @@ test("cards_start_their_content_at_their_padding", async (t) => {
   }
 });
 
+// The command options in the page's hints, such as `--name`: how many there are, and those that
+// start on one line and end on another.
+function hintOptions(page) {
+  return page.evaluate(() => {
+    let count = 0;
+    const broken = [];
+    for (const hint of document.querySelectorAll(".hint")) {
+      const nodes = [];
+      const walker = document.createTreeWalker(hint, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      // The node and offset that hold the character at `index` of the hint's text.
+      const at = (index) => {
+        for (const node of nodes) {
+          if (index < node.length) return [node, index];
+          index -= node.length;
+        }
+        throw new RangeError("past the end of the hint");
+      };
+      for (const match of hint.textContent.matchAll(/(?<![\w-])--\w+(?:-\w+)*/g)) {
+        count += 1;
+        const range = document.createRange();
+        range.setStart(...at(match.index));
+        const [last, offset] = at(match.index + match[0].length - 1);
+        range.setEnd(last, offset + 1);
+        const boxes = [...range.getClientRects()];
+        if (boxes.some((box) => box.top >= boxes[0].bottom)) broken.push(match[0]);
+      }
+    }
+    return { count, broken };
+  });
+}
+
+test("hints_keep_a_command_option_on_one_line", async (t) => {
+  const instance = await startWithContent(t);
+  const { page } = await openPage(t, instance.portal, "management.html", await browserIn(t));
+  const problems = [];
+  // Where a hint wraps depends on the room it has, so try each narrow width in small steps.
+  for (let width = 320; width <= 720; width += 4) {
+    await page.setViewportSize({ width, height: 900 });
+    const { count, broken } = await hintOptions(page);
+    assert.ok(count > 0, "no hint names a command option");
+    problems.push(...broken.map((option) => `${width}px: ${option}`));
+  }
+  assert.deepEqual(problems, []);
+});
+
 // Each visible table: its caption, where its headers and cells start a new line after a character
 // that offers no line break (not a space, a hyphen, or a slash), and the name of the group that holds
 // it when that group is in the Tab order.
