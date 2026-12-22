@@ -6,6 +6,7 @@
 
 **Real tests. Fake cloud.**
 
+[![Coverage](https://coveralls.io/repos/github/Azure/double/badge.svg?branch=main)](https://coveralls.io/github/Azure/double?branch=main)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.TXT)
 
 </div>

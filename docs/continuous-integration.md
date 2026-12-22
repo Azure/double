@@ -36,6 +36,21 @@ Each sample is one entry in the workflow's matrix, and one job runs [`cargo xtas
 
 For the Contoso Expenses sample, the task builds the sample's dev container image from its Containerfile, then runs the sample's tests in that image with no network. The image has no browser, so the browser tests skip there and the HTTP tests run.
 
+## Test coverage
+
+The [Coverage workflow](../.github/workflows/coverage.yml) runs `cargo llvm-cov --package 'azure-double*' --locked`, keeps the report as the `coverage` artifact, and sends it to [Coveralls](https://coveralls.io/github/Azure/double), which the badge in the README reads. It measures the crates under `crates/`, and leaves out the factory, the samples, and `xtask`. A failing test fails the job, and so does a report that Coveralls rejects or doesn't receive, but the coverage number doesn't. The job runs on the runner rather than in the offline container that `cargo xtask ci` uses, because it installs its tools and sends the report over the network. The job summary gives the line coverage without Coveralls. The badge shows the last report from `main` that Coveralls accepted.
+
+The workflow sends Coveralls this data:
+
+- The name of each measured file, its line hit counts, and an MD5 digest, but not its source.
+- The hash, subject, author, and committer of the checked-out commit, with their email addresses. On a pull request, that commit is the merge commit that GitHub creates.
+- The repository and branch names, the pull request number, the commit that started the run, the run, attempt, and job identifiers, a link to the run, and the time.
+- The job's read-only token.
+
+The workflow downloads the [Coveralls reporter](https://github.com/coverallsapp/coverage-reporter) at a pinned version and checks its SHA-256 before it runs, so the program that reads the token changes only when a commit changes the version and checksum in the workflow.
+
+To measure it on your machine, install [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and run the same command, with `--open` to read the report in a browser.
+
 ## Branch rules
 
 [.github/rulesets/protect-main-history.json](../.github/rulesets/protect-main-history.json) holds the one ruleset for `main`. It requires linear history and blocks deleting and force pushing `main`, and has no bypass actor. No ruleset requires a pull request, a review, or a passing check, so a maintainer can push to `main` with none of them, and the [release workflow](releases.md) pushes its release commit and its next-development commit straight to it. Write access belongs to maintainers, so an outside contributor can't push to `main` or run a workflow with a token that writes contents. A workflow that a maintainer pushes on a branch runs with that trust: if a job grants `contents: write`, it can push to `main` too. Only the release job grants it, and a change that adds it to another job is a change to this security boundary. GitHub rejects the GitHub Actions app as a bypass actor on a repository ruleset (`Actor GitHub Actions integration must be part of the ruleset source or owner organization`), so a repository ruleset that requires a pull request would block that push. An organization ruleset may accept the app, and nobody tried one. A bypass actor that is an organization-owned GitHub App that only the release job uses would limit direct pushes to the release, and so would a release that opens a pull request. Maintainers decided that creating and managing such an app costs more than this risk is worth. Contributors propose changes in pull requests, and [CONTRIBUTING](../CONTRIBUTING.md#how-a-pull-request-merges) says when one merges, but the rules don't enforce it.
