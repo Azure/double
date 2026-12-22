@@ -396,14 +396,34 @@ fn conditions(line: &str) -> impl Iterator<Item = (&str, Condition)> {
 const ELSE: &str = "<!-- else -->";
 const END: &str = "<!-- end if -->";
 
+/// Names the section marker a trimmed line starts as: a comment whose first word is `if`,
+/// `else`, or `end`, whether or not the rest of the marker is well formed.
+fn marker_kind(marker: &str) -> Option<&'static str> {
+    let body = marker.strip_prefix("<!--")?.trim_start();
+    [
+        ("if", "an opening marker"),
+        ("else", "a dividing marker"),
+        ("end", "a closing marker"),
+    ]
+    .into_iter()
+    .find_map(|(word, kind)| {
+        let rest = body.strip_prefix(word)?;
+        let whole = rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == '-');
+        whole.then_some(kind)
+    })
+}
+
 /// Keeps the parts of a prompt template that apply to the run's own workflow, so a run pinned
 /// to an older definition gets the instructions its routing and inputs follow. A section
 /// opens with a line `<!-- if branch POINTER -->` or `<!-- if input NAME -->`, may divide at
 /// a line `<!-- else -->`, and closes at a line `<!-- end if -->`. Its first part applies when
 /// one of `step`'s branches in the run's workflow has `when: POINTER`, or when the step reads
 /// input `NAME`, required or optional; its `else` part applies otherwise. The marker lines are
-/// dropped. Sections don't nest; a stray, repeated, or unclosed marker, an opening marker
-/// without its closing ` -->`, or a condition of another kind, is an error that names its line.
+/// dropped. Sections don't nest; a stray, repeated, or unclosed marker, an opening, dividing,
+/// or closing marker without its closing ` -->`, a comment line that starts as a marker
+/// (`<!-- if`, `<!-- else`, `<!-- end`) but is none of the three forms, or a condition of
+/// another kind, is an error that names its line, so no malformed marker reaches the agent
+/// as text.
 fn sections(template: &str, step: &Step) -> Result<String, String> {
     let applies = |condition: &str| {
         if let Some(pointer) = condition.strip_prefix("branch ") {
@@ -424,10 +444,19 @@ fn sections(template: &str, step: &Step) -> Result<String, String> {
         let opened = marker
             .strip_prefix("<!-- if ")
             .and_then(|rest| rest.strip_suffix(" -->"));
-        if opened.is_none() && (marker.starts_with("<!-- if ") || marker == "<!-- if") {
-            return Err(format!(
-                "line {number} has `{marker}`, an opening marker without its closing ` -->`"
-            ));
+        if opened.is_none()
+            && marker != ELSE
+            && marker != END
+            && let Some(kind) = marker_kind(marker)
+        {
+            return Err(if marker.ends_with(" -->") {
+                format!(
+                    "line {number} has `{marker}`, a section marker that is none of \
+                     `<!-- if CONDITION -->`, `{ELSE}`, and `{END}`"
+                )
+            } else {
+                format!("line {number} has `{marker}`, {kind} without its closing ` -->`")
+            });
         }
         match (opened, marker, open) {
             (Some(_), _, Some((at, ..))) => {
