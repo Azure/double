@@ -392,13 +392,19 @@ pub(crate) fn repair_prompt_keeps_the_end_of_a_long_check_output() {
     let prompt = String::from_utf8(prompt).expect("the prompt is valid UTF-8");
     assert!(!prompt.contains('\u{fffd}'), "{prompt}");
     for line in error.lines() {
-        assert!(prompt.contains(line), "the prompt lacks {line:?}:\n{prompt}");
+        assert!(
+            prompt.contains(line),
+            "the prompt lacks {line:?}:\n{prompt}"
+        );
     }
     let marker = format!(
         "[{} earlier bytes of standard error omitted]",
         setup.len() + 3
     );
-    assert!(prompt.contains(&marker), "the prompt lacks {marker:?}:\n{prompt}");
+    assert!(
+        prompt.contains(&marker),
+        "the prompt lacks {marker:?}:\n{prompt}"
+    );
     assert!(
         !prompt.contains("Setup 001:") && !prompt.contains('\u{20ac}'),
         "the prompt keeps the start of the output:\n{prompt}"
