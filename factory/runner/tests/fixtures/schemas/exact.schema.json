@@ -130,6 +130,14 @@
         "count": { "type": "string", "x-note": { "const": 9007199254740993 } }
       }
     },
+    "anchored": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "$ref": "anchored.schema.json#beyond" }
+      }
+    },
     "listed": {
       "type": "object",
       "required": ["cause", "clears", "n"],

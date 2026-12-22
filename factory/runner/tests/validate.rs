@@ -1893,10 +1893,11 @@ fn validate_compares_listed_numbers_by_value() {
 /// compares, also one in a definition that nothing references or under a keyword that JSON
 /// Schema doesn't define. It refuses, with the number and where it is, an integer beyond 2^53, a
 /// decimal that rounds when read, such as `9007199254740993.0` or `0.10000000000000001`, also
-/// nested in a listed value, behind a reference, in a bound, in a property a condition compares,
-/// and in a listed block; a number smaller than 2^-53, where dividing by a step underflows; and a
-/// step that isn't a whole number. Each refused schema but the last allows no value as JSON
-/// Schema compares its numbers, and some value as a double compares them.
+/// nested in a listed value, behind a reference, in a definition that an anchor reaches, in a
+/// bound, in a property a condition compares, and in a listed block; a number smaller than 2^-53,
+/// where dividing by a step underflows; and a step that isn't a whole number. Each refused schema
+/// but the last allows no value as JSON Schema compares its numbers, and some value as a double
+/// compares them.
 const EXACT: &[(&str, Option<&str>)] = &[
     ("/one/block", None),
     ("/largest/block", None),
@@ -1956,6 +1957,14 @@ const EXACT: &[(&str, Option<&str>)] = &[
         Some(
             "uses the number `9007199254740993` at `schemas/exact.schema.json#/$defs/beyond/const`, \
              which this check can't compare exactly",
+        ),
+    ),
+    (
+        "/anchored/block",
+        Some(
+            "uses the number `9007199254740993` at \
+             `schemas/anchored.schema.json#/$defs/beyond/const`, which this check can't compare \
+             exactly",
         ),
     ),
     (

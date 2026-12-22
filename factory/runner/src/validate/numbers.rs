@@ -78,12 +78,14 @@ struct Scan<'a> {
     wide: bool,
 }
 
-/// The first number that the check can't compare exactly in the schema at `spot` or in a schema
-/// it references: in a `const` or an `enum`, at any depth, in `minimum`, `maximum`,
-/// `exclusiveMinimum`, and `exclusiveMaximum`, and in `multipleOf`, which also has to be whole.
-/// A reference that the check can't follow to a JSON pointer, such as an anchor, a `$dynamicRef`,
-/// or a `$recursiveRef`, may lead anywhere in a file that is read, so the check then reads every
-/// such file whole.
+/// The first number that the check can't compare exactly in the schema at `spot`, in a subschema
+/// that it applies, or in a schema it references: in a `const` or an `enum`, at any depth, in
+/// `minimum`, `maximum`, `exclusiveMinimum`, and `exclusiveMaximum`, and in `multipleOf`, which
+/// also has to be whole. A definition counts only where a reference leads, and the value of a
+/// keyword that applies no subschema, such as `title` or one that JSON Schema doesn't define,
+/// never counts. A reference that the check can't follow to a JSON pointer, such as an anchor, a
+/// `$dynamicRef`, or a `$recursiveRef`, may lead to any subschema or definition in a file that is
+/// read, so the check then reads every such file whole, its definitions too.
 pub(super) fn inexact(reach: &Reach, spot: &Spot) -> Option<Inexact> {
     let mut scan = Scan {
         reach,
@@ -93,7 +95,7 @@ pub(super) fn inexact(reach: &Reach, spot: &Spot) -> Option<Inexact> {
     };
     let mut seen = BTreeSet::new();
     while let Some(spot) = scan.open.pop() {
-        if !seen.insert(spot.clone()) {
+        if !seen.insert((spot.clone(), scan.wide)) {
             continue;
         }
         scan.docs.insert(spot.doc.clone());
@@ -119,7 +121,10 @@ fn root(doc: &str) -> Spot {
 }
 
 impl Scan<'_> {
-    /// The first inexact number in the schema `node` at `spot`, or in a list of schemas.
+    /// The first inexact number in the schema `node` at `spot`, or in a list of schemas: in the
+    /// keywords that compare numbers and in the subschemas that boon applies to a value. The
+    /// value of any other keyword is never compared, and a definition is read only where a
+    /// reference leads, or once every file is read whole.
     fn schema(&mut self, node: &Value, spot: &Spot) -> Option<Inexact> {
         match node {
             Value::Array(list) => list
@@ -132,7 +137,6 @@ impl Scan<'_> {
                     let at = spot.child(&[keyword]);
                     match keyword.as_str() {
                         "const" | "enum" => self.values(value, &at),
-                        "default" | "examples" => None,
                         "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum"
                             if value.is_number() =>
                         {
@@ -144,19 +148,39 @@ impl Scan<'_> {
                                 (!whole).then(|| Inexact::Step(self.text(value, &at), at.clone()))
                             })
                         }
+                        "not"
+                        | "if"
+                        | "then"
+                        | "else"
+                        | "additionalProperties"
+                        | "propertyNames"
+                        | "unevaluatedProperties"
+                        | "items"
+                        | "prefixItems"
+                        | "additionalItems"
+                        | "contains"
+                        | "unevaluatedItems"
+                        | "allOf"
+                        | "anyOf"
+                        | "oneOf" => self.schema(value, &at),
                         "properties" | "patternProperties" | "dependentSchemas"
-                        | "dependencies" | "$defs" | "definitions" => match value {
-                            Value::Object(all) => all
-                                .iter()
-                                .find_map(|(name, schema)| self.schema(schema, &at.child(&[name]))),
-                            _ => self.schema(value, &at),
-                        },
-                        _ => self.schema(value, &at),
+                        | "dependencies" => self.named(value, &at),
+                        "$defs" | "definitions" if self.wide => self.named(value, &at),
+                        _ => None,
                     }
                 })
             }
             _ => None,
         }
+    }
+
+    /// The first inexact number in the schemas that the object `value` at `at` holds by name.
+    fn named(&mut self, value: &Value, at: &Spot) -> Option<Inexact> {
+        let Value::Object(all) = value else {
+            return None;
+        };
+        all.iter()
+            .find_map(|(name, schema)| self.schema(schema, &at.child(&[name])))
     }
 
     /// Adds where the references of the schema `object` at `spot` lead to the nodes left to read.

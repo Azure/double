@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A definition that a hold reaches only through an anchor",
+  "$defs": {
+    "beyond": { "$anchor": "beyond", "const": 9007199254740993, "enum": [9007199254740992.0] }
+  }
+}
