@@ -149,6 +149,33 @@ fn the_task_writes_the_table_and_the_check_then_passes() {
 }
 
 #[test]
+fn a_preview_pin_names_no_older_stable_version_as_newer() {
+    let scratch = Scratch::new("preview");
+    let preview = |text: &str| {
+        text.replace("stable/7.5", "preview/2026-05-01-preview")
+            .replace("\"7.5\"", "\"2026-05-01-preview\"")
+            .replace("\"7.6\"", "\"2026-04-01\"")
+    };
+    scratch.write("docs/services/services.yaml", &preview(REGISTRY));
+    scratch.write("docs/services/specs.json", &preview(SNAPSHOT));
+
+    let written = scratch.coverage(&[]);
+
+    assert!(written.status.success(), "{}", stderr(&written));
+    let page = scratch.read("docs/services/vault/README.md");
+    assert!(
+        page.contains("Azure Double implements 1 of 2 operations of Vault secrets 2026-05-01-preview, from [azure-rest-api-specs at 0123456](https://github.com/Azure/azure-rest-api-specs/tree/0123456789abcdef0123456789abcdef01234567).\n"),
+        "{page}"
+    );
+    assert!(
+        page.contains("specification/vault/preview/2026-05-01-preview/secrets.json#L5) | `PUT /secrets/{name}` | Implemented |"),
+        "{page}"
+    );
+    let checked = scratch.coverage(&["--check"]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+}
+
+#[test]
 fn the_check_fails_on_a_stale_table_and_writes_nothing() {
     let scratch = Scratch::new("stale");
 
