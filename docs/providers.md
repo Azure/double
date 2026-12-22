@@ -89,11 +89,21 @@ On the Resource Manager host, a template in the form Resource Manager [gives a r
 
 A provider can declare, for a route on the Resource Manager host, the access Resource Manager checks before the route's handler runs: `Provider::access` returns an `Access` for the route's ID, or `None`, the default, for a route that checks its own caller. An `Access` names the action the authorization point decides, the `api-version` values the route serves, and the answer for any other version, as the service's published contract gives it. For such a route, the Resource Manager service runs its checks once, in the order its resource group routes use: the version, the caller's token, the authorization point for the action on the request's path, and then the scope, so a caller the authorization point denies gets its answer whether or not the subscription or resource group exists. The handler then receives the caller the checks admitted as `call.admitted`. A route that declares access while the Resource Manager service doesn't run gets Azure Double's `501`. No route in Azure Double declares access, so these checks change no answer.
 
+When such a request is rejected for its `api-version` depends on what it sent. In each case the route's own refusal is the answer its `Access` gives as `unsupported_version`, so the provider chooses its status and error code.
+
+| `api-version` sent | When Resource Manager rejects it | What the client sees |
+|---|---|---|
+| A value the route doesn't declare | Before the token check and the authorization point | The route's refusal, whatever the token or the caller's roles |
+| More than one, even of declared values | Before the token check and the authorization point | The route's refusal, whatever the token or the caller's roles |
+| None | After the token check and the authorization point, and before the subscription and resource group checks | For a request from a client with no token or a refused one, Azure Double's `501 NotImplemented`. Otherwise, the authorization point's answer to a caller it denies, such as `403 AuthorizationFailed`, and the route's refusal to a caller it allows |
+
+The resource group routes don't declare access and answer these cases as [Create and read resource groups](services/arm/README.md#create-and-read-resource-groups) describes.
+
 ### Versions
 
 When a service puts its API version in the path, the version is a literal segment of the template, such as `v1.0` in `/v1.0/groups`. A request for a version that the provider doesn't declare matches no route and gets `501`.
 
-When a service sends its API version as a query parameter, such as the `api-version` parameter of Azure Resource Manager, the template doesn't contain the version. The provider reads the parameter from `call.request.uri().query()` and answers a missing or unsupported version itself, with the status and error body that its service returns. For example, the example provider, which emulates no Azure service, answers `GET /example/items/{name}` without `api-version=2026-01-01` with `400` and a JSON error whose `code` is its own `MissingApiVersion` or `UnsupportedApiVersion`. A provider for an Azure service returns the status, error code, and message that the service's published contract and recorded responses show.
+When a service sends its API version as a query parameter, such as the `api-version` parameter of Azure Resource Manager, the template doesn't contain the version. Unless the route declares access, as [Routes](#routes) describes, the provider reads the parameter from `call.request.uri().query()` and answers a missing or unsupported version itself, with the status and error body that its service returns. For example, the example provider, which emulates no Azure service, answers `GET /example/items/{name}` without `api-version=2026-01-01` with `400` and a JSON error whose `code` is its own `MissingApiVersion` or `UnsupportedApiVersion`. A provider for an Azure service returns the status, error code, and message that the service's published contract and recorded responses show.
 
 ### Matching order
 

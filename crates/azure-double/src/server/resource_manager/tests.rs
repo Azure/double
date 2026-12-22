@@ -800,11 +800,21 @@ fn an_undeclared_api_version_gets_the_declared_refusal_before_the_handler_runs()
     assert_eq!(direct.json(), refusal(&["1999-01-01"]));
     let neither = server.send("PUT", &path(""), "{}");
     assert_eq!(neither.status, 501, "{}", neither.body);
+    assert_eq!(neither.json()["error"]["code"], "NotImplemented");
+    // A missing version, unlike the others, waits for the authorization point.
+    let denied = server.dispatch("PUT", &path(""), "{}", None);
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    assert_eq!(denied.json()["error"]["code"], "AuthorizationFailed");
     assert_eq!(server.handled(), 0);
 
     let allowed = Server::start(Arc::new(LetsRefusalsThrough));
-    allowed.create_group("g");
-    let missing = allowed.dispatch("PUT", &path(""), "{}", None);
+    // No tenant holds the subscription, so the refusal also comes before the scope checks.
+    let missing = allowed.dispatch(
+        "PUT",
+        &widget(UNKNOWN_SUBSCRIPTION, "absent", "w", ""),
+        "{}",
+        None,
+    );
     assert_eq!(missing.status, 400, "{}", missing.body);
     assert_eq!(missing.json(), refusal(&[]));
     assert_eq!(allowed.handled(), 0);
