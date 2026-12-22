@@ -197,7 +197,9 @@ impl Run {
             .join("agents")
             .join(format!("{}.agent.md", agent.to_lowercase()));
         match fs::read_to_string(&file) {
-            Ok(text) => Ok(tools(&text).is_none_or(|tools| tools.iter().any(|tool| tool == "shell"))),
+            Ok(text) => {
+                Ok(tools(&text).is_none_or(|tools| tools.iter().any(|tool| tool == "shell")))
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
             Err(error) => Err(format!(
                 "cannot read the agent definition `{}`: {error}",
@@ -396,8 +398,16 @@ fn tools(definition: &str) -> Option<Vec<String>> {
     let mut lines = front.lines();
     let value = lines.find_map(|line| line.strip_prefix("tools:"))?.trim();
     let unquote = |tool: &str| tool.trim().trim_matches(['"', '\'']).to_owned();
-    if let Some(list) = value.strip_prefix('[').and_then(|list| list.strip_suffix(']')) {
-        return Some(list.split(',').map(unquote).filter(|tool| !tool.is_empty()).collect());
+    if let Some(list) = value
+        .strip_prefix('[')
+        .and_then(|list| list.strip_suffix(']'))
+    {
+        return Some(
+            list.split(',')
+                .map(unquote)
+                .filter(|tool| !tool.is_empty())
+                .collect(),
+        );
     }
     if !value.is_empty() {
         return Some(vec![unquote(value)]);
