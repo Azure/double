@@ -275,7 +275,8 @@ pub fn exercise(
 /// addresses, which need rootless Podman, a holder with no network owns it, and a setup
 /// container joins it with only `NET_ADMIN` added, adds the addresses to its loopback interface,
 /// and exits before the product joins. Both run the tools program, and the setup container gets
-/// the validated addresses as its only arguments.
+/// the validated addresses as its only arguments. The product gets scratch space at each path
+/// its image declares as a volume, as [`scratch_paths`] describes.
 fn start_product(
     product: &Product<'_>,
     suite: &Suite,
@@ -305,16 +306,53 @@ fn start_product(
         output(setup.args(&addresses))?;
         report["environment"]["addresses"] = json!(suite.addresses);
     }
+    let image = images[product.image].as_str();
+    let volumes = "{{json .Config.Volumes}}";
+    let declared = podman(&["image", "inspect", "--format", volumes, image])?;
+    let scratch = scratch_paths(&declared)?;
     let mut started = run.container("product", &network, product.env)?;
-    output(
+    for path in &scratch {
         started
-            .args(["-d", images[product.image].as_str()])
-            .args(product.args),
-    )?;
+            .arg("--mount")
+            .arg(format!("type=tmpfs,destination={path}"));
+    }
+    run.scratch.insert(run.roles["product"].clone(), scratch);
+    output(started.args(["-d", image]).args(product.args))?;
     if addresses.is_empty() {
         network = format!("container:{}", run.roles["product"]);
     }
     Ok(network)
+}
+
+/// The paths an image declares as volumes, from `podman image inspect`'s `.Config.Volumes` in
+/// JSON: `null` or an object keyed by path.
+///
+/// Podman gives each such path an anonymous volume, which outlives the run, unless the run
+/// mounts something there itself. The product gets a memory-backed mount at each path instead,
+/// which Podman removes with the container. A path that isn't absolute, or that holds a comma,
+/// which would end the mount's destination, is refused.
+fn scratch_paths(declared: &str) -> Result<Vec<String>, String> {
+    let listed: Value = serde_json::from_str(declared.trim())
+        .map_err(|e| format!("the product image's volume list: {e}"))?;
+    let paths: Vec<String> = match listed {
+        Value::Null => Vec::new(),
+        Value::Object(paths) => paths.into_iter().map(|(path, _)| path).collect(),
+        other => {
+            return Err(format!(
+                "the product image's volume list is {other}, not paths"
+            ));
+        }
+    };
+    match paths
+        .iter()
+        .find(|p| !p.starts_with('/') || p.contains(','))
+    {
+        Some(path) => Err(format!(
+            "the product image declares the volume {path:?}, which isn't an absolute path the \
+             check can mount scratch space at"
+        )),
+        None => Ok(paths),
+    }
 }
 
 /// Refuses address setup unless Podman runs rootless, so the setup container's `NET_ADMIN`
@@ -340,7 +378,8 @@ fn require_rootless(info: &str) -> Result<(), String> {
 
 /// Lists each container's mount destinations, environment names, never values, and
 /// capabilities, and adds a reason for any mount, engine or credential setting, or capability
-/// outside the rule `entry` applies.
+/// outside the rule `entry` applies. The only mounts it accepts are the scratch mounts the run
+/// records for a container.
 pub fn inventory(run: &Run, reasons: &mut Vec<String>) -> Value {
     let mut entries = Vec::new();
     for name in &run.started {
@@ -349,7 +388,8 @@ pub fn inventory(run: &Run, reasons: &mut Vec<String>) -> Value {
         match inspected {
             Ok(all) => {
                 let setup = run.setup.as_ref() == Some(name);
-                entries.push(entry(name, setup, &all[0], reasons));
+                let scratch = run.scratch.get(name).map_or(&[][..], Vec::as_slice);
+                entries.push(entry(name, setup, scratch, &all[0], reasons));
             }
             Err(error) => reasons.push(error),
         }
@@ -365,6 +405,11 @@ pub use factory_build_image::DENIED;
 
 /// Lists one inspected container and adds a reason for each finding.
 ///
+/// Mounts: every mount the record lists is a finding, except a memory-backed mount at a path in
+/// `scratch`, the paths of the scratch mounts the check gave the container. Podman lists those
+/// in `HostConfig.Tmpfs`, not in `Mounts`, so a host path, a volume, or a tmpfs mount anywhere
+/// else is a finding wherever the record lists it.
+///
 /// Capabilities: the setup container adds and holds exactly `CAP_NET_ADMIN`; every other
 /// container adds none and holds nothing in `DENIED`; no container runs privileged. A record
 /// without the capability lists or the privileged flag is a finding, not an empty list.
@@ -372,12 +417,14 @@ pub use factory_build_image::DENIED;
 /// Restrictions: the setup container's record shows a read-only root file system, no new
 /// privileges, and the `SETUP_SECONDS` limit. A setup record without one of them is a finding.
 /// The report lists all three for every container.
-pub fn entry(name: &str, setup: bool, container: &Value, reasons: &mut Vec<String>) -> Value {
+pub fn entry(
+    name: &str,
+    setup: bool,
+    scratch: &[String],
+    container: &Value,
+    reasons: &mut Vec<String>,
+) -> Value {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    let mounts: Vec<String> = list(&container["Mounts"])
-        .iter()
-        .map(|m| m["Destination"].as_str().unwrap_or_default().to_owned())
-        .collect();
     let mut environment = Vec::new();
     for setting in list(&container["Config"]["Env"])
         .iter()
@@ -389,7 +436,7 @@ pub fn entry(name: &str, setup: bool, container: &Value, reasons: &mut Vec<Strin
         }
         environment.push(key.to_owned());
     }
-    reasons.extend(mounts.iter().map(|m| format!("{name} mounts {m}")));
+    let mounts = mounts(name, scratch, container, reasons);
     let allowed: &[&str] = if setup { &["CAP_NET_ADMIN"] } else { &[] };
     let added = capabilities(
         name,
@@ -459,6 +506,35 @@ pub fn entry(name: &str, setup: bool, container: &Value, reasons: &mut Vec<Strin
         "no_new_privileges": no_new_privileges,
         "timeout": timeout,
     })
+}
+
+/// Lists every mount destination in a record and adds a reason for each one outside the rule
+/// [`entry`] describes.
+fn mounts(
+    name: &str,
+    scratch: &[String],
+    container: &Value,
+    reasons: &mut Vec<String>,
+) -> Vec<String> {
+    let mut mounts: Vec<String> = container["Mounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| m["Destination"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let mut refused = mounts.clone();
+    for path in container["HostConfig"]["Tmpfs"]
+        .as_object()
+        .into_iter()
+        .flat_map(|tmpfs| tmpfs.keys())
+    {
+        if !scratch.contains(path) {
+            refused.push(path.clone());
+        }
+        mounts.push(path.clone());
+    }
+    reasons.extend(refused.iter().map(|m| format!("{name} mounts {m}")));
+    mounts
 }
 
 /// Reads whether a record shows a read-only root file system, whether it shows no new
@@ -551,7 +627,7 @@ pub fn destinations(run: &Run) -> Value {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{entry, require_rootless};
+    use super::{entry, require_rootless, scratch_paths};
 
     /// An inspect record with the given added and effective capabilities and the restrictions
     /// the check gives the setup container.
@@ -571,8 +647,48 @@ mod tests {
 
     fn reasons(setup: bool, container: &Value) -> Vec<String> {
         let mut reasons = Vec::new();
-        entry("c", setup, container, &mut reasons);
+        entry("c", setup, &[], container, &mut reasons);
         reasons
+    }
+
+    #[test]
+    fn declared_volumes_get_scratch_space_only_at_absolute_paths() {
+        assert_eq!(scratch_paths("null\n").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            scratch_paths(r#"{"/data":{},"/var/log":{}}"#).unwrap(),
+            ["/data", "/var/log"]
+        );
+        // A path that isn't absolute, or whose comma would end the mount's destination and start
+        // another option, gets no mount, and neither does a list Podman's record doesn't show.
+        for declared in [r#"{"data":{}}"#, r#"{"/data,ro":{}}"#, "[]", "volumes"] {
+            assert!(scratch_paths(declared).is_err(), "{declared}");
+        }
+    }
+
+    #[test]
+    fn only_the_checks_own_scratch_mounts_are_accepted() {
+        let scratch = ["/data".to_owned()];
+        let mut found = Vec::new();
+        let mut product = record(&json!(null), &json!([]));
+        product["HostConfig"]["Tmpfs"] = json!({"/data": "rprivate,nosuid,nodev,tmpcopyup"});
+        let listed = entry("c", false, &scratch, &product, &mut found);
+        assert_eq!(found, Vec::<String>::new());
+        assert_eq!(listed["mounts"], json!(["/data"]));
+        // A host path, a volume, or a tmpfs mount the check didn't make is still a finding, at
+        // the scratch path itself too.
+        product["HostConfig"]["Tmpfs"] = json!({"/cache": "rw", "/data": "rw"});
+        product["Mounts"] = json!([
+            {"Type": "bind", "Source": "/tmp", "Destination": "/data"},
+            {"Type": "volume", "Name": "cache", "Destination": "/var"},
+        ]);
+        let mut found = Vec::new();
+        entry("c", false, &scratch, &product, &mut found);
+        let refused = ["c mounts /data", "c mounts /var", "c mounts /cache"];
+        assert_eq!(found, refused);
+        // Without scratch paths, the check's own kind of mount is a finding too.
+        let mut unexpected = refused.to_vec();
+        unexpected.push("c mounts /data");
+        assert_eq!(reasons(false, &product), unexpected);
     }
 
     #[test]
@@ -629,7 +745,7 @@ mod tests {
         let caps = (json!(["CAP_NET_ADMIN"]), json!(["CAP_NET_ADMIN"]));
         let setup = record(&caps.0, &caps.1);
         let mut found = Vec::new();
-        let listed = entry("c", true, &setup, &mut found);
+        let listed = entry("c", true, &[], &setup, &mut found);
         assert_eq!(found, Vec::<String>::new());
         assert_eq!(listed["read_only"], json!(true));
         assert_eq!(listed["no_new_privileges"], json!(true));
@@ -672,7 +788,7 @@ mod tests {
         other["HostConfig"]["SecurityOpt"] = json!([]);
         other["Config"]["Timeout"] = json!(0);
         let mut found = Vec::new();
-        let listed = entry("c", false, &other, &mut found);
+        let listed = entry("c", false, &[], &other, &mut found);
         assert_eq!(found, Vec::<String>::new());
         assert_eq!(listed["read_only"], json!(false));
         assert_eq!(listed["no_new_privileges"], json!(false));
@@ -724,14 +840,20 @@ mod tests {
     #[test]
     fn the_report_gives_the_privileged_flag_only_as_a_boolean() {
         let mut found = Vec::new();
-        let listed = entry("c", false, &record(&json!(null), &json!(null)), &mut found);
+        let listed = entry(
+            "c",
+            false,
+            &[],
+            &record(&json!(null), &json!(null)),
+            &mut found,
+        );
         assert_eq!(listed["privileged"], json!(false));
         assert_eq!(found, Vec::<String>::new());
         for flag in [json!("false"), json!(0), json!({"value": false})] {
             let mut odd = record(&json!(null), &json!(null));
             odd["HostConfig"]["Privileged"] = flag.clone();
             let mut found = Vec::new();
-            let listed = entry("c", false, &odd, &mut found);
+            let listed = entry("c", false, &[], &odd, &mut found);
             assert_eq!(found, ["c's record has no privileged flag"], "{flag}");
             assert_eq!(listed["privileged"], json!(null), "{flag}");
         }

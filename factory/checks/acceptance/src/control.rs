@@ -250,7 +250,7 @@ results = "/tmp/results.json"
             "EffectiveCaps": ["CAP_CHOWN", "CAP_NET_ADMIN"],
         });
         let mut policy = Vec::new();
-        let listed = session::entry("sample-1-runner", false, &record_json, &mut policy);
+        let listed = session::entry("sample-1-runner", false, &[], &record_json, &mut policy);
         reasons.clear();
         record(
             &sample(),
