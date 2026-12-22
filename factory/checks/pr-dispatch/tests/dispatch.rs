@@ -36,6 +36,8 @@ const LOGIN_CALL: &str = "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [api] [graphql] [-
 
 const PULLS_CALL: &str = "GH_PROMPT_DISABLED=1 GH_TELEMETRY=0 [pr] [list] [--repo] [github.com/Azure/double] [--state] [open] [--limit] [100] [--json] [author,headRefOid,isDraft,number,statusCheckRollup]";
 
+const ISOLATED_QUEUE_TEST: &str = "--isolated-queue-write-test";
+
 /// A directory that holds the stand-in `gh`, its answers, and its call log.
 struct GitHub {
     dir: PathBuf,
@@ -251,16 +253,24 @@ fn the_programs_folder_is_never_reused() {
 }
 
 fn a_queue_that_cant_be_written_stops_with_an_error() {
-    let github = GitHub::new("closed-output");
-    fs::write(github.dir.join("pr.hold"), "").unwrap();
-    let mut child = dispatcher(&github.dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    // A concurrent spawn can inherit a pipe reader until close-on-exec takes effect.
+    let out = Command::new(env::current_exe().unwrap())
+        .arg(ISOLATED_QUEUE_TEST)
+        .output()
         .unwrap();
-    drop(child.stdout.take());
-    fs::write(github.dir.join("pr.release"), "").unwrap();
-    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+}
+
+fn check_unwritable_queue() {
+    let github = GitHub::new("closed-output");
+    let (reader, writer) = io::pipe().unwrap();
+    drop(reader);
+    let out = dispatcher(&github.dir).stdout(writer).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let stderr = text(&out.stderr);
     assert!(stderr.starts_with("cannot write the queue: "), "{stderr}");
@@ -396,7 +406,11 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    let code = harness::main(TESTS, &args);
+    let code = if args == [ISOLATED_QUEUE_TEST] {
+        harness::main(&[("queue write", check_unwritable_queue)], &[])
+    } else {
+        harness::main(TESTS, &args)
+    };
     let _ = fs::remove_dir_all(programs());
     code
 }
