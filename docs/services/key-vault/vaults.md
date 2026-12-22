@@ -13,6 +13,8 @@ Every vault endpoint is a name under `vault.azure-double.localhost`, on the Key 
      --authority-origin https://localhost:7402 --key-vault-origin https://localhost:7404
    ```
 
+   If you start only some services, `--service key-vault` also starts `arm`, the Resource Manager service, because Resource Manager checks each vault request before Key Vault answers it.
+
    Vault endpoints use the listener's port whatever host its origin names. The listener must answer names under `vault.azure-double.localhost`, or `vault.<suffix>` under Azure Double's own cloud: an origin of its own, as above, or a wildcard origin such as `https://*.vault.azure-double.localhost:7404`. A create on a listener that shares its port with another host under concrete names, or whose wildcard origin is for another suffix such as `https://*.keys.localhost:7404`, answers `400 BadRequest` and creates no vault, because the listener couldn't serve the vault's endpoint.
 
 2. Trust Azure Double's installation root in the shell that runs your client, so the client accepts the HTTPS listeners' certificates with its normal checks. In Bash, run `eval "$(azure-double certificate env)"`. See [Trust the root in one shell](../../manage-installation-root.md#trust-the-root-in-one-shell).
