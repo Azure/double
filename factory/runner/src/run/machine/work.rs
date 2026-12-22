@@ -421,18 +421,34 @@ fn marker_kind(marker: &str) -> Option<&'static str> {
 /// input `NAME`, required or optional; its `else` part applies otherwise. The marker lines are
 /// dropped. Sections don't nest; a stray, repeated, or unclosed marker, an opening, dividing,
 /// or closing marker without its closing ` -->`, a comment line that starts as a marker
-/// (`<!-- if`, `<!-- else`, `<!-- end`) but is none of the three forms, or a condition of
-/// another kind, is an error that names its line, so no malformed marker reaches the agent
-/// as text.
+/// (`<!-- if`, `<!-- else`, `<!-- end`) but is none of the three forms, a condition of
+/// another kind, or a `POINTER` or `NAME` the workflow syntax doesn't allow (a branch's `when`
+/// starts with `/`; an input name is an identifier), is an error that names its line, so no
+/// malformed marker reaches the agent as text or selects the `else` part. A well-formed
+/// `POINTER` or `NAME` that the run's workflow doesn't have selects the `else` part.
 fn sections(template: &str, step: &Step) -> Result<String, String> {
     let applies = |condition: &str| {
         if let Some(pointer) = condition.strip_prefix("branch ") {
+            let pointer = pointer.trim();
+            if crate::validate::decoded(pointer).is_none() {
+                return Err(format!(
+                    "whose `{pointer}` isn't a JSON pointer: it doesn't start with `/`"
+                ));
+            }
             let branches = &step.transitions.branches;
-            return Some(branches.iter().any(|branch| branch.when == pointer.trim()));
+            return Ok(branches.iter().any(|branch| branch.when == pointer));
         }
-        let name = condition.strip_prefix("input ")?.trim();
+        let Some(name) = condition.strip_prefix("input ").map(str::trim) else {
+            return Err("which is neither `branch POINTER` nor `input NAME`".to_owned());
+        };
+        if !crate::validate::identifier(name) {
+            return Err(format!(
+                "whose `{name}` isn't an input name: lowercase ASCII letters, digits, and \
+                 hyphens, starting with a letter"
+            ));
+        }
         let mut read = step.inputs.iter().flatten().chain(&step.optional_inputs);
-        Some(read.any(|input| input == name))
+        Ok(read.any(|input| input == name))
     };
     let mut kept = String::with_capacity(template.len());
     // The open section: the line that opened it, whether its first part applies, and whether
@@ -466,12 +482,9 @@ fn sections(template: &str, step: &Step) -> Result<String, String> {
             }
             (Some(condition), ..) => {
                 let condition = condition.trim();
-                let Some(routed) = applies(condition) else {
-                    return Err(format!(
-                        "line {number} opens a section on `{condition}`, which is neither \
-                         `branch POINTER` nor `input NAME`"
-                    ));
-                };
+                let routed = applies(condition).map_err(|why| {
+                    format!("line {number} opens a section on `{condition}`, {why}")
+                })?;
                 open = Some((number, routed, false));
             }
             (None, ELSE, Some((at, routed, false))) => open = Some((at, routed, true)),
