@@ -216,6 +216,14 @@ impl Served {
         None
     }
 
+    /// The service whose route matches `request` on the listener for `host`, for the log of a
+    /// request that was answered in front of that route.
+    fn matched_service<B>(&self, host: Host, request: &Request<B>) -> Option<&'static str> {
+        self.dispatcher
+            .routes
+            .service(host, request.method(), request.uri().path())
+    }
+
     /// Sends `intercepted`, an interceptor's answer to `request` on the listener for `host`, with
     /// what answered it and the service whose route the interceptor stands in front of.
     async fn intercepted(
@@ -224,10 +232,7 @@ impl Served {
         request: Request<Incoming>,
         mut intercepted: Response<Bytes>,
     ) -> (Response<Full<Bytes>>, Answerer, Option<&'static str>) {
-        let service = self
-            .dispatcher
-            .routes
-            .service(host, request.method(), request.uri().path());
+        let service = self.matched_service(host, &request);
         // Reading the body keeps the connection open for the client's retry.
         discard(request.into_body()).await;
         let by = intercepted
@@ -259,8 +264,9 @@ impl Served {
             return self.intercepted(host, request, intercepted).await;
         }
         if let Some((refused, by)) = self.identity_refusal(host, &request) {
+            let service = self.matched_service(host, &request);
             discard(request.into_body()).await;
-            return (refused, by, None);
+            return (refused, by, service);
         }
         let (provider, service, id, template, params) =
             match self

@@ -155,7 +155,7 @@ const ENTRY: &[Field] = &[
         name: "service",
         kind: Kind::Text,
         required: false,
-        summary: "The running service whose route matches the request's listener, method and path, such as key-vault, also when a fault rule answered in front of that route. Present with after and in request show, when a running service's route matches.",
+        summary: "The running service whose route matches the request's listener, method and path, such as key-vault, also when a fault rule answered in front of that route or the managed identity listener refused the request. Present with after and in request show, when a running service's route matches; absent for a misdirected request, which the listener refuses before it looks up a route.",
     },
     Field {
         name: "client",
