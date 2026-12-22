@@ -13,6 +13,7 @@
               tests and stand-in fail by panicking, as libtest tests do."
 )]
 mod adapter;
+mod client_run;
 mod contract;
 mod coverage;
 #[path = "../../../../runner/src/run/digest.rs"]
@@ -591,6 +592,26 @@ const TESTS: &[harness::Test] = &[
     (
         "workflow_runs_acceptance_cargo_in_the_build_image",
         adapter::workflow_runs_acceptance_cargo_in_the_build_image,
+    ),
+    (
+        "client_tests_keep_their_report_in_the_run",
+        client_run::client_tests_keep_their_report_in_the_run,
+    ),
+    (
+        "failed_client_scenarios_are_still_a_run",
+        client_run::failed_client_scenarios_are_still_a_run,
+    ),
+    (
+        "client_tests_without_an_engine_fail",
+        client_run::client_tests_without_an_engine_fail,
+    ),
+    (
+        "client_tests_without_the_check_fail",
+        client_run::client_tests_without_the_check_fail,
+    ),
+    (
+        "client_tests_need_a_pinned_image_and_a_suite",
+        client_run::client_tests_need_a_pinned_image_and_a_suite,
     ),
     (
         "acceptance_covers_every_locked_scenario",
