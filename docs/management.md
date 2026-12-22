@@ -230,12 +230,12 @@ Each subscription reads back with the same `resource` and `document`. A `subscri
 
 ## Fault rules
 
-A *fault rule* makes Azure Double answer chosen requests with an error before the request reaches a provider route, so a test can check how a client copes. `azure-double` registers `Faults` alongside `Management`; an executable that doesn't register `Faults` doesn't get fault rules. A rule names:
+A *fault rule* makes Azure Double answer chosen requests with an error, or hold them for a set time, before the request reaches a provider route, so a test can check how a client copes. `azure-double` registers `Faults` alongside `Management`; an executable that doesn't register `Faults` doesn't get fault rules. A rule names:
 
 - the [listener](#listener-names) whose requests it answers, with `--host`. Without `--host`, the rule answers Microsoft Graph.
 - the requests it answers, with `--path`, and optionally `--method` and `--principal`;
-- the answer, with `--status`, `--body`, `--header`, and `--retry-after`;
-- how many matching requests it answers, with `--count`.
+- the answer, with `--status`, `--body`, `--header`, and `--retry-after`, or instead the time to hold each request before the routes answer it, with `--latency-ms`;
+- how many matching requests it answers or holds, with `--count`.
 
 A rule matches the listener a request arrives on, not how it arrives, so it answers over plain HTTP and over HTTPS alike. On the portal listener, a rule never answers the management API under `/api/management`, so a rule can always be changed or deleted; `fault set` refuses such a path.
 
@@ -307,6 +307,35 @@ InvalidInput: Azure Double knows no error body that Microsoft documents for stat
 ```
 
 The answer carries the body as the same JSON value, but not always the same text, because Azure Double writes the JSON again: its spacing and the order of its keys can differ. Every answer has `Content-Type: application/json` unless `--header content-type=...` replaces it. A rule can't set `Retry-After` with `--header`, because `--retry-after` sets it, or a header that the server sets for each connection and body, such as `Content-Length` or `Transfer-Encoding`.
+
+### Slow requests down
+
+`--latency-ms` takes a delay from 1 to 60000 milliseconds. A rule with a delay never answers: it holds each matching request that long, and then the request reaches the routes, which answer it as they always do. Use it to check that a client copes with a slow service, or that work which should run at the same time does:
+
+```console
+$ azure-double fault set --name slow-writes --host resourceManager --method PUT --path '/subscriptions/*/resourceGroups/*/providers/*/*/*' --latency-ms 1500 --count 3
+name       slow-writes
+host       resourceManager
+method     PUT
+path       /subscriptions/*/resourceGroups/*/providers/*/*/*
+latencyMs  1500
+count      3
+remaining  3
+etag       "1"
+```
+
+The next 3 resource `PUT` requests on the Resource Manager listener each wait 1.5 seconds and then get the answer they would have got without the rule. Requests the rule holds at the same time wait side by side, so two such requests sent together both finish after about 1.5 seconds, not 3. Requests that don't match never wait.
+
+The rule also holds a write that a service sends to another service's Resource Manager route in-process, as a template deployment sends each of its resources, because that write passes the same fault rules as a request on the listener ([provider dispatch](providers.md#call-a-resource-manager-route)). So a test can give each resource a known creation time and check that resources without a `dependsOn` between them are created at the same time, and that a resource is created only after the resources it depends on.
+
+The delay is real time on the host, not [service time](#service-time), so it doesn't change when the service clock is stopped. A rule with a delay can't name any part of an answer, and `fault set` refuses one that does:
+
+```console
+$ azure-double fault set --name slow-busy --host resourceManager --path '/subscriptions/*/resourceGroups' --latency-ms 1500 --status 503 --count 1
+InvalidInput: A rule either holds requests for a latency or answers them with an error, so it can't name --latency-ms with --status. Leave out --status to hold the requests and let the routes answer, or leave out --latency-ms to answer with an error.
+```
+
+When a delay rule and an error rule both match a request, the request waits and then gets the error.
 
 ### Choose the requests
 

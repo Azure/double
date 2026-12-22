@@ -184,10 +184,10 @@ A resource set with the CLI or the API can hold an integer outside `-90071992547
 
 ### Faults
 
-The **Faults** page sets rules that make a listener answer the next matching requests with an error, so a test can check how an application backs off and retries. Without more, a rule makes the Microsoft Graph listener answer with 429 Too Many Requests and the body that [Microsoft Graph throttling](https://learn.microsoft.com/en-us/graph/throttling) documents. Add a `Retry-After` header with **Retry after (seconds)**.
+The **Faults** page sets rules that make a listener answer the next matching requests with an error, or hold them for a delay before the service answers, so a test can check how an application backs off, retries, and copes with a slow service. Without more, a rule makes the Microsoft Graph listener answer with 429 Too Many Requests and the body that [Microsoft Graph throttling](https://learn.microsoft.com/en-us/graph/throttling) documents. Add a `Retry-After` header with **Retry after (seconds)**.
 
-1. Under **Set a rule**, enter a **Name**, the **Path** to answer, such as `/v1.0/users/*`, and the **Requests to refuse**. To narrow the rule, choose a **Method** or enter a **Caller object ID**.
-2. To answer another service's requests, choose its **Service**. To answer with another error, enter an **Answer status** from 400 to 599. A rule for anything other than Microsoft Graph's 429 needs an **Answer body (JSON)**. **Answer headers (JSON)** adds headers, as a JSON object of names and text values.
+1. Under **Set a rule**, enter a **Name**, the **Path** to answer, such as `/v1.0/users/*`, and the **Requests to match**. To narrow the rule, choose a **Method** or enter a **Caller object ID**.
+2. To answer another service's requests, choose its **Service**. To answer with another error, enter an **Answer status** from 400 to 599. A rule for anything other than Microsoft Graph's 429 needs an **Answer body (JSON)**. **Answer headers (JSON)** adds headers, as a JSON object of names and text values. To slow requests down instead of answering them, enter a **Delay (milliseconds)** from 1 to 60000 and leave the answer fields empty: each matching request waits that long, and then the service answers it as usual.
 3. Select **Save rule**. The rule appears under **Rules**.
 
 ![Faults page in the light theme with one rule, with callouts on the rule form, its command, the Save rule button, and the rule's remaining requests.](images/portal-faults-light-1280.png)
@@ -197,11 +197,11 @@ The **Faults** page sets rules that make a listener answer the next matching req
 3. **Save rule** creates the rule, or replaces it when **Version (if-match)** is filled in.
 4. **Requests left** counts down as the listener refuses matching requests.
 
-Each refused request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
+Each refused or held request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, or the delay, such as **Delay 1500 ms**, for a rule that slows requests down, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
 
 **Command** shows each answer header as its own `--header name=value`, which is what `azure-double fault set` takes.
 
-To see how the portal handles a large integer, enter `sample-users` for **Name**, `/v1.0/users` for **Path** and `2` for **Requests to refuse**.
+To see how the portal handles a large integer, enter `sample-users` for **Name**, `/v1.0/users` for **Path** and `2` for **Requests to match**.
 
 ![Fictional fault rule with callouts on a large numeric ID, Save rule and the integer range error.](images/portal-fault-integer-refusal.png)
 
