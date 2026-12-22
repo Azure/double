@@ -20,7 +20,8 @@ use std::{
 /// How long the runner waits between checks on a program it started.
 const POLL: Duration = Duration::from_millis(10);
 
-/// The longest command or validator output kept in a repair task, in bytes.
+/// The most of each output stream of a failed command or validator that a repair task keeps,
+/// from the stream's end, in bytes.
 const DETAIL: usize = 4096;
 
 /// How a program that the runner started ended.
@@ -305,18 +306,34 @@ pub(super) fn outcome(argv: &[String], ended: Result<Ended, String>) -> (Vec<u8>
         |code| format!("exited with status {code}"),
     );
     let mut detail = format!("`{}` {ended}", argv.join(" "));
-    for stream in [&stdout, &stderr] {
-        let text = String::from_utf8_lossy(stream);
-        let text = text.trim();
-        if !text.is_empty() {
-            let end = (0..=DETAIL.min(text.len()))
-                .rev()
-                .find(|&end| text.is_char_boundary(end))
-                .unwrap_or(0);
-            detail = format!("{detail}\n{}", &text[..end]);
+    for (name, stream) in [("standard output", &stdout), ("standard error", &stderr)] {
+        if let Some(end) = ending(name, stream) {
+            detail = format!("{detail}\n{end}");
         }
     }
     (stdout, Some(detail))
+}
+
+/// The end of a failed program's output `stream`, named `name`, for the repair task: at most
+/// `DETAIL` bytes, cut between characters. A program prints its verdict and its findings last,
+/// after any setup, so the end is kept. A line before a cut output says how many bytes of its
+/// start were left out. `None` when the stream holds only white space.
+fn ending(name: &str, stream: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stream);
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let start = (text.len().saturating_sub(DETAIL)..=text.len())
+        .find(|&start| text.is_char_boundary(start))
+        .unwrap_or(text.len());
+    if start == 0 {
+        return Some(text.to_owned());
+    }
+    Some(format!(
+        "[{start} earlier bytes of {name} omitted]\n{}",
+        &text[start..]
+    ))
 }
 
 /// Stops a program and reaps it. On Unix this also stops every other process in its group.
