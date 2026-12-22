@@ -312,12 +312,14 @@ List the requests the listeners answered, oldest first, with what answered each.
 | `--host <text>` | `host` | query | string | no | Only requests to this listener, using its endpoint name from azure-double start. |
 | `--status <integer>` | `status` | query | integer | no | Only requests answered with this HTTP status code, such as 501. |
 | `--since <text>` | `since` | query | string | no | Only requests that arrived at or after this UTC time, such as 2026-01-31T09:30:00Z or an entry's time. |
-| `--limit <integer>` | `limit` | query | integer | no | At most this many entries, the newest that match. |
+| `--limit <integer>` | `limit` | query | integer | no | At most this many entries: the newest that match, or with after, the oldest that match. |
+| `--after <integer>` | `after` | query | integer | no | Only requests after the one with this sequence. Each entry includes its sequence and, if available, its correlation ID. Send 0 to start, then the sequence of the last request you read. |
 
 Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after. |
 | `time` | string | When the request arrived, in UTC to the millisecond. |
 | `host` | string | The listener the request arrived on, named as azure-double start names its endpoint. |
 | `method` | string | The request's HTTP method. |
@@ -326,6 +328,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after, when the answer carried one. |
 
 ## `azure-double service show`
 

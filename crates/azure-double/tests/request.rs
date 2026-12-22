@@ -293,6 +293,108 @@ fn the_ring_keeps_only_the_newest_entries() {
     assert_eq!(all.len(), RING_SIZE, "older entries leave the whole log");
 }
 
+/// A reader that follows the log sends the last sequence it read as `after`. Each page holds the
+/// oldest requests after it, numbered, and the command gives the same page. A list without
+/// `after` keeps its fields.
+#[test]
+fn after_pages_forward_through_the_requests_by_sequence() {
+    let server = Instance::start(BIN, &[]);
+    for path in ["/one", "/two", "/three"] {
+        assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
+    }
+
+    let plain = list(&server, "?host=graph");
+    assert!(
+        plain.iter().all(|entry| entry.get("sequence").is_none()),
+        "{plain:?}"
+    );
+    let first = list(&server, "?host=graph&after=0&limit=2");
+    assert_eq!(paths(&first), ["/one", "/two"]);
+    let one = first[0]["sequence"].as_u64().expect("a sequence");
+    assert_eq!(first[1]["sequence"], one + 1);
+    let next = list(&server, &format!("?host=graph&after={}&limit=2", one + 1));
+    assert_eq!(paths(&next), ["/three"]);
+    assert_eq!(next[0]["sequence"], one + 2);
+    assert_eq!(
+        list(&server, &format!("?host=graph&after={}", one + 2)),
+        Vec::<Value>::new()
+    );
+    assert_eq!(
+        server.run_json(&[
+            "request", "list", "--host", "graph", "--after", "0", "--limit", "2"
+        ]),
+        Value::Array(first)
+    );
+
+    let answer = server.call("GET", "/api/management/requests?after=-1", None, None);
+    assert_eq!(answer.status, 400, "{}", answer.text());
+    assert_eq!(answer.json()["error"]["code"], "InvalidInput");
+}
+
+/// An Activity Log event names its request by sequence. A page that follows the log lists that
+/// request with the same sequence and the correlation ID its answer carried.
+#[test]
+fn an_activity_log_event_names_its_request_by_sequence() {
+    let server = Instance::start(BIN, &[]);
+    let correlation = "9b2d6c52-0000-4000-8000-000000000042";
+    let header = format!("x-ms-correlation-request-id={correlation}");
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "conflict",
+        "--host",
+        "resourceManager",
+        "--method",
+        "PUT",
+        "--path",
+        "/subscriptions/*/resourceGroups/*",
+        "--status",
+        "409",
+        "--body",
+        r#"{"error":{"code":"Conflict","message":"The resource group is busy."}}"#,
+        "--header",
+        &header,
+        "--count",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let group = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1";
+    let answer = server.send(
+        "resourceManager",
+        "PUT",
+        &format!("{group}?api-version=2021-04-01"),
+        &[],
+    );
+    assert_eq!(answer.status, 409, "{}", answer.text());
+
+    let events = server.run_json(&["monitor", "activity-log", "list"]);
+    let [event] = events.as_array().expect("events").as_slice() else {
+        panic!("one event: {events}");
+    };
+    assert_eq!(event["correlationId"], correlation);
+    let sequence: u64 = event["properties"]["requestSequence"]
+        .as_str()
+        .and_then(|sequence| sequence.parse().ok())
+        .expect("a sequence");
+    let listed = list(&server, &format!("?after={}&limit=1", sequence - 1));
+    let [entry] = listed.as_slice() else {
+        panic!("one entry: {listed:?}");
+    };
+    assert_eq!(entry["sequence"], sequence);
+    assert_eq!(entry["method"], "PUT");
+    assert_eq!(entry["path"], group);
+    assert_eq!(entry["status"], 409);
+    assert_eq!(entry["answeredBy"], "fault:conflict");
+    assert_eq!(entry["correlationId"], correlation);
+
+    // An answer without the header shows no correlation ID.
+    assert_eq!(server.send("graph", "GET", UNROUTED, &[]).status, 501);
+    let unrouted = list(&server, &format!("?host=graph&after={sequence}"));
+    assert_eq!(paths(&unrouted), [UNROUTED]);
+    assert!(unrouted[0].get("correlationId").is_none(), "{unrouted:?}");
+}
+
 /// Each filter narrows the entries, and the filters combine.
 #[test]
 fn each_filter_narrows_the_entries() {
@@ -455,7 +557,7 @@ fn the_command_and_the_api_give_the_same_entries() {
     assert_eq!(operation["path"], "/api/management/requests");
     assert_eq!(operation["command"], "azure-double request list");
     let input = operation["input"].as_array().expect("input");
-    assert_eq!(input.len(), 4, "{operation}");
+    assert_eq!(input.len(), 5, "{operation}");
     for field in input {
         assert_eq!(field["in"], "query", "{field}");
     }

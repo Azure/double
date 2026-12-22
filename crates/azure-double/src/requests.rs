@@ -6,11 +6,15 @@
 //! the path, the query with every value but `api-version` replaced by `REDACTED`, the status, how
 //! long the answer took, and what answered it. An entry never holds a header, a body, or any
 //! other part of a request, so tokens and credentials never reach it. The one value taken from a
-//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid` and read
-//! only by the monitor.
+//! header is a GUID in the answer's `x-ms-correlation-request-id`, kept as a parsed `Guid`, which
+//! the monitor reads and a list with `after` shows.
 //!
 //! `azure-double request list` and the `/api/management/requests` route list the ring, and the
-//! management listing declares the operation for any generated page. `azure-double start
+//! management listing declares the operation for any generated page. With `after`, the list reads
+//! forward from a sequence for a reader that follows the log, such as a view that draws each
+//! request as it's answered. A reader that gets an empty page polls again with the same cursor. A
+//! page stops before an earlier request that can still enter the log. Filters can omit entries,
+//! and polling can't recover entries the ring has overwritten. `azure-double start
 //! --request-log <path>` also appends each entry to a file as one line of JSON.
 
 use std::fmt;
@@ -70,10 +74,23 @@ const LIMIT: Field = Field {
     name: "limit",
     kind: Kind::Integer,
     required: false,
-    summary: "At most this many entries, the newest that match.",
+    summary: "At most this many entries: the newest that match, or with after, the oldest that match.",
+};
+
+const AFTER: Field = Field {
+    name: "after",
+    kind: Kind::Integer,
+    required: false,
+    summary: "Only requests after the one with this sequence. Each entry includes its sequence and, if available, its correlation ID. Send 0 to start, then the sequence of the last request you read.",
 };
 
 const ENTRY: &[Field] = &[
+    Field {
+        name: "sequence",
+        kind: Kind::Integer,
+        required: false,
+        summary: "The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after.",
+    },
     Field {
         name: "time",
         kind: Kind::Text,
@@ -121,6 +138,12 @@ const ENTRY: &[Field] = &[
         kind: Kind::Text,
         required: true,
         summary: "What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request.",
+    },
+    Field {
+        name: "correlationId",
+        kind: Kind::Text,
+        required: false,
+        summary: "The GUID in the answer's x-ms-correlation-request-id header. Present with after, when the answer carried one.",
     },
 ];
 
@@ -199,6 +222,11 @@ struct Entry {
 }
 
 impl Entry {
+    /// The entry's number as the log shows it, counting from 1 as the monitor does.
+    fn number(&self) -> u64 {
+        self.sequence + 1
+    }
+
     fn fields(&self) -> Map<String, Value> {
         Map::from_iter([
             ("time".to_owned(), json!(utc::format_millis(self.time))),
@@ -210,6 +238,17 @@ impl Entry {
             ("durationMs".to_owned(), json!(self.duration_ms)),
             ("answeredBy".to_owned(), json!(self.answered_by)),
         ])
+    }
+
+    /// The fields, with the entry's number and, when the answer carried one, its correlation ID,
+    /// which a reader that follows the log needs.
+    fn numbered_fields(&self) -> Map<String, Value> {
+        let mut fields = self.fields();
+        fields.insert("sequence".to_owned(), json!(self.number()));
+        if let Some(id) = self.correlation_id {
+            fields.insert("correlationId".to_owned(), json!(id.to_string()));
+        }
+        fields
     }
 }
 
@@ -273,6 +312,26 @@ impl Requests {
         status: StatusCode,
         by: &Answerer,
     ) {
+        let sequence = self.reserve();
+        self.publish(sequence, arrival, ending, status, by);
+    }
+
+    /// Claims the next sequence. Nothing lists the entry until [`publish`](Self::publish) writes
+    /// it.
+    fn reserve(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Writes the entry for `sequence`, which [`reserve`](Self::reserve) claimed, to the file and
+    /// into its slot.
+    fn publish(
+        &self,
+        sequence: u64,
+        arrival: Arrival,
+        ending: Ending,
+        status: StatusCode,
+        by: &Answerer,
+    ) {
         let time = arrival
             .at
             .system
@@ -288,7 +347,6 @@ impl Requests {
                 .as_millis(),
         )
         .unwrap_or(u64::MAX);
-        let sequence = self.next.fetch_add(1, Ordering::Relaxed);
         let entry = Arc::new(Entry {
             sequence,
             time,
@@ -387,21 +445,50 @@ impl Requests {
                     })
             })
             .transpose()?;
-        let mut entries: Vec<Arc<Entry>> = self
-            .entries()
+        let after = call
+            .integer(AFTER.name)
+            .map(|after| {
+                u64::try_from(after).map_err(|_below_zero| {
+                    ManagementError::invalid_input(format!(
+                        "The after {after} is below 0. Send 0 to start, or the sequence of the last request you read."
+                    ))
+                })
+            })
+            .transpose()?;
+        let held = self.entries();
+        // Before the filters, so a filter can't hide a request that holds the later ones back.
+        let end = after.and_then(|after| {
+            monitor::first_unpublished(
+                held.iter().map(|entry| entry.number()),
+                Capture::capacity(self),
+                after,
+            )
+        });
+        let mut entries: Vec<Arc<Entry>> = held
             .into_iter()
+            .filter(|entry| after.is_none_or(|after| entry.number() > after))
+            .filter(|entry| end.is_none_or(|end| entry.number() < end))
             .filter(|entry| host.is_none_or(|host| entry.host == host))
             .filter(|entry| status.is_none_or(|status| entry.status.as_u16() == status))
             .filter(|entry| since.is_none_or(|since| entry.time >= since))
             .collect();
         if let Some(limit) = limit {
-            entries.drain(..entries.len().saturating_sub(limit));
+            if after.is_some() {
+                // A reader moves forward, so the next page starts where this one stops.
+                entries.truncate(limit);
+            } else {
+                entries.drain(..entries.len().saturating_sub(limit));
+            }
         }
         Ok(Reply::List(
             entries
                 .iter()
                 .map(|entry| Record {
-                    fields: entry.fields(),
+                    fields: if after.is_some() {
+                        entry.numbered_fields()
+                    } else {
+                        entry.fields()
+                    },
                     version: None,
                 })
                 .collect(),
@@ -493,7 +580,7 @@ impl Provider for Requests {
             verb: "list",
             method: Method::GET,
             path: "/requests",
-            input: &[HOST, STATUS, SINCE, LIMIT],
+            input: &[HOST, STATUS, SINCE, LIMIT, AFTER],
             output: Output::List(ENTRY),
         }]
     }
@@ -508,14 +595,14 @@ impl Capture for Requests {
         NonZeroUsize::new(self.slots.len()).expect("a recorder has at least one slot")
     }
 
-    /// The answered requests as the monitor reads them, oldest first. The monitor numbers
-    /// requests from 1, so each sequence is the log's plus one.
+    /// The answered requests as the monitor reads them, oldest first, each with the number that
+    /// the request list shows.
     fn entries(&self) -> Vec<monitor::Entry> {
         self.entries()
             .into_iter()
             .map(|entry| {
                 let seen = monitor::Entry::new(
-                    entry.sequence + 1,
+                    entry.number(),
                     entry.service_time,
                     entry.host,
                     entry.method.as_str(),
@@ -700,6 +787,149 @@ mod tests {
             .collect();
 
         assert_eq!(seen, [(2, "/b".to_owned()), (3, "/c".to_owned())]);
+    }
+
+    fn record_paths(requests: &Requests, paths: &[&str]) {
+        for path in paths {
+            requests.record(
+                arrival(path, 0),
+                ending(at(0)),
+                StatusCode::OK,
+                &Answerer::Unrouted,
+            );
+        }
+    }
+
+    /// The sequences a list with `after` and `limit`, if any, returns.
+    fn page(requests: &Requests, after: u64, limit: Option<u64>) -> Vec<u64> {
+        let mut input = Map::from_iter([("after".to_owned(), json!(after))]);
+        if let Some(limit) = limit {
+            input.insert("limit".to_owned(), json!(limit));
+        }
+        list(requests, &input)
+            .iter()
+            .map(|entry| entry["sequence"].as_u64().expect("a sequence"))
+            .collect()
+    }
+
+    #[test]
+    fn after_pages_forward_with_the_numbers_the_monitor_gives() {
+        let requests = Requests::new(10);
+        record_paths(&requests, &["/a", "/b", "/c", "/d", "/e"]);
+
+        assert_eq!(
+            page(&requests, 1, Some(2)),
+            [2, 3],
+            "limit keeps the oldest"
+        );
+        assert_eq!(page(&requests, 3, None), [4, 5]);
+        assert_eq!(page(&requests, 5, None), Vec::<u64>::new());
+        let monitor: Vec<u64> = Capture::entries(&requests)
+            .iter()
+            .map(monitor::Entry::sequence)
+            .collect();
+        assert_eq!(monitor, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn after_a_wrapped_ring_starts_at_the_oldest_request_still_held() {
+        let requests = Requests::new(2);
+        record_paths(&requests, &["/a", "/b", "/c"]);
+
+        assert_eq!(page(&requests, 0, None), [2, 3]);
+    }
+
+    #[test]
+    fn after_stops_at_a_request_not_yet_published_and_then_delivers_it() {
+        let requests = Requests::new(10);
+        record_paths(&requests, &["/a", "/b"]);
+        let held = requests.reserve();
+        record_paths(&requests, &["/d", "/e"]);
+
+        assert_eq!(
+            page(&requests, 0, None),
+            [1, 2],
+            "3 isn't published, so 4 and 5 wait"
+        );
+        assert_eq!(page(&requests, 2, None), Vec::<u64>::new());
+        assert_eq!(
+            list(&requests, &Map::new()).len(),
+            4,
+            "a plain list doesn't wait"
+        );
+
+        requests.publish(
+            held,
+            arrival("/c", 0),
+            ending(at(0)),
+            StatusCode::OK,
+            &Answerer::Unrouted,
+        );
+
+        assert_eq!(page(&requests, 2, None), [3, 4, 5]);
+    }
+
+    #[test]
+    fn after_stops_before_the_filters_apply() {
+        let requests = Requests::new(10);
+        record_paths(&requests, &["/a"]);
+        let _held = requests.reserve();
+        record_paths(&requests, &["/c"]);
+
+        let filtered = list(
+            &requests,
+            &Map::from_iter([
+                ("after".to_owned(), json!(1)),
+                ("status".to_owned(), json!(200)),
+            ]),
+        );
+
+        assert!(
+            filtered.is_empty(),
+            "a filter must not hide the request that holds 3 back: {filtered:?}"
+        );
+    }
+
+    #[test]
+    fn after_reads_past_a_published_request_the_filters_leave_out() {
+        let requests = Requests::new(10);
+        requests.record(
+            arrival("/a", 0),
+            ending(at(0)),
+            StatusCode::NOT_FOUND,
+            &Answerer::Unrouted,
+        );
+        record_paths(&requests, &["/b"]);
+
+        let filtered = list(
+            &requests,
+            &Map::from_iter([
+                ("after".to_owned(), json!(0)),
+                ("status".to_owned(), json!(200)),
+            ]),
+        );
+
+        let shown: Vec<(&Value, &Value)> = filtered
+            .iter()
+            .map(|entry| (&entry["sequence"], &entry["path"]))
+            .collect();
+        assert_eq!(
+            shown,
+            [(&json!(2), &json!("/b"))],
+            "1 is in the log, so leaving it out mustn't end the page before 2"
+        );
+    }
+
+    #[test]
+    fn after_passes_a_request_not_yet_published_once_a_newer_one_takes_its_slot() {
+        let requests = Requests::new(2);
+        record_paths(&requests, &["/a"]);
+        let _lost = requests.reserve();
+        assert_eq!(page(&requests, 0, None), [1]);
+
+        record_paths(&requests, &["/c", "/d"]);
+
+        assert_eq!(page(&requests, 0, None), [3, 4], "2 can't be published now");
     }
 
     #[test]
