@@ -125,7 +125,7 @@ test("reviewer writes are stateful, scoped and reject invalid batches without pa
   const otherProject = await createProject(core, "Independent reviews");
   for (const [project, repository, number] of [
     [otherProject, repositoryId, 42],
-    [projectId, "20000000-0000-4000-8000-000000000002", 42],
+    [projectId, "20000000-0000-4000-8000-000000000002", 44],
     [projectId, repositoryId, 43],
   ]) {
     const scenario = structuredClone(fixture);
