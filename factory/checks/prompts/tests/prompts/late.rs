@@ -1,6 +1,107 @@
 //! Build, evaluation, acceptance, and published outputs: what the last four steps must show.
-use crate::support::{Tree, fixture, scenario};
-use serde_json::json;
+use crate::support::{CONTRACT, Checked, Tree, fixture, scenario};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    path::Path,
+    time::{Duration, SystemTime},
+};
+
+/// When the attempt under check began, and file times either side of it, in seconds.
+const STARTED: u64 = 1_000_000;
+const DURING: u64 = STARTED + 60;
+const BEFORE: u64 = STARTED - 60;
+
+const EVIDENCE: &str = "runs/r1/evidence/check-and-repair";
+
+/// Writes `cited`, a path relative to the state directory, last modified at `seconds`.
+fn retain(tree: &Tree, cited: &str, text: &str, seconds: u64) {
+    let path = tree.root.join("state").join(cited);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+/// Checks `evaluation` as the runner does in run `r1`: the attempt's prompt is written when it
+/// begins, and `record` cites it.
+fn check_in_run(tree: &Tree, evaluation: &Value, record: &Value) -> Checked {
+    retain(tree, "runs/r1/record/1.json", &record.to_string(), STARTED);
+    retain(tree, PROMPT, "Check and repair", STARTED);
+    let retained = tree.root.join("state").join(Path::new(OUTPUT));
+    tree.check_retained(CONTRACT, "check-and-repair", evaluation, &retained)
+}
+
+const PROMPT: &str = "runs/r1/dispatch/check-and-repair/1/prompt.md";
+const OUTPUT: &str = "runs/r1/steps/check-and-repair/1";
+
+fn pending() -> Value {
+    json!({ "pending": { "step": "check-and-repair", "prompt": PROMPT }, "results": [] })
+}
+
+/// The fixture evaluation citing this run's files, each last modified at `seconds`.
+fn evaluated(tree: &Tree, seconds: u64) -> Value {
+    let mut evaluation = fixture("check-and-repair");
+    for entry in evaluation["scenarios"].as_array_mut().unwrap() {
+        let cited = format!("{EVIDENCE}/{}.json", entry["id"].as_str().unwrap());
+        retain(tree, &cited, "{}", seconds);
+        entry["artifact"] = json!(cited);
+    }
+    let log = format!("{EVIDENCE}/package.log");
+    retain(tree, &log, "built", seconds);
+    evaluation["package"]["record"] = json!(log);
+    evaluation
+}
+
+/// An agent that ran nothing still reports passes and cites evaluation files it never wrote,
+/// with no record of a package run of its own.
+pub(crate) fn hollow_evaluation_is_named() {
+    let tree = Tree::new("hollow");
+    let mut hollow = fixture("check-and-repair");
+    hollow["package"].as_object_mut().unwrap().remove("record");
+    let refused = check_in_run(&tree, &hollow, &pending());
+    refused.names(
+        "check-and-repair: evaluation-file-missing: rg-create-or-update: \
+         runs/check/evaluation/rg-create-or-update.json",
+    );
+    refused.names("check-and-repair: package-record-missing: ");
+
+    // A file another run wrote is not this run's evaluation.
+    let mut borrowed = evaluated(&tree, DURING);
+    let other = "runs/r0/evidence/check-and-repair/rg-delete.json";
+    retain(&tree, other, "{}", DURING);
+    scenario(&mut borrowed, "rg-delete")["artifact"] = json!(other);
+    check_in_run(&tree, &borrowed, &pending()).names(&format!(
+        "check-and-repair: evaluation-file-missing: rg-delete: {other}"
+    ));
+}
+
+/// Files written before the attempt began are from an earlier attempt or step.
+pub(crate) fn evaluation_from_before_the_attempt_is_named() {
+    let tree = Tree::new("earlier");
+    let stale = evaluated(&tree, BEFORE);
+    let refused = check_in_run(&tree, &stale, &pending());
+    refused.names(&format!(
+        "check-and-repair: evaluation-file-stale: rg-delete: {EVIDENCE}/rg-delete.json"
+    ));
+    refused.names(&format!(
+        "check-and-repair: package-record-stale: {EVIDENCE}/package.log"
+    ));
+}
+
+/// Files the attempt wrote pass, both while the attempt is pending and when the runner checks
+/// its kept result again.
+pub(crate) fn evaluation_written_in_the_attempt_passes() {
+    let tree = Tree::new("written");
+    let evaluation = evaluated(&tree, DURING);
+    check_in_run(&tree, &evaluation, &pending()).passes("check-and-repair");
+    let recorded = json!({ "results": [{ "output": OUTPUT, "prompt": PROMPT }] });
+    check_in_run(&tree, &evaluation, &recorded).passes("check-and-repair");
+}
 
 pub(crate) fn build_never_changes_an_expectation() {
     let tree = Tree::new("expectation");

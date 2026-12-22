@@ -583,6 +583,23 @@ impl Tree {
     pub(crate) fn check(&self, step: &str, output: &Value) -> Checked {
         self.check_with(step, output, &[])
     }
+
+    /// Checks `output` under `contract` where a runner keeps it, at `retained`.
+    pub(crate) fn check_retained(
+        &self,
+        contract: &str,
+        step: &str,
+        output: &Value,
+        retained: &Path,
+    ) -> Checked {
+        fs::create_dir_all(retained.parent().unwrap()).unwrap();
+        fs::write(retained, output.to_string()).unwrap();
+        let mut args = self.step_args(Some(contract), step, output, &[], &[]);
+        let at = args.iter().position(|arg| arg == "--output").unwrap();
+        args[at + 1] = retained.display().to_string();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.prompts_env(&args, &[])
+    }
 }
 
 /// Copies the directory `from` and everything under it to `to`.
