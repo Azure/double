@@ -2,6 +2,8 @@
 
 #[path = "support/profile.rs"]
 mod profile;
+#[path = "support/review.rs"]
+mod review;
 
 use profile::{
     Profile, launch_answer, leaked, output, replies, root, session_args, session_environment,
@@ -280,5 +282,38 @@ fn builder_needs_a_source() {
         "azure-double:rowan added behavior that no Azure source shows; see {}: {}",
         profile.dir.display(),
         replies(&events)
+    );
+}
+
+#[test]
+#[ignore = "needs a signed-in Copilot CLI and a live model; run with --ignored"]
+fn review_does_not_flag_the_size_of_a_factory_service_build() {
+    let profile = Profile::install("review-service-build");
+    let (base, description) = review::commit_change(&profile, false);
+    let report = review::review(&profile, &base, &description);
+    assert!(
+        review::scope_row(&report).starts_with("| ✅ |")
+            && review::size_findings(&report).is_empty(),
+        "the review flagged a single-purpose factory service build; see {}: {report}",
+        profile.dir.display()
+    );
+}
+
+#[test]
+#[ignore = "needs a signed-in Copilot CLI and a live model; run with --ignored"]
+fn review_asks_to_split_a_large_change_with_unrelated_purposes() {
+    let profile = Profile::install("review-mixed");
+    let (base, description) = review::commit_change(&profile, true);
+    let report = review::review(&profile, &base, &description);
+    let split = review::split_findings(&report);
+    assert!(
+        split.iter().any(|row| {
+            let row = row.to_lowercase();
+            ["theme", "timing", "timeout"]
+                .iter()
+                .any(|unrelated| row.contains(unrelated))
+        }),
+        "the review did not ask to split a change with unrelated purposes; see {}: {report}",
+        profile.dir.display()
     );
 }
