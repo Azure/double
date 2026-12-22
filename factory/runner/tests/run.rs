@@ -1094,6 +1094,95 @@ fn start_keeps_each_called_workflow_with_its_inputs_and_checks() {
     assert_eq!(said.trim(), "input `notes` changed");
 }
 
+/// A run whose first step is a call step, and whose called start step also completes that
+/// workflow, can stop after that step passes and before the call step takes its output. A
+/// changed input supplied then starts a new walk, so `next` runs the called step again on the
+/// new input instead of returning the output of the old one.
+#[test]
+fn a_changed_input_after_a_stop_runs_the_called_step_again() {
+    let s = Scratch::new("returned-changed");
+    let (head, call) = CALLER.split_once("  - id: prepare").unwrap();
+    let call = &call[call.find("  - id: call").unwrap()..];
+    let caller = format!("{head}{call}")
+        .replace("start: prepare", "start: call")
+        .replace("    inputs: [prepare]\n", "    inputs: [scope]\n");
+    let workflow = CHECKING
+        .replace("[prepare, notes]", "[scope, notes]")
+        .replace("VALIDATION", r#"[git, hash-object, "{output}"]"#);
+    fs::write(s.work.join("caller.yaml"), caller).unwrap();
+    fs::write(s.work.join("checking.yaml"), workflow).unwrap();
+    let notes = s.root.join("notes.txt");
+    fs::write(&notes, "notes\n").unwrap();
+    let state = s.state.to_str().unwrap();
+    let notes_input = format!("notes={}", notes.display());
+    let out = s.runner(&[
+        "start",
+        "--state",
+        state,
+        "--run",
+        "r",
+        "--workflow",
+        "caller.yaml",
+        "--budget",
+        "9",
+        "--input",
+        "scope=scope.txt",
+        "--input",
+        &notes_input,
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(s.next("r")["step"], "call/review");
+    let output = s.root.join("review-output.json");
+    fs::write(&output, "{\"scenarios\": 1}\n").unwrap();
+    let output = output.to_str().unwrap();
+    s.ok(
+        "r",
+        "submit",
+        &["--step", "call/review", "--output", output, "--spent", "1"],
+    );
+    assert_eq!(s.next("r"), Value::String("run `r` is complete".into()));
+
+    // Stop the run where `call/review` has reached `complete` and `call` has no result yet.
+    let records = s.state.join("runs/r/record");
+    let mut versions: Vec<(u64, PathBuf)> = fs::read_dir(&records)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (
+                path.file_stem().unwrap().to_str().unwrap().parse().unwrap(),
+                path,
+            )
+        })
+        .collect();
+    versions.sort();
+    let stopped = versions
+        .iter()
+        .rposition(|(_, path)| {
+            let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            let moved = record["transitions"].as_array().unwrap().last();
+            record["current"] == "call/review"
+                && moved.is_some_and(|moved| {
+                    moved["from"] == "call/review" && moved["to"] == "complete"
+                })
+        })
+        .expect("no saved record between the called step and its call step");
+    for (_, path) in &versions[stopped + 1..] {
+        fs::remove_file(path).unwrap();
+    }
+
+    fs::write(&notes, "more notes\n").unwrap();
+    let said = s.ok("r", "supply", &["--input", &notes_input]);
+    assert_eq!(said.trim(), "input `notes` changed");
+    let work = s.next("r");
+    assert_eq!(work["step"], "call/review", "{work}");
+    let cited = work["inputs"]["notes"].as_str().unwrap_or_default();
+    assert!(cited.ends_with("inputs/notes/2"), "{work}");
+}
+
 /// `start` refuses a call step whose names would cite two files: one that derives a name its
 /// workflow doesn't take, and one that passes an input a workflow it calls takes from the run.
 /// Each refusal leaves no run behind.
