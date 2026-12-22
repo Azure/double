@@ -43,9 +43,10 @@ pub(crate) struct Step {
     /// itself, so a step that runs again can compare its new output with the one it replaces.
     #[serde(default)]
     pub(crate) reads_own_output: bool,
-    /// A check that exits with status 3 after the attempt moved `HEAD` asks the step once more
-    /// for the result that describes the commit, instead of taking the failure transition and
-    /// counting the attempt. Only an agent step may opt in.
+    /// A check that exits with status 3 after `HEAD` moved, in this attempt or since the first
+    /// attempt on the same inputs, asks the step once more for the result that describes the
+    /// commit, instead of taking the failure transition and counting the attempt. A commit is
+    /// asked about only once. Only an agent step may opt in.
     #[serde(default)]
     pub(crate) ask_again_after_commit: bool,
     /// On a call step, inputs of the called workflow that the runner derives from a value in one

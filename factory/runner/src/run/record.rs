@@ -316,11 +316,19 @@ pub(crate) struct StepResult {
     /// numbered and charged, but it doesn't count toward the step's attempt limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) interrupted: bool,
-    /// The attempt committed work, and its check failed only because the output left out a list
-    /// that describes that work, so the step was asked once more for the list. It is numbered
-    /// and charged, but it doesn't count toward the step's attempt limit.
+    /// The step's work was committed, and the attempt's check failed only because the output
+    /// left out a list that describes that work, so the step was asked once more for the list.
+    /// It is numbered and charged, but it doesn't count toward the step's attempt limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) asked_again: bool,
+    /// The `head` of the attempt's pending work, kept so that a later attempt on the same
+    /// inputs can tell whether the step has committed work since it first began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) head: Option<String>,
+    /// The commit the step was asked to describe, set with `asked_again`, so that the step
+    /// isn't asked about that commit again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) asked_about: Option<String>,
     /// Set when `revalidate` turned this passing result into a failing one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) revalidated: Option<Revalidated>,

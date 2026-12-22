@@ -1,8 +1,9 @@
-//! Asking an agent step again for a list its output left out. When an attempt of an agent step
-//! with `ask_again_after_commit` committed work and its check rejects the output only because a
-//! list that describes that work is missing, another full attempt would redo work that already
-//! stands. The step is asked once more, with a repair task that names the commit, and that
-//! attempt's output is checked as usual. Without the opt-in, status 3 is an ordinary failure.
+//! Asking an agent step again for a list its output left out. When an agent step with
+//! `ask_again_after_commit` has committed work, in this attempt or an earlier one on the same
+//! inputs, and its check rejects the output only because a list that describes that work is
+//! missing, another full attempt would redo work that already stands. The step is asked once
+//! more, with a repair task that names the commit, and that attempt's output is checked as usual.
+//! Without the opt-in, status 3 is an ordinary failure.
 use super::Run;
 use super::evidence::resolve;
 use super::process::{Ended, limit, outcome};
@@ -11,19 +12,19 @@ use crate::schema::workflow::Step;
 use std::{collections::BTreeMap, fs::File};
 
 /// The exit status with which a check says that the output it rejected leaves out only a list
-/// describing work the attempt committed. Any other failing status is an ordinary failure.
+/// describing work the step committed. Any other failing status is an ordinary failure.
 pub(super) const UNLISTED: i32 = 3;
 
 /// A failed check paired with its detail, and whether the check exited `UNLISTED`.
 type Validated = (Option<(Vec<String>, String)>, bool);
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
-/// commit the attempt left.
+/// commit that holds the step's work.
 pub(super) fn expected(program: &[String], asked: Option<&str>) -> String {
     let expected = format!("`{}` exits with status 0", program.join(" "));
     match asked {
         Some(head) => format!(
-            "{expected}. The attempt's commits stand at `{head}` and its check found only a list \
+            "{expected}. The step's commits stand at `{head}` and its check found only a list \
              missing, so the step is asked once for the result that describes that commit. Leave the \
              working tree and that commit unchanged, make no new commit, and return the complete \
              result for that commit"
@@ -81,14 +82,28 @@ impl Run {
     }
 
     /// The commit the step is asked to describe when the check of `pending` exited `UNLISTED`:
-    /// the step opts in with `ask_again_after_commit`, so its attempt recorded the `HEAD` it
-    /// began at, `HEAD` moved since, so the attempt committed work, and the attempt doesn't itself
-    /// answer an ask. `None` otherwise, and the failure counts as any other.
+    /// the step opts in with `ask_again_after_commit`, so its attempts recorded the `HEAD` they
+    /// began at, `HEAD` has moved since the first of them on the same inputs, so the step's work
+    /// is committed, no earlier result of the step was asked about the commit `HEAD` names, and
+    /// this attempt doesn't itself answer an ask. `None` otherwise, and the failure counts as
+    /// any other.
     pub(super) fn ask_again(&self, pending: &Pending, unlisted: bool) -> Option<String> {
-        let began = pending
+        let current = pending
             .head
             .as_deref()
             .filter(|_| unlisted && !pending.answers)?;
-        self.head().filter(|now| now != began)
+        let first = self
+            .record
+            .results
+            .iter()
+            .filter(|result| result.step == pending.step && result.inputs == pending.inputs)
+            .find_map(|result| result.head.as_deref())
+            .unwrap_or(current);
+        let asked = |now: &String| {
+            self.record.results.iter().any(|result| {
+                result.step == pending.step && result.asked_about.as_ref() == Some(now)
+            })
+        };
+        self.head().filter(|now| now != first && !asked(now))
     }
 }
