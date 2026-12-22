@@ -284,6 +284,22 @@ impl Authorizer for NoWidgetRole {
     }
 }
 
+/// Lets each request through as [`LetsRefusalsThrough`] does, and sends the action and scope of
+/// each widget decision to the test.
+#[derive(Debug)]
+struct SendsScopes(mpsc::Sender<(String, String)>);
+
+impl Authorizer for SendsScopes {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        if ask.action.starts_with("Microsoft.Example/widgets/") {
+            self.0
+                .send((ask.action.to_owned(), ask.scope.to_owned()))
+                .expect("the test receives each scope");
+        }
+        LetsRefusalsThrough.decide(ask)
+    }
+}
+
 /// The running server, the widget type it serves, and the service clock that the server and its
 /// Resource Manager read.
 struct Server {
@@ -651,6 +667,32 @@ fn authorization_comes_before_the_scope_and_reveals_nothing_about_it() {
     assert_eq!(unknown.status, 404, "{}", unknown.body);
     assert_eq!(unknown.json()["error"]["code"], "SubscriptionNotFound");
     assert_eq!(allowed.handled(), 0);
+}
+
+/// The authorization point decides a widget's action on the resource ID Resource Manager builds
+/// from the route's template, for a request from a listener and a dispatched one alike: the
+/// template's literal segments in their own case, and each captured segment percent-decoded, not
+/// the path as sent.
+#[test]
+fn the_authorization_point_receives_the_resource_id_not_the_path_as_sent() {
+    let (sender, scopes) = mpsc::channel();
+    let server = Server::start(Arc::new(SendsScopes(sender)));
+    server.create_group("My%28Group%29");
+    let sent = format!(
+        "/SUBSCRIPTIONS/{SUBSCRIPTION}/RESOURCEGROUPS/My%28Group%29/PROVIDERS/MICROSOFT.EXAMPLE/WIDGETS/w%31?api-version={WIDGET_VERSION}"
+    );
+
+    let listened = server.send("GET", &sent, "");
+    let dispatched = server.dispatch("GET", &sent, "", None);
+
+    assert_eq!(listened.status, 200, "{}", listened.body);
+    assert_eq!(dispatched.status, 200, "{}", dispatched.body);
+    let id = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/My(Group)/providers/Microsoft.Example/widgets/w1"
+    );
+    let read = ("Microsoft.Example/widgets/read".to_owned(), id);
+    let asked: Vec<_> = scopes.try_iter().collect();
+    assert_eq!(asked, [read.clone(), read]);
 }
 
 /// Without the Resource Manager service, a route that declares access gets Azure Double's `501`
