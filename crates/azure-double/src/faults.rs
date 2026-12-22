@@ -26,8 +26,8 @@
 //!
 //! A rule matches the host of the listener a request arrives on, not how it arrives, so it answers
 //! on a plain HTTP listener and an HTTPS listener alike. A rule for `resourceManager` also matches
-//! each request a provider dispatches through Resource Manager in-process, such as a deployment's
-//! resource writes.
+//! each request a provider dispatches through Resource Manager in-process, through
+//! `call.resource_manager`.
 //!
 //! [`Faults`] is a provider like any other: an executable opts into it with
 //! [`Faults::declaration`], and only then does it serve the `azure-double fault`
@@ -150,14 +150,14 @@ const COUNT: Field = Field {
     name: "count",
     kind: Kind::Integer,
     required: true,
-    summary: "How many matching requests the rule answers.",
+    summary: "How many matching requests the rule answers or holds.",
 };
 
 const REMAINING: Field = Field {
     name: "remaining",
     kind: Kind::Integer,
     required: true,
-    summary: "How many more matching requests the rule answers.",
+    summary: "How many more matching requests the rule answers or holds.",
 };
 
 const RETRY_AFTER_SECONDS: Field = Field {
@@ -455,7 +455,7 @@ impl Provider for Faults {
             },
             Operation {
                 id: SHOW,
-                summary: "Show one fault rule and how many more requests it answers.",
+                summary: "Show one fault rule and how many more requests it answers or holds.",
                 noun: "fault",
                 verb: "show",
                 method: Method::GET,

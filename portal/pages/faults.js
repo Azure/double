@@ -1,8 +1,8 @@
 // The Faults page: rules that make a service answer the next matching requests with an error, such
 // as Microsoft Graph's 429 Too Many Requests, or hold them for a delay before the service answers
 // as usual. Every action runs a declared fault operation,
-// and the form shows the command that makes the same change. A refused request changes a rule's
-// version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
+// and the form shows the command that makes the same change. A request the rule answers or holds
+// changes its version, so Edit and Delete read the rule again first. Edit fills in every input the rule has,
 // so saving keeps what the form doesn't change. A rule whose JSON holds an integer outside the safe
 // range still lists and deletes, because neither shows nor sends that value, but Edit refuses it so
 // saving can't round it.

@@ -326,7 +326,7 @@ etag       "1"
 
 The next 3 resource `PUT` requests on the Resource Manager listener each wait 1.5 seconds and then get the answer they would have got without the rule. Requests the rule holds at the same time wait side by side, so two such requests sent together both finish after about 1.5 seconds, not 3. Requests that don't match never wait.
 
-The rule also holds a write that a service sends to another service's Resource Manager route in-process, as a template deployment sends each of its resources, because that write passes the same fault rules as a request on the listener ([provider dispatch](providers.md#call-a-resource-manager-route)). So a test can give each resource a known creation time and check that resources without a `dependsOn` between them are created at the same time, and that a resource is created only after the resources it depends on.
+The rule also holds a request that a provider sends to a Resource Manager route in-process through `call.resource_manager`, because that request passes the same fault rules as a request on the listener ([provider dispatch](providers.md#call-a-resource-manager-route)). Requests held this way also wait side by side, so a test that records when each write starts and finishes can check that independent writes overlap and that a write sent only after another finishes waits for it.
 
 The delay is real time on the host, not [service time](#service-time), so it doesn't change when the service clock is stopped. A rule with a delay can't name any part of an answer, and `fault set` refuses one that does:
 
@@ -335,7 +335,9 @@ $ azure-double fault set --name slow-busy --host resourceManager --path '/subscr
 InvalidInput: A rule either holds requests for a latency or answers them with an error, so it can't name --latency-ms with --status. Leave out --status to hold the requests and let the routes answer, or leave out --latency-ms to answer with an error.
 ```
 
-When a delay rule and an error rule both match a request, the request waits and then gets the error.
+When a delay rule and an error rule both match a request, each spends one of its count: the request waits and then gets the error.
+
+A held request appears in the [request log](#request-log) like any other request: under the route that answered it, without the rule's name, and with a `durationMs` that includes the delay. A client that gives up during the hold leaves no entry, but the request still spends one of the rule's count.
 
 ### Choose the requests
 
@@ -345,7 +347,7 @@ A rule also answers a route that no provider serves, so a test can fake an error
 
 ### Watch and change rules
 
-`azure-double fault show` and `fault list` show each rule's `remaining` count. Each answered request lowers it, which also changes the rule's etag, so read a rule again before you change or delete it. When requests race for a rule's last answers, exactly `count` of them get the error. Changing a rule with `fault set --if-match` starts its count again.
+`azure-double fault show` and `fault list` show each rule's `remaining` count. Each request the rule answers or holds lowers it, which also changes the rule's etag, so read a rule again before you change or delete it. When requests race for a rule's last count, exactly `count` of them get the error or the delay. Changing a rule with `fault set --if-match` starts its count again.
 
 ```console
 $ azure-double fault list

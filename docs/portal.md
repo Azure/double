@@ -195,9 +195,9 @@ The **Faults** page sets rules that make a listener answer the next matching req
 1. **Set a rule** holds the rule's fields.
 2. **Command** shows the `azure-double fault set` command that saves the same rule.
 3. **Save rule** creates the rule, or replaces it when **Version (if-match)** is filled in.
-4. **Requests left** counts down as the listener refuses matching requests.
+4. **Requests left** counts down as the listener answers or holds matching requests.
 
-Each refused or held request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, or the delay, such as **Delay 1500 ms**, for a rule that slows requests down, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every refused request changes the rule's version.
+Each refused or held request lowers **Requests left**. When it reaches 0, matching requests go through again. Select **Refresh** to see the current count. **Answer** shows the status the rule answers with, or the delay, such as **Delay 1500 ms**, for a rule that slows requests down, and **Retry after** shows **None** for a rule without a `Retry-After` header. **Edit** reads the rule as it is now and fills in every field, including those set by a command, and **Save rule** then replaces the rule and resets its count. **Delete** reads the rule and deletes it. Both read first because every request the rule answers or holds changes its version.
 
 **Command** shows each answer header as its own `--header name=value`, which is what `azure-double fault set` takes.
 
