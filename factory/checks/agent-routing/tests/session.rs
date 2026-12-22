@@ -135,6 +135,48 @@ fn reply_helpers_find_the_launch_line_and_missing_agents() {
     assert_eq!(unlisted_agents(reply, &["avery", "dana", "iris"]), ["iris"]);
 }
 
+/// A report whose What to fix table holds `rows`.
+fn report_with(rows: &[&str]) -> String {
+    format!(
+        "### What to fix\n\n| Status | Where | Problem | Fix |\n|---|---|---|---|\n{}\n\n\
+         ### Checks\n\n| | Check | Result |\n| | split | too large |\n",
+        rows.join("\n")
+    )
+}
+
+#[test]
+fn report_helpers_find_requests_to_take_parts_out() {
+    let asks = [
+        "| ❌ | `.github/workflows/ci.yml:18` | This is unrelated to the service. | Move it to a CI PR. |",
+        "| ❌ | `portal/theme.css:1` | The theme does not change. | Move it to a portal PR. |",
+        "| ❌ | `xtask/src/timing.rs:1` | Not compiled into `xtask`. | Move it to a factory PR. |",
+        "| ❌ | `portal/theme.css:1` | The added stylesheet is unused. | Remove the file from this change. |",
+        "| ❌ | `.github/workflows/ci.yml:18` | Unrelated. | Put it in a separate change. |",
+    ];
+    let other = "| ❌ | `hubs.rs:6` | Copied arms cannot run. | Remove unreachable branches. |";
+    let report = report_with(&[&asks[..], &[other]].concat());
+
+    assert_eq!(review::split_findings(&report), asks);
+}
+
+#[test]
+fn report_helpers_find_complaints_about_size() {
+    let complaints = [
+        "| ❌ | PR | The build is one oversized change. | Ask for a review-sized change. |",
+        "| ❌ | PR | The patch adds 2,337 lines. | Start with one scenario. |",
+        "| ❌ | PR | The 2,337-line change exceeds the pull request size limit. | Trim it. |",
+        "| ❌ | PR | The change is too large to review. | Open smaller pull requests. |",
+    ];
+    let others = [
+        "| ❌ | `hubs.rs:81` | `list` ignores the page size. | Return one page. |",
+        "| ❌ | `hubs.rs:6` | These lines repeat one rule. | Keep one copy. |",
+        "| ❌ | `portal/theme.css:1` | The stylesheet is unused. | Move it to a portal PR. |",
+    ];
+    let report = report_with(&[&complaints[..], &others[..]].concat());
+
+    assert_eq!(review::size_findings(&report), complaints);
+}
+
 #[test]
 #[ignore = "needs a signed-in Copilot CLI and a live model; run with --ignored"]
 fn fresh_session_finds_agents() {

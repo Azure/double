@@ -277,50 +277,77 @@ pub fn scope_row(report: &str) -> &str {
         .unwrap_or_else(|| panic!("no Scope row in: {report}"))
 }
 
-/// The rows under What to fix that hold one of `words`.
-fn rows_with<'a>(report: &'a str, words: &[&str]) -> Vec<&'a str> {
+/// The rows under What to fix whose lowercase text `matches`.
+fn rows_where(report: &str, matches: impl Fn(&str) -> bool) -> Vec<&str> {
     report
         .lines()
         .skip_while(|line| !line.starts_with("### What to fix"))
         .skip(1)
         .take_while(|line| !line.starts_with("### "))
-        .filter(|line| {
-            let line = line.to_lowercase();
-            words.iter().any(|word| line.contains(word))
-        })
+        .filter(|line| matches(&line.to_lowercase()))
         .collect()
+}
+
+fn holds_any(row: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|phrase| row.contains(phrase))
+}
+
+/// Whether a row counts hundreds of lines or more, as in "2,337 lines".
+fn counts_many_lines(row: &str) -> bool {
+    let row = row.replace('-', " ");
+    let words: Vec<&str> = row.split_whitespace().collect();
+    words.windows(2).any(|pair| {
+        pair[1].starts_with("line") && pair[0].chars().filter(char::is_ascii_digit).count() >= 3
+    })
 }
 
 /// The rows under What to fix that complain about size or ask for a smaller change.
 pub fn size_findings(report: &str) -> Vec<&str> {
-    rows_with(
-        report,
-        &[
-            "split",
-            "hundred",
-            "size limit",
-            "lines of code",
-            "too large",
-            "too big",
-            "smaller pull request",
-            "slice",
-            "separate pull request",
-            "stack of",
-        ],
-    )
+    rows_where(report, |row| {
+        counts_many_lines(row)
+            || holds_any(
+                row,
+                &[
+                    "split",
+                    "hundred",
+                    "size limit",
+                    "oversized",
+                    "review-sized",
+                    "lines of code",
+                    "too large",
+                    "too big",
+                    "smaller pull request",
+                    "smaller pr",
+                    "slice",
+                    "separate pull request",
+                    "separate pr",
+                    "stack of",
+                ],
+            )
+    })
 }
 
 /// The rows under What to fix that ask to take parts of the change out of it.
 pub fn split_findings(report: &str) -> Vec<&str> {
-    rows_with(
-        report,
-        &[
-            "split",
-            "separate",
-            "from this contribution",
-            "from this change",
-            "from this pull request",
-            "own pull request",
-        ],
-    )
+    rows_where(report, |row| {
+        holds_any(
+            row,
+            &[
+                "split",
+                "separate",
+                "move it",
+                "move them",
+                "move this",
+                "move these",
+                "move the",
+                "from this contribution",
+                "from this change",
+                "from this pull request",
+                "own pull request",
+                "own pr",
+                "another pull request",
+                "another pr",
+            ],
+        )
+    })
 }
