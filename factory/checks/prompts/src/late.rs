@@ -237,15 +237,39 @@ pub(crate) fn evaluate(evaluation: &Value, scenarios: Option<&Value>) -> Vec<Def
         }
     }
     if let Some(scenarios) = scenarios {
-        let written = scenarios.to_string();
         for generated in items(evaluation, "generated") {
             let value = text(generated, "value");
-            if !value.is_empty() && written.contains(value) {
+            if !value.is_empty() && seen(scenarios, value) {
                 defects.push(defect("generated-value-seen", value));
             }
         }
     }
     defects
+}
+
+/// Whether a string or number field of `document` holds the generated `value`: the field equals
+/// it, or holds it as a whole token, with no letter or digit on either side. So a value copied
+/// into a message is seen, and `18` inside the identifier `0B18` isn't.
+///
+/// The rule misses a copy that touches a letter or digit: `18ms`, `vault7f3` after the percent
+/// escape in `%3Dvault7f3`, or a value ending in punctuation that the text extends, such as
+/// `https://x.test/` in `https://x.test/secrets`.
+fn seen(document: &Value, value: &str) -> bool {
+    let holds = |field: &str| {
+        field.char_indices().any(|(start, _)| {
+            field[start..].strip_prefix(value).is_some_and(|after| {
+                !field[..start].ends_with(char::is_alphanumeric)
+                    && !after.starts_with(char::is_alphanumeric)
+            })
+        })
+    };
+    match document {
+        Value::String(field) => holds(field),
+        Value::Number(field) => holds(&field.to_string()),
+        Value::Array(entries) => entries.iter().any(|entry| seen(entry, value)),
+        Value::Object(fields) => fields.values().any(|field| seen(field, value)),
+        Value::Null | Value::Bool(_) => false,
+    }
 }
 
 /// An image digest without its `sha256:` prefix.
