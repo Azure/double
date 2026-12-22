@@ -176,7 +176,7 @@ impl Served {
             discard(request.into_body()).await;
             return (metadata_header_missing(), Answerer::MetadataHeader);
         }
-        let (provider, id, params) =
+        let (provider, id, template, params) =
             match self
                 .dispatcher
                 .routes
@@ -185,8 +185,9 @@ impl Served {
                 Found::Route {
                     provider,
                     id,
+                    template,
                     params,
-                } => (provider, id, params),
+                } => (provider, id, template, params),
                 Found::OtherMethods(methods) => {
                     let response = answer_unread(request, full(method_not_allowed(&methods))).await;
                     return (response, Answerer::Unrouted);
@@ -231,7 +232,7 @@ impl Served {
         let dispatcher = Arc::clone(&self.dispatcher);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
-        let run = move || dispatcher.call(&*provider, id, &params, &request, None);
+        let run = move || dispatcher.call(&*provider, id, template, &params, &request, None);
         let handled = tokio::task::spawn_blocking(run).await;
         let response = match handled {
             Ok(response) => response.map(Full::new),

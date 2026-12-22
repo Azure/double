@@ -1323,7 +1323,14 @@ mod publish {
             let Some(access) = provider.access(route) else {
                 return provider.handle(&call);
             };
-            match self.arm.admission().admit(&call, &access, Some(caller())) {
+            let template = provider
+                .routes()
+                .into_iter()
+                .find(|declared| declared.id == route)
+                .expect("the provider declares the route")
+                .path;
+            let admission = self.arm.admission();
+            match admission.admit(&call, &access, template, Some(caller())) {
                 Ok(principal) => provider.handle(&call.with_admitted(principal)),
                 Err(refused) => refused,
             }
