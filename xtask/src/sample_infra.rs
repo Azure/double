@@ -4,6 +4,11 @@
 //! declares, and fails on one that Azure Double's Resource Manager doesn't serve, so a sample's
 //! infrastructure never names something that the emulator would refuse.
 //!
+//! The factory's app inventory, in `factory/runner`, compiles Bicep too, but the two differ on
+//! purpose. It accepts warnings and keeps the compiler's text out of its errors, and this check
+//! fails on a warning and prints it. Its example also records Bicep 0.24.24, which has no types
+//! for the API versions that Azure Double serves.
+//!
 //! Azure Double serves no deployments, so a module's deployment is the one thing that the check
 //! allows without a served version. It's the gap that [`DEPLOYMENT`] records.
 
@@ -65,6 +70,7 @@ fn compile(bicep: &OsString, file: &Path) -> Result<Value, Box<dyn Error>> {
         .arg("build")
         .arg(file)
         .args(["--stdout", "--no-restore"])
+        .env("BICEP_TELEMETRY_OPTOUT", "1")
         .output()
         .map_err(|error| {
             format!(
@@ -260,6 +266,41 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("Warning BCP081"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_compiler_receives_the_telemetry_opt_out() {
+        let directory = Scratch::new("telemetry");
+        let script = directory.0.join("bicep");
+        crate::executable::write_executable(
+            &script,
+            "#!/bin/sh\necho \"opt out: $BICEP_TELEMETRY_OPTOUT\" >&2\n",
+        );
+        let error = check(&script.into_os_string(), Path::new("main.bicep"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("opt out: 1"), "{error}");
+    }
+
+    /// Runs the test above again in a process whose caller left telemetry on, so that it can't
+    /// pass on a value that it inherited.
+    #[cfg(unix)]
+    #[test]
+    fn the_telemetry_opt_out_overrides_the_callers_setting() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sample_infra::tests::the_compiler_receives_the_telemetry_opt_out",
+            ])
+            .env("BICEP_TELEMETRY_OPTOUT", "0")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("1 passed"),
+            "{report}"
+        );
     }
 
     #[cfg(unix)]
