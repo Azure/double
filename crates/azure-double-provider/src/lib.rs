@@ -43,6 +43,17 @@ pub use management::{
 pub use resource_manager::{ADMISSION, Access, Admission, Dispatch, ResourceManager, Unreachable};
 pub use trust::TrustError;
 
+/// The largest request body, in bytes, that a route or a management operation receives, unless its
+/// provider declares a larger one with [`Provider::body_limit`]. A larger body gets 413.
+///
+/// The limit only bounds the memory a request can take. It is above the request sizes that
+/// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
+/// so a provider receives those requests and answers an oversized one with its service's own
+/// error. Azure Resource Manager accepts a template and a parameter file of up to 4 MB each, which
+/// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
+/// to 4 MB.
+pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
+
 /// A request whose body the server has read in full.
 pub type Request = http::Request<Bytes>;
 
@@ -63,6 +74,14 @@ pub trait Provider: Send + Sync {
     /// passes. The default declares none, so each route keeps its own checks.
     fn access(&self, _route: &str) -> Option<Access> {
         None
+    }
+
+    /// The largest request body, in bytes, that the route or management operation receives whose
+    /// [`Route::id`] or [`Operation::id`] is `id`. A route and an operation with one id share the
+    /// answer. The server reads a body up to this size into memory, answers a larger one with 413,
+    /// and reads a value below [`BODY_LIMIT`] as [`BODY_LIMIT`], the default.
+    fn body_limit(&self, _id: &str) -> usize {
+        BODY_LIMIT
     }
 
     /// Answers a request before the server matches it to any provider's route, such as a fault

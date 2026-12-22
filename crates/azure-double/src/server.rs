@@ -44,7 +44,6 @@ mod stop;
 
 use azure_double_provider::authority::{normalize_name, target_name};
 use hosts::{choose, refused_by};
-pub(crate) use respond::BODY_LIMIT;
 use respond::Served;
 use routes::Routes;
 use stop::Stop;

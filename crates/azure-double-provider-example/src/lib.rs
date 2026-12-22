@@ -40,7 +40,7 @@ use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::{
-    APP_SERVICE_TOKEN_PATH, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
+    APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Bytes, Call, CommandGroup, Host, IMDS_TOKEN_PATH, Manage,
     ManagementError, Operation, Provider, Reply, Response, Route, usage_error,
 };
 use azure_double_state::Store;
@@ -54,6 +54,9 @@ mod token;
 
 const ECHO_WORD: &str = "echo-word";
 const ECHO_BODY: &str = "echo-body";
+const ECHO_LARGE_BODY: &str = "echo-large-body";
+/// The body limit of the route and the management operation that declare a larger one.
+const LARGE_BODY_LIMIT: usize = 2 * BODY_LIMIT;
 const ITEM_GET: &str = "item-get";
 const ITEM_PUT: &str = "item-put";
 const ORIGINS: &str = "origins";
@@ -142,6 +145,12 @@ impl Provider for Example {
                 "/example/v1.0/echo/{word}",
             ),
             (ECHO_BODY, Host::Portal, Method::POST, "/example/v1.0/echo"),
+            (
+                ECHO_LARGE_BODY,
+                Host::Portal,
+                Method::POST,
+                "/example/v1.0/large-echo",
+            ),
             (ITEM_GET, Host::Portal, Method::GET, "/example/items/{name}"),
             (ITEM_PUT, Host::Portal, Method::PUT, "/example/items/{name}"),
             (
@@ -217,7 +226,7 @@ impl Provider for Example {
                 let word = call.param("word").expect("the route captures {word}");
                 Bytes::copy_from_slice(word.as_bytes())
             }
-            ECHO_BODY => call.request.body().clone(),
+            ECHO_BODY | ECHO_LARGE_BODY => call.request.body().clone(),
             RESOURCE_GROUP | RESOURCE_GROUP_PUT => {
                 let name = call
                     .param("resourceGroupName")
@@ -252,6 +261,13 @@ impl Provider for Example {
             HeaderValue::from_static("text/plain; charset=utf-8"),
         );
         response
+    }
+
+    fn body_limit(&self, id: &str) -> usize {
+        match id {
+            ECHO_LARGE_BODY | manage::IMPORT => LARGE_BODY_LIMIT,
+            _ => BODY_LIMIT,
+        }
     }
 
     fn command_group(&self) -> Option<CommandGroup> {

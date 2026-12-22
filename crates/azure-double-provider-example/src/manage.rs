@@ -11,7 +11,8 @@ use azure_double_state::{Precondition, PreconditionFailed, Store, Version};
 const LIST: &str = "item-list";
 const SHOW: &str = "item-show";
 const SET: &str = "item-set";
-/// Shared with [`crate::Example::unversioned_operations`], which names it as keeping no version.
+/// Shared with [`crate::Example::unversioned_operations`], which names it as keeping no version,
+/// and [`crate::Example::body_limit`], which gives it a larger one.
 pub(crate) const IMPORT: &str = "item-import";
 const DELETE: &str = "item-delete";
 

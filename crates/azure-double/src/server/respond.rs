@@ -8,7 +8,9 @@ use std::sync::Arc;
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
 use azure_double_provider::authority;
-use azure_double_provider::{APP_SERVICE_TOKEN_PATH, Host, IMDS_TOKEN_PATH, Origins, Provider};
+use azure_double_provider::{
+    APP_SERVICE_TOKEN_PATH, BODY_LIMIT, Host, IMDS_TOKEN_PATH, Origins, Provider,
+};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
@@ -22,19 +24,7 @@ use crate::faults::FaultName;
 use crate::management::Catalog;
 use crate::requests::{Answerer, Arrival, CORRELATION_ID, Ending, Requests};
 
-/// The largest request body a provider or a management operation receives. A larger body gets
-/// 413.
-///
-/// The limit only bounds the memory a request can take. It is above the request sizes that
-/// Microsoft documents for Azure Resource Manager deployments and Microsoft Graph profile photos,
-/// so a provider receives those requests and answers an oversized one with its service's own
-/// error. Azure Resource Manager accepts a template and a parameter file of up to 4 MB each, which
-/// the Azure CLI sends in one deployment request, and Microsoft Graph accepts a profile photo of up
-/// to 4 MB. A route whose service accepts a larger body, such as a Microsoft Graph file upload of
-/// up to 250 MB, gets this 413 above 16 MiB.
-pub(crate) const BODY_LIMIT: usize = 16 * 1024 * 1024;
-
-/// How much more of a body over [`BODY_LIMIT`] the server reads and discards before the 413. A
+/// How much more of a body over its limit the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the
 /// connection with the body unread would reset it instead.
 const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
@@ -217,12 +207,13 @@ impl Served {
             };
         let by = Answerer::Route(id);
         let (parts, mut body) = request.into_parts();
-        if waits_to_send_too_much(&parts.headers) {
+        let limit = body_limit(&*provider, id);
+        if waits_to_send_too_much(&parts.headers, limit) {
             // Hyper asks for the body only when it is read, so answering now means the client
             // never sends it.
             return (too_large(), by);
         }
-        let body = match Limited::new(&mut body, BODY_LIMIT).collect().await {
+        let body = match Limited::new(&mut body, limit).collect().await {
             Ok(collected) => collected.to_bytes(),
             Err(error) if error.is::<LengthLimitError>() => {
                 discard(body).await;
@@ -350,15 +341,21 @@ fn carries_secret(headers: &HeaderMap, secret: Option<&str>) -> bool {
             == 0
 }
 
-/// Reports whether the request announces a body over [`BODY_LIMIT`] and waits for
+/// The largest body that `provider`'s route or management operation `id` receives: what the
+/// provider declares, and no less than [`BODY_LIMIT`].
+pub(super) fn body_limit(provider: &dyn Provider, id: &str) -> usize {
+    provider.body_limit(id).max(BODY_LIMIT)
+}
+
+/// Reports whether the request announces a body over `limit` bytes and waits for
 /// `100 Continue` before it sends it.
-pub(super) fn waits_to_send_too_much(headers: &HeaderMap) -> bool {
+pub(super) fn waits_to_send_too_much(headers: &HeaderMap, limit: usize) -> bool {
     let expects_continue = waits_to_continue(headers);
     let announced = headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
-    expects_continue && announced.is_some_and(|length| length > BODY_LIMIT as u64)
+    expects_continue && announced.is_some_and(|length| length > limit as u64)
 }
 
 /// Returns `response` for a request that no provider receives, after reading and discarding its

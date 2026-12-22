@@ -1153,6 +1153,81 @@ fn a_late_body_to_a_management_route_gets_the_error_answer() {
     assert_eq!(answers, expected);
 }
 
+/// An operation whose provider declares a 32 MiB body limit reads a body over 16 MiB and refuses
+/// one over 32 MiB, and an operation that declares none keeps the 16 MiB limit.
+#[test]
+fn only_the_operation_that_declares_a_larger_body_limit_reads_a_larger_body() {
+    const MIB: usize = 1024 * 1024;
+    let server = Server::start();
+    // Spaces after a JSON object leave its value as it is, so they set the body's size.
+    let padded = |body: &str, size: usize| format!("{body}{}", " ".repeat(size - body.len()));
+    let import = r#"{"items":{"alpha":"blue"}}"#;
+    let set = r#"{"value":"blue"}"#;
+
+    let body = padded(set, 16 * MIB + 1);
+    let answer = server.call(
+        "PUT",
+        "/api/management/example/items/beta",
+        None,
+        Some(&body),
+    );
+    assert_eq!(answer.status, 413, "{}", answer.text());
+    assert_eq!(answer.json()["error"]["code"], "TooLarge");
+    assert!(
+        answer.text().contains("larger than 16 MiB"),
+        "{}",
+        answer.text()
+    );
+
+    let body = padded(import, 32 * MIB + 1);
+    let answer = server.call("POST", "/api/management/example/items", None, Some(&body));
+    assert_eq!(answer.status, 413, "{}", answer.text());
+    assert!(
+        answer.text().contains("larger than 32 MiB"),
+        "{}",
+        answer.text()
+    );
+
+    let body = padded(import, 16 * MIB + 1);
+    let answer = server.call("POST", "/api/management/example/items", None, Some(&body));
+    assert_eq!(answer.status, 200, "{}", answer.text());
+}
+
+/// An operation that declares a larger body limit asks for an announced body up to that limit
+/// with `100 Continue`, and answers 413 to a larger one before the client sends it.
+#[test]
+fn a_larger_operation_limit_applies_to_a_client_that_waits_for_100_continue() {
+    const MIB: usize = 1024 * 1024;
+    let server = Server::start();
+    let port = server.port("portal");
+
+    for (length, expected) in [
+        (16 * MIB + 1, "HTTP/1.1 100"),
+        (32 * MIB, "HTTP/1.1 100"),
+        (32 * MIB + 1, "HTTP/1.1 413"),
+    ] {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
+        stream
+            .set_read_timeout(Some(HANG_LIMIT))
+            .expect("the timeout is valid");
+        let head = format!(
+            "POST /api/management/example/items HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Content-Type: application/json\r\nContent-Length: {length}\r\n\
+             Expect: 100-continue\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).expect("the head is sent");
+        let mut status_line = [0; 12];
+        stream
+            .read_exact(&mut status_line)
+            .expect("the listener answers before the body");
+        assert_eq!(
+            String::from_utf8_lossy(&status_line),
+            expected,
+            "{length} bytes"
+        );
+    }
+}
+
 /// Every listener listens on the loopback address only, the management API answers there, and no
 /// other address of this machine reaches it.
 #[test]
