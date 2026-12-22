@@ -21,7 +21,7 @@ test("throttle_rule_set_change_and_delete", async (t) => {
   await form.getByLabel("Name", { exact: true }).fill(RULE);
   assert.equal(await form.getByLabel("Service", { exact: true }).inputValue(), "graph");
   await form.getByLabel("Path", { exact: true }).fill("/v1.0/users/*");
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("4");
+  await form.getByLabel("Requests to match", { exact: true }).fill("4");
   await form.getByLabel("Retry after (seconds)", { exact: true }).fill("2");
   assert.equal(await form.locator("[data-command-line]").innerText(),
     `azure-double fault set --name ${RULE} --host graph --path '/v1.0/users/*' --count 4 --retry-after 2`);
@@ -48,8 +48,8 @@ test("throttle_rule_set_change_and_delete", async (t) => {
   // Each refusal changes the rule's version, so Edit reads the rule again before filling the form.
   await fetch(new URL("/v1.0/users/c0ffee", instance.graph));
   await press(page, page.getByRole("button", { name: `Edit ${RULE}` }));
-  assert.equal(await form.getByLabel("Requests to refuse", { exact: true }).inputValue(), "4");
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("2");
+  assert.equal(await form.getByLabel("Requests to match", { exact: true }).inputValue(), "4");
+  await form.getByLabel("Requests to match", { exact: true }).fill("2");
   await form.getByLabel("Caller object ID", { exact: true }).fill(CALLER);
   await press(page, form.getByRole("button", { name: "Save rule" }));
   assert.equal(await form.getByRole("status").innerText(), `Saved ${RULE}.`);
@@ -91,7 +91,7 @@ test("headers_show_one_option_each_and_set_the_same_rule", async (t) => {
     await form.getByLabel("Answer status", { exact: true }).fill("503");
     await form.getByLabel("Answer body (JSON)", { exact: true }).fill(JSON.stringify(body));
     await form.getByLabel("Answer headers (JSON)", { exact: true }).fill(header);
-    await form.getByLabel("Requests to refuse", { exact: true }).fill("2");
+    await form.getByLabel("Requests to match", { exact: true }).fill("2");
     await form.getByLabel("Retry after (seconds)", { exact: true }).fill("5");
   };
   await fill(JSON.stringify(headers, null, 2));
@@ -153,7 +153,7 @@ test("service_labels_come_from_discovery_and_optional_listeners_can_be_saved", a
     await form.getByLabel("Name", { exact: true }).fill(`busy-${host.toLowerCase()}`);
     await form.getByLabel("Path", { exact: true }).fill("/busy");
     await form.getByLabel("Answer body (JSON)", { exact: true }).fill('{"error":"busy"}');
-    await form.getByLabel("Requests to refuse", { exact: true }).fill("1");
+    await form.getByLabel("Requests to match", { exact: true }).fill("1");
     await press(page, form.getByRole("button", { name: "Save rule" }));
     const { body } = await getJson(instance.portal, `${PREFIX}/faults/busy-${host.toLowerCase()}`);
     assert.equal(body.host, host);
@@ -182,7 +182,7 @@ test("a_rule_made_elsewhere_keeps_what_the_page_does_not_change", async (t) => {
   assert.deepEqual(JSON.parse(await form.getByLabel("Answer headers (JSON)", { exact: true }).inputValue()),
     { "x-ms-ratelimit-remaining-subscription-reads": "0" });
   assert.equal(await form.getByLabel("Retry after (seconds)", { exact: true }).inputValue(), "");
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("5");
+  await form.getByLabel("Requests to match", { exact: true }).fill("5");
   await press(page, form.getByRole("button", { name: "Save rule" }));
   assert.equal(await form.getByRole("status").innerText(), "Saved vault-busy.");
   const changed = (await sent()).findLast((request) => request.method === "PUT");
@@ -211,7 +211,7 @@ test("a_rule_for_any_listener_keeps_its_listener", async (t) => {
   await service.selectOption({ label: "Managed identity" });
   await form.getByLabel("Path", { exact: true }).fill("/metadata/identity/oauth2/token");
   await form.getByLabel("Answer body (JSON)", { exact: true }).fill(JSON.stringify(body));
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("2");
+  await form.getByLabel("Requests to match", { exact: true }).fill("2");
   await form.getByLabel("Retry after (seconds)", { exact: true }).fill("1");
   await press(page, form.getByRole("button", { name: "Save rule" }));
   assert.equal(await form.getByRole("status").innerText(), "Saved imds-busy.");
@@ -225,7 +225,7 @@ test("a_rule_for_any_listener_keeps_its_listener", async (t) => {
   await press(page, page.getByRole("button", { name: "Refresh" }));
   await press(page, page.getByRole("button", { name: "Edit imds-slow" }));
   assert.equal(await service.inputValue(), "managedIdentity");
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("4");
+  await form.getByLabel("Requests to match", { exact: true }).fill("4");
   await press(page, form.getByRole("button", { name: "Save rule" }));
   assert.equal(await form.getByRole("status").innerText(), "Saved imds-slow.");
   assert.equal((await sent()).findLast((request) => request.method === "PUT").body.host, "managedIdentity");
@@ -248,7 +248,7 @@ test("a_refused_rule_says_why", async (t) => {
   const form = page.locator('form[data-command="azure-double fault set"]');
   await form.getByLabel("Name", { exact: true }).fill(RULE);
   await form.getByLabel("Path", { exact: true }).fill("v1.0/users");
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("4");
+  await form.getByLabel("Requests to match", { exact: true }).fill("4");
   await form.getByLabel("Retry after (seconds)", { exact: true }).fill("2");
   await press(page, form.getByRole("button", { name: "Save rule" }));
   const status = form.getByRole("status");
@@ -258,6 +258,31 @@ test("a_refused_rule_says_why", async (t) => {
   // What was typed stays, so the fix is one edit away.
   assert.equal(await form.getByLabel("Path", { exact: true }).inputValue(), "v1.0/users");
   assert.deepEqual((await getJson(instance.portal, `${PREFIX}/faults`)).body, []);
+});
+
+// A delay rule holds requests and lets the service answer them, so the table shows the delay in
+// place of an answer status.
+test("a_delay_rule_shows_its_delay", async (t) => {
+  const instance = await start(t);
+  const { page, sent } = await openPage(t, instance.portal, "faults.html");
+  const form = page.locator('form[data-command="azure-double fault set"]');
+  await form.getByLabel("Name", { exact: true }).fill("arm-slow");
+  await form.getByLabel("Service", { exact: true }).selectOption({ label: "Azure Resource Manager" });
+  await form.getByLabel("Method", { exact: true }).selectOption("PUT");
+  await form.getByLabel("Path", { exact: true }).fill("/subscriptions/*/resourceGroups/*");
+  await form.getByLabel("Delay (milliseconds)", { exact: true }).fill("1500");
+  await form.getByLabel("Requests to match", { exact: true }).fill("3");
+  assert.equal(await form.locator("[data-command-line]").innerText(),
+    "azure-double fault set --name arm-slow --host resourceManager --method PUT --path '/subscriptions/*/resourceGroups/*' " +
+    "--latency-ms 1500 --count 3");
+  await press(page, form.getByRole("button", { name: "Save rule" }));
+  assert.equal(await form.getByRole("status").innerText(), "Saved arm-slow.");
+  assert.deepEqual((await sent()).find((request) => request.method === "PUT").body,
+    { host: "resourceManager", method: "PUT", path: "/subscriptions/*/resourceGroups/*", latencyMs: 1500, count: 3 });
+  assert.deepEqual(await readTable(page.getByRole("table", { name: "Fault rules" })), [{
+    Name: "arm-slow", Service: "resourceManager", Method: "PUT", Path: "/subscriptions/*/resourceGroups/*", Caller: "Any",
+    Answer: "Delay 1500 ms", "Requests left": "3 of 3", "Retry after": "None",
+  }]);
 });
 
 // A rule set through the API can hold an integer the browser can't represent exactly. The page still
@@ -293,7 +318,7 @@ test("a_rule_with_an_unsafe_integer_leaves_the_page_usable", async (t) => {
   assert.doesNotMatch(await page.locator("body").innerText(), /9007199254740992/);
 
   await press(page, page.getByRole("button", { name: `Edit ${RULE}` }));
-  await form.getByLabel("Requests to refuse", { exact: true }).fill("5");
+  await form.getByLabel("Requests to match", { exact: true }).fill("5");
   await press(page, form.getByRole("button", { name: "Save rule" }));
   assert.equal(await status.innerText(), `Saved ${RULE}.`);
   assert.equal((await getJson(instance.portal, `${PREFIX}/faults/${RULE}`)).body.count, 5);
