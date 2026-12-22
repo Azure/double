@@ -1,0 +1,5 @@
+{
+  "python-list-groups": ["tests/acceptance/graph/python/run.py::test_list_groups"],
+  "python-follow-group-continuation": ["tests/acceptance/graph/python/run.py::test_follow_group_continuation"],
+  "python-read-missing-user-error": ["tests/acceptance/graph/python/run.py::test_read_missing_user"]
+}
