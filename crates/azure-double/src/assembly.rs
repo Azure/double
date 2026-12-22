@@ -10,7 +10,7 @@ use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle, Handles, Registry};
 use azure_double_provider::resources::{RESOURCES, Resources};
-use azure_double_provider::{Provider, Standard};
+use azure_double_provider::{ADMISSION, Provider, Standard};
 
 use crate::flags::FeatureFlags;
 use crate::management::Catalog;
@@ -84,6 +84,7 @@ impl Assembly {
             .get(&CLOCK)
             .ok_or("Azure Double's service clock didn't start.")?;
         let directory = running.handles().get(&DIRECTORY);
+        let admission = running.handles().get(&ADMISSION);
         let (started, roster) = running.into_parts();
         let providers: Vec<Arc<dyn Provider>> = started
             .into_iter()
@@ -101,6 +102,7 @@ impl Assembly {
             requests,
             authorizer: Arc::new(Standard),
             resources,
+            admission,
         };
         Ok(Self {
             providers,

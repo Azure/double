@@ -1,6 +1,6 @@
-//! Resource Manager's in-process dispatch, through a running server: a test provider dispatches
-//! to a test type that no core file names through [`Call::resource_manager`], and each answer
-//! arrives over HTTP.
+//! Resource Manager's in-process dispatch and checks, through a running server: a test type that
+//! no core file names declares access on its routes, a test provider dispatches to it through
+//! [`Call::resource_manager`], and each answer arrives over HTTP.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -10,14 +10,16 @@ use std::thread;
 use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
+use azure_double_arm::ResourceManager as Arm;
+use azure_double_directory::Directory;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::registry::{Built, Declaration, Handles, Registry};
 use azure_double_provider::resources::{Resources, Scopes, is_under};
 use azure_double_provider::response::json;
 use azure_double_provider::{
-    Ask, Bytes, Call, Decision, Dispatch, Host, Plane, Principal, Provider, Response, Route,
-    Standard, Verdict,
+    Access, Admission, Ask, Authorizer, Bytes, Call, Decision, Dispatch, Host, Plane, Principal,
+    Provider, Reason, Refusal, Response, Route, Standard, Verdict,
 };
 use serde_json::{Value, json as value};
 
@@ -28,32 +30,70 @@ use crate::server::{Listener, Services, Transport, run};
 /// The longest a test waits for any one step before it fails.
 const STEP_LIMIT: Duration = Duration::from_secs(10);
 
-const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Example/widgets/{widgetName}";
-const WIDGET_PATH: &str = "/subscriptions/aaaaaaaa-0000-4000-8000-000000000001/resourceGroups/g/providers/Microsoft.Example/widgets/w";
+const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const UNKNOWN_SUBSCRIPTION: &str = "cccccccc-0000-4000-8000-000000000004";
+/// A subscription of [`TENANT`] in the `Disabled` state, which refuses writes.
+const DISABLED_SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+/// The object ID of the caller the relay dispatches as.
+const CALLER: &str = "99999999-9999-4999-8999-999999999999";
+/// The one api-version the widget routes serve.
+const WIDGET_VERSION: &str = "2030-01-01";
+const GROUP_VERSION: &str = "api-version=2024-11-01";
+/// How long a resource group's delete runs in service time before the group is gone.
+const GROUP_DELETE: Duration = Duration::from_secs(10);
 
-/// A resource type that only this test declares, `Microsoft.Example/widgets`. Each handler
-/// answers with what it received, and counts its calls.
+/// The path of the widget `name` in the group `group` of `subscription`, at `query`.
+fn widget(subscription: &str, group: &str, name: &str, query: &str) -> String {
+    format!(
+        "/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.Example/widgets/{name}{query}"
+    )
+}
+
+/// A resource type that only this test declares, `Microsoft.Example/widgets`, behind Resource
+/// Manager's checks. Each handler answers with what it received, and counts its calls.
 #[derive(Default)]
 struct Widgets {
     handled: AtomicUsize,
 }
 
+const WIDGET: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Example/widgets/{widgetName}";
+
 impl Provider for Widgets {
     fn routes(&self) -> Vec<Route> {
         [
-            ("widget-put", Method::PUT),
-            ("widget-get", Method::GET),
-            ("widget-delete", Method::DELETE),
+            ("widget-put", Method::PUT, WIDGET),
+            ("widget-get", Method::GET, WIDGET),
+            ("widget-delete", Method::DELETE, WIDGET),
+            (
+                "plain",
+                Method::GET,
+                "/subscriptions/{subscriptionId}/plain",
+            ),
         ]
         .into_iter()
-        .map(|(id, method)| Route {
+        .map(|(id, method, path)| Route {
             id,
             host: Host::ResourceManager,
             method,
-            path: WIDGET,
+            path,
             operation: None,
         })
         .collect()
+    }
+
+    fn access(&self, route: &str) -> Option<Access> {
+        let action = match route {
+            "widget-put" => "Microsoft.Example/widgets/write",
+            "widget-get" => "Microsoft.Example/widgets/read",
+            "widget-delete" => "Microsoft.Example/widgets/delete",
+            _ => return None,
+        };
+        Some(Access {
+            action,
+            api_versions: &[WIDGET_VERSION],
+            unsupported_version: unsupported_widget_version,
+        })
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
@@ -67,7 +107,7 @@ impl Provider for Widgets {
             status,
             &value!({
                 "route": call.route,
-                "widgetName": call.param("widgetName"),
+                "admitted": call.admitted.as_ref().map(|principal| &principal.object_id),
                 "ifMatch": call.request.headers().get("if-match")
                     .and_then(|tag| tag.to_str().ok()),
                 "body": String::from_utf8_lossy(call.request.body()),
@@ -81,9 +121,18 @@ impl Provider for Widgets {
     }
 }
 
+/// The widget routes' refusal of an api-version they don't serve, naming every version sent.
+fn unsupported_widget_version(sent: &[&str]) -> Response {
+    json(
+        StatusCode::BAD_REQUEST,
+        &value!({"error": {"code": "UnsupportedWidgetVersion", "sent": sent}}),
+    )
+}
+
 /// A provider that dispatches through Resource Manager: `POST /relay` reads a method, a path, an
-/// optional `If-Match` and a body from its JSON body, dispatches them, and answers with the
-/// dispatched answer as it is. It serves `POST /relay` on its host.
+/// optional `If-Match` and a body from its JSON body, dispatches them as [`CALLER`] in
+/// [`TENANT`], and answers with the dispatched answer as it is. It serves `POST /relay` on its
+/// host.
 struct Relay(Host);
 
 impl Provider for Relay {
@@ -106,6 +155,7 @@ impl Provider for Relay {
         call.resource_manager.dispatch(Dispatch {
             method,
             path_and_query: sent["path"].as_str().expect("a path"),
+            principal: Principal::verified(CALLER.to_owned(), Some(TENANT.to_owned())),
             body: Bytes::from(sent["body"].as_str().unwrap_or_default().to_owned()),
             if_match: sent["ifMatch"].as_str(),
         })
@@ -191,26 +241,107 @@ impl Provider for Gadgets {
     }
 }
 
-/// The running server, and the widget type it serves.
+/// Lets each refusal that offers an identity through, as that identity, and keeps every other
+/// verdict.
+#[derive(Debug)]
+struct LetsRefusalsThrough;
+
+impl Authorizer for LetsRefusalsThrough {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        match ask.verdict {
+            Verdict::Refused(Refusal {
+                stage,
+                accept_all: Some(principal),
+                ..
+            }) => Decision::Allow {
+                principal,
+                reason: Reason::AcceptAll { overridden: stage },
+            },
+            verdict => Standard.decide(Ask { verdict, ..ask }),
+        }
+    }
+}
+
+/// A caller with no role on any widget: it lets resource group writes through as
+/// [`LetsRefusalsThrough`] does, so a test can create a group, and refuses everything else with
+/// one fixed `403`.
+#[derive(Debug)]
+struct NoWidgetRole;
+
+impl Authorizer for NoWidgetRole {
+    fn decide(&self, ask: Ask<'_>) -> Decision {
+        if ask.action == "Microsoft.Resources/subscriptions/resourceGroups/write" {
+            return LetsRefusalsThrough.decide(ask);
+        }
+        Decision::Deny {
+            response: json(
+                StatusCode::FORBIDDEN,
+                &value!({"error": {"code": "AuthorizationFailed", "message": "no role"}}),
+            ),
+            reason: Reason::Provider,
+        }
+    }
+}
+
+/// The running server, the widget type it serves, and the service clock that the server and its
+/// Resource Manager read.
 struct Server {
     manager: SocketAddr,
     authority: SocketAddr,
     widgets: Arc<Widgets>,
+    clock: ServiceClock,
 }
 
 impl Server {
-    /// Starts the server with the widget and gadget types, the relay, the fault rule and the scope
-    /// of [`CLOSING`] on plain-HTTP Resource Manager and authority listeners.
-    fn start() -> Self {
+    /// Starts the server with the Resource Manager service, the widget and gadget types, the relay
+    /// and the fault rule on plain-HTTP Resource Manager and authority listeners, with `authorizer`
+    /// as its authorization point, a tenant that holds [`SUBSCRIPTION`] and
+    /// [`DISABLED_SUBSCRIPTION`], and the scope of [`CLOSING`] in its resource index.
+    fn start(authorizer: Arc<dyn Authorizer>) -> Self {
+        Self::with_tenant(authorizer, true)
+    }
+
+    /// Starts the server as [`Server::start`] does, without the Resource Manager service.
+    fn without_resource_manager() -> Self {
+        Self::with_tenant(Arc::new(LetsRefusalsThrough), false)
+    }
+
+    /// Starts the server with the widget and gadget types, the relay, the fault rule and
+    /// `authorizer`, and with the Resource Manager service and its checks when `resource_manager`
+    /// is set.
+    fn with_tenant(authorizer: Arc<dyn Authorizer>, resource_manager: bool) -> Self {
+        let directory = Directory::new();
+        let tenant = value!({
+            "organization": {"id": TENANT, "displayName": "Contoso",
+                "verifiedDomains": [{"name": "contoso.example"}]},
+            "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First",
+                "state": "Enabled"},
+                {"subscriptionId": DISABLED_SUBSCRIPTION, "displayName": "Disabled",
+                "state": "Disabled"}]
+        });
+        directory
+            .import(tenant.as_object().expect("an object"), None)
+            .expect("the tenant imports");
+        let resources = Resources::default();
         let widgets = Arc::new(Widgets::default());
-        let providers: Vec<Arc<dyn Provider>> = vec![
+        let mut providers: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Faulty),
             Arc::clone(&widgets) as Arc<dyn Provider>,
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
         ];
+        let clock = ServiceClock::new();
+        let mut admission = None;
+        if resource_manager {
+            let arm =
+                Arm::new(Arc::new(directory), clock.clone()).with_resources(resources.clone());
+            admission = Some(arm.admission());
+            providers.insert(1, Arc::new(arm));
+        }
         let catalog = Catalog::new(&providers).expect("the providers declare no operations");
-        Self::serving(providers, catalog, widgets)
+        Self::serving(
+            providers, catalog, widgets, authorizer, admission, resources, clock,
+        )
     }
 
     /// Starts the server with only the relay, on the authority listener, as the running service
@@ -235,12 +366,32 @@ impl Server {
         let catalog = Catalog::new(&providers)
             .expect("the relay declares no operations")
             .with_roster(roster);
-        Self::serving(providers, catalog, Arc::new(Widgets::default()))
+        Self::serving(
+            providers,
+            catalog,
+            Arc::new(Widgets::default()),
+            Arc::new(Standard),
+            None,
+            Resources::default(),
+            ServiceClock::new(),
+        )
     }
 
-    fn serving(providers: Vec<Arc<dyn Provider>>, catalog: Catalog, widgets: Arc<Widgets>) -> Self {
-        let resources = Resources::default();
+    /// Starts the listeners for `providers`, `catalog` and `authorizer`, with `admission` as
+    /// Resource Manager's checks when the Resource Manager service runs, `resources` as the
+    /// instance's resource index, with the scope of [`CLOSING`] in it, and `clock` as the service
+    /// clock.
+    fn serving(
+        providers: Vec<Arc<dyn Provider>>,
+        catalog: Catalog,
+        widgets: Arc<Widgets>,
+        authorizer: Arc<dyn Authorizer>,
+        admission: Option<Arc<dyn Admission>>,
+        resources: Resources,
+        clock: ServiceClock,
+    ) -> Self {
         resources.govern("closing", Arc::new(Closing));
+        let service_clock = clock.clone();
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let listener = |host| Listener {
@@ -261,10 +412,11 @@ impl Server {
                 &providers,
                 catalog,
                 Services {
-                    service_clock: ServiceClock::new(),
+                    service_clock,
                     requests: Arc::new(Requests::default()),
-                    authorizer: Arc::new(Standard),
+                    authorizer,
                     resources,
+                    admission,
                 },
                 None,
                 CloudProfile::public(),
@@ -278,6 +430,7 @@ impl Server {
             manager,
             authority,
             widgets,
+            clock,
         }
     }
 
@@ -327,6 +480,17 @@ impl Server {
         self.send("POST", "/relay", &relayed.to_string())
     }
 
+    /// Creates the group `name` in [`SUBSCRIPTION`] over HTTP, without a token, which the
+    /// authorizers of these tests let through as the tenant's synthetic principal.
+    fn create_group(&self, name: &str) {
+        let created = self.send(
+            "PUT",
+            &format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/{name}?{GROUP_VERSION}"),
+            r#"{"location":"westus"}"#,
+        );
+        assert_eq!(created.status, 201, "{}", created.body);
+    }
+
     fn handled(&self) -> usize {
         self.widgets.handled.load(Ordering::SeqCst)
     }
@@ -345,18 +509,25 @@ impl Answer {
     }
 }
 
-/// A dispatched `PUT`, `GET` and `DELETE` each reach the test type's handler with the method,
-/// path parameters, body and `If-Match` sent, and the relay returns the handler's answer with its
-/// status, headers and body unchanged.
+/// A dispatched `PUT`, `GET` and `DELETE` each reach the test type's handler, through Resource
+/// Manager's checks, as the dispatched caller, with the method, body and `If-Match` sent, and
+/// the relay returns the handler's answer with its status, headers and body unchanged.
 #[test]
-fn a_dispatched_put_get_and_delete_reach_a_test_type() {
-    let server = Server::start();
+fn a_dispatched_put_get_and_delete_reach_a_test_type_as_the_dispatched_caller() {
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    server.create_group("g");
+    let path = widget(
+        SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
     for (method, route, status) in [
         ("PUT", "widget-put", 201),
         ("GET", "widget-get", 200),
         ("DELETE", "widget-delete", 200),
     ] {
-        let answer = server.dispatch(method, WIDGET_PATH, r#"{"size":1}"#, Some("\"v1\""));
+        let answer = server.dispatch(method, &path, r#"{"size":1}"#, Some("\"v1\""));
         assert_eq!(answer.status, status, "{method}: {}", answer.body);
         assert!(
             answer
@@ -367,7 +538,7 @@ fn a_dispatched_put_get_and_delete_reach_a_test_type() {
         );
         assert_eq!(
             answer.json(),
-            value!({"route": route, "widgetName": "w", "ifMatch": "\"v1\"",
+            value!({"route": route, "admitted": CALLER, "ifMatch": "\"v1\"",
                 "body": r#"{"size":1}"#}),
             "{method}"
         );
@@ -375,25 +546,297 @@ fn a_dispatched_put_get_and_delete_reach_a_test_type() {
     assert_eq!(server.handled(), 3);
 }
 
+/// A request from a client to a route that declares access passes the same checks, and its
+/// handler receives the caller the authorization point admitted: here the tenant's synthetic
+/// principal, since the request carries no token and the point lets that refusal through.
+#[test]
+fn a_request_from_a_listener_passes_the_checks_and_the_handler_receives_the_admitted_caller() {
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    server.create_group("g");
+    let path = widget(
+        SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let answer = server.send("PUT", &path, "{}");
+    assert_eq!(answer.status, 201, "{}", answer.body);
+    assert_eq!(
+        answer.json()["admitted"],
+        Principal::accept_all(Some(TENANT.to_owned())).object_id
+    );
+}
+
 /// A fault rule answers a dispatched call before any route, as it answers a request on the
 /// Resource Manager listener, and the handler never runs.
 #[test]
 fn a_fault_rule_answers_a_dispatched_call() {
-    let server = Server::start();
-    let path = WIDGET_PATH.replace("/widgets/w", "/widgets/faulted");
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    server.create_group("g");
+    let path = widget(
+        SUBSCRIPTION,
+        "g",
+        "faulted",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
     let answer = server.dispatch("PUT", &path, "{}", None);
     assert_eq!(answer.status, 503, "{}", answer.body);
     assert_eq!(answer.json(), value!("the fault's answer"));
     assert_eq!(server.handled(), 0);
 }
 
-/// A dispatch that no route serves gets the answer the listener gives: `405` with the methods the
-/// path serves, or Azure Double's `501` for a path no route serves.
+/// A caller with no role gets the authorization point's `403`, the same answer whether the group
+/// exists, the group doesn't, or no tenant holds the subscription, so it learns nothing about the
+/// scope. A request without a token gets the same `403` for an existing and a missing group.
+/// The handler never runs. With a role, the scope checks then answer for a missing group and an
+/// unknown subscription.
 #[test]
-fn a_dispatch_no_route_serves_gets_the_listeners_answer() {
-    let server = Server::start();
-    let other = server.dispatch("PATCH", WIDGET_PATH, "{}", None);
-    let direct = server.send("PATCH", WIDGET_PATH, "{}");
+fn authorization_comes_before_the_scope_and_reveals_nothing_about_it() {
+    let refusing = Server::start(Arc::new(NoWidgetRole));
+    refusing.create_group("present");
+    let query = format!("?api-version={WIDGET_VERSION}");
+    let dispatched: Vec<(u16, String)> = [
+        widget(SUBSCRIPTION, "present", "w", &query),
+        widget(SUBSCRIPTION, "absent", "w", &query),
+        widget(UNKNOWN_SUBSCRIPTION, "absent", "w", &query),
+    ]
+    .iter()
+    .map(|path| {
+        let answer = refusing.dispatch("PUT", path, "{}", None);
+        (answer.status, answer.body)
+    })
+    .collect();
+    let forbidden = (
+        403,
+        r#"{"error":{"code":"AuthorizationFailed","message":"no role"}}"#.to_owned(),
+    );
+    assert_eq!(dispatched, vec![forbidden.clone(); 3]);
+    let direct: Vec<(u16, String)> = ["present", "absent"]
+        .iter()
+        .map(|group| {
+            let answer = refusing.send("PUT", &widget(SUBSCRIPTION, group, "w", &query), "{}");
+            (answer.status, answer.body)
+        })
+        .collect();
+    assert_eq!(direct, vec![forbidden; 2]);
+    assert_eq!(refusing.handled(), 0);
+
+    let allowed = Server::start(Arc::new(LetsRefusalsThrough));
+    let absent = allowed.dispatch(
+        "PUT",
+        &widget(SUBSCRIPTION, "absent", "w", &query),
+        "{}",
+        None,
+    );
+    assert_eq!(absent.status, 404, "{}", absent.body);
+    assert_eq!(absent.json()["error"]["code"], "ResourceGroupNotFound");
+    let unknown = allowed.dispatch(
+        "PUT",
+        &widget(UNKNOWN_SUBSCRIPTION, "absent", "w", &query),
+        "{}",
+        None,
+    );
+    assert_eq!(unknown.status, 404, "{}", unknown.body);
+    assert_eq!(unknown.json()["error"]["code"], "SubscriptionNotFound");
+    assert_eq!(allowed.handled(), 0);
+}
+
+/// Without the Resource Manager service, a route that declares access gets Azure Double's `501`
+/// naming the request, from a listener and from a dispatch, and its handler never runs: no
+/// service is there to run the checks the route asks for.
+#[test]
+fn a_route_that_declares_access_answers_501_without_resource_manager() {
+    let server = Server::without_resource_manager();
+    let path = widget(SUBSCRIPTION, "g", "w", "");
+    let query = format!("?api-version={WIDGET_VERSION}");
+    let expected = value!({"error": {"code": "NotImplemented", "message": format!(
+        "Azure Double serves PUT {path} only with the arm service, which isn't running."
+    )}});
+    let direct = server.send("PUT", &format!("{path}{query}"), "{}");
+    assert_eq!(direct.status, 501, "{}", direct.body);
+    assert_eq!(direct.json(), expected);
+    let dispatched = server.dispatch("PUT", &format!("{path}{query}"), "{}", None);
+    assert_eq!(dispatched.status, 501, "{}", dispatched.body);
+    assert_eq!(dispatched.json(), expected);
+    assert_eq!(server.handled(), 0);
+}
+
+/// Resource Manager's checks treat `PUT` and `DELETE` as writes: in a subscription whose state
+/// refuses writes, each gets `409 ReadOnlyDisabledSubscription`, from a listener and from a
+/// dispatch, while a `GET` passes the state check and reaches the group check. No handler runs.
+#[test]
+fn a_disabled_subscription_refuses_a_widget_write_and_lets_a_read_pass() {
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    let path = widget(
+        DISABLED_SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let read_only = value!({"error": {"code": "ReadOnlyDisabledSubscription", "message": format!(
+        "The subscription '{DISABLED_SUBSCRIPTION}' is disabled and therefore marked as read \
+         only. You cannot perform any write actions on this subscription until it is re-enabled."
+    )}});
+    for method in ["PUT", "DELETE"] {
+        for answer in [
+            server.send(method, &path, "{}"),
+            server.dispatch(method, &path, "{}", None),
+        ] {
+            assert_eq!(answer.status, 409, "{method}: {}", answer.body);
+            assert_eq!(answer.json(), read_only, "{method}");
+        }
+    }
+    let group_not_found = value!({"error": {"code": "ResourceGroupNotFound",
+        "message": "Resource group 'g' could not be found."}});
+    for answer in [
+        server.send("GET", &path, ""),
+        server.dispatch("GET", &path, "", None),
+    ] {
+        assert_eq!(answer.status, 404, "{}", answer.body);
+        assert_eq!(answer.json(), group_not_found);
+    }
+    assert_eq!(server.handled(), 0);
+}
+
+/// Resource Manager's group check settles a group's delete itself. While the delete of an empty
+/// group is pending, a widget read through a route that declares access reaches the handler, since
+/// a pending delete still counts as present, and a widget write gets the group's `409
+/// ResourceGroupBeingDeleted`. Once the stopped service clock moves past the delete's end, a read
+/// sent before anything polls the group gets the gateway's `404 ResourceGroupNotFound` without
+/// calling the handler, and so does each later `GET`, `PUT` and `DELETE`, sent or dispatched.
+#[test]
+fn a_pending_group_delete_counts_as_present_and_a_finished_one_answers_404() {
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    server.create_group("gone");
+    let start = server
+        .clock
+        .stop(None)
+        .expect("the clock stops")
+        .reading
+        .instant;
+    let group = format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/gone?{GROUP_VERSION}");
+    let path = widget(
+        SUBSCRIPTION,
+        "gone",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let deleting = server.send("DELETE", &group, "");
+    assert_eq!(deleting.status, 202, "{}", deleting.body);
+    for read in [
+        server.send("GET", &path, ""),
+        server.dispatch("GET", &path, "", None),
+    ] {
+        assert_eq!(read.status, 200, "{}", read.body);
+        assert_eq!(read.json()["route"], "widget-get");
+    }
+    assert_eq!(server.handled(), 2);
+    for write in [
+        server.send("PUT", &path, "{}"),
+        server.dispatch("PUT", &path, "{}", None),
+    ] {
+        assert_eq!(write.status, 409, "{}", write.body);
+        assert_eq!(write.json()["error"]["code"], "ResourceGroupBeingDeleted");
+    }
+    assert_eq!(server.handled(), 2);
+
+    server
+        .clock
+        .set(start + GROUP_DELETE + Duration::from_secs(1), None)
+        .expect("the clock moves past the delete's end");
+    let gone = |answer: &Answer, what: &str| {
+        assert_eq!(answer.status, 404, "{what}: {}", answer.body);
+        assert_eq!(
+            answer.json()["error"]["code"],
+            "ResourceGroupNotFound",
+            "{what}"
+        );
+        assert!(
+            answer
+                .headers
+                .contains(&"x-ms-failure-cause: gateway".to_owned()),
+            "{what}: {:?}",
+            answer.headers
+        );
+    };
+    // A read is the first request after the end, and the gate asks the group's scope only about
+    // a `PUT`, so only the group check can settle the delete here.
+    gone(&server.send("GET", &path, ""), "the first read");
+    assert_eq!(server.handled(), 2);
+    for method in ["GET", "PUT", "DELETE"] {
+        gone(&server.send(method, &path, "{}"), method);
+        gone(&server.dispatch(method, &path, "{}", None), method);
+    }
+    assert_eq!(server.handled(), 2);
+    let polled = server.send("GET", &group, "");
+    assert_eq!(polled.status, 404, "the delete finished: {}", polled.body);
+}
+
+/// An api-version the route doesn't declare, a repeated one, or none gets the route's declared
+/// refusal, with every version sent, before the token check, the authorization point and the
+/// handler. A request with neither a token nor a version gets Azure Double's `501`, as the
+/// resource group routes answer it.
+#[test]
+fn an_undeclared_api_version_gets_the_declared_refusal_before_the_handler_runs() {
+    let server = Server::start(Arc::new(NoWidgetRole));
+    server.create_group("g");
+    let path = |query: &str| widget(SUBSCRIPTION, "g", "w", query);
+    let refusal =
+        |sent: &[&str]| value!({"error": {"code": "UnsupportedWidgetVersion", "sent": sent}});
+    let unserved = server.dispatch("PUT", &path("?api-version=1999-01-01"), "{}", None);
+    assert_eq!(unserved.status, 400, "{}", unserved.body);
+    assert_eq!(unserved.json(), refusal(&["1999-01-01"]));
+    let repeated = server.send(
+        "PUT",
+        &path(&format!(
+            "?api-version={WIDGET_VERSION}&api-version={WIDGET_VERSION}"
+        )),
+        "{}",
+    );
+    assert_eq!(repeated.status, 400, "{}", repeated.body);
+    assert_eq!(repeated.json(), refusal(&[WIDGET_VERSION, WIDGET_VERSION]));
+    let direct = server.send("PUT", &path("?api-version=1999-01-01"), "{}");
+    assert_eq!(direct.status, 400, "{}", direct.body);
+    assert_eq!(direct.json(), refusal(&["1999-01-01"]));
+    let neither = server.send("PUT", &path(""), "{}");
+    assert_eq!(neither.status, 501, "{}", neither.body);
+    assert_eq!(server.handled(), 0);
+
+    let allowed = Server::start(Arc::new(LetsRefusalsThrough));
+    allowed.create_group("g");
+    let missing = allowed.dispatch("PUT", &path(""), "{}", None);
+    assert_eq!(missing.status, 400, "{}", missing.body);
+    assert_eq!(missing.json(), refusal(&[]));
+    assert_eq!(allowed.handled(), 0);
+}
+
+/// A route that declares no access receives a dispatched call without Resource Manager's checks
+/// and without an admitted caller, as it receives a request from a client, and a dispatch to a
+/// path no route serves gets the listener's `501`.
+#[test]
+fn a_route_without_access_receives_a_dispatched_call_as_before() {
+    let server = Server::start(Arc::new(NoWidgetRole));
+    let plain = server.dispatch(
+        "GET",
+        &format!("/subscriptions/{SUBSCRIPTION}/plain"),
+        "",
+        None,
+    );
+    assert_eq!(plain.status, 200, "{}", plain.body);
+    assert_eq!(plain.json()["admitted"], Value::Null);
+    let unrouted = server.dispatch("GET", "/nothing/here", "", None);
+    assert_eq!(unrouted.status, 501, "{}", unrouted.body);
+    assert_eq!(unrouted.json()["error"]["code"], "NotImplemented");
+}
+
+/// A dispatch to a path that only other methods serve gets the listener's `405`, with the same
+/// body and `Allow` header, and the handler never runs.
+#[test]
+fn a_dispatch_to_another_method_gets_the_listeners_405() {
+    let server = Server::start(Arc::new(Standard));
+    let path = widget(SUBSCRIPTION, "g", "w", "");
+    let other = server.dispatch("PATCH", &path, "{}", None);
+    let direct = server.send("PATCH", &path, "{}");
     let allow = |answer: &Answer| {
         answer
             .headers
@@ -407,9 +850,6 @@ fn a_dispatch_no_route_serves_gets_the_listeners_answer() {
         (other.status, &other.body, allow(&other)),
         (direct.status, &direct.body, allow(&direct))
     );
-    let unrouted = server.dispatch("GET", "/nothing/here", "", None);
-    assert_eq!(unrouted.status, 501, "{}", unrouted.body);
-    assert_eq!(unrouted.json()["error"]["code"], "NotImplemented");
     assert_eq!(server.handled(), 0);
 }
 
@@ -418,7 +858,7 @@ fn a_dispatch_no_route_serves_gets_the_listeners_answer() {
 /// gate of a dispatched call asks the instance's resource index, as a listener call's gate does.
 #[test]
 fn a_dispatched_write_gets_the_scopes_refusal_the_listener_gets() {
-    let server = Server::start();
+    let server = Server::start(Arc::new(Standard));
     let closing = format!("{CLOSING}/providers/Microsoft.Example/gadgets/g");
     let dispatched = server.dispatch("PUT", &closing, "{}", None);
     let direct = server.send("PUT", &closing, "{}");
@@ -457,13 +897,19 @@ fn a_dispatch_gets_the_listeners_503_when_no_service_serves_the_host() {
 /// handler runs.
 #[test]
 fn a_dispatch_that_cant_form_a_request_gets_400_invalid_dispatch() {
-    let server = Server::start();
-    let answer = server.dispatch("PUT", WIDGET_PATH, "{}", Some("\"v1\"\r\nX-Injected: 1"));
+    let server = Server::start(Arc::new(Standard));
+    let path = widget(
+        SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let answer = server.dispatch("PUT", &path, "{}", Some("\"v1\"\r\nX-Injected: 1"));
     assert_eq!(answer.status, 400, "{}", answer.body);
     assert_eq!(
         answer.json(),
         value!({"error": {"code": "InvalidDispatch", "message": format!(
-            "Azure Double can't form a request from the dispatch of PUT {WIDGET_PATH}."
+            "Azure Double can't form a request from the dispatch of PUT {path}."
         )}})
     );
     assert_eq!(server.handled(), 0);

@@ -88,6 +88,7 @@ fn start() -> SocketAddr {
                 requests: Arc::new(Requests::default()),
                 authorizer: Arc::new(Standard),
                 resources: azure_double_provider::resources::Resources::default(),
+                admission: None,
             },
             None,
             CloudProfile::public(),

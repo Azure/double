@@ -552,6 +552,21 @@ impl Groups {
         })
     }
 
+    /// Whether the group `name` exists in `subscription`, compared without regard to case, as a
+    /// read of the group at `at` finds it: a group a delete deleted is gone, and a group whose
+    /// delete is in progress still exists.
+    pub(crate) fn exists(
+        &self,
+        subscription: &str,
+        name: &str,
+        at: &Progress,
+        resources: &Resources,
+    ) -> bool {
+        self.ledger()
+            .settled(&key(subscription, name), at, resources)
+            .is_some_and(|stored| !stored.value.gone())
+    }
+
     fn ledger(&self) -> Ledger<'_> {
         Ledger {
             store: &self.store,
@@ -1120,6 +1135,7 @@ fn admit(
                 action: action(call.route),
                 scope,
                 writes: writes(call.route),
+                dispatched: None,
                 missing_version: missing.then(|| {
                     gateway(
                         StatusCode::BAD_REQUEST,
@@ -1493,7 +1509,7 @@ fn key(subscription: &str, name: &str) -> String {
 }
 
 /// The gateway's answer for a group that doesn't exist.
-fn not_found(name: &str) -> Response {
+pub(crate) fn not_found(name: &str) -> Response {
     gateway(
         StatusCode::NOT_FOUND,
         "ResourceGroupNotFound",

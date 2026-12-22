@@ -1,6 +1,7 @@
 //! Calls a provider's route, for a request from a listener and for one a provider dispatches
-//! through Resource Manager in-process. A dispatched call reaches the route's handler as a request
-//! from a client does.
+//! through Resource Manager in-process. A route that declares [`Access`] passes Resource Manager's
+//! checks first, and its handler receives the admitted caller; any other route's handler receives
+//! the call as before.
 
 use std::sync::Arc;
 
@@ -10,7 +11,8 @@ use azure_double_provider::resources::Resources;
 use azure_double_provider::response::json;
 use azure_double_provider::serde_json::json as value;
 use azure_double_provider::{
-    Authorizer, Call, Dispatch, Gate, Host, Origins, Provider, ResourceManager, Response,
+    Admission, Authorizer, Call, Dispatch, Gate, Host, Origins, Principal, Provider,
+    ResourceManager, Response,
 };
 
 use super::respond;
@@ -31,6 +33,8 @@ pub(super) struct Dispatcher {
     pub(super) authorizer: Arc<dyn Authorizer>,
     /// The instance's resource index, which each gate asks about Resource Manager writes.
     pub(super) resources: Resources,
+    /// Resource Manager's checks, when the Resource Manager service runs.
+    pub(super) admission: Option<Arc<dyn Admission>>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -41,17 +45,29 @@ impl std::fmt::Debug for Dispatcher {
 
 impl Dispatcher {
     /// Calls the route `id` of `provider`, with the segments `params` captured, for `request`, on
-    /// the calling thread. The call reaches Resource Manager through this dispatcher.
+    /// the calling thread. A route that declares access first passes Resource Manager's checks,
+    /// with `dispatched` as the caller of a dispatched call, and its handler receives the admitted
+    /// caller in [`Call::admitted`]. A route that declares none receives the call as before.
     pub(super) fn call(
         &self,
         provider: &dyn Provider,
         id: &'static str,
         params: &[(&'static str, String)],
         request: &azure_double_provider::Request,
+        dispatched: Option<Principal>,
     ) -> Response {
         let gate = Gate::new(Arc::clone(&self.authorizer)).with_resources(self.resources.clone());
         let call = Call::new(id, params, request, &self.origins, &gate).with_resource_manager(self);
-        provider.handle(&call)
+        let Some(access) = provider.access(id) else {
+            return provider.handle(&call);
+        };
+        let Some(admission) = &self.admission else {
+            return without_resource_manager(request.method(), request.uri().path());
+        };
+        match admission.admit(&call, &access, dispatched) {
+            Ok(principal) => provider.handle(&call.with_admitted(principal)),
+            Err(refused) => refused,
+        }
     }
 
     /// The answer of the first provider, in order, that intercepts a request for `host`, such as
@@ -111,11 +127,22 @@ impl ResourceManager for Dispatcher {
                 provider,
                 id,
                 params,
-            } => self.call(&*provider, id, &params, &request),
+            } => self.call(&*provider, id, &params, &request, Some(dispatch.principal)),
             Found::OtherMethods(methods) => respond::method_not_allowed(&methods),
             Found::Nothing => self.unrouted(Host::ResourceManager, request.method(), path),
         }
     }
+}
+
+/// Azure Double's `501` for a route that declares access while the Resource Manager service,
+/// which runs the checks, doesn't run.
+fn without_resource_manager(method: &Method, path: &str) -> Response {
+    json(
+        StatusCode::NOT_IMPLEMENTED,
+        &value!({"error": {"code": "NotImplemented", "message": format!(
+            "Azure Double serves {method} {path} only with the arm service, which isn't running."
+        )}}),
+    )
 }
 
 /// Azure Double's `400` for a dispatch whose method, path or `If-Match` can't form a request.

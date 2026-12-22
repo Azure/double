@@ -22,13 +22,13 @@ At startup ARM builds a type table from those templates: resource type and scope
 
 A route whose template names no `providers/{Namespace}/{type}` segment, such as cloud metadata or a subscription read, stays out of the table and is served as it is.
 
-The templates give the type, scope and method. The rest of each table entry, which the [control plane design](arm-control-plane.md#register-a-type) lists, comes from an optional `access` declaration on the route itself:
+The templates give the type, scope and method. The rest of each table entry, which the [control plane design](arm-control-plane.md#register-a-type) lists, comes from an optional access declaration: the provider declares it with `Provider::access(route)`, which takes a route ID and returns an `Access` for the route, or `None` for a route that declares none ([provider contract](../../crates/azure-double-provider/src/lib.rs)). An `Access` holds:
 
 - `action`, such as `Microsoft.KeyVault/vaults/write`, in place of the strings each provider holds.
 - `api_versions`, the versions the route serves, such as `["2026-05-15"]` for the vault routes in place of their `API_VERSION` constant.
 - `unsupported_version`, the answer for a missing or unserved version, written by the provider with its service's status, code and message, such as Key Vault's `400 UnsupportedApiVersion`.
 
-ARM checks the API version against `api_versions` and answers with `unsupported_version` without calling the handler, as the control plane design requires. A route without `access` stays out of ARM's checks and keeps its own, including its own version check.
+ARM checks the API version against `api_versions` and answers with `unsupported_version` without calling the handler, as the control plane design requires. A route whose provider declares no `Access` stays out of ARM's checks and keeps its own, including its own version check.
 
 ## Call a provider in-process
 
@@ -107,7 +107,7 @@ The deployments service needs the type table, the dispatch API and ARM's checks.
 
 1. **Type table.** Build it from route templates at startup and refuse ambiguous entries. Test it with the example provider's routes and a test type, with no core edit.
 2. **Dispatch.** Add the `ResourceManager` trait, `Call::resource_manager` and `dispatch` with a principal, body and `If-Match`. Test that it reaches a test type's handler and returns its response unchanged, and that a fault rule on the route answers a dispatched call.
-3. **ARM checks.** Add the route's `access` declaration, run ARM's checks in the order above, and set `Call::admitted`. Move the vault routes to it, which changes the answers [listed above](#what-changes-for-the-vault-routes). In `crates/azure-double/tests/key_vault_endpoint.rs`, update `resource_manager_checks_the_caller_the_subscription_and_the_vault_document` and `resource_manager_answers_api_versions_tokens_and_unserved_vault_operations` to the new answers. Create the resource group first in the vault tests in `key_vault_endpoint.rs`, `addressing.rs` and `key_vault_wildcard_origin.rs`, which write vaults into groups they never create. Add tests, through the Azure CLI where it reaches the case, that a vault `PUT` into a missing group answers `404 ResourceGroupNotFound` and creates nothing, that a caller the gate refuses gets the gate's answer for a missing group too, and that each token and version row of the table answers as listed.
+3. **ARM checks.** Add `Provider::access`, run ARM's checks in the order above, and set `Call::admitted`. Move the vault routes to it, which changes the answers [listed above](#what-changes-for-the-vault-routes). In `crates/azure-double/tests/key_vault_endpoint.rs`, update `resource_manager_checks_the_caller_the_subscription_and_the_vault_document` and `resource_manager_answers_api_versions_tokens_and_unserved_vault_operations` to the new answers. Create the resource group first in the vault tests in `key_vault_endpoint.rs`, `addressing.rs` and `key_vault_wildcard_origin.rs`, which write vaults into groups they never create. Add tests, through the Azure CLI where it reaches the case, that a vault `PUT` into a missing group answers `404 ResourceGroupNotFound` and creates nothing, that a caller the gate refuses gets the gate's answer for a missing group too, and that each token and version row of the table answers as listed.
 4. **Deployment record.** Serve deployment `PUT`, `GET`, `DELETE` and list at resource group scope, with `operationStatuses` polling. The deployment holds only its template, parameters and lifecycle.
 5. **Template engine.** Evaluate `parameters()`, `resourceId()` and `reference()`, build the graph from `dependsOn` and implicit `reference()` targets, and dispatch independent resources concurrently through `dispatch`.
 6. **Operations list.** Record one operation per dispatched write and serve the deployment operations list.

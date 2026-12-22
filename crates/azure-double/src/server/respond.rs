@@ -41,8 +41,8 @@ const DISCARD_LIMIT: usize = 64 * 1024 * 1024;
 
 /// What every listener serves, built once when the server starts.
 pub(super) struct Served {
-    /// The routes, providers, catalog, origins, authorization point and resource index that each
-    /// provider call uses, which a dispatched call shares.
+    /// The routes, providers, catalog, origins, authorization point, resource index and Resource
+    /// Manager checks that each provider call uses, which a dispatched call shares.
     dispatcher: Arc<Dispatcher>,
     requests: Arc<Requests>,
     /// The reader of the host's clocks, which dates and times each request for the log.
@@ -69,6 +69,7 @@ impl Served {
                 origins: Arc::new(origins),
                 authorizer: services.authorizer,
                 resources: services.resources,
+                admission: services.admission,
             }),
             requests: services.requests,
             clock: SystemClock::new(),
@@ -239,9 +240,8 @@ impl Served {
         let dispatcher = Arc::clone(&self.dispatcher);
         // A provider may call another host, even this server's, while it answers, so it runs on
         // the blocking pool and the server's thread keeps serving.
-        let handled =
-            tokio::task::spawn_blocking(move || dispatcher.call(&*provider, id, &params, &request))
-                .await;
+        let run = move || dispatcher.call(&*provider, id, &params, &request, None);
+        let handled = tokio::task::spawn_blocking(run).await;
         let response = match handled {
             Ok(response) => response.map(Full::new),
             Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
