@@ -10,8 +10,6 @@ use azure_double_provider::{
         header::{CONTENT_TYPE, LOCATION},
     },
 };
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -19,19 +17,6 @@ use super::{
     protocol::{encode, html},
     value,
 };
-
-/// A random, URL-safe value for codes, refresh tokens and session cookies.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keys and secrets come from the operating system's random source, never a seeded one"
-)]
-pub(super) fn opaque() -> Result<String, String> {
-    let mut bytes = [0; 32];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
 
 pub(super) fn timestamp(now: u64) -> Result<String, String> {
     OffsetDateTime::from_unix_timestamp(i64::try_from(now).map_err(|error| error.to_string())?)

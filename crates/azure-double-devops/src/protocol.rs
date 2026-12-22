@@ -13,6 +13,13 @@ pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     json_response(status, &json!({ "message": message, "typeKey": code }))
 }
 
+/// The organization's OAuth token endpoint refuses a request with HTTP 400 and an OAuth 2.0
+/// `error` code, as [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2)
+/// describes. It isn't a Microsoft Entra ID sign-in, so it carries no AADSTS numbers.
+pub(crate) fn oauth_error(code: &str) -> Response {
+    json_response(StatusCode::BAD_REQUEST, &json!({ "error": code }))
+}
+
 pub(crate) fn unsupported(message: &str) -> Response {
     error(
         StatusCode::NOT_IMPLEMENTED,

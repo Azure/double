@@ -24,11 +24,13 @@ pub use serde_json;
 pub mod authority;
 mod authorization;
 mod fetch;
+pub mod form;
 mod management;
 pub mod registry;
 mod resource_manager;
 pub mod resources;
 pub mod response;
+pub mod secret;
 mod trust;
 
 pub use authorization::{

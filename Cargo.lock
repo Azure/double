@@ -307,6 +307,7 @@ dependencies = [
  "azure-double-cloud",
  "azure-double-state",
  "azure-double-tls",
+ "base64 0.23.1",
  "bytes",
  "http",
  "httparse",
