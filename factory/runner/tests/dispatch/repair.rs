@@ -442,6 +442,72 @@ pub(crate) fn second_missing_list_fails_the_attempt() {
     assert_eq!(asked_again(&scratch, "twice"), [true, false]);
 }
 
+/// Starts `run`, whose first build attempt hangs, commits as that attempt when `commits`, and
+/// stops the runner, so that a resumed attempt starts where the stopped one left the branch.
+fn stop_first_build(scratch: &Scratch, run: &str, commits: bool) {
+    let mut runner = scratch.spawn(run, "30");
+    scratch.wait_while_running(&mut runner, "started");
+    if commits {
+        fs::write(scratch.work.join("work.txt"), "build\n").unwrap();
+        commit_all(&scratch.work, "Work");
+    }
+    interrupt_build(scratch, runner);
+}
+
+/// An attempt that resumes on commits a stopped attempt made, commits nothing itself, and
+/// returns an empty list is asked again, with a repair task that names the commit.
+pub(crate) fn resumed_attempt_on_earlier_commits_is_asked_again() {
+    let scratch = listed("resumed");
+    scratch.answers(&json!({
+        "build": [
+            { "hang": true },
+            { "output": UNLISTED, "spent": 1 },
+            { "output": BUILD, "spent": 1 },
+        ],
+    }));
+    stop_first_build(&scratch, "resumed", true);
+
+    let out = scratch.resume("resumed");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build", "build"]);
+    assert_eq!(asked_again(&scratch, "resumed"), [false, true, false]);
+    let head = head(&scratch.work);
+    let repairs = &scratch.dispatches()[2]["repairs"];
+    let expected = repairs[0]["expected"].as_str().unwrap();
+    assert!(expected.contains(&head), "{expected}");
+}
+
+/// The attempt that answers an ask on earlier attempts' commits isn't asked again.
+pub(crate) fn answer_on_earlier_commits_is_not_asked_again() {
+    let scratch = listed("resumed-twice");
+    let unlisted = json!({ "output": UNLISTED, "spent": 1 });
+    scratch.answers(&json!({
+        "build": [{ "hang": true }, unlisted, unlisted, { "output": BUILD, "spent": 1 }],
+    }));
+    stop_first_build(&scratch, "resumed-twice", true);
+
+    blocked_on_attempts(&scratch.resume("resumed-twice"));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build", "build"]);
+    assert_eq!(asked_again(&scratch, "resumed-twice"), [false, true, false]);
+}
+
+/// A resumed attempt isn't asked again when no attempt committed anything.
+pub(crate) fn resumed_attempt_without_any_commits_fails_the_attempt() {
+    let scratch = listed("resumed-no-commits");
+    scratch.answers(&json!({
+        "build": [
+            { "hang": true },
+            { "output": UNLISTED, "spent": 1 },
+            { "output": BUILD, "spent": 1 },
+        ],
+    }));
+    stop_first_build(&scratch, "resumed-no-commits", false);
+
+    blocked_on_attempts(&scratch.resume("resumed-no-commits"));
+    assert_eq!(scratch.dispatched_steps(), ["build", "build"]);
+    assert_eq!(asked_again(&scratch, "resumed-no-commits"), [false, false]);
+}
+
 /// The once-only ask is kept in the run record: when the attempt that answers it is interrupted
 /// and runs again, a second empty list from the rerun fails the attempt instead of asking again.
 pub(crate) fn interrupted_answer_is_not_asked_again() {

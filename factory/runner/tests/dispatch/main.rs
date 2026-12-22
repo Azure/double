@@ -269,6 +269,18 @@ const TESTS: &[harness::Test] = &[
         repair::second_missing_list_fails_the_attempt,
     ),
     (
+        "resumed_attempt_on_earlier_commits_is_asked_again",
+        repair::resumed_attempt_on_earlier_commits_is_asked_again,
+    ),
+    (
+        "answer_on_earlier_commits_is_not_asked_again",
+        repair::answer_on_earlier_commits_is_not_asked_again,
+    ),
+    (
+        "resumed_attempt_without_any_commits_fails_the_attempt",
+        repair::resumed_attempt_without_any_commits_fails_the_attempt,
+    ),
+    (
         "interrupted_answer_is_not_asked_again",
         repair::interrupted_answer_is_not_asked_again,
     ),
