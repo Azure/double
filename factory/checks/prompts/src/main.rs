@@ -626,6 +626,10 @@ fn judge_routed<'v>(
         before.extend(routed(step, earlier, workflow, contract, input)?);
         judged.retain(|found| !before.contains(found));
     }
+    for asker in askers(contract) {
+        judged.extend(scope::answered(output, input(asker), step, contract >= 7));
+    }
+    judged.extend(scope::kept(output, input(step)));
     Ok(judged)
 }
 
