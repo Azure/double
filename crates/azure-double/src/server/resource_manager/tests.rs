@@ -937,10 +937,10 @@ fn a_dispatch_that_cant_form_a_request_gets_400_invalid_dispatch() {
     assert_eq!(server.handled(), 0);
 }
 
-/// A latency rule on the Resource Manager host holds each dispatched write it matches for its
-/// delay, and then the write reaches its route, which answers as it always does. Dispatches it
-/// holds at the same time wait side by side, as a deployment's independent resources do. Once
-/// the rule's count runs out, a dispatched write doesn't wait.
+/// A latency rule on the Resource Manager host holds each write a provider dispatches in-process
+/// that it matches for its delay, and then the write reaches its route, which answers as it always
+/// does. Writes it holds at the same time wait side by side, so a test can check that independent
+/// writes overlap. Once the rule's count runs out, a dispatched write doesn't wait.
 #[test]
 fn a_latency_rule_holds_dispatched_writes_side_by_side() {
     const DELAY: Duration = Duration::from_millis(1_000);
@@ -1004,9 +1004,15 @@ fn a_latency_rule_holds_dispatched_writes_side_by_side() {
                 "body": r#"{"size":1}"#})
         );
     }
-    let latest_start = writes.iter().map(|(_, sent, _)| *sent).max();
-    let earliest_end = writes.iter().map(|(_, _, read)| *read).min();
-    assert!(latest_start < earliest_end, "the waits overlap");
+    let first_read = writes.iter().map(|(_, _, read)| *read).min();
+    let last_read = writes.iter().map(|(_, _, read)| *read).max();
+    let spread = last_read
+        .zip(first_read)
+        .map(|(last, first)| last.saturating_sub(first));
+    assert!(
+        spread < Some(DELAY),
+        "the answers arrive together, not one delay apart: {spread:?}"
+    );
     assert!(total < DELAY * 2, "the waits run side by side: {total:?}");
     assert_eq!(server.handled(), 2);
 
