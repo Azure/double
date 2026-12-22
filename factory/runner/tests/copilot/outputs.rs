@@ -179,6 +179,44 @@ pub(crate) fn stale_output_file_is_not_the_output() {
     assert!(!Path::new(order["output"].as_str().unwrap()).exists());
 }
 
+/// An earlier result the dispatcher can't delete could pass for this call's result, so the call is
+/// refused before Copilot starts.
+pub(crate) fn undeletable_earlier_result_refuses_the_call() {
+    let scratch = Scratch::new("stale-undeletable");
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    scratch.answer(&json!({ "output": PLAN, "nano": 1_000_000_000_u64 }));
+    let order = scratch.order(Some(&prompt));
+    let held = scratch
+        .root
+        .join("order")
+        .join("result")
+        .join("result.json");
+    fs::create_dir_all(&held).unwrap();
+    fs::write(held.join("keep"), "x").unwrap();
+    let out = scratch.dispatch(&order, &options());
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("cannot remove the earlier result"),
+        "{stderr}"
+    );
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+}
+
+/// A file that isn't UTF-8 fails, naming the file and the first invalid byte, with no output.
+pub(crate) fn non_utf8_output_file_fails() {
+    let answer =
+        json!({ "output": PLAN, "file_bytes": [123, 34, 255, 125], "nano": 1_000_000_000_u64 });
+    let (_scratch, order, out) = dispatched("non-utf8", &answer);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("output-file-not-json"), "{stderr}");
+    assert!(stderr.contains("isn't UTF-8"), "{stderr}");
+    assert!(stderr.contains("byte offset 2"), "{stderr}");
+    assert!(!Path::new(order["output"].as_str().unwrap()).exists());
+}
+
 /// A file that holds JSON but not an object fails, naming the file, with no output.
 pub(crate) fn non_object_output_file_fails() {
     let answer = json!({ "output": PLAN, "file": "[1]", "nano": 1_000_000_000_u64 });

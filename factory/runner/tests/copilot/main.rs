@@ -37,6 +37,14 @@ const TESTS: &[harness::Test] = &[
         outputs::stale_output_file_is_not_the_output,
     ),
     (
+        "undeletable_earlier_result_refuses_the_call",
+        outputs::undeletable_earlier_result_refuses_the_call,
+    ),
+    (
+        "non_utf8_output_file_fails",
+        outputs::non_utf8_output_file_fails,
+    ),
+    (
         "non_object_output_file_fails",
         outputs::non_object_output_file_fails,
     ),

@@ -21,6 +21,8 @@
 //! - `file`, when present, is what the agent writes to the file its prompt asks it to write the
 //!   result to, as an agent with a tool that writes files would. A prompt that asks for no file
 //!   gets none.
+//! - `file_bytes`, when present, is the same as `file` for a file that isn't text: an array of
+//!   bytes.
 //! - `exit` is the exit code, or 0.
 //!
 //! When the prompt names a file between backticks that lies in a directory given with `--add-dir`,
@@ -91,6 +93,16 @@ pub(crate) fn copilot(dir: &Path) -> ExitCode {
     }
     if let (Some(content), Some(path)) = (answer["file"].as_str(), asked_file(value(&args, "-p"))) {
         fs::write(path, content).unwrap();
+    }
+    if let (Some(bytes), Some(path)) = (
+        answer["file_bytes"].as_array(),
+        asked_file(value(&args, "-p")),
+    ) {
+        let bytes: Vec<u8> = bytes
+            .iter()
+            .filter_map(|byte| u8::try_from(byte.as_u64()?).ok())
+            .collect();
+        fs::write(path, bytes).unwrap();
     }
     let made = answer["output"].as_str().map_or_else(
         || "done.".to_owned(),
