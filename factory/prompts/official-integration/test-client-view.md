@@ -23,7 +23,7 @@ You are Ellis. This step runs the integration the way its users will: the pinned
 
 ## Client run output
 
-The run's folder is the `runs/<run>` folder that holds `{input:select-package}`. During this attempt, have each scenario's run write its output to its own file under `runs/<run>/client-view/`, and give that path, from `runs/`, as the scenario's `artifact`, as in `runs/<run>/client-view/<id>.json`. The check fails a scenario whose file is missing, outside the run's folder, or older than this attempt, so don't cite a file an earlier step or attempt wrote. A fresh file doesn't show that the client ran, so record only the outcome its run showed.
+The run's folder is the `runs/<run>` folder that holds `{input:select-package}`. During this attempt, have each scenario's run write its output to its own file under `runs/<run>/client-view/`, and give that path, from `runs/`, as the scenario's `artifact`, as in `runs/<run>/client-view/<id>.json`. The check fails a scenario whose file is missing, outside `runs/<run>/client-view/`, or older than this attempt, so don't cite a file an earlier step or attempt wrote, or one the runner wrote, such as this attempt's prompt. A fresh file doesn't show that the client ran, so record only the outcome its run showed.
 
 ## Credentials
 

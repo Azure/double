@@ -238,14 +238,33 @@ fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
 }
 
 /// Whether select-package pinned a container image: its `package.location` is an image
-/// reference, a path whose first part names a registry host, such as
-/// `mcr.microsoft.com/azure-storage/azurite:3.38.0`, and no URL. A registry host has a dot or a
-/// port, or is `localhost`, as in the reference grammar that container engines share.
+/// reference, such as `mcr.microsoft.com/azure-storage/azurite:3.38.0`, and no URL. The part
+/// before the first `/` names a registry host, as in the reference grammar that container
+/// engines share: `localhost`, a domain whose labels are letters, digits, and inner hyphens
+/// joined by at least one `.`, or a single such label with a port, each optionally followed by
+/// `:<port>`. So a relative path such as `./x/y` or `../x`, a drive such as `C:/x`, a package
+/// URL such as `pkg:npm/x`, and a Git remote such as `git@host:org/repo` aren't images.
 fn image(package: &Value) -> bool {
     let location = text(&package["package"], "location");
-    let host = location.split_once('/').map(|(host, _)| host);
+    let Some((host, _)) = location.split_once('/') else {
+        return false;
+    };
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    let label = |label: &str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let port_valid =
+        port.is_none_or(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
     !location.contains("://")
-        && host.is_some_and(|host| host.contains(['.', ':']) || host == "localhost")
+        && port_valid
+        && name.split('.').all(label)
+        && (name == "localhost" || name.contains('.') || port.is_some())
 }
 
 /// An image runs only when something starts it, so an integration of one has at least one
@@ -457,15 +476,21 @@ fn client_view(
     defects
 }
 
-/// Each scenario's `artifact` is a client run output the client test's attempt wrote under the
-/// run's folder: a file that is missing or outside it fails `client-file-missing`, and one
+/// Each scenario's `artifact` is a client run output the client test's attempt wrote in the
+/// run's `client-view` folder, where its prompt has it write them: a file that is missing or
+/// outside that folder, such as a file the runner wrote, fails `client-file-missing`, and one
 /// last written before the attempt began fails `client-file-stale`.
 fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
     let mut defects = Vec::new();
+    let folder = format!("{}client-view/", attempt.run);
     for scenario in items(output, "scenarios") {
         let path = text(scenario, "artifact");
         let detail = format!("{}: {path}", text(&scenario["case"], "id"));
-        match attempt.wrote(path) {
+        let wrote = path
+            .starts_with(&folder)
+            .then(|| attempt.wrote(path))
+            .flatten();
+        match wrote {
             None => defects.push(defect("client-file-missing", detail)),
             Some(false) => defects.push(defect("client-file-stale", detail)),
             Some(true) => {}

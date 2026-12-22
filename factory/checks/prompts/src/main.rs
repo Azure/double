@@ -185,7 +185,7 @@
 //!   exceptions. `--draft` leaves the package build out and lists it as skipped.
 //!
 //!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
-//!   that attempt wrote under the run's folder, failing `client-file-missing` or
+//!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
 //!   `client-file-stale`. When select-package pins a container image, expose-controls and
 //!   test-client-view fail `commands-empty` for an empty `commands`.
 //!

@@ -151,16 +151,15 @@ impl Play<'_> {
     fn write(&self, files: &[String]) -> Result<(), String> {
         let folder = self.state.join("runs").join(self.run);
         for file in files {
-            let relative = Path::new(file);
-            if !relative
+            let plain = Path::new(file)
                 .components()
-                .all(|part| matches!(part, Component::Normal(_)))
-            {
+                .all(|part| matches!(part, Component::Normal(_)));
+            if !plain || file.split('/').any(|part| matches!(part, "" | "." | "..")) {
                 return Err(format!(
-                    "cannot write `{file}`: name it below the run's folder without `.` or `..` parts"
+                    "cannot write `{file}`: name it below the run's folder without empty, `.`, or `..` parts"
                 ));
             }
-            let path = folder.join(relative);
+            let path = folder.join(file);
             path.parent()
                 .map_or(Ok(()), fs::create_dir_all)
                 .and_then(|()| fs::write(&path, b""))
