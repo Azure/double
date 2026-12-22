@@ -52,5 +52,11 @@ name = "refused"
 path = "tests/refused/main.rs"
 harness = false
 
+# Like `refused`, this binary is also its own `podman` and `cargo` stand-in.
+[[test]]
+name = "scratch"
+path = "tests/scratch/main.rs"
+harness = false
+
 [lints]
 workspace = true
