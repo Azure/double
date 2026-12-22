@@ -13,7 +13,7 @@ They cover two token sources and one resource that accepts the tokens:
 - The App Service endpoint `/MSI/token`, which the client finds through `IDENTITY_ENDPOINT` and authenticates with `X-IDENTITY-HEADER`, using the value in `IDENTITY_HEADER`. Azure Double serves it on the same listener as IMDS, so `IDENTITY_ENDPOINT` is `http://169.254.169.254/MSI/token`.
 - Azure Double's Key Vault, at the vault `managed-identity` under the wildcard origin `https://*.vault.azure-double.localhost:0`, which accepts a token the system-assigned identity gets through IMDS. The Key Vault configuration's `vaultName`, `managed-identity`, takes the place of the `*`.
 
-The suite requires a product that implements `PUT /api/management/managed-identity/configuration` and both token routes. On this revision, setup returns `404` before a client requests a token.
+The suite requires a product that implements `PUT /api/management/managed-identity/configuration` and both token routes.
 
 Each test sets up the product through the portal at `http://localhost:7400`, the port the acceptance check waits on:
 
