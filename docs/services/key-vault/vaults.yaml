@@ -82,18 +82,43 @@ cases:
         summary: '`204`, with nothing to delete.'
         answer: '`204`, empty body'
         source: '[Vaults - Delete](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/delete)'
-      - request: Any vault request without a valid Resource Manager token
-        summary: '`401 InvalidAuthenticationToken`.'
-        answer: '`401 InvalidAuthenticationToken`'
-        source: Defined by Azure Double. Azure Double sends no `WWW-Authenticate` header here.
-      - request: Any vault request with a missing, repeated or other api-version
+      - request: Any vault request with a repeated or unsupported api-version
+        summary: '`400 UnsupportedApiVersion` before the token check.'
+        answer: '`400 UnsupportedApiVersion`, whatever the token'
+        source: Defined by Azure Double, as for the [metadata route](../arm/README.md#what-the-cli-discovers).
+      - request: Any vault request without an api-version and with a valid token
         summary: '`400 UnsupportedApiVersion`.'
         answer: '`400 UnsupportedApiVersion`'
-        source: Defined by Azure Double, as for the [metadata route](../arm/README.md#what-the-cli-discovers).
-      - request: Any vault request for a subscription outside the token's tenant
-        summary: '`404 SubscriptionNotFound`: the subscription is outside the token''s tenant.'
+        source: Defined by Azure Double.
+      - request: A request with no token at the served api-version, for a subscription a tenant holds
+        summary: '`401 AuthenticationFailed` with a challenge.'
+        answer: '`401 AuthenticationFailed` with a `WWW-Authenticate` challenge, whether or not the group exists'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A request with an expired token at the served api-version, for a subscription a tenant holds
+        summary: '`401 ExpiredAuthenticationToken` with a challenge.'
+        answer: '`401 ExpiredAuthenticationToken` with a challenge'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A request with a token from a different tenant than the tenant that holds the subscription
+        summary: '`401 InvalidAuthenticationTokenTenant` with a challenge.'
+        answer: '`401 InvalidAuthenticationTokenTenant` with a challenge'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A request with a valid token for a subscription no tenant holds
+        summary: '`404 SubscriptionNotFound`.'
         answer: '`404 SubscriptionNotFound`'
         source: '[Common deployment errors](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/common-deployment-errors)'
+      - request: A request for a missing resource group after the earlier checks pass
+        summary: '`404 ResourceGroupNotFound`.'
+        answer: '`404 ResourceGroupNotFound`, and a `PUT` creates no vault'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A vault `PUT` or `DELETE` in a `Disabled` subscription
+        summary: '`409 ReadOnlyDisabledSubscription`.'
+        answer: '`409 ReadOnlyDisabledSubscription`'
+        source: Resource Manager's answer, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
+      - request: A vault request Resource Manager refuses without a more specific answer
+        summary: Azure Double's `501`.
+        in_full: A token that fails other than by expiring, a missing or expired token for a subscription no tenant holds, a refused token without an api-version, a write in a `Warned` subscription, or any request in a `Deleted` subscription
+        answer: Azure Double's `501`
+        source: Defined by Azure Double, as for [resource groups](../arm/README.md#create-and-read-resource-groups).
       - request: A secret request to a vault endpoint without a token
         summary: '`401` with the challenge for a token.'
         answer: '`401` with the challenge shown above'
