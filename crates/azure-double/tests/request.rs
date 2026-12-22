@@ -426,6 +426,176 @@ fn an_activity_log_event_names_its_request_by_sequence() {
     assert!(unrouted[0].get("correlationId").is_none(), "{unrouted:?}");
 }
 
+/// With `after` and in `request show`, an entry names the running service whose route matches its
+/// host, method and path, also when a fault rule answers in front of that route. Key Vault and
+/// Resource Manager share the `resourceManager` listener, and each request there names its own
+/// service. A request no running service's route matches names none, and a list without `after`
+/// keeps its fields.
+#[test]
+fn after_and_show_name_the_service_whose_route_matches() {
+    let server = Instance::start(BIN, &[]);
+    let output = server.run(&[
+        "fault",
+        "set",
+        "--name",
+        "vault-busy",
+        "--host",
+        "keyVault",
+        "--path",
+        "/secrets/*",
+        "--body",
+        r#"{"error":{"code":"Throttled","message":"The vault is busy."}}"#,
+        "--count",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = server.run(&[
+        "fault", "set", "--name", "nowhere", "--path", UNROUTED, "--count", "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let vault = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/vault1?api-version=2023-07-01";
+    let sent = [
+        (
+            "keyVault",
+            "/secrets/busy?api-version=7.4",
+            "fault:vault-busy",
+        ),
+        (
+            "keyVault",
+            "/secrets/plain?api-version=7.4",
+            "route:get-secret",
+        ),
+        ("resourceManager", vault, "route:vault-get"),
+        (
+            "resourceManager",
+            "/metadata/endpoints?api-version=2022-09-01",
+            "route:metadata",
+        ),
+        ("graph", UNROUTED, "fault:nowhere"),
+        ("graph", "/nonesuch/path", "unrouted"),
+    ];
+    for (host, path, _) in &sent {
+        server.send(host, "GET", path, &[]);
+    }
+
+    let entries: Vec<Value> = list(&server, "?after=0")
+        .into_iter()
+        .filter(|entry| entry["host"] != "portal")
+        .collect();
+    assert_eq!(entries.len(), sent.len(), "{entries:?}");
+    let seen: Vec<(&str, Option<&str>)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry["answeredBy"].as_str().expect("answeredBy"),
+                entry
+                    .get("service")
+                    .map(|service| service.as_str().expect("a service is text")),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("fault:vault-busy", Some("key-vault")),
+            ("route:get-secret", Some("key-vault")),
+            ("route:vault-get", Some("key-vault")),
+            ("route:metadata", Some("arm")),
+            ("fault:nowhere", None),
+            ("unrouted", None),
+        ],
+        "{entries:?}"
+    );
+    assert_eq!(entries[0]["status"], 429);
+    assert_eq!(entries[5]["status"], 501);
+
+    let sequence = entries[0]["sequence"].as_u64().expect("a sequence");
+    let shown = server.run_json(&["request", "show", "--sequence", &sequence.to_string()]);
+    assert_eq!(shown, entries[0]);
+    assert_eq!(
+        server.run_json(&["request", "list", "--after", "0", "--host", "keyVault"]),
+        Value::Array(entries[..2].to_vec())
+    );
+
+    let plain = list(&server, "");
+    assert!(
+        plain
+            .iter()
+            .all(|entry| entry.get("service").is_none() && entry.get("client").is_none()),
+        "{plain:?}"
+    );
+}
+
+/// With `after` and in `request show`, an entry names its client by the first product token of
+/// `User-Agent` (RFC 9110, section 10.1.5), and only when that token is 1 to 64 letters, digits,
+/// `.`, `_` or `-`. A request without one, or with any other first token, names no client, so no
+/// free text from a header reaches the log.
+#[test]
+fn after_and_show_name_the_client_by_its_user_agent_product_token() {
+    let server = Instance::start(BIN, &[]);
+    let longest = "a".repeat(64);
+    let too_long = "b".repeat(65);
+    let versioned_too_long = format!("{too_long}/1.0");
+    let cases: [(Option<&str>, Option<&str>); 13] = [
+        (None, None),
+        (Some("curl/8.5.0"), Some("curl")),
+        (
+            Some(
+                "azsdk-net-Security.KeyVault.Secrets/4.6.0 (.NET 8.0.1; Microsoft Windows 10.0.22631)",
+            ),
+            Some("azsdk-net-Security.KeyVault.Secrets"),
+        ),
+        (
+            Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)"),
+            Some("Mozilla"),
+        ),
+        (Some("python_requests"), Some("python_requests")),
+        (Some(longest.as_str()), Some(longest.as_str())),
+        (Some(too_long.as_str()), None),
+        (Some(versioned_too_long.as_str()), None),
+        (Some("(compatible; probe)"), None),
+        (Some("my+agent/1.0"), None),
+        (Some("agent;secret=s3cret"), None),
+        (Some("/1.0"), None),
+        (Some("agent\u{e9}/1.0"), None),
+    ];
+    for (index, (agent, _)) in cases.iter().enumerate() {
+        let headers: Vec<(&str, &str)> = agent.iter().map(|agent| ("User-Agent", *agent)).collect();
+        let answer = server.send("graph", "GET", &format!("/client/{index}"), &headers);
+        assert_eq!(answer.status, 501, "{agent:?}: {}", answer.text());
+    }
+
+    let entries = list(&server, "?host=graph&after=0");
+    assert_eq!(entries.len(), cases.len(), "{entries:?}");
+    for (index, ((agent, client), entry)) in cases.iter().zip(&entries).enumerate() {
+        assert_eq!(entry["path"], format!("/client/{index}"));
+        assert_eq!(
+            entry.get("client").and_then(Value::as_str),
+            *client,
+            "{agent:?}: {entry}"
+        );
+        let shown = server.run_json(&[
+            "request",
+            "show",
+            "--sequence",
+            &entry["sequence"].to_string(),
+        ]);
+        assert_eq!(&shown, entry);
+    }
+    let all = server
+        .call("GET", "/api/management/requests?after=0", None, None)
+        .text();
+    for leaked in ["s3cret", "compatible", "my+agent", "X11"] {
+        assert!(!all.contains(leaked), "{leaked}: {all}");
+    }
+    assert!(
+        list(&server, "?host=graph")
+            .iter()
+            .all(|entry| entry.get("client").is_none()),
+        "a list without after keeps its fields"
+    );
+}
+
 /// `request show` answers 404 for a sequence the log no longer holds or hasn't reached, and 400 for
 /// one that isn't a request's number.
 #[test]
