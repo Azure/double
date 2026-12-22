@@ -19,13 +19,15 @@
 //! amount, since nothing it started can spend any more. A
 //! program that gave the agent its prompt in a file, because it was too long for a command
 //! line, may report `{"prompt": FILE}`; the attempt's result names that file as `prompt_file`.
+//! The time limit leaves out the waits for shared resources that the program and the processes
+//! it starts report in the file `FACTORY_RUNNER_WAITS` names, up to the limit again.
 mod tree;
 
 use super::{
     clock,
     machine::{Recovered, Run, Stop},
     record::Block,
-    report::reported,
+    report::{Report, reported},
 };
 use serde_json::Value;
 use std::{
@@ -42,6 +44,11 @@ const DETAIL: usize = 4096;
 
 /// How often the runner checks whether the dispatch program has finished.
 const POLL: Duration = Duration::from_millis(200);
+
+/// The environment variable that names the file in which the dispatch program, and every
+/// process it starts, reports each finished wait for a shared resource, such as a slot on a
+/// container engine that several runs take turns on.
+const WAITS: &str = "FACTORY_RUNNER_WAITS";
 
 /// Where `drive` stopped.
 #[derive(Debug)]
@@ -99,13 +106,16 @@ fn dispatch(
         order: dir.join("order.json"),
         stdout: dir.join("stdout.log"),
         stderr: dir.join("stderr.log"),
+        waits: dir.join("waits.log"),
+    };
+    let absent = |path: &Path| match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     };
     let prepared = fs::create_dir_all(dir)
         .and_then(|()| fs::write(&files.order, format!("{order:#}\n")))
-        .and_then(|()| match fs::remove_file(&output) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        });
+        .and_then(|()| absent(&output))
+        .and_then(|()| absent(&files.waits));
     if let Err(error) = prepared {
         run.release(&step)?;
         return Err(format!("cannot prepare the work order: {error}"));
@@ -125,7 +135,7 @@ fn dispatch(
         }
     };
     let limit = order["minutes"].as_u64().map(clock::minutes).transpose()?;
-    let status = wait(&mut child, limit).map_err(|error| error.to_string())?;
+    let status = wait(&mut child, limit, &files.waits).map_err(|error| error.to_string())?;
     let report = reported(&files.stdout);
     if matches!(status, Ended::Exited(_)) && report.unstarted() {
         run.release(&step)?;
@@ -152,18 +162,9 @@ fn dispatch(
     }
     // Once the program and every process it started were stopped at the limit, nothing more
     // can spend, so the spending it last reported while it worked is what the work spent.
-    let spent = match &status {
-        Ended::Stopped(Ok(())) => report.spent.or(report.spending),
-        _ => report.spent,
-    };
+    let spent = charged(&status, &report);
     let failure = match status {
-        Ended::Stopped(tree) => Some(format!(
-            "`{shown}` ran past the step's {} minute limit and was stopped{}",
-            order["minutes"],
-            tree.err().map_or_else(String::new, |reason| format!(
-                ", but the processes it started may still run: {reason}"
-            ))
-        )),
+        Ended::Stopped { tree, waits } => Some(stopped(&shown, &order["minutes"], tree, waits)),
         Ended::Exited(status) if !status.success() => Some(format!(
             "`{shown}` exited with {status}{}",
             tail(&files.stderr)
@@ -193,6 +194,8 @@ struct Files {
     order: PathBuf,
     stdout: PathBuf,
     stderr: PathBuf,
+    /// The file `FACTORY_RUNNER_WAITS` names.
+    waits: PathBuf,
 }
 
 /// Starts the program with the order file as its last argument. Its output streams go to
@@ -211,6 +214,7 @@ fn start(
         .args(args)
         .arg(&files.order)
         .current_dir(workdir)
+        .env(WAITS, &files.waits)
         .stdin(Stdio::null())
         .stdout(File::create(&files.stdout)?)
         .stderr(File::create(&files.stderr)?);
@@ -221,27 +225,146 @@ fn start(
 /// How a dispatch program ended.
 enum Ended {
     Exited(ExitStatus),
-    /// Stopped at the time limit. `Err` says why the processes it started may still run.
-    Stopped(Result<(), String>),
+    /// Stopped at the time limit. `tree`'s `Err` says why the processes it started may still
+    /// run. `waits` is the waiting it reported for shared resources.
+    Stopped {
+        tree: Result<tree::Stopped, String>,
+        waits: Waits,
+    },
+}
+
+/// What the work spent, when the program reported it. Once the stop reached every process,
+/// including when some had already exited, nothing more can spend, so the spending last
+/// reported while it worked counts.
+fn charged(status: &Ended, report: &Report) -> Option<u64> {
+    match status {
+        Ended::Stopped { tree: Ok(_), .. } => report.spent.or(report.spending),
+        _ => report.spent,
+    }
+}
+
+/// The waiting a dispatch program reported for shared resources, and how much of it the
+/// time limit left out.
+#[derive(Clone, Copy, Default)]
+struct Waits {
+    /// The total of the reported waits.
+    reported: Duration,
+    /// The part the limit left out. Each report counts only up to the time the program had
+    /// run when the runner read it, so waits that overlap, or a report of more waiting than
+    /// there was time for, can't count in full. The total counts at most the limit itself, so
+    /// a step never runs past twice its limit.
+    counted: Duration,
+}
+
+impl Waits {
+    /// Takes in the total that `file` reports after the program ran for `ran`, with the
+    /// time limit `limit`.
+    fn read(&mut self, file: &Path, ran: Duration, limit: Duration) {
+        let reported = reported_waits(file);
+        if reported > self.reported {
+            self.counted = self
+                .counted
+                .saturating_add(reported.saturating_sub(self.reported))
+                .min(ran)
+                .min(limit);
+            self.reported = reported;
+        }
+    }
 }
 
 /// Waits for the child to exit. Past `limit`, stops it with the processes it started. The
-/// wait is counted in polls, which keeps the clock out of the runner and makes the limit a
-/// lower bound.
-fn wait(child: &mut std::process::Child, limit: Option<Duration>) -> std::io::Result<Ended> {
-    let mut waited = Duration::ZERO;
+/// time is counted in polls, which keeps the clock out of the runner and makes the limit a
+/// lower bound. The waits for shared resources that `waits` reports don't count: at each
+/// poll the runner reads the file and moves the limit on by the waits it counts, as `Waits`
+/// describes, so a step queued behind other runs gets its limit for its own work. A wait
+/// counts once it ends and is reported.
+fn wait(
+    child: &mut std::process::Child,
+    limit: Option<Duration>,
+    waits: &Path,
+) -> std::io::Result<Ended> {
+    let mut ran = Duration::ZERO;
+    let mut reported = Waits::default();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Ended::Exited(status));
         }
-        if limit.is_some_and(|limit| waited >= limit) {
-            return Ok(Ended::Stopped(tree::stop(child)?));
+        if let Some(limit) = limit {
+            reported.read(waits, ran, limit);
+            if ran >= limit.saturating_add(reported.counted) {
+                let tree = tree::stop(child)?;
+                return Ok(Ended::Stopped {
+                    tree,
+                    waits: reported,
+                });
+            }
         }
         thread::sleep(POLL);
-        waited += POLL;
+        ran += POLL;
     }
 }
 
+/// The total of the waits reported in `file`, one a line, each a number of seconds. A line
+/// still being written, without its line break, a line that isn't valid UTF-8, and a line that
+/// isn't a number of seconds count nothing, and don't hide the other lines.
+fn reported_waits(file: &Path) -> Duration {
+    let bytes = fs::read(file).unwrap_or_default();
+    let complete = bytes
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(&[][..], |end| &bytes[..end]);
+    complete
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            let seconds = std::str::from_utf8(line).ok()?.trim().parse().ok()?;
+            Duration::try_from_secs_f64(seconds).ok()
+        })
+        .fold(Duration::ZERO, Duration::saturating_add)
+}
+
+/// The repair task's account of a program stopped at the step's time limit of `minutes`.
+fn stopped(
+    shown: &str,
+    minutes: &Value,
+    tree: Result<tree::Stopped, String>,
+    waits: Waits,
+) -> String {
+    let seconds = |time: Duration| match time.as_secs() {
+        1 => "1 second".to_owned(),
+        seconds => format!("{seconds} seconds"),
+    };
+    let (waited, capped) = if waits.reported.is_zero() {
+        (String::new(), "")
+    } else if waits.counted == waits.reported {
+        (
+            format!(
+                ", not counting {} it reported waiting for shared resources,",
+                seconds(waits.counted)
+            ),
+            "",
+        )
+    } else {
+        (
+            format!(
+                ", not counting {} of the {} it reported waiting for shared resources,",
+                waits.counted.as_secs(),
+                seconds(waits.reported)
+            ),
+            ". A limit leaves out no more waiting than the program has run, and at most the \
+             limit again",
+        )
+    };
+    let rest = match tree {
+        Ok(tree::Stopped::All) => String::new(),
+        Ok(tree::Stopped::Exited) => ", together with the processes it started that still \
+                                      ran; the others had already exited"
+            .to_owned(),
+        Err(reason) => format!(", but the processes it started may still run: {reason}"),
+    };
+    format!(
+        "`{shown}` ran past the step's {minutes} minute limit{waited} and was stopped{rest}{capped}"
+    )
+}
 /// What the dispatch program of the pending attempt reported before the runner process that
 /// started it stopped, read from the standard output it saved beside the work order. With no
 /// saved report, such as when it is still running or was stopped first, the attempt is charged
@@ -286,4 +409,59 @@ fn tail(stderr: &Path) -> String {
 fn say(log: &mut impl Write, line: &str) {
     // Progress is advisory; the run record is the evidence.
     let _ = writeln!(log, "{line}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ended, Report, Waits, charged, stopped, tree};
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn stopped_with(tree: Result<tree::Stopped, String>) -> Ended {
+        Ended::Stopped {
+            tree,
+            waits: Waits::default(),
+        }
+    }
+
+    #[test]
+    fn a_stop_that_reached_every_process_is_charged_the_spending_reported() {
+        let report = Report {
+            spending: Some(3),
+            ..Report::default()
+        };
+        for tree in [tree::Stopped::All, tree::Stopped::Exited] {
+            assert_eq!(charged(&stopped_with(Ok(tree)), &report), Some(3));
+        }
+        let still_running = stopped_with(Err("`taskkill` exited with 1".into()));
+        assert_eq!(charged(&still_running, &report), None);
+    }
+
+    #[test]
+    fn a_stop_that_found_exited_processes_says_so_with_the_waits_it_left_out() {
+        let waits = Waits {
+            reported: Duration::from_secs(90),
+            counted: Duration::from_secs(90),
+        };
+        assert_eq!(
+            stopped("agent", &json!(5), Ok(tree::Stopped::Exited), waits),
+            "`agent` ran past the step's 5 minute limit, not counting 90 seconds it reported \
+             waiting for shared resources, and was stopped, together with the processes it \
+             started that still ran; the others had already exited"
+        );
+    }
+
+    #[test]
+    fn a_stop_says_how_much_of_the_reported_waiting_the_limit_left_out() {
+        let waits = Waits {
+            reported: Duration::from_secs(1000),
+            counted: Duration::from_secs(300),
+        };
+        assert_eq!(
+            stopped("agent", &json!(5), Ok(tree::Stopped::All), waits),
+            "`agent` ran past the step's 5 minute limit, not counting 300 of the 1000 seconds \
+             it reported waiting for shared resources, and was stopped. A limit leaves out no \
+             more waiting than the program has run, and at most the limit again"
+        );
+    }
 }

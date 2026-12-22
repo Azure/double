@@ -64,6 +64,103 @@ pub(crate) fn time_limit_stops_the_whole_process_tree() {
     );
 }
 
+/// The dispatch program waits six seconds in two turns for a shared slot, past the one-minute
+/// limit that the test shortens to four seconds, then works half a second. The waits it
+/// reported don't count toward the limit, so the runner lets it finish and the step passes.
+pub(crate) fn slot_waits_do_not_count_toward_the_time_limit() {
+    let scratch = Scratch::new("slot-wait");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "slot": [3000, 3000], "work": 500, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("waited", "5");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("waited");
+    assert_eq!(status["status"], "complete", "{status:#}");
+    assert_eq!(status["budget"]["spent"], 1);
+}
+
+/// The dispatch program waits one second for a slot, then works twelve, past the four-second
+/// limit with the wait left out. The runner stops it at the limit and says it didn't count
+/// the wait.
+pub(crate) fn work_past_the_time_limit_is_stopped_despite_slot_waits() {
+    let scratch = Scratch::new("slot-wait-limit");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "slot": [1000], "work": 12000, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("overran", "5");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let status = scratch.status("overran");
+    let actual = status["repairs"][0]["actual"].as_str().unwrap();
+    assert!(actual.contains("1 minute limit"), "{actual}");
+    assert!(
+        actual.contains("not counting 1 second it reported waiting"),
+        "{actual}"
+    );
+}
+
+/// The dispatch program reports a one-second wait every second for twenty seconds, as an
+/// agent that claims it always waits. The limit, which the test shortens to two seconds,
+/// leaves out at most two seconds of waiting, so the runner stops the program at about four.
+pub(crate) fn reported_waits_extend_the_limit_at_most_once() {
+    let scratch = Scratch::new("slot-wait-cap");
+    scratch.minute("2");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "slot": vec![1000; 20], "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("capped", "5");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let status = scratch.status("capped");
+    let actual = status["repairs"][0]["actual"].as_str().unwrap();
+    assert!(actual.contains("not counting 2 of the"), "{actual}");
+    assert!(actual.contains("at most the limit again"), "{actual}");
+}
+
+/// The dispatch program reports 100 seconds of waiting as it starts, then works twenty
+/// seconds. A limit leaves out no more waiting than the program has run when the runner
+/// reads the report, so the runner stops it soon after the limit of four seconds, not four
+/// seconds later or 100.
+pub(crate) fn reported_waits_count_no_more_than_the_time_run() {
+    let scratch = Scratch::new("slot-wait-claim");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "claim": [100], "work": 20000, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("claimed", "5");
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let status = scratch.status("claimed");
+    let actual = status["repairs"][0]["actual"].as_str().unwrap();
+    let counted: u64 = actual
+        .split("not counting ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or_else(|| panic!("{actual}"));
+    assert!(counted < 4, "{actual}");
+    assert!(actual.contains("of the 100 seconds"), "{actual}");
+}
+
+/// The dispatch program writes a line that isn't valid UTF-8 to the waits file, then waits six
+/// seconds in two turns, past the four-second limit. Only the bad line is skipped, so the
+/// waits still extend the limit and the step passes.
+pub(crate) fn a_malformed_wait_line_does_not_hide_valid_waits() {
+    let scratch = Scratch::new("slot-wait-garbage");
+    scratch.minute("4");
+    fs::write(scratch.work.join("flow.yaml"), LIMITED).unwrap();
+    scratch.answers(&json!({
+        "plan": [{ "garbage": true, "slot": [3000, 3000], "work": 500, "output": PLAN, "spent": 1 }],
+    }));
+    let out = scratch.start("garbled", "5");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = scratch.status("garbled");
+    assert_eq!(status["status"], "complete", "{status:#}");
+}
+
 /// The settings outside the range, each with the run it is tried on.
 const INVALID: [(&str, &str); 2] = [("0", "zero"), ("61", "sixty-one")];
 
