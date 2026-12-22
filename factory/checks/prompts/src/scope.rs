@@ -61,8 +61,10 @@ pub(crate) fn answered(
 /// A reply to a route back keeps the step's earlier result, which the scenarios and the build
 /// already rest on, and adds only answers and gaps. Each other top-level field that differs from
 /// `earlier` is a defect, because the run returns straight to the build, and so is an earlier
-/// answer or gap the reply leaves out.
-pub(crate) fn kept(output: &Value, earlier: Option<&Value>) -> Vec<Defect> {
+/// answer or gap the reply leaves out. The one exception is `clients`, which may leave out the
+/// earlier clients in `droppable`, the clients discovery asked scope about because they send no
+/// requests and that [`stays`] lets scope drop, and must otherwise stay as it was.
+pub(crate) fn kept(output: &Value, earlier: Option<&Value>, droppable: &[&Value]) -> Vec<Defect> {
     const ADDED: [&str; 2] = ["evidence_answers", "gaps"];
     let Some(earlier) = earlier else {
         return Vec::new();
@@ -74,7 +76,8 @@ pub(crate) fn kept(output: &Value, earlier: Option<&Value>) -> Vec<Defect> {
     let changed = keys
         .into_iter()
         .filter(|key| !ADDED.contains(&key.as_str()))
-        .filter(|key| fields.get(*key) != before.get(*key));
+        .filter(|key| fields.get(*key) != before.get(*key))
+        .filter(|key| key.as_str() != "clients" || !dropped_only(output, earlier, droppable));
     let dropped = ADDED.iter().filter(|key| {
         let now = items(output, key);
         items(earlier, key).iter().any(|entry| !now.contains(entry))
@@ -84,6 +87,138 @@ pub(crate) fn kept(output: &Value, earlier: Option<&Value>) -> Vec<Defect> {
         .chain(dropped.copied())
         .map(|key| defect("changed-on-route-back", format!("`{key}`")))
         .collect()
+}
+
+/// Whether the clients of `output` are those of `earlier` without some of `droppable`, in the
+/// same order.
+fn dropped_only(output: &Value, earlier: &Value, droppable: &[&Value]) -> bool {
+    let now = items(output, "clients");
+    let left: Vec<&Value> = items(earlier, "clients")
+        .iter()
+        .filter(|client| {
+            now.contains(client) || !droppable.iter().any(|asked| same_client(client, asked))
+        })
+        .collect();
+    now.len() == left.len() && now.iter().zip(left).all(|(client, kept)| client == kept)
+}
+
+/// The step that asks scope about clients that send no requests to the service.
+pub(crate) const CLIENT_ASKER: &str = "discover-behavior";
+
+/// The contract from which discovery asks scope about a dependency library in scope that sends
+/// no requests, and scope may drop it. A run on an earlier contract keeps the verdicts its check
+/// gave: its pinned workflow has no such route back, but its check reads the current one.
+pub(crate) const CLIENT_ROUTE: u8 = 28;
+
+/// The pointer in discovery's output at which it asks scope about clients that send no
+/// requests to the service.
+pub(crate) const CLIENT_QUESTIONS: &str = "/needs_evidence/select-scope";
+
+/// The clients `discovery` asks scope about at [`CLIENT_QUESTIONS`].
+pub(crate) fn asked_clients(discovery: &Value) -> Vec<&Value> {
+    discovery
+        .pointer(CLIENT_QUESTIONS)
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|question| &question["client"])
+        .filter(|client| client.is_object())
+        .collect()
+}
+
+/// Why `client`, which `discovery` asks scope about, stays a scope client, or `None` when scope
+/// may drop it. Step 2 of the select-scope prompt keeps the pinned token validator and a package
+/// a client hands credential building to as clients, so only a dependency library leaves: one
+/// that a client discovery analyzed lists in its `dependencies`, that sends no credential form
+/// discovery records, in a scope whose fake issues no tokens, because the validator of those
+/// tokens can itself be a dependency of a client.
+pub(crate) fn stays(
+    client: &Value,
+    discovery: &Value,
+    scope: Option<&Value>,
+) -> Option<&'static str> {
+    let issues_tokens = scope.is_some_and(|scope| {
+        items(scope, "operations").iter().any(|operation| {
+            operation["plane"] == "identity" && operation.get("provided_by").is_none()
+        })
+    });
+    if issues_tokens {
+        return Some(
+            "the fake issues tokens, so the scope's clients include the pinned token validator, \
+             which stays a client",
+        );
+    }
+    let sends_forms = items(discovery, "credential_forms")
+        .iter()
+        .any(|form| same_client(&form["client"], client));
+    if sends_forms {
+        return Some(
+            "discovery records a credential form it sends, so it builds credentials and stays a \
+             client",
+        );
+    }
+    let depended_on = items(discovery, "clients").iter().any(|analyzed| {
+        !same_client(&analyzed["client"], client)
+            && items(analyzed, "dependencies").iter().any(|dependency| {
+                text(dependency, "name") == text(client, "package")
+                    && text(dependency, "version") == text(client, "version")
+            })
+    });
+    if !depended_on {
+        return Some(
+            "no client discovery analyzed lists it in `dependencies`, so it isn't a dependency \
+             library, and a client the tests use directly, such as the token validator, stays a \
+             client",
+        );
+    }
+    None
+}
+
+/// The clients `discovery` asks scope about that the select-scope reply in `output` may drop
+/// from the `earlier` scope, and a `client-kept` defect for each other asked client the reply
+/// drops, naming why it stays.
+pub(crate) fn dropped<'v>(
+    output: &Value,
+    discovery: &'v Value,
+    earlier: Option<&Value>,
+) -> (Vec<&'v Value>, Vec<Defect>) {
+    let mut droppable = Vec::new();
+    let mut defects = Vec::new();
+    let now = items(output, "clients");
+    for client in asked_clients(discovery) {
+        match stays(client, discovery, earlier) {
+            None => droppable.push(client),
+            Some(why) if !now.iter().any(|kept| same_client(kept, client)) => {
+                let named = format!("{} {}", text(client, "package"), text(client, "version"));
+                defects.push(defect("client-kept", format!("{named}: {why}")));
+            }
+            Some(_) => {}
+        }
+    }
+    (droppable, defects)
+}
+
+/// A `client-unanalyzed` defect for each client of `scope` that `discovery` asks scope about
+/// instead of analyzing, when scope can't drop it, naming why it stays.
+pub(crate) fn refused(discovery: &Value, scope: Option<&Value>) -> Vec<Defect> {
+    let listed = scope.map_or(&[][..], |scope| items(scope, "clients"));
+    asked_clients(discovery)
+        .into_iter()
+        .filter(|client| listed.iter().any(|entry| same_client(entry, client)))
+        .filter_map(|client| {
+            let why = stays(client, discovery, scope)?;
+            let named = format!("{} {}", text(client, "package"), text(client, "version"));
+            Some(defect(
+                "client-unanalyzed",
+                format!("{named}: discovery asked scope about it, but {why}"),
+            ))
+        })
+        .collect()
+}
+
+/// Whether two clients name the same package at the same version.
+fn same_client(one: &Value, other: &Value) -> bool {
+    text(one, "package") == text(other, "package") && text(one, "version") == text(other, "version")
 }
 
 /// Choices that need the service's own behavior discovered before scenarios are written.
@@ -451,10 +586,12 @@ fn experience_sourced(experience: &Value, entries: &[Value], defects: &mut Vec<D
     }
 }
 
-/// The discovery covers the scope and every ambient condition the design lists.
+/// The discovery covers the scope and every ambient condition the design lists. A scope client
+/// in `asked`, one discovery asks scope about because it sends no requests, needs no analysis.
 pub(crate) fn discover(
     discovery: &Value,
     scope: Option<&Value>,
+    asked: &[&Value],
     conditions: &[String],
     registry: &Registry,
 ) -> Vec<Defect> {
@@ -489,11 +626,8 @@ pub(crate) fn discover(
         .map(|client| &client["client"])
         .collect();
     for client in items(scope, "clients") {
-        let same = |seen: &&Value| {
-            text(seen, "package") == text(client, "package")
-                && text(seen, "version") == text(client, "version")
-        };
-        if !analyzed.iter().any(same) {
+        let same = |seen: &&Value| same_client(seen, client);
+        if !analyzed.iter().any(same) && !asked.iter().any(same) {
             defects.push(defect(
                 "client-unanalyzed",
                 format!("{} {}", text(client, "package"), text(client, "version")),

@@ -6,7 +6,7 @@
 //! answer in its inputs.
 use crate::{
     Defect, defect,
-    scope::{items, text},
+    scope::{self, items, text},
     workflow,
 };
 use serde_json::{Value, json};
@@ -21,6 +21,8 @@ const QUESTION: &str = "reply-asks-question";
 /// passes a question result when it asks its one question through one of its route backs, and
 /// fails it as `reply-asks-question` when a step it routes back to already answered the
 /// question or recorded a gap for it, so a repeated question names what the loop found.
+/// Discovery's route back to scope asks only about a client it names, not a question, so a
+/// discovery question result fails as `reply-asks-question` as it would with no route back.
 pub(crate) fn asked<'v>(
     output: &Value,
     step: &str,
@@ -44,7 +46,12 @@ pub(crate) fn asked<'v>(
     if contract < 9 {
         return unanswered();
     }
-    let routes = workflow::route_backs(workflow, step)?;
+    // Discovery asks scope only about a named client, so its route back to scope takes no
+    // question from a reply.
+    let routes: Vec<(String, String)> = workflow::route_backs(workflow, step)?
+        .into_iter()
+        .filter(|(_, when)| !(step == scope::CLIENT_ASKER && when == scope::CLIENT_QUESTIONS))
+        .collect();
     if routes.is_empty() {
         return unanswered();
     }
