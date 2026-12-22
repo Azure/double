@@ -2,6 +2,7 @@
 //! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
 //! the tenant list, `Tenants_List`, and the creation, reading, existence check and listing and deletion of resource groups.
 
+mod admission;
 mod resource_groups;
 
 use std::sync::Arc;
