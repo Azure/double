@@ -673,7 +673,7 @@ clients:
         setting: No endpoint setting of its own; it carries the requests of the clients built on it, through their [client options](https://learn.microsoft.com/en-us/dotnet/api/azure.core.clientoptions).
       - name: Azure.ResourceManager 1.14.0
         summary: An `ArmEnvironment` with the local Resource Manager origin.
-        setting: An [`ArmEnvironment`](https://learn.microsoft.com/en-us/dotnet/api/azure.resourcemanager.armenvironment) with the local Resource Manager origin and audience `797f4846-ba00-4fd7-ba43-dac1f8f63013`, passed in `ArmClientOptions.Environment`, reaches the [vault routes](vaults.md).
+        setting: An [`ArmEnvironment`](https://learn.microsoft.com/en-us/dotnet/api/azure.resourcemanager.armenvironment) with the local Resource Manager origin and audience `https://management.azure.com/`, passed in `ArmClientOptions.Environment`, reaches the [vault routes](vaults.md). The client asks the authority for a token for that audience, so the tenant's Resource Manager service principal must list it, as the [tenant document](vaults.md#before-you-start) does.
       - name: Azure.ResourceManager.KeyVault 1.5.0
         summary: Through the `ArmClient`, creates, reads and deletes vaults.
         setting: Through the `ArmClient` above, creates, reads and deletes [vaults](vaults.md) at api-version `2026-05-15`. See [Azure.ResourceManager.KeyVault](https://learn.microsoft.com/en-us/dotnet/api/overview/azure/resourcemanager.keyvault-readme).
