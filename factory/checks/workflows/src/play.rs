@@ -11,7 +11,7 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{self, Command, Output, Stdio},
 };
 
@@ -44,6 +44,8 @@ struct Play<'a> {
     setup: &'a Setup,
     state: PathBuf,
     work: PathBuf,
+    /// The run ID the case uses.
+    run: &'a str,
     record: Option<Record>,
     seen: usize,
     reused: Vec<Reuse>,
@@ -62,6 +64,7 @@ pub(crate) fn play(setup: &Setup, name: &str, case: &Case) -> Outcome {
         setup,
         state: root.join("state"),
         work: root.join("work"),
+        run: case.run.as_deref().unwrap_or(RUN),
         record: None,
         seen: 0,
         reused: Vec::new(),
@@ -144,6 +147,28 @@ impl Play<'_> {
         self.setup.fixtures.join(relative)
     }
 
+    /// Writes an empty file at each of `files`, relative to the run's folder.
+    fn write(&self, files: &[String]) -> Result<(), String> {
+        let folder = self.state.join("runs").join(self.run);
+        for file in files {
+            let relative = Path::new(file);
+            if !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+            {
+                return Err(format!(
+                    "cannot write `{file}`: name it below the run's folder without `.` or `..` parts"
+                ));
+            }
+            let path = folder.join(relative);
+            path.parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(&path, b""))
+                .map_err(|error| format!("cannot write `{file}`: {error}"))?;
+        }
+        Ok(())
+    }
+
     fn start(&mut self, case: &Case) -> Result<(), String> {
         let mut args: Vec<OsString> = vec![
             "--workflow".into(),
@@ -169,14 +194,16 @@ impl Play<'_> {
             Action::Next(expected) => {
                 let shown = self.ok("next", &[])?;
                 self.observe()?;
-                next(&shown, expected)
+                next(&shown, expected, self.run)
             }
             Action::Submit {
                 step,
                 output,
                 spent,
                 passed,
+                writes,
             } => {
+                self.write(writes)?;
                 let args = [
                     "--step".into(),
                     step.into(),
@@ -271,7 +298,7 @@ impl Play<'_> {
                 "cannot interrupt `{step}`: the run is not about to start it"
             ));
         }
-        let location = self.state.join(format!("runs/{RUN}/steps/{step}"));
+        let location = self.state.join(format!("runs/{}/steps/{step}", self.run));
         if location.exists() {
             return Err(format!(
                 "cannot interrupt `{step}`: its output location `{}` already exists",
@@ -308,7 +335,7 @@ impl Play<'_> {
             "--state".as_ref(),
             self.state.as_os_str(),
             "--run".as_ref(),
-            RUN.as_ref(),
+            self.run.as_ref(),
         ];
         Command::new(&self.setup.runner)
             .arg(command)
@@ -342,7 +369,7 @@ impl Play<'_> {
         for transition in record.transitions.iter().skip(self.seen) {
             if transition.reused {
                 let step = transition.from();
-                let reuse = record.reused(step).ok_or_else(|| {
+                let reuse = record.reused(self.run, step).ok_or_else(|| {
                     format!("`{step}` was reused, but no passing result matches its inputs")
                 })?;
                 self.reused.push(reuse);
@@ -379,8 +406,8 @@ impl Play<'_> {
         Ok(())
     }
 }
-/// Compares what `next` printed with what the case expects.
-fn next(shown: &str, expected: &Next) -> Result<(), String> {
+/// Compares what `next` printed for `run` with what the case expects.
+fn next(shown: &str, expected: &Next, run: &str) -> Result<(), String> {
     let shown = shown.trim();
     let value: Value = serde_json::from_str(shown).unwrap_or(Value::Null);
     let wrong = || {
@@ -389,7 +416,7 @@ fn next(shown: &str, expected: &Next) -> Result<(), String> {
     };
     let field = |value: &Value, name: &str| value.get(name).cloned().unwrap_or(Value::Null);
     let matches = match expected {
-        Next::Complete => shown == format!("run `{RUN}` is complete"),
+        Next::Complete => shown == format!("run `{run}` is complete"),
         Next::Dispatch {
             step,
             attempt,

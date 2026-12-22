@@ -35,6 +35,7 @@ A fixtures directory holds one JSON file per case, and the file name is the case
 |---|---|
 | `description` | What the case shows. The report repeats it. |
 | `budget` | The spending the run starts with. |
+| `run` | Optional. The run ID, `fixture` when the case names none. A step's output cites files under the run's folder, `runs/<run>/`, so the ID decides where cited files must be. |
 | `inputs` | The workflow inputs the run starts with, as `{"name": "file"}`. |
 | `actions` | The actions to take, in order. The case stops at the first action that does not behave as expected. |
 | `transitions` | Every transition the run must record, in order, in the report's form. |
@@ -48,7 +49,7 @@ Each action is a JSON object with one key, the action's name.
 | `{"next": {"dispatch": {"step": "plan", "attempt": 1, "reserved": 2}}}` | Asks the runner for the next step. The runner must return a work order for the step; `attempt` and `reserved` are compared when given. |
 | `{"next": {"blocked": {"cause": "attempts", "step": "plan", "role": "Noor"}}}` | Asks for the next step. The run must be blocked for `cause`; `step` and `role` are compared when given. |
 | `{"next": "complete"}` | Asks for the next step. The run must be complete. |
-| `{"submit": {"step": "plan", "output": "file", "spent": 2, "passed": true}}` | Submits an agent step's output. The runner's check must pass or fail as `passed` says. |
+| `{"submit": {"step": "plan", "output": "file", "spent": 2, "passed": true}}` | Submits an agent step's output. The runner's check must pass or fail as `passed` says. An optional `writes` list names files relative to the run's folder, such as `"writes": ["client-view/list.json"]`. The check writes each one empty just before it submits, as an agent writes the files its output cites during its attempt. A name with an empty, absolute, `.`, or `..` part fails the action. |
 | `{"supply": {"input": "style", "file": "file", "changed": true}}` | Supplies an input. The runner must report whether the input changed. |
 | `{"authorize": 4}` | Adds spending authorization. |
 | `{"budget": {"authorized": 8, "spent": 6, "reserved": 0}}` | Compares the run's budget with each amount given. |

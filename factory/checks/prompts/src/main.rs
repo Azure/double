@@ -184,6 +184,11 @@
 //!   earlier fails `package-failed` when the build records a failed package, under the same
 //!   exceptions. `--draft` leaves the package build out and lists it as skipped.
 //!
+//!   A test-client-view output a run retains cites, as each scenario's `artifact`, only files
+//!   that attempt wrote under the run's folder, failing `client-file-missing` or
+//!   `client-file-stale`. When select-package pins a container image, expose-controls and
+//!   test-client-view fail `commands-empty` for an empty `commands`.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -697,7 +702,15 @@ fn check_step(
             defects.extend(version::check(step, &output, workflow, contract, &input)?);
         }
         step if official::STEPS.contains(&step) => {
-            defects.extend(official::check(step, &output, workflow, contract, &input)?);
+            let attempt = record::attempt(retained, step);
+            defects.extend(official::check(
+                step,
+                &output,
+                workflow,
+                contract,
+                &input,
+                attempt.as_ref(),
+            )?);
         }
         "write-service-docs" => {
             let registry = Registry::load(workflow)?;

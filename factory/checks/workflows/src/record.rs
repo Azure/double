@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The run ID every case uses.
+/// The run ID a case uses when it names none.
 pub(crate) const RUN: &str = "fixture";
 
 #[derive(Debug, Deserialize)]
@@ -88,7 +88,7 @@ impl Record {
     /// The retained files `step` reads now, by input name: a workflow input's latest version,
     /// or another step's latest passing output. The names come from the step's earlier
     /// results, so a step with no result resolves to `None`.
-    pub(crate) fn resolve(&self, step: &str) -> Option<BTreeMap<String, String>> {
+    pub(crate) fn resolve(&self, run: &str, step: &str) -> Option<BTreeMap<String, String>> {
         let names = &self
             .results
             .iter()
@@ -97,7 +97,7 @@ impl Record {
         let mut inputs = BTreeMap::new();
         for name in names.keys() {
             let cited = match self.inputs.get(name) {
-                Some(version) => format!("runs/{RUN}/inputs/{name}/{version}"),
+                Some(version) => format!("runs/{run}/inputs/{name}/{version}"),
                 None => self
                     .results
                     .iter()
@@ -111,9 +111,9 @@ impl Record {
         Some(inputs)
     }
 
-    /// The passing result of `step` that matches the inputs the step reads now.
-    pub(crate) fn reused(&self, step: &str) -> Option<Reuse> {
-        let inputs = self.resolve(step)?;
+    /// The passing result of `step` in `run` that matches the inputs the step reads now.
+    pub(crate) fn reused(&self, run: &str, step: &str) -> Option<Reuse> {
+        let inputs = self.resolve(run, step)?;
         let result = self
             .results
             .iter()

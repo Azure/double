@@ -1,6 +1,7 @@
 {
   "description": "Each step passes on its first attempt: the pinned App Configuration emulator passes every required scenario, and the run completes with its result.",
   "budget": 100,
+  "run": "app-configuration",
   "inputs": {
     "select-scope": "../../prompts/official-integration/inputs/select-scope.json",
     "target-base": "files/target-base.txt",
@@ -54,7 +55,12 @@
         "step": "test-client-view",
         "output": "../../prompts/official-integration/returned/test-client-view.json",
         "spent": 1,
-        "passed": true
+        "passed": true,
+        "writes": [
+          "client-view/appconfig-set-get.json",
+          "client-view/appconfig-list.json",
+          "client-view/appconfig-delete.json"
+        ]
       }
     },
     {
