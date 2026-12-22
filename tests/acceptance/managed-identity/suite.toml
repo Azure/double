@@ -18,10 +18,21 @@ required = [
 ]
 
 [excluded]
-"imds-missing-metadata-header" = "A request without the Metadata: true header is one no released client sends, so no client test can show it. The platform's refusal is covered by its own tests with a raw HTTP call. Source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token"
-"az-login-identity" = "az login --identity signs in with the host's managed identity, and Azure CLI lists subscriptions through Azure Resource Manager when it signs in (docs/services/arm/README.md). That needs a registered cloud, the Resource Manager HTTPS listener, a tenant with a subscription and a Resource Manager service principal, and an Azure CLI client image, which this suite doesn't run. Source: https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-managed-identity"
-"user-assigned-identity-resource" = "Creating, reading, listing and deleting Microsoft.ManagedIdentity/userAssignedIdentities through Azure Resource Manager needs resource groups, which Azure Double doesn't serve yet. A user-assigned identity is assigned to the host through the management API instead. Source: https://learn.microsoft.com/en-us/rest/api/managedidentity/user-assigned-identities"
-"imds-user-assigned-object-id-and-resource-id" = "Selecting a user-assigned identity by object_id or msi_res_id needs the identity's principal and resource IDs from its Azure Resource Manager resource, which this suite doesn't build. The client_id selector is required. Source: https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token"
+"assignment-replacement-validation-and-concurrency" = "The scenario remains open. The fixed client programs do not check assignment readback, invalid documents or stale If-Match rejection, and discovery identifies no selected released-client sender for these management operations."
+"imds-wire-response-and-time-fields" = "The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them."
+"imds-without-assignment" = "The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage."
+"imds-unmatched-client-id" = "The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case."
+"app-service-exact-header-rejection" = "The scenario remains open. The fixed clients assert a 4xx status, not exactly 401; discovery also records an Azure exact-status evidence gap."
+"dotnet-imds-object-id" = "The scenario remains open because the unchanged fixed suite cannot send this selector form."
+"dotnet-imds-resource-id" = "The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form."
+"dotnet-app-service-client-id" = "The scenario remains open because no permitted fixed test sends the App Service client-ID form."
+"dotnet-app-service-object-id" = "The scenario remains open because the unchanged fixed programs cannot send this selector form."
+"dotnet-app-service-resource-id" = "The scenario remains open. Discovery establishes mi_res_id serialization but not the requested matching rule, and no fixed test covers the form."
+"python-imds-object-id" = "The scenario remains open because no permitted fixed test sends this selector form."
+"python-imds-resource-id" = "The scenario remains open. The requested matching rule lacks evidence, and no permitted fixed test sends this form."
+"python-app-service-client-id" = "The scenario remains open because the unchanged fixed suite cannot send this App Service form."
+"python-app-service-object-id" = "The scenario remains open because no permitted fixed test sends this selector form."
+"python-app-service-resource-id" = "The scenario remains open. Discovery establishes mi_res_id serialization but leaves the matching algorithm unproven, and no fixed test covers the form."
 
 [product]
 ready = 7400
