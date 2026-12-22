@@ -4,7 +4,7 @@ use super::{
     Run,
     calls::{beside, caller},
     pins::Started,
-    process::{limit, locate, outcome},
+    process::{checked, limit, locate},
 };
 use crate::{
     run::{
@@ -83,7 +83,7 @@ impl Run {
                     ));
                 }
             };
-            let failure = outcome(&argv, ended).1;
+            let failure = checked(&step.id, &argv, ended).1;
             let next = failure.as_ref().map(|_| {
                 step.transitions.failure.as_deref().map_or_else(
                     || BLOCKED.to_owned(),

@@ -2,7 +2,10 @@
 //! one is bounded by its step's time limit.
 use super::{CANNOT_START, Run};
 use crate::{
-    run::clock,
+    run::{
+        clock,
+        quote::{ending, findings},
+    },
     schema::workflow::{Step, Workflow, cited_input},
 };
 use std::{
@@ -19,10 +22,6 @@ use std::{
 
 /// How long the runner waits between checks on a program it started.
 const POLL: Duration = Duration::from_millis(10);
-
-/// The most of each output stream of a failed command or validator that a repair task keeps,
-/// from the stream's end, in bytes.
-const DETAIL: usize = 4096;
 
 /// How a program that the runner started ended.
 #[derive(Debug)]
@@ -285,8 +284,26 @@ fn wait(
 }
 
 /// A program's standard output and, unless it exited with status 0, a bounded description of
-/// how it ended for the repair task.
+/// how it ended for the repair task, with the `ending` of each output stream.
 pub(super) fn outcome(argv: &[String], ended: Result<Ended, String>) -> (Vec<u8>, Option<String>) {
+    described(argv, ended, None)
+}
+
+/// The `outcome` of a check of step `step`. Its standard error is quoted by its `findings` about
+/// the step when it reports any.
+pub(super) fn checked(
+    step: &str,
+    argv: &[String],
+    ended: Result<Ended, String>,
+) -> (Vec<u8>, Option<String>) {
+    described(argv, ended, Some(step))
+}
+
+fn described(
+    argv: &[String],
+    ended: Result<Ended, String>,
+    step: Option<&str>,
+) -> (Vec<u8>, Option<String>) {
     let (status, stdout, stderr) = match ended {
         Ok(Ended::Exited(status, stdout, stderr)) => (status, stdout, stderr),
         Ok(Ended::Stopped) => {
@@ -306,34 +323,18 @@ pub(super) fn outcome(argv: &[String], ended: Result<Ended, String>) -> (Vec<u8>
         |code| format!("exited with status {code}"),
     );
     let mut detail = format!("`{}` {ended}", argv.join(" "));
-    for (name, stream) in [("standard output", &stdout), ("standard error", &stderr)] {
-        if let Some(end) = ending(name, stream) {
-            detail = format!("{detail}\n{end}");
-        }
+    let (out, err) = (
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr),
+    );
+    let err = match step {
+        Some(step) => findings(step, "standard error", &err),
+        None => ending("standard error", &err),
+    };
+    for quote in [ending("standard output", &out), err].into_iter().flatten() {
+        detail = format!("{detail}\n{quote}");
     }
     (stdout, Some(detail))
-}
-
-/// The end of a failed program's output `stream`, named `name`, for the repair task: at most
-/// `DETAIL` bytes, cut between characters. A program prints its verdict and its findings last,
-/// after any setup, so the end is kept. A line before a cut output says how many bytes of its
-/// start were left out. `None` when the stream holds only white space.
-fn ending(name: &str, stream: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(stream);
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let start = (text.len().saturating_sub(DETAIL)..=text.len())
-        .find(|&start| text.is_char_boundary(start))
-        .unwrap_or(text.len());
-    if start == 0 {
-        return Some(text.to_owned());
-    }
-    Some(format!(
-        "[{start} earlier bytes of {name} omitted]\n{}",
-        &text[start..]
-    ))
 }
 
 /// Stops a program and reaps it. On Unix this also stops every other process in its group.
