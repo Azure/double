@@ -45,8 +45,87 @@ const KEY: &str = "clock";
 /// ```
 #[derive(Clone, Debug)]
 pub struct ServiceClock {
-    store: Arc<Store<Clock>>,
+    store: Arc<Store<State>>,
     host: SystemClock,
+}
+
+/// The clock's one entry: its mode and instant, and the latest instants it showed before it was
+/// changed.
+#[derive(Clone, Debug)]
+struct State {
+    clock: Clock,
+    peaks: Arc<[Peak]>,
+}
+
+/// The instant the clock showed when a change replaced `version`: the latest instant that version
+/// reached, since a version's instant only moves forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Peak {
+    version: u64,
+    instant: SystemTime,
+}
+
+/// The clock as one caller reads it: the current instant and version, and the latest instant the
+/// clock has shown since each earlier version.
+///
+/// Moving time backward keeps completed effects, as
+/// [ambient conditions](https://github.com/Azure/double/blob/main/docs/design/ambient-conditions.md#scheduled-evaluations)
+/// requires. A deadline that service time reached after a version stays reached when a later
+/// change moves the clock back before it, so work timed on the clock never un-completes.
+///
+/// # Examples
+///
+/// A deadline reached once stays reached after the clock moves back.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use azure_double_ambient::ServiceClock;
+///
+/// let clock = ServiceClock::new();
+/// let start = clock.stop(None)?.reading.instant;
+/// let begun = clock.progress();
+/// let due = start + Duration::from_secs(10);
+/// assert!(!begun.reached(due, begun.version()));
+///
+/// clock.set(due, None)?;
+/// clock.set(start, None)?;
+/// let later = clock.progress();
+/// assert_eq!(later.now(), start);
+/// assert!(later.reached(due, begun.version()));
+/// # Ok::<(), azure_double_ambient::StaleClock>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct Progress {
+    now: SystemTime,
+    version: u64,
+    peaks: Arc<[Peak]>,
+}
+
+impl Progress {
+    /// The current service instant.
+    #[must_use]
+    pub const fn now(&self) -> SystemTime {
+        self.now
+    }
+
+    /// The clock's version, which work timed from [`now`](Self::now) records as its start.
+    #[must_use]
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Whether service time has reached `deadline` at any point since the clock's version was
+    /// `since`, including now.
+    #[must_use]
+    pub fn reached(&self, deadline: SystemTime, since: u64) -> bool {
+        self.now >= deadline
+            || self
+                .peaks
+                .iter()
+                .find(|peak| peak.version >= since)
+                .is_some_and(|peak| peak.instant >= deadline)
+    }
 }
 
 /// A clock reading and the version of the clock that produced it.
@@ -90,8 +169,12 @@ impl ServiceClock {
     #[must_use]
     pub fn with_initial(host: SystemClock, clock: Clock) -> Self {
         let store = Store::new();
+        let state = State {
+            clock,
+            peaks: Arc::from([]),
+        };
         // A new store has no entry, so the first write can't fail.
-        let _ = store.put(KEY, clock, Precondition::Absent);
+        let _ = store.put(KEY, state, Precondition::Absent);
         Self {
             store: Arc::new(store),
             host,
@@ -107,10 +190,22 @@ impl ServiceClock {
     /// Returns the current service instant, the clock's mode, and its version.
     #[must_use]
     pub fn read(&self) -> ServiceReading {
-        let (clock, version) = self.current();
+        let (state, version) = self.current();
         ServiceReading {
-            reading: clock.read(self.host.now()),
+            reading: state.clock.read(self.host.now()),
             version: version.get(),
+        }
+    }
+
+    /// Returns the current service instant and version, with the latest instants the clock showed
+    /// before each change, so a caller can tell whether a deadline was ever reached.
+    #[must_use]
+    pub fn progress(&self) -> Progress {
+        let (state, version) = self.current();
+        Progress {
+            now: state.clock.read(self.host.now()).instant,
+            version: version.get(),
+            peaks: state.peaks,
         }
     }
 
@@ -154,12 +249,12 @@ impl ServiceClock {
         self.change(if_match, |clock, _| clock.synchronize())
     }
 
-    fn current(&self) -> (Clock, Version) {
+    fn current(&self) -> (State, Version) {
         let entry = self
             .store
             .get(KEY)
             .expect("the clock's entry is written when the clock is created and never deleted");
-        (*entry.value, entry.version)
+        ((*entry.value).clone(), entry.version)
     }
 
     /// Applies `operation` at the clock's current version, retrying when another change wins the
@@ -170,7 +265,7 @@ impl ServiceClock {
         operation: impl Fn(&mut Clock, HostTime),
     ) -> Result<ServiceReading, StaleClock> {
         loop {
-            let (mut clock, version) = self.current();
+            let (state, version) = self.current();
             if let Some(expected) = if_match
                 && expected != version.get()
             {
@@ -179,8 +274,17 @@ impl ServiceClock {
                 });
             }
             let host = self.host.now();
+            let mut clock = state.clock;
+            let left = Peak {
+                version: version.get(),
+                instant: clock.read(host).instant,
+            };
             operation(&mut clock, host);
-            match self.store.put(KEY, clock, Precondition::Matches(version)) {
+            let state = State {
+                clock,
+                peaks: with_peak(&state.peaks, left),
+            };
+            match self.store.put(KEY, state, Precondition::Matches(version)) {
                 Ok(written) => {
                     return Ok(ServiceReading {
                         reading: clock.read(host),
@@ -195,5 +299,63 @@ impl ServiceClock {
                 Err(_) => {}
             }
         }
+    }
+}
+
+/// `peaks` with `left` added. A peak that a later one reaches or passes can't decide any
+/// [`Progress::reached`], so the list keeps only peaks whose instants fall as versions rise.
+fn with_peak(peaks: &[Peak], left: Peak) -> Arc<[Peak]> {
+    peaks
+        .iter()
+        .copied()
+        .filter(|peak| peak.instant > left.instant)
+        .chain([left])
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::ServiceClock;
+
+    #[test]
+    fn a_deadline_reached_before_a_rewind_stays_reached() {
+        let clock = ServiceClock::new();
+        let start = clock.stop(None).expect("stops").reading.instant;
+        let begun = clock.progress();
+        let due = start + Duration::from_secs(10);
+
+        clock.set(due - Duration::from_secs(1), None).expect("set");
+        assert!(!clock.progress().reached(due, begun.version()), "before");
+        clock.set(due, None).expect("set");
+        clock
+            .set(start - Duration::from_hours(1), None)
+            .expect("set");
+        clock.set(start, None).expect("set");
+        let after = clock.progress();
+        assert!(
+            after.reached(due, begun.version()),
+            "reached once, then rewound"
+        );
+        assert!(
+            !after.reached(due, after.version()),
+            "work timed after the rewind counts from the rewound instant"
+        );
+    }
+
+    #[test]
+    fn work_started_after_a_rewind_waits_for_its_own_deadline() {
+        let clock = ServiceClock::new();
+        let start = clock.stop(None).expect("stops").reading.instant;
+        clock
+            .set(start + Duration::from_hours(1), None)
+            .expect("set");
+        clock.set(start, None).expect("set");
+        let begun = clock.progress();
+        let due = start + Duration::from_secs(10);
+        assert!(!begun.reached(due, begun.version()));
+        clock.set(due, None).expect("set");
+        assert!(clock.progress().reached(due, begun.version()));
     }
 }

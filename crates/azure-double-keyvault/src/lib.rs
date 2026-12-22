@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use azure_double_ambient::{Randomness, ServiceClock};
 use azure_double_directory::Directory;
+use azure_double_provider::resources::Resources;
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Provider, Record,
     Reply, Response, Route, http::Method, http::StatusCode,
@@ -91,6 +92,9 @@ pub struct KeyVault {
     /// Where a vault created through the Resource Manager finds its settings, or `None` for the
     /// vault the `key-vault-configure` operation configures.
     home: Option<vaults::Home>,
+    /// The instance's resource index, which every vault the Resource Manager creates is
+    /// published through, so the group that holds it agrees with the write.
+    resources: Resources,
 }
 
 impl KeyVault {
@@ -141,7 +145,17 @@ impl KeyVault {
             request_ids: AtomicU64::new(0),
             vaults: Arc::new(Store::new()),
             home: None,
+            resources: Resources::default(),
         }
+    }
+
+    /// This provider, registering its vaults with the instance's resource index `resources` and
+    /// publishing each vault the Resource Manager creates through it, so a vault never publishes
+    /// into a group whose delete is in progress or has finished.
+    #[must_use]
+    pub fn with_resources(self, resources: Resources) -> Self {
+        resources.register("key-vault", self.holdings());
+        Self { resources, ..self }
     }
 
     /// Returns the next version identifier: 32 lowercase hexadecimal digits, as Azure's version

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
+use azure_double_provider::resources::Resources;
 use azure_double_provider::{Authorizer, Host, Origins, Provider};
 use hyper::Request;
 use hyper::body::Incoming;
@@ -81,6 +82,8 @@ pub(crate) struct Services {
     pub(crate) requests: Arc<Requests>,
     /// The one authorization point. Each provider call receives a gate over it.
     pub(crate) authorizer: Arc<dyn Authorizer>,
+    /// The instance's resource index, whose scopes each gate asks about Resource Manager writes.
+    pub(crate) resources: Resources,
 }
 
 /// One listener the server runs.

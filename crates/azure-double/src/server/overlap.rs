@@ -87,6 +87,7 @@ fn start() -> SocketAddr {
                 service_clock: ServiceClock::new(),
                 requests: Arc::new(Requests::default()),
                 authorizer: Arc::new(Standard),
+                resources: azure_double_provider::resources::Resources::default(),
             },
             None,
             CloudProfile::public(),
