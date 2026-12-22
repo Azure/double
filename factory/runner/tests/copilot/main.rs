@@ -194,6 +194,14 @@ const TESTS: &[harness::Test] = &[
         streams::reply_that_lost_events_keeps_its_record,
     ),
     (
+        "question_only_in_the_record_routes_back_despite_the_file",
+        streams::question_only_in_the_record_routes_back_despite_the_file,
+    ),
+    (
+        "valid_file_stands_without_a_usable_record",
+        streams::valid_file_stands_without_a_usable_record,
+    ),
+    (
         "recorded_reply_without_a_result_keeps_no_output",
         streams::recorded_reply_without_a_result_keeps_no_output,
     ),

@@ -194,7 +194,8 @@ fn main() -> ExitCode {
     let mut failure = None;
     // A result in the file the agent wrote doesn't depend on the rest of the reply, so a reply
     // that lost events or ends in a cut-off result doesn't fail the attempt. A question that ends
-    // the reply still decides, as `keep` says.
+    // the reply still decides, as `keep` says, so a question that only Copilot's record of the
+    // session holds counts when the record is available. Without the record, the file stands.
     let mut written = None;
     if status.success() {
         match from_file(&call.result) {
@@ -202,12 +203,18 @@ fn main() -> ExitCode {
             Err(error) => failure = Some(error),
         }
     }
-    if status.success() && failure.is_none() && written.is_none() {
+    if status.success() && failure.is_none() {
         match logs.reply(&reply, home().as_deref()) {
             Ok(None) => {}
             Ok(Some(recorded)) => {
                 warn(&recorded.note);
                 reply = recorded.reply;
+            }
+            Err(incomplete) if written.is_some() => {
+                warn(&format!(
+                    "{incomplete}; the result file stands, but a question that ends the agent's \
+                     reply may be missing"
+                ));
             }
             Err(incomplete) => failure = Some(incomplete),
         }

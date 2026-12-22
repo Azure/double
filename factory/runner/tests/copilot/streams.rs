@@ -125,6 +125,62 @@ pub(crate) fn reply_that_lost_events_keeps_its_record() {
     assert!(stderr.contains("events.jsonl"), "{stderr}");
 }
 
+/// The question the session record holds and the printed reply lost.
+const ASKED: &str = "Which requirements are in scope?";
+
+/// Runs `copilot-dispatch` on an order with a route back, whose agent wrote a valid result file
+/// and printed a reply without a question, while Copilot logged a drop for `session` and kept
+/// `events`, when given, as its record.
+fn written_with_a_lost_question(test: &str, events: Option<&str>) -> (Scratch, Value, Output) {
+    let scratch = Scratch::new(test);
+    let prompt = scratch.root.join("prompt.md");
+    fs::write(&prompt, "Plan.\n").unwrap();
+    let mut answer = json!({
+        "reply": "I wrote the plan.",
+        "file": PLAN,
+        "nano": 1_000_000_000_u64,
+        "log": DROPPED,
+    });
+    if let Some(events) = events {
+        answer["session"] = json!({ "id": SESSION, "events": events });
+    }
+    scratch.answer(&answer);
+    let mut order = scratch.order(Some(&prompt));
+    order["route_back"] = json!([{ "to": "select-scope", "when": "/needs_evidence/select-scope" }]);
+    let out = scratch.dispatch(&order, &options());
+    (scratch, order, out)
+}
+
+/// A valid result file doesn't hide a closing question that only Copilot's record of the session
+/// holds: the recovered reply decides, so the question routes back.
+pub(crate) fn question_only_in_the_record_routes_back_despite_the_file() {
+    let record = events(
+        &["I wrote the plan.", &format!("I wrote the plan. {ASKED}")],
+        true,
+    );
+    let (scratch, order, out) = written_with_a_lost_question("file-lost-question", Some(&record));
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let kept: Value =
+        serde_json::from_str(&fs::read_to_string(order["output"].as_str().unwrap()).unwrap())
+            .unwrap();
+    let expected = json!({
+        "reply_question": ASKED,
+        "needs_evidence": { "select-scope": [{ "question": ASKED }] }
+    });
+    assert_eq!(kept, expected);
+    assert!(scratch.reply().contains(ASKED), "{}", scratch.reply());
+}
+
+/// When the record can't supply the reply, a valid result file stands and the step succeeds.
+pub(crate) fn valid_file_stands_without_a_usable_record() {
+    let (_scratch, order, out) = written_with_a_lost_question("file-no-record", None);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("the result file stands"), "{stderr}");
+    let kept = fs::read_to_string(order["output"].as_str().unwrap()).unwrap();
+    assert_eq!(kept, PLAN);
+}
 /// A recorded reply that doesn't end in a result fails as the printed reply would, so the record
 /// can't turn a reply without a result into one.
 pub(crate) fn recorded_reply_without_a_result_keeps_no_output() {
