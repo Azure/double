@@ -696,6 +696,108 @@ fn an_unreadable_row_prints_no_value_from_the_bad_record_or_workflow() {
     );
 }
 
+/// A workflow whose second step calls `checks`, which calls `probes`.
+const CALLING: &str = r"
+name: calling
+inputs: []
+required_checks: []
+start: a
+steps:
+  - id: a
+    kind: command
+    transitions: { success: build }
+  - id: build
+    kind: workflow
+    workflow: checks
+    transitions: { success: complete }
+";
+
+const CHECKS: &str = r"
+name: checks
+inputs: []
+required_checks: []
+start: verify
+steps:
+  - id: verify
+    kind: command
+    transitions: { success: deeper }
+  - id: deeper
+    kind: workflow
+    workflow: probes
+    transitions: { success: complete }
+";
+
+const PROBES: &str = r"
+name: probes
+inputs: []
+required_checks: []
+start: probe
+steps:
+  - id: probe
+    kind: command
+    transitions: { success: complete }
+";
+
+/// A run of `CALLING` stopped at `current`, which is also its pending step when `pending` is set.
+fn stopped_in_a_call(state: &State, run: &str, current: &str, pending: bool) {
+    state.record_in(CALLING, run, "running", current, &["a"], &[]);
+    patch(state, run, |record| {
+        record["results"][0]["next"] = json!("build");
+        record["children"] = json!({"checks": CHECKS, "probes": PROBES});
+        if pending {
+            record["current"] = json!("build");
+            record["pending"] = json!({"step": current, "attempt": 1, "inputs": {}, "reserved": 0});
+        }
+    });
+}
+
+#[test]
+fn a_step_inside_a_called_workflow_is_shown_with_its_call_step() {
+    let state = State::new("called");
+    let steps = [
+        ("pi-1", "build/verify", false),
+        ("pi-2", "build/deeper/probe", false),
+        ("pi-3", "build/verify", true),
+    ];
+    for (run, step, pending) in steps {
+        stopped_in_a_call(&state, run, step, pending);
+    }
+    let table = stdout(&state.report(false));
+    let document: Value = serde_json::from_str(&stdout(&state.report(true))).unwrap();
+    for (at, (run, step, _)) in steps.into_iter().enumerate() {
+        let cells = row(&table, run);
+        assert_eq!(cells[3], "[#>] 1/2", "{table}");
+        assert_eq!(cells[4], step, "{table}");
+        assert_eq!(document["runs"][at]["current_step"], step);
+        assert_eq!(document["runs"][at]["notes"], json!([]));
+    }
+    assert!(!table.contains("Note"), "{table}");
+}
+
+#[test]
+fn a_call_path_the_workflows_do_not_declare_is_not_shown() {
+    let state = State::new("undeclared");
+    let steps = [
+        "build/nope",
+        "nope/verify",
+        "a/verify",
+        "build/probe",
+        "build/verify/probe",
+        "build/",
+    ];
+    for (at, step) in steps.into_iter().enumerate() {
+        stopped_in_a_call(&state, &format!("rho-{at}"), step, false);
+    }
+    let table = stdout(&state.report(false));
+    let document: Value = serde_json::from_str(&stdout(&state.report(true))).unwrap();
+    for at in 0..steps.len() {
+        let cells = row(&table, &format!("rho-{at}"));
+        assert_eq!(cells[4], "-", "{table}");
+        assert!(cells[9].contains("not in the workflow"), "{table}");
+        assert_eq!(document["runs"][at]["current_step"], Value::Null);
+    }
+}
+
 #[test]
 fn a_running_run_with_every_step_passed_has_nothing_left_to_estimate() {
     let state = State::new("allpassed");
