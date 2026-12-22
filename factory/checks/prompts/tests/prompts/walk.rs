@@ -8,8 +8,8 @@ use crate::{
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
     support::{
-        CONTRACT, PREVIOUS, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope,
-        repo, scenario,
+        CONTRACT, PREVIOUS, Tree, WORKFLOW, authorized, both_scope, checked, fixture,
+        official_scope, repo, scenario,
     },
 };
 use serde_json::{Map, Value, json};
@@ -2417,9 +2417,8 @@ fn walked(builds: usize, evaluations: usize) -> Vec<&'static str> {
         }
         steps.push("check-and-repair");
     }
-    for _ in builds..evaluations {
-        steps.push("check-and-repair");
-    }
+    let retries = evaluations.saturating_sub(builds);
+    steps.extend(std::iter::repeat_n("check-and-repair", retries));
     steps.extend(["write-service-docs", "publish-results"]);
     steps
 }
@@ -2434,7 +2433,10 @@ pub(crate) fn unfinished_evaluation_asks_the_evaluation_again() {
         "command": "cargo test --locked -p resource-groups",
         "started": "2026-12-20T14:12:03Z"
     }));
-    let answers = [("check-and-repair", vec![queued, abandoned, fixture("check-and-repair")])];
+    let answers = [(
+        "check-and-repair",
+        vec![queued, abandoned, fixture("check-and-repair")],
+    )];
     let walk = Walk::new("walk-unfinished", &fixture("references"), &answers);
     let out = checked(&walk.run("rg-unfinished"));
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
@@ -2457,7 +2459,10 @@ pub(crate) fn unfinished_evaluation_asks_the_evaluation_again() {
 pub(crate) fn app_configuration_evaluation_resumes_on_its_build() {
     let mut waiting = unrun_evaluation(json!("14:31:46Z waiting: position 3 of 13\n"));
     waiting["package"]["image"] = json!(format!("sha256:{}", "7".repeat(64)));
-    let answers = [("check-and-repair", vec![waiting, fixture("check-and-repair")])];
+    let answers = [(
+        "check-and-repair",
+        vec![waiting, fixture("check-and-repair")],
+    )];
     let walk = Walk::new("walk-app-configuration", &fixture("references"), &answers);
     let out = checked(&walk.run("ac-3"));
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
@@ -2469,7 +2474,10 @@ pub(crate) fn app_configuration_evaluation_resumes_on_its_build() {
 pub(crate) fn finished_evaluation_with_a_defect_returns_to_the_build() {
     let mut failed = fixture("check-and-repair");
     scenario(&mut failed, "rg-delete")["result"] = json!("failed");
-    let answers = [("check-and-repair", vec![failed, fixture("check-and-repair")])];
+    let answers = [(
+        "check-and-repair",
+        vec![failed, fixture("check-and-repair")],
+    )];
     let walk = Walk::new("walk-evaluated-defect", &fixture("references"), &answers);
     let out = checked(&walk.run("rg-defect"));
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);

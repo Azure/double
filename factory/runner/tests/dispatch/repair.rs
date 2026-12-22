@@ -989,7 +989,10 @@ pub(crate) fn unfinished_evaluation_retries_its_own_step() {
     }));
     let out = scratch.start("unfinished", "20");
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(scratch.dispatched_steps(), ["build", "evaluate", "evaluate"]);
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "evaluate"]
+    );
     let repairs = &scratch.dispatches()[2]["repairs"];
     assert!(
         repairs[0]["actual"]
@@ -1018,7 +1021,10 @@ pub(crate) fn unfinished_retries_count_against_the_steps_attempts() {
         (&json!("evaluate"), &json!("attempts")),
         "{shown}"
     );
-    assert_eq!(scratch.dispatched_steps(), ["build", "evaluate", "evaluate"]);
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "evaluate"]
+    );
 }
 
 /// Without `retry_unfinished`, status 4 is an ordinary failure that takes the failure
@@ -1036,5 +1042,8 @@ pub(crate) fn status_four_without_opting_in_takes_the_failure_transition() {
     }));
     let out = scratch.start("unfinished-not-opted-in", "20");
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(scratch.dispatched_steps(), ["build", "evaluate", "build", "evaluate"]);
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["build", "evaluate", "build", "evaluate"]
+    );
 }

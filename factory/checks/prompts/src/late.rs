@@ -11,6 +11,7 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     path::Path,
     process::{Command, Stdio},
 };
@@ -237,6 +238,11 @@ fn unresolved(build: &Value, cases: &BTreeMap<&str, &Value>) -> Vec<Defect> {
 /// From this contract, an evaluation names the record its own package run left.
 pub(crate) const PACKAGE_RECORD_FROM: u8 = 26;
 
+/// From this contract, `package.record` is the JSON its own package run wrote when it exited,
+/// `{"exit": STATUS, "image": DIGEST}`, and an evaluation whose record shows no finished run
+/// didn't finish rather than failed.
+pub(crate) const UNFINISHED_FROM: u8 = 30;
+
 /// The files the evaluation cites are ones its attempt wrote: each scenario's `artifact` and,
 /// from [`PACKAGE_RECORD_FROM`], `package.record`. An output no run retains has no attempt to
 /// hold them to.
@@ -266,10 +272,40 @@ fn cited(evaluation: &Value, attempt: &Attempt, contract: u8) -> Vec<Defect> {
     defects
 }
 
+/// The exit status of the package run the evaluation's record shows, or why the record shows no
+/// finished run of the image the evaluation reports.
+fn package_run(evaluation: &Value, attempt: &Attempt) -> Result<i64, String> {
+    let Some(path) = evaluation["package"]["record"].as_str() else {
+        return Err("package.record names no file".to_owned());
+    };
+    match attempt.wrote(path) {
+        None => return Err(format!("{path}: this attempt's package run left no record")),
+        Some(false) => return Err(format!("{path}: the record is older than this attempt")),
+        Some(true) => {}
+    }
+    let record: Value = fs::read(attempt.state.join(path))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let Some(exit) = record["exit"].as_i64() else {
+        return Err(format!(
+            "{path}: the record gives no `exit`, so the package run didn't exit"
+        ));
+    };
+    let built = text(&record, "image");
+    if exit == 0 && digest(built) != digest(text(&evaluation["package"], "image")) {
+        return Err(format!(
+            "{path}: the record's image `{built}` isn't `package.image`"
+        ));
+    }
+    Ok(exit)
+}
+
 /// The evaluation passed every locked scenario it ran and every locked required scenario with
 /// fresh values, and cites files its `attempt` wrote. The suite excludes an open scenario, so a
 /// result for one isn't a failure. Without the scenarios to say which are locked, every result
-/// counts.
+/// counts. From [`UNFINISHED_FROM`], an evaluation whose package record shows no finished run is
+/// `evaluation-unfinished`, and none of its package and scenario results is judged.
 pub(crate) fn evaluate(
     evaluation: &Value,
     scenarios: Option<&Value>,
@@ -277,7 +313,18 @@ pub(crate) fn evaluate(
     contract: u8,
 ) -> Vec<Defect> {
     let mut defects = attempt.map_or_else(Vec::new, |attempt| cited(evaluation, attempt, contract));
-    if text(&evaluation["package"], "result") != "passed" {
+    let run = attempt
+        .filter(|_| contract >= UNFINISHED_FROM)
+        .map(|attempt| package_run(evaluation, attempt));
+    let finished = match &run {
+        Some(Err(why)) => {
+            defects.push(defect("evaluation-unfinished", why));
+            false
+        }
+        _ => true,
+    };
+    let exited = matches!(run, Some(Ok(exit)) if exit != 0);
+    if finished && (exited || text(&evaluation["package"], "result") != "passed") {
         defects.push(defect(
             "package-failed",
             text(&evaluation["package"], "command"),
@@ -291,7 +338,7 @@ pub(crate) fn evaluate(
         if scenarios.is_some() && !cases.contains_key(id) {
             defects.push(defect("unknown-scenario", id));
         }
-        if judged(id) && text(entry, "result") != "passed" {
+        if finished && judged(id) && text(entry, "result") != "passed" {
             defects.push(defect(
                 "scenario-failed",
                 format!("{id}: {}", text(entry, "result")),
@@ -299,7 +346,7 @@ pub(crate) fn evaluate(
         }
     }
     for (id, case) in &cases {
-        let needed = locked(case) && case["required"].as_bool() == Some(true);
+        let needed = finished && locked(case) && case["required"].as_bool() == Some(true);
         if needed && !results.iter().any(|entry| text(entry, "id") == *id) {
             defects.push(defect("scenario-unevaluated", *id));
         }

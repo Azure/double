@@ -52,6 +52,7 @@
         "optional_inputs": { "type": "array", "items": { "$ref": "#/$defs/identifier" }, "description": "Earlier steps whose passed outputs the step reads when the run took them." },
         "reads_own_output": { "type": "boolean", "description": "The step reads its own latest passing output, when it has one, as an input named after itself, skipping a question result that has `reply_question`; `{input:STEP}` for it is `none` until then." },
         "ask_again_after_commit": { "type": "boolean", "description": "Only for an agent step. When the step's check exits with status 3 and `HEAD` has moved since the step's first attempt on the same inputs, the step is asked once more for the result that describes that commit, instead of taking the failure transition and counting the attempt. A commit is asked about only once. Without it, status 3 is an ordinary failure." },
+        "retry_unfinished": { "type": "boolean", "description": "When the step's check exits with status 4, saying the step's own work didn't finish, the step takes its next attempt, counted against its own limit, instead of the failure transition. Without it, status 4 is an ordinary failure." },
         "derived_inputs": {
           "type": "object",
           "description": "On a workflow step, inputs of the called workflow that the runner derives from the value at a JSON pointer in one of the step's inputs.",

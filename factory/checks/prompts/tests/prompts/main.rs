@@ -460,7 +460,10 @@ const TESTS: &[harness::Test] = &[
         "package_record_of_another_image_is_unfinished",
         late::package_record_of_another_image_is_unfinished,
     ),
-    ("finished_evaluation_keeps_its_failures", late::finished_evaluation_keeps_its_failures),
+    (
+        "finished_evaluation_keeps_its_failures",
+        late::finished_evaluation_keeps_its_failures,
+    ),
     (
         "earlier_contract_judges_an_unfinished_evaluation",
         late::earlier_contract_judges_an_unfinished_evaluation,

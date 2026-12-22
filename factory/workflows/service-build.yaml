@@ -179,10 +179,13 @@ steps:
     limits: { attempts: 4, minutes: 240, spending: 60 }
     after_interruption: { mode: rerun }
 
-  # 7. Check and repair: independent evaluation with generated values.
+  # 7. Check and repair: independent evaluation with generated values. An evaluation whose own
+  # package run didn't finish, such as one still waiting for an engine slot, fails its check with
+  # status 4 and takes its next attempt on the same build instead of returning to the build.
   - id: check-and-repair
     kind: agent
     agent: Ellis
+    retry_unfinished: true
     inputs: [build-the-fake, write-and-validate-scenarios]
     output_schema: schemas/evaluation.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, check-and-repair, --output, "{output}", --contract, "38", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}"]

@@ -49,6 +49,11 @@ pub(crate) struct Step {
     /// asked about only once. Only an agent step may opt in.
     #[serde(default)]
     pub(crate) ask_again_after_commit: bool,
+    /// A check that exits with status 4, saying the step's own work didn't finish, such as an
+    /// evaluation whose package run never exited, takes the step's next attempt instead of the
+    /// failure transition. The attempt counts against the step's own limit.
+    #[serde(default)]
+    pub(crate) retry_unfinished: bool,
     /// On a call step, inputs of the called workflow that the runner derives from a value in one
     /// of the step's inputs.
     #[serde(default)]

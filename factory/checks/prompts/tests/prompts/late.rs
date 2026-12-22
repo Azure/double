@@ -161,7 +161,10 @@ pub(crate) fn unfinished_package_run_is_not_a_failed_build() {
     for (gate, also) in [
         (None, "package-record-missing"),
         (Some(started.to_string()), "evaluation-unfinished"),
-        (Some("14:31:46Z waiting: position 3 of 13\n".to_owned()), "evaluation-unfinished"),
+        (
+            Some("14:31:46Z waiting: position 3 of 13\n".to_owned()),
+            "evaluation-unfinished",
+        ),
     ] {
         let mut evaluation = evaluated_with(&tree, DURING, gate.as_deref());
         reported_unrun(&mut evaluation);
