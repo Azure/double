@@ -152,7 +152,7 @@ steps:
     kind: agent
     agent: Rowan
     inputs: [write-and-validate-scenarios, discover-behavior, select-scope, build-protocol-crates, register-service, target-base]
-    # Contract 10: a check that exits 3 after the attempt committed asks once more for the scenario list.
+    # Contract 10: a check that exits 3 after the step committed asks once more for the scenario list.
     ask_again_after_commit: true
     output_schema: schemas/build.schema.json
     validation: [prompts, --workflow, factory/workflows/service-build.yaml, --step, build-the-fake, --output, "{output}", --contract, "25", --input, write-and-validate-scenarios, "{input:write-and-validate-scenarios}", --input, discover-behavior, "{input:discover-behavior}", --input, select-scope, "{input:select-scope}", --input, build-protocol-crates, "{input:build-protocol-crates}", --input, register-service, "{input:register-service}"]
