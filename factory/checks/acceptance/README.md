@@ -9,7 +9,7 @@ Before it starts anything, the check traces each required scenario to its specif
 From the root of an Azure Double checkout, run:
 
 ```console
-cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>] [--control] [--build-image]
+cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> [--timeout <seconds>] [--control] [--build-image [--disable-selinux-labels]]
 ```
 
 | Option | Required | Description |
@@ -22,6 +22,7 @@ cargo run --locked -p factory-acceptance-check -- --image <product image> --suit
 | `--control` | No | After the product passes, run the suite against a control product. See [Control run](#control-run). |
 | `--replay` | No | A plan of a service page's demonstrations to run in the product image instead of the suite's clients. See [Replay form](#replay-form). |
 | `--build-image` | No | Run the check's own cargo commands in the pinned build image instead of with the host's cargo. Combines with every form. See [Build image](#build-image). |
+| `--disable-selinux-labels` | No | With `--build-image`, run the run harness's container without SELinux labelling. See [SELinux hosts](#selinux-hosts). |
 
 For a suite with `addresses`, set the `ACCEPTANCE_TOOLS_IMAGE` environment variable to the suite's `tools` reference. It records that you, not the suite, approve the image that gets `NET_ADMIN`. See [Link-local addresses](#link-local-addresses).
 
@@ -59,7 +60,7 @@ The check clones the committed `HEAD` into a scratch folder, starts a container 
 
 So `--build-image` needs, on the machine: rootless Podman; the toolchain image; and exactly one of two package sources: `DOUBLE_CARGO_CONFIG`, naming a Cargo settings file that replaces crates.io with a sparse registry, together with the base image's package repository, or `DOUBLE_INPUT_CACHE`, naming an input cache that `cargo xtask input-cache <directory> system` and `cargo xtask input-cache <directory> crates` filled. The system packages include the remote Podman client, so a cache filled before that needs its `system` part filled again.
 
-Each cargo command then runs in a new container of that image with no network, as `dev`, whom `--userns keep-id` maps to the host user, with `CARGO_NET_OFFLINE=true`, `CARGO_INCREMENTAL=0`, and `CARGO_PROFILE_DEV_DEBUG=0`, as the CI job sets, and with `RUSTUP_TOOLCHAIN` set to the committed channel and `RUSTUP_AUTO_INSTALL=0`, so an uncommitted `rust-toolchain.toml` in the worktree neither chooses another toolchain nor starts a download. Every container the check starts for the build image, the toolchain probe, the provisioning container, and both cargo containers, adds no capability, doesn't run privileged, and drops `CAP_NET_ADMIN` and `CAP_SYS_ADMIN`, so it meets the inventory's capability rule whatever the engine's default capabilities are. The container mounts the worktree read-only at the same path, or for a Windows drive path such as `C:\src\double`, at `/mnt/c/src/double`, where the Podman machine mounts the drive, and the worktree's `target/hermetic` read-write on top, so the harness's run storage is the worktree's own. The check refuses a network path. It mounts a build cache volume of its own as `CARGO_TARGET_DIR`. Only the run harness gets the engine's socket, so it removes the run's containers through the same engine the check uses; the pack validator, the product, the name recorder, and the clients get none. When the local engine isn't serving its socket, the check starts `podman system service` on a socket in its scratch folder, or in a private folder under `/tmp` when that path is too long for a Unix socket, and fails with the service's output when the service can't start. The check settles the socket before it provisions, so an engine the harness can't reach fails the check before any image is built.
+Each cargo command then runs in a new container of that image with no network, as `dev`, whom `--userns keep-id` maps to the host user, with `CARGO_NET_OFFLINE=true`, `CARGO_INCREMENTAL=0`, and `CARGO_PROFILE_DEV_DEBUG=0`, as the CI job sets, and with `RUSTUP_TOOLCHAIN` set to the committed channel and `RUSTUP_AUTO_INSTALL=0`, so an uncommitted `rust-toolchain.toml` in the worktree neither chooses another toolchain nor starts a download. Every container the check starts for the build image, the toolchain probe, the provisioning container, and both cargo containers, adds no capability, doesn't run privileged, and drops `CAP_NET_ADMIN` and `CAP_SYS_ADMIN`, so it meets the inventory's capability rule whatever the engine's default capabilities are. The container mounts the worktree read-only at the same path, or for a Windows drive path such as `C:\src\double`, at `/mnt/c/src/double`, where the Podman machine mounts the drive, and the worktree's `target/hermetic` read-write on top, so the harness's run storage is the worktree's own. The check refuses a network path. It mounts a build cache volume of its own as `CARGO_TARGET_DIR`. Only the run harness gets the engine's socket, so it removes the run's containers through the same engine the check uses; the pack validator, the product, the name recorder, and the clients get none. An enforcing SELinux host denies the harness the socket unless you [turn its labelling off](#selinux-hosts). When the local engine isn't serving its socket, the check starts `podman system service` on a socket in its scratch folder, or in a private folder under `/tmp` when that path is too long for a Unix socket, and fails with the service's output when the service can't start. The check settles the socket before it provisions, so an engine the harness can't reach fails the check before any image is built.
 
 Before it starts anything, the check checks that the worktree's `target` and `target/hermetic` are directories inside the worktree that no symbolic link or junction redirects, as the run harness does, and fails otherwise. Each run has its own ID, from the committed tree and a random value, and prints it to standard error as `Build image run ID: <id>`. The check names the container, image, and volume it creates after that ID and labels each of them, and each cargo command's container, with `org.azure.double.acceptance=<id>`.
 
@@ -72,6 +73,18 @@ podman volume prune --all --force --filter label=org.azure.double.acceptance
 ```
 
 `podman volume prune` removes only anonymous volumes without `--all`, and the build cache volume is a named volume.
+
+#### SELinux hosts
+
+The harness's container keeps the engine's SELinux labelling by default. A host that enforces SELinux, such as a Podman machine on an Arm Mac, refuses a labelled container the engine socket, so the harness can't reach the engine. The check then fails and leaves the run's containers behind. Add `--disable-selinux-labels` to `--build-image` on such a host:
+
+```console
+cargo run --locked -p factory-acceptance-check -- --image <product image> --suite <suite file> --report <report file> --build-image --disable-selinux-labels
+```
+
+The option passes `--security-opt label=disable` to the harness's container only. That turns off SELinux separation for that container, which holds the engine socket. The other containers keep their labelling. The check never turns the option on by itself.
+
+When the factory's `prompts` check runs acceptance, set `DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS=1` in its environment, and it passes the option. The acceptance check refuses the option without `--build-image`, so a run that keeps the host's cargo fails with the variable set.
 
 ### Run on Windows and macOS
 

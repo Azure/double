@@ -1,10 +1,10 @@
-//! Compares the rustup and cargo-deny pins in the dev container's Containerfile
-//! and in the sample's Containerfile with `xtask/ci/prepare.sh`, which CI and
+//! Compares the rustup and cargo-deny pins in the dev container's, the acceptance
+//! tools image's, and the sample's Containerfiles with `xtask/ci/prepare.sh`, which CI and
 //! releases install them from, and checks that the release workflow names one
 //! rust-crate-release revision.
 //!
-//! The Containerfiles repeat `RUSTUP_VERSION` and `RUSTUP_SHA256`, the sample's
-//! also `RUSTUP_AARCH64_SHA256` for Arm machines, and the dev container's also
+//! The Containerfiles repeat `RUSTUP_VERSION`, `RUSTUP_SHA256`, and, for Arm
+//! machines, `RUSTUP_AARCH64_SHA256`, and the dev container's also
 //! `CARGO_DENY_VERSION`. These are variables of `xtask/ci/prepare.sh`, and each
 //! copy must match. Their base image and Rust toolchain are build arguments
 //! with no default, which `xtask/ci/build-args.sh` reads from
@@ -25,11 +25,20 @@ use crate::workspace_root;
 
 /// Each Containerfile, relative to the workspace root, with the build arguments
 /// that the prepare script sets as variables of the same name. The first is the
-/// dev container's; the sample doesn't install cargo-deny.
-const CONTAINERFILES: [(&str, &[&str]); 2] = [
+/// dev container's; the others don't install cargo-deny.
+const CONTAINERFILES: [(&str, &[&str]); 3] = [
     (
         ".devcontainer/Containerfile",
-        &["RUSTUP_VERSION", "RUSTUP_SHA256", "CARGO_DENY_VERSION"],
+        &[
+            "RUSTUP_VERSION",
+            "RUSTUP_SHA256",
+            "RUSTUP_AARCH64_SHA256",
+            "CARGO_DENY_VERSION",
+        ],
+    ),
+    (
+        "factory/checks/acceptance/Containerfile",
+        &["RUSTUP_VERSION", "RUSTUP_SHA256", "RUSTUP_AARCH64_SHA256"],
     ),
     (
         "samples/contoso-dotnet/.devcontainer/Containerfile",

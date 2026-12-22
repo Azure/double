@@ -3,7 +3,8 @@
 //! The run provisions the build image from the local toolchain image that
 //! `DOUBLE_ACCEPTANCE_TOOLCHAIN_IMAGE` names and runs both of the check's cargo commands in it:
 //! the engine's `cargo xtask run` and the specification pack validator. It downloads no
-//! toolchain, so it can't run on a machine without that image.
+//! toolchain, so it can't run on a machine without that image. On a host whose `SELinux` denies
+//! the harness the engine socket, set `DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS=1`.
 
 use std::env;
 use std::io::{self, Write};
@@ -122,6 +123,9 @@ fn both_cargo_commands_run_in_the_build_image() {
     // Two other runs' resources, as two concurrent tests on one engine would create, stay on
     // the engine throughout, so the leftover check must count only this run's.
     let decoys = [Decoy::new(), Decoy::new()];
+    let labels = env::var_os("DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS")
+        .is_some_and(|value| value == "1")
+        .then_some("--disable-selinux-labels");
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
         .current_dir(root())
         .env(TOOLCHAIN_IMAGE, &toolchain)
@@ -129,6 +133,7 @@ fn both_cargo_commands_run_in_the_build_image() {
         .args(["--build-image", "--image", IMAGE, "--suite"])
         .arg(fixtures.join("pass.toml"))
         .args(["--report", "-"])
+        .args(labels)
         .output()
         .expect("the check runs");
     let stderr = String::from_utf8_lossy(&output.stderr);

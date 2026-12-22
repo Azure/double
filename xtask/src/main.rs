@@ -83,7 +83,8 @@ Tasks:
                  --manifest-path <Cargo.toml> checks another manifest
   dev-container-pins [<file>]
                  Check that the rustup and cargo-deny pins in
-                 .devcontainer/Containerfile and
+                 .devcontainer/Containerfile,
+                 factory/checks/acceptance/Containerfile, and
                  samples/contoso-dotnet/.devcontainer/Containerfile, or in
                  <file>, match xtask/ci/prepare.sh, and that the release
                  workflow names one rust-crate-release revision

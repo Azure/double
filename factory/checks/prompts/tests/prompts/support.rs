@@ -388,6 +388,7 @@ impl Tree {
         for var in [
             "DOUBLE_ACCEPTANCE_HOST_CARGO",
             "DOUBLE_ACCEPTANCE_BUILD_IMAGE",
+            "DOUBLE_ACCEPTANCE_DISABLE_SELINUX_LABELS",
             "DOUBLE_PROMPTS_HOST_CARGO",
             "DOUBLE_PROMPTS_BUILD_IMAGE",
             "DOUBLE_INPUT_CACHE",
