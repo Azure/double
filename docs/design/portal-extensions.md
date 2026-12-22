@@ -120,8 +120,14 @@ Run the crate's tests from the repository root:
 cargo test -p azure-double-portal-extension
 ```
 
-The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused. A provider that isn't installed has no entry, and a lookup for its file returns `None`. A separate test checks the embedded host files against the committed build in `portal/extensions/dist`. The example executable's test `the_portal_lists_and_serves_the_example_header_action` in [`tests/start.rs`](../../crates/azure-double-provider-example/tests/start.rs) checks the two routes over HTTP: the descriptor, the host and module files as built, the shell's host line, and a 404 for a path that leaves a provider's folder. The browser test [`executable.test.mjs`](../../portal/extensions/tests/executable.test.mjs) opens the example executable's portal and checks that the header action follows the portal's own links in the keyboard order and works with Enter:
+The tests build registries from sample declarations and check each rule, the descriptor against its golden file, the lookup of a provider's files, and the two ways to build a registry. A declaration that breaks a rule is refused. A provider that isn't installed has no entry, and a lookup for its file returns `None`. A separate test checks the embedded host files against the committed build in `portal/extensions/dist`. The example executable's test `the_portal_lists_and_serves_the_example_header_action` in [`tests/start.rs`](../../crates/azure-double-provider-example/tests/start.rs) checks the two routes over HTTP: the descriptor, the host and module files as built, the shell's host line, and a 404 for a path that leaves a provider's folder. Run the example executable's HTTP test:
 
 ```console
 cargo test -p azure-double-provider-example --test start -- the_portal_lists_and_serves_the_example_header_action
+```
+
+The browser test [`executable.test.mjs`](../../portal/extensions/tests/executable.test.mjs) opens the example executable's portal and checks that the header action follows the portal's own links in the keyboard order and works with Enter. Run it from `portal` with `AZURE_DOUBLE_EXAMPLE` set to the `azure-double-example-with-faults` executable built from the same commit:
+
+```console
+node --test --test-concurrency=1 extensions/tests/executable.test.mjs
 ```
