@@ -2150,8 +2150,9 @@ fn a_failure_asks_its_target_for_new_work_on_a_later_walk() {
 /// first part when one of the step's branches takes the section's pointer, and the `else` part
 /// otherwise, without the marker lines. A section that no `end if` closes, a section opened
 /// inside another, a second `else` in one section, an opening, dividing, or closing marker
-/// without its closing `-->`, or a marker line of none of those forms stops the dispatch and
-/// names the lines.
+/// without its closing `-->`, a marker line of none of those forms, or a condition whose branch
+/// pointer or input name the workflow syntax doesn't allow stops the dispatch and names the
+/// lines; each such case reports on its own.
 #[test]
 fn a_prompt_keeps_the_sections_its_workflow_routes() {
     let s = Scratch::new("prompt-sections");
@@ -2180,6 +2181,7 @@ fn a_prompt_keeps_the_sections_its_workflow_routes() {
 
     let prompts = s.work.join("factory/prompts/optional");
     let state = s.state.to_str().unwrap();
+    let mut failures = Vec::new();
     for (run, template, error) in [
         (
             "open",
@@ -2221,13 +2223,55 @@ fn a_prompt_keeps_the_sections_its_workflow_routes() {
             "line 3 has `<!-- end -->`, a section marker that is none of \
              `<!-- if CONDITION -->`, `<!-- else -->`, and `<!-- end if -->`",
         ),
+        (
+            "pointer-typo",
+            "Scope.\n<!-- if branch held -->\nHold.\n<!-- else -->\nRecord.\n<!-- end if -->\n",
+            "line 2 opens a section on `branch held`, whose `held` isn't a JSON pointer: it \
+             doesn't start with `/`",
+        ),
+        (
+            "name-typo",
+            "Scope.\n<!-- if input scope extra -->\nRead.\n<!-- else -->\nSkip.\n\
+             <!-- end if -->\n",
+            "line 2 opens a section on `input scope extra`, whose `scope extra` isn't an input \
+             name: lowercase ASCII letters, digits, and hyphens, starting with a letter",
+        ),
     ] {
         fs::write(prompts.join("choose.md"), template).unwrap();
         s.start(run, OPTIONAL, "9", &["scope=scope.txt"]);
         let out = s.runner(&["next", "--state", state, "--run", run]);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "{run}: {stderr}");
-        assert!(stderr.contains(error), "{run}: {stderr}");
+        if out.status.success() || !stderr.contains(error) {
+            failures.push(format!("{run}: {stderr}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A section whose condition is a well-formed branch pointer or input name that the run's own
+/// workflow doesn't have keeps its `else` part, as a run pinned to an older definition needs.
+#[test]
+fn a_prompt_keeps_the_else_part_for_a_condition_its_workflow_lacks() {
+    let s = Scratch::new("prompt-lacks");
+    let prompts = s.work.join("factory/prompts/optional");
+    fs::create_dir_all(&prompts).unwrap();
+    for (run, template) in [
+        (
+            "pointer-absent",
+            "Scope.\n<!-- if branch /not_routed -->\nHold.\n<!-- else -->\nRecord.\n\
+             <!-- end if -->\n",
+        ),
+        (
+            "name-absent",
+            "Scope.\n<!-- if input unread-input -->\nHold.\n<!-- else -->\nRecord.\n\
+             <!-- end if -->\n",
+        ),
+    ] {
+        fs::write(prompts.join("choose.md"), template).unwrap();
+        s.start(run, OPTIONAL, "9", &["scope=scope.txt"]);
+        let order = s.next(run);
+        let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+        assert!(prompt.starts_with("Scope.\nRecord.\n"), "{run}: {prompt}");
     }
 }
 
