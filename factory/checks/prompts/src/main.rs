@@ -269,6 +269,18 @@
 //!   no page lies beside the folders, and every relative link in the folder's pages resolves
 //!   to a file and to the heading its fragment names. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
+//! - `prompts --target-base-update --from FILE --to FILE` checks that the commit whose ID is the
+//!   first line of `--to`, blank lines aside, may replace the one `--from` names as the target
+//!   base of a run in progress, in the repository whose root is the working directory. The
+//!   update must descend from the recorded base and change only the files that the procedure
+//!   for a run in progress, in `docs/factory/README.md`, names: `factory/workflows/`,
+//!   `factory/schemas/`, `factory/prompts/`, `factory/checks/`,
+//!   `docs/design/ambient-conditions.md`, `docs/services/services.yaml`, the crates
+//!   `azure-double-service-registry`, `azure-double-markdown` and `azure-double-cloud`, and the
+//!   root `Cargo.toml` and `Cargo.lock`. Exit status 1 prints one
+//!   `target-base-update: CODE: DETAIL` line per defect: `target-base-unresolved`,
+//!   `update-not-descendant`, or `path-not-factory` for each other path the update changes.
+//!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
 mod crates;
 #[path = "../../../runner/src/run/digest.rs"]
@@ -302,6 +314,7 @@ mod shown;
 mod sources;
 mod trailers;
 mod transports;
+mod update;
 mod usecase;
 mod version;
 mod workflow;
@@ -327,6 +340,7 @@ const USAGE: &str =
        prompts --register-service --input select-scope FILE --input build-protocol-crates FILE
                 [--contract N]
        prompts --service-links DIR
+       prompts --target-base-update --from FILE --to FILE
        prompts --xtask-coverage [--check | --refresh]";
 
 /// One defect in a step's output: a stable code and what it concerns.
@@ -404,6 +418,10 @@ enum Mode {
     ServiceLinks {
         dir: PathBuf,
     },
+    TargetBaseUpdate {
+        from: PathBuf,
+        to: PathBuf,
+    },
     XtaskCoverage {
         flag: Option<String>,
     },
@@ -416,11 +434,9 @@ enum Mode {
 fn arguments() -> Result<Mode, String> {
     let mut args = env::args().skip(1);
     let mut flags = std::collections::BTreeMap::new();
-    let mut inputs = Vec::new();
-    let mut shared = Vec::new();
-    let mut details = Vec::new();
+    let (mut inputs, mut shared, mut details) = (Vec::new(), Vec::new(), Vec::new());
     let (mut acceptance, mut replay, mut matrix, mut provided) = (false, false, false, false);
-    let (mut xtask, mut draft, mut register) = (false, false, false);
+    let (mut xtask, mut draft, mut register, mut update) = (false, false, false, false);
     let mut task_flags = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -429,6 +445,7 @@ fn arguments() -> Result<Mode, String> {
             "--coverage-matrix" => matrix = true,
             "--provided-operations" => provided = true,
             "--register-service" => register = true,
+            "--target-base-update" => update = true,
             "--xtask-coverage" => xtask = true,
             "--draft" => draft = true,
             "--check" | "--refresh" => task_flags.push(flag),
@@ -444,7 +461,7 @@ fn arguments() -> Result<Mode, String> {
                 shared.push(path);
             }
             "--workflow" | "--step" | "--output" | "--contract" | "--evaluation"
-            | "--service-links" | "--docs" | "--acceptance" => {
+            | "--service-links" | "--docs" | "--acceptance" | "--from" | "--to" => {
                 let value = args.next().ok_or(format!("`{flag}` needs a value"))?;
                 if flags.insert(flag.clone(), value).is_some() {
                     return Err(format!("`{flag}` is given twice"));
@@ -453,7 +470,7 @@ fn arguments() -> Result<Mode, String> {
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    let command = acceptance || replay || matrix || provided || register;
+    let command = acceptance || replay || matrix || provided || register || update;
     if xtask || !task_flags.is_empty() {
         let modes = command || draft || !flags.is_empty();
         let other = modes || !inputs.is_empty() || !shared.is_empty() || !details.is_empty();
@@ -472,7 +489,9 @@ fn arguments() -> Result<Mode, String> {
     if !matrix && !details.is_empty() {
         return Err("`--details` applies only to `--coverage-matrix`".to_owned());
     }
-    let mode = if matrix {
+    let mode = if update {
+        update_mode(&inputs, take("--from"), take("--to"))?
+    } else if matrix {
         Mode::Matrix {
             inputs,
             details,
@@ -523,6 +542,21 @@ fn provided_mode(inputs: &[(String, PathBuf)]) -> Result<Mode, String> {
         }),
         _ => Err("`--provided-operations` needs `--input select-scope FILE`".to_owned()),
     }
+}
+
+/// The `--target-base-update` mode, given `--from` and `--to` and no input.
+fn update_mode(
+    inputs: &[(String, PathBuf)],
+    from: Result<String, String>,
+    to: Result<String, String>,
+) -> Result<Mode, String> {
+    if !inputs.is_empty() {
+        return Err("`--target-base-update` takes only `--from` and `--to`".to_owned());
+    }
+    Ok(Mode::TargetBaseUpdate {
+        from: from?.into(),
+        to: to?.into(),
+    })
 }
 
 /// The `--register-service` mode, given only the `select-scope` and `build-protocol-crates`
@@ -1203,6 +1237,18 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
     }
 }
 
+/// Checks that the target base `to` names may replace the one `from` names on a run in
+/// progress, in the repository whose root is the working directory.
+fn target_base_update(from: &Path, to: &Path) -> Result<ExitCode, String> {
+    let read = |path: &Path| {
+        fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
+    };
+    let (from, to) = (read(from)?, read(to)?);
+    let defects = update::check(Path::new("."), &from, &to)?;
+    let passed = "the update descends from the target base and changes only factory files";
+    Ok(report("target-base-update", defects, passed))
+}
+
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
 /// missing, otherwise 1.
@@ -1273,6 +1319,7 @@ fn main() -> ExitCode {
             let passed = format!("every link in {} resolves", dir.display());
             report("service-links", defects, &passed)
         }),
+        Mode::TargetBaseUpdate { from, to } => target_base_update(&from, &to),
     });
     result.unwrap_or_else(|error| {
         let _ = writeln!(io::stderr().lock(), "prompts: {error}\n{USAGE}");
