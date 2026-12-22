@@ -2336,6 +2336,468 @@
           }
         }
       ]
+    },
+    "managed-identity": {
+      "schema": 1,
+      "service": "managed-identity",
+      "title": "Managed identities for Azure resources",
+      "classifiedBy": "hand",
+      "generatedFrom": [
+        "docs/services/managed-identity/README.md",
+        "tests/acceptance/managed-identity/suite.toml"
+      ],
+      "acceptance": {
+        "requiredScenarios": 9,
+        "passedRecorded": 9,
+        "clients": [
+          "Azure.Identity 1.21.0",
+          "Microsoft.Identity.Client 4.93.0",
+          "Azure.Security.KeyVault.Secrets 4.12.0",
+          "azure-identity 1.27.1",
+          "msal 1.40.0"
+        ]
+      },
+      "entries": [
+        {
+          "service": "managed-identity",
+          "id": "imds-system-assigned",
+          "name": "Imds system assigned",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-user-assigned-client-id",
+          "name": "Imds user assigned client id",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "app-service-system-assigned",
+          "name": "App service system assigned",
+          "apiVersion": "2019-08-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "app-service-wrong-header",
+          "name": "App service wrong header",
+          "apiVersion": "2019-08-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-token-accepted-by-key-vault",
+          "name": "Imds token accepted by key vault",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-imds-system-assigned",
+          "name": "Python imds system assigned",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-imds-user-assigned-client-id",
+          "name": "Python imds user assigned client id",
+          "apiVersion": "2018-02-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-app-service-system-assigned",
+          "name": "Python app service system assigned",
+          "apiVersion": "2019-08-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-app-service-wrong-header",
+          "name": "Python app service wrong header",
+          "apiVersion": "2019-08-01",
+          "surface": "data-plane",
+          "state": "emulated",
+          "source": null,
+          "acceptance": {
+            "result": "scenario-only",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "assignment-replacement-validation-and-concurrency",
+          "name": "Assignment replacement validation and concurrency",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. The fixed client programs do not check assignment readback, invalid documents or stale If-Match rejection, and discovery identifies no selected released-client sender for these management operations.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-wire-response-and-time-fields",
+          "name": "Imds wire response and time fields",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-without-assignment",
+          "name": "Imds without assignment",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "imds-unmatched-client-id",
+          "name": "Imds unmatched client id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "app-service-exact-header-rejection",
+          "name": "App service exact header rejection",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. The fixed clients assert a 4xx status, not exactly 401; discovery also records an Azure exact-status evidence gap.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "dotnet-imds-object-id",
+          "name": "Dotnet imds object id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open because the unchanged fixed suite cannot send this selector form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "dotnet-imds-resource-id",
+          "name": "Dotnet imds resource id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "dotnet-app-service-client-id",
+          "name": "Dotnet app service client id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open because no permitted fixed test sends the App Service client-ID form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "dotnet-app-service-object-id",
+          "name": "Dotnet app service object id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open because the unchanged fixed programs cannot send this selector form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "dotnet-app-service-resource-id",
+          "name": "Dotnet app service resource id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. Discovery establishes mi_res_id serialization but not the requested matching rule, and no fixed test covers the form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-imds-object-id",
+          "name": "Python imds object id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open because no permitted fixed test sends this selector form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-imds-resource-id",
+          "name": "Python imds resource id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. The requested matching rule lacks evidence, and no permitted fixed test sends this form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-app-service-client-id",
+          "name": "Python app service client id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open because the unchanged fixed suite cannot send this App Service form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-app-service-object-id",
+          "name": "Python app service object id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open because no permitted fixed test sends this selector form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "python-app-service-resource-id",
+          "name": "Python app service resource id",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The scenario remains open. Discovery establishes mi_res_id serialization but leaves the matching algorithm unproven, and no fixed test covers the form.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "record-graph-gap",
+          "name": "Record graph gap",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "The reporting gap remains: Graph acceptance of a managed identity token: Unknown; the released Graph client needs application code to allow a local host, which Work with the clients customers ship rules out. This reporting requirement has no executable case in the fixed suite.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "graph-acceptance-unknown",
+          "name": "Graph acceptance unknown",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Graph acceptance of a managed identity token remains Unknown. The prepared Graph clients are not selected acceptance clients, and no fixed Graph test exists. No acceptance claim is inferred from implementation source.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "no-graph-host-check-relaxation",
+          "name": "No graph host check relaxation",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "No case supplies allowed hosts or application code that relaxes the client's host check. The principle Work with the clients customers ship remains enforced, and the prepared Graph gap remains open.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "microsoft-graph-accepts-a-managed-identity-token-and-restric",
+          "name": "Microsoft Graph accepts a managed identity token and restricts an identity without application roles to its own service principal.",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "This experience is prepared, not required, and no fixed test implements it. Work with the clients customers ship: do not add application code that relaxes the Graph client's allowed-host check. Evidence decides: acceptance remains Unknown rather than being inferred from the Graph double's source.",
+          "source": "https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/318b019e7b6382d6b8e98a6e73ee5660ae271e38/src/Microsoft.Graph/GraphServiceClient.cs",
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "openid-provider-configuration",
+          "name": "OpenID provider configuration",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "openid-signing-keys",
+          "name": "OpenID signing keys",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Microsoft Entra ID. Microsoft Entra ID serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "setsecret",
+          "name": "SetSecret",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Key Vault. Azure Key Vault serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        },
+        {
+          "service": "managed-identity",
+          "id": "getsecret",
+          "name": "GetSecret",
+          "apiVersion": "2026-04-01",
+          "surface": "data-plane",
+          "state": "discovered",
+          "reason": "Provided by Azure Key Vault. Azure Key Vault serves this operation; this service's build doesn't implement it.",
+          "source": null,
+          "acceptance": {
+            "result": "none",
+            "clients": []
+          }
+        }
+      ]
     }
   }
 }
