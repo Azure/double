@@ -195,7 +195,7 @@ Resource Manager checks a vault request before Key Vault reads it, in this order
 | A request to a name under `vault.azure-double.localhost` that no vault holds | `421 Misdirected Request`: no vault holds the name, under a concrete origin. | [Details](vaults.yaml#L101) |
 <!-- table:answers-and-their-sources:end -->
 
-The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
+The [HTTP tests](../../../crates/azure-double/tests/key_vault_endpoint.rs) start Azure Double and check these answers. The [Resource Manager coverage table](../arm/README.md#coverage) shows which released clients reach each of Resource Manager's answers on these routes, and which can't send the request. The [released-client check](../../../tests/acceptance/key-vault-endpoint/README.md) creates, reads and deletes a vault with `Azure.ResourceManager.KeyVault` 1.5.0 and sets and reads a secret at its endpoint with `Azure.Security.KeyVault.Secrets` 4.12.0. Azure.Identity 1.21.0 with default options sent 4 instance-discovery requests to login.microsoftonline.com; in the offline test container they failed and the credential then used the local authority.
 
 ## Differences from Azure
 
