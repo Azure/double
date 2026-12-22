@@ -1185,15 +1185,37 @@ fn the_provisioning_log_keeps_each_steps_output(stand_ins: &StandIns) {
 /// reuse there is.
 #[cfg(unix)]
 fn unix_only() -> Vec<Test> {
-    vec![(
-        "a_local_engine_serving_its_socket_is_reused",
+    tests![
         a_local_engine_serving_its_socket_is_reused,
-    )]
+        a_long_temporary_folder_still_gets_a_short_service_socket,
+    ]
 }
 
 #[cfg(not(unix))]
 fn unix_only() -> Vec<Test> {
     Vec::new()
+}
+
+/// macOS binds a Unix socket path of at most 103 bytes, and its temporary folder is already long.
+#[cfg(unix)]
+fn a_long_temporary_folder_still_gets_a_short_service_socket(stand_ins: &StandIns) {
+    let long = fresh(stand_ins, &"long".repeat(25));
+    let absent = stand_ins.dir.join("absent.sock");
+    let settings = stand_ins.settings();
+    let checked = stand_ins.check_with(
+        &format!("local:{}", absent.display()),
+        "",
+        &[
+            (TOOLCHAIN, OsStr::new(STAND_IN_IMAGE)),
+            ("DOUBLE_CARGO_CONFIG", settings.as_os_str()),
+            ("TMPDIR", long.as_os_str()),
+        ],
+    );
+    checked.reached_the_harness();
+    let socket = checked.harness_socket();
+    assert!(socket.len() < 104, "{socket}");
+    let folder = Path::new(&socket).parent().unwrap();
+    assert!(!folder.exists(), "{socket} outlived the check");
 }
 
 #[cfg(unix)]

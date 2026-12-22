@@ -15,8 +15,10 @@
 # only what is missing. It reads and writes no Cargo configuration file, so crates come from
 # whatever registry the user's Cargo settings name.
 set -euo pipefail
-# Command substitutions stop on a failed command too, as the rest of the script does.
-shopt -s inherit_errexit
+# Command substitutions stop on a failed command too, as the rest of the script does. Bash 3.2,
+# the system Bash on macOS, has no such option; there the script's substitutions still report a
+# failed command's status, because each holds one command or checks the statuses itself.
+shopt -s inherit_errexit 2>/dev/null || true
 
 ZIG_VERSION=0.17.1
 ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a

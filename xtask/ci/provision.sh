@@ -49,8 +49,8 @@ system_key() {
 }
 
 fill_system() {
-    local packages cache_dir
-    mapfile -t packages < <(cached_packages)
+    local packages=() package cache_dir
+    while IFS= read -r package; do packages+=("$package"); done < <(cached_packages)
     mkdir -p /out/packages
     # Downloads what `tdnf install` would install here, so the cache holds the same packages that
     # a run with a network installs.
@@ -97,7 +97,8 @@ restore_system() {
         tdnf install -y --disablerepo='*' "${rpms[@]}"
     fi
     rm -r "$downloads"
-    mapfile -t packages < <(system_packages)
+    packages=()
+    while IFS= read -r package; do packages+=("$package"); done < <(system_packages)
     for package in "${packages[@]}"; do
         rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
     done
@@ -147,17 +148,14 @@ cargo_checksums() {
     local -a files=()
     sums=$(mktemp)
     (
-        shopt -s globstar dotglob nullglob
-        cd "$dir"
-        for path in **; do
-            if [[ -f $path && ! -L $path && $path != .cargo-checksum.json ]]; then
-                files+=("$path")
-            fi
-        done
+        shopt -s dotglob nullglob
+        cd "$dir" || exit
+        crate_files ""
         if ((${#files[@]} > 0)); then
             sha256sum --zero -- "${files[@]}"
         fi
-    ) > "$sums"
+    # Bash 3.2 ignores `set -e` for a failed subshell, which would leave the list empty.
+    ) > "$sums" || return
     printf '{"files":{'
     while IFS= read -r -d '' entry; do
         path=${entry#*  }
@@ -169,6 +167,21 @@ cargo_checksums() {
     done < "$sums"
     rm "$sums"
     printf '},"package":"%s"}' "$2"
+}
+
+# Adds the regular files under the folder $1, empty or ending in a slash, to the caller's `files`.
+# Recurses itself because macOS's Bash 3.2 has no globstar.
+crate_files() {
+    local path
+    for path in "$1"*; do
+        if [[ -L $path ]]; then
+            continue
+        elif [[ -d $path ]]; then
+            crate_files "$path/"
+        elif [[ -f $path && $path != .cargo-checksum.json ]]; then
+            files+=("$path")
+        fi
+    done
 }
 
 # Points each locked npm package that installs on this machine at its tarball in the cache, so
@@ -373,8 +386,8 @@ provision_packages() {
 
 # With an input cache, the system step installed the client from it with every repository off.
 provision_engine_client() {
-    local packages package
-    mapfile -t packages < <(engine_client_packages)
+    local packages=() package
+    while IFS= read -r package; do packages+=("$package"); done < <(engine_client_packages)
     if [[ -d $cache ]]; then
         for package in "${packages[@]}"; do
             rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
