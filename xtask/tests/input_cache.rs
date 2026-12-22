@@ -213,6 +213,29 @@ fn cargo_refuses_a_restored_crate_whose_files_changed() {
     assert!(stderr.contains("src/lib.rs"), "{stderr}");
 }
 
+/// Cargo checks no file that the list leaves out, so `cargo_checksums` fails, and prints no list,
+/// when it can't checksum the crate.
+#[test]
+fn checksumming_fails_and_prints_no_list_when_a_step_fails() {
+    let scratch = Scratch::new("input-cache", "checksums-fail");
+    scratch.write("app/crate/src/lib.rs", "pub const TINY: u8 = 1;\n");
+    scratch.write("app/stub/sha256sum", "#!/bin/sh\nexit 1\n");
+    for (folder, setup) in [
+        ("absent", ""),
+        ("crate", "chmod +x stub/sha256sum\nPATH=$PWD/stub:$PATH"),
+    ] {
+        // `||` turns `set -e` off in the function on every Bash, as Bash 3.2 does by itself for a
+        // failed `( … )` subshell, so the function has to pass the failure on.
+        let output = provision(
+            &scratch,
+            &format!("{setup}\ncargo_checksums {folder} SUM || exit"),
+        );
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{folder}: {stderr}");
+        assert_eq!(text(&output.stdout), "", "{folder}: {stderr}");
+    }
+}
+
 #[test]
 fn restoring_names_the_crate_the_cache_lacks() {
     let scratch = Scratch::new("input-cache", "restore-missing");

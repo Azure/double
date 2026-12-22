@@ -149,12 +149,13 @@ cargo_checksums() {
     sums=$(mktemp)
     (
         shopt -s dotglob nullglob
-        cd "$dir"
+        cd "$dir" || exit
         crate_files ""
         if ((${#files[@]} > 0)); then
             sha256sum --zero -- "${files[@]}"
         fi
-    ) > "$sums"
+    # Bash 3.2 ignores `set -e` for a failed subshell, which would leave the list empty.
+    ) > "$sums" || return
     printf '{"files":{'
     while IFS= read -r -d '' entry; do
         path=${entry#*  }

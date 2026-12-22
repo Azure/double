@@ -1057,7 +1057,8 @@ fn provision(
 /// A remote engine, such as a Podman machine, serves the socket its client reaches it through,
 /// so the check uses that socket. A local engine's socket is used when it accepts a connection,
 /// as a running `podman.socket` unit's does. Otherwise the check starts `podman system service`
-/// on a socket in `scratch` and stops it when the check returns.
+/// on a socket in `scratch`, or in a private folder under `/tmp` when that path is too long for a
+/// Unix socket, and stops it when the check returns.
 fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), String> {
     let format = "{{.Host.ServiceIsRemote}} {{.Host.RemoteSocket.Path}}";
     let info = podman(&["info", "--format", format])?;
