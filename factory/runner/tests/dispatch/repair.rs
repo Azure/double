@@ -446,9 +446,14 @@ pub(crate) fn repair_prompt_quotes_only_findings_before_trailing_output() {
         "build: locked-not-implemented: widgets-lifecycle",
         "build: package-failed: cargo test -p widgets: 2 tests failed",
     ];
-    let teardown: String = (1..=100)
-        .map(|n| format!("Teardown {n:03}: podman rm --force --volumes build-{n:03}\n"))
-        .collect();
+    let mut teardown = String::new();
+    for n in 1..=100 {
+        writeln!(
+            teardown,
+            "Teardown {n:03}: podman rm --force --volumes build-{n:03}"
+        )
+        .unwrap();
+    }
     assert!(teardown.len() > DETAIL);
     let stderr = format!("{setup}{}\n{teardown}", findings.join("\n"));
     let (prompt, repair) = second_prompt_after("findings-then-output", &stderr);

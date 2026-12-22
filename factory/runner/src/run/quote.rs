@@ -65,7 +65,11 @@ pub(crate) fn findings(step: &str, name: &str, text: &str) -> Option<String> {
         1 => quote.push("[1 earlier finding line omitted]".to_owned()),
         left => quote.push(format!("[{left} earlier finding lines omitted]")),
     }
-    quote.extend(found[found.len() - kept..].iter().map(|line| (*line).to_owned()));
+    quote.extend(
+        found[found.len() - kept..]
+            .iter()
+            .map(|line| (*line).to_owned()),
+    );
     Some(quote.join("\n"))
 }
 

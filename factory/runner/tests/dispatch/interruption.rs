@@ -2,7 +2,7 @@
 //! an interruption charged nothing does, because the budget can't bound its reruns.
 use crate::support::{BUILD, PLAN, Scratch, start_args, text};
 use serde_json::{Value, json};
-use std::{fs, process::Child};
+use std::{fmt::Write as _, fs, process::Child};
 
 /// The attempt number of each work order the stand-in received for `step`.
 fn attempts(scratch: &Scratch, step: &str) -> Vec<Value> {
@@ -92,11 +92,14 @@ pub(crate) fn failure_before_starting_uses_no_attempt() {
 /// output, where the error is, and says how many bytes of its start it left out.
 pub(crate) fn long_dispatch_error_keeps_its_end() {
     let scratch = Scratch::new("long-error");
-    let log: String = (1..=100)
-        .map(|n| {
-            format!("Loading {n:03}: agent-host profile /opt/agent-host/profiles/{n:03}.json\n")
-        })
-        .collect();
+    let mut log = String::new();
+    for n in 1..=100 {
+        writeln!(
+            log,
+            "Loading {n:03}: agent-host profile /opt/agent-host/profiles/{n:03}.json"
+        )
+        .unwrap();
+    }
     let error = "agent-host: error: the model quota for this subscription is exhausted";
     scratch.answers(&json!({
         "plan": [{ "silent": true, "exit": 1, "stderr": format!("{log}{error}") }],
