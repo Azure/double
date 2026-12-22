@@ -6,8 +6,9 @@
 //! crate's, and reads every literal outside a doc comment. A literal breaks the rule when it names
 //! a public cloud host, or a name under one, in any letter case. The hosts are the public
 //! profile's: each Resource Manager audience's, Microsoft Graph's and Key Vault's host, the v1.0
-//! issuer host, and the instance discovery host. The cloud profile crate holds them, so this rule
-//! keeps no list.
+//! issuer host, and the instance discovery host. A literal also breaks the rule when it holds one of
+//! the profile's application IDs, Resource Manager's, Microsoft Graph's or Key Vault's, as a whole
+//! ID. The cloud profile crate holds the hosts and IDs, so this rule keeps no list.
 //!
 //! Test code sets up names of its own, so the rule skips each item under `#[cfg(test)]` and each
 //! module file that a `#[cfg(test)] mod` declaration names. A module file is found from the file
@@ -41,12 +42,14 @@ pub(super) fn applies(path: &str) -> bool {
 /// Checks the product code in `sources`, which maps each file the rule reads to its text.
 pub(super) fn check(sources: &BTreeMap<String, String>) -> Vec<Finding> {
     let hosts = public_hosts();
+    let applications = applications();
     let mut findings = Vec::new();
     let mut test_modules = Vec::new();
     for (path, text) in sources {
         let mut scan = Scan {
             path,
             hosts: &hosts,
+            applications: &applications,
             findings: Vec::new(),
             test_modules: Vec::new(),
         };
@@ -93,6 +96,16 @@ fn public_hosts() -> Vec<String> {
     hosts
 }
 
+/// Each application ID the public profile holds, with the service it identifies.
+fn applications() -> [(&'static str, &'static str); 3] {
+    let public = CloudProfile::public();
+    [
+        ("Resource Manager", public.resource_manager_app_id),
+        ("Microsoft Graph", public.graph_app_id),
+        ("Key Vault", public.key_vault_app_id),
+    ]
+}
+
 /// The folder that holds the files of the modules `path` declares: a crate root's or `mod.rs`'s
 /// own folder, and for any other file, the folder named for it.
 fn module_folder(path: &str) -> String {
@@ -107,6 +120,8 @@ fn module_folder(path: &str) -> String {
 struct Scan<'s> {
     path: &'s str,
     hosts: &'s [String],
+    /// Each application ID, with the service it identifies.
+    applications: &'s [(&'static str, &'static str)],
     findings: Vec<Finding>,
     /// Each module that a `#[cfg(test)] mod <name>;` declaration names, as its folder and name
     /// without an extension.
@@ -186,18 +201,24 @@ impl Scan<'_> {
         }
     }
 
-    /// Adds a finding when `literal` names a public cloud host.
+    /// Adds a finding when `literal` names a public cloud host or holds an application ID.
     fn literal(&mut self, literal: &Literal) {
         let text = literal.to_string().to_ascii_lowercase();
-        if let Some(host) = self.hosts.iter().find(|host| names(&text, host)) {
-            self.findings.push(Finding::error(
-                self.path,
-                literal.span().start().line,
-                format!(
-                    "This literal names the public cloud host {host}. Read the name from the cloud profile Azure Double runs under."
-                ),
-            ));
-        }
+        let message = if let Some(host) = self.hosts.iter().find(|host| names(&text, host)) {
+            format!(
+                "This literal names the public cloud host {host}. Read the name from the cloud profile Azure Double runs under."
+            )
+        } else if let Some((service, id)) =
+            self.applications.iter().find(|(_, id)| holds(&text, id))
+        {
+            format!(
+                "This literal holds {service}'s application ID {id}. Read it from the cloud profile Azure Double runs under."
+            )
+        } else {
+            return;
+        };
+        let line = literal.span().start().line;
+        self.findings.push(Finding::error(self.path, line, message));
     }
 }
 
@@ -241,6 +262,17 @@ fn names(text: &str, host: &str) -> bool {
                 .chars()
                 .next()
                 .is_none_or(|character| !name_character(character))
+    })
+}
+
+/// Whether lowercase `text` holds `id` as a whole ID: not inside a longer run of letters, digits
+/// and hyphens.
+fn holds(text: &str, id: &str) -> bool {
+    let id_character = |character: char| character.is_ascii_alphanumeric() || character == '-';
+    text.match_indices(id).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + id.len()..].chars().next();
+        !before.is_some_and(id_character) && !after.is_some_and(id_character)
     })
 }
 
@@ -289,6 +321,29 @@ mod tests {
                 message("crates/a/src/lib.rs", 4, "graph.microsoft.com"),
                 message("crates/a/src/lib.rs", 5, "sts.windows.net"),
                 message("crates/a/src/lib.rs", 6, "vault.azure.net"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_literal_that_holds_an_application_id_of_the_profile_fails() {
+        let text = "const ARM: &str = \"797f4846-ba00-4fd7-ba43-dac1f8f63013\";\nconst AUDIENCES: [&str; 2] = [\n    \"00000003-0000-0000-C000-000000000000\",\n    \"api://cfa8b339-82a2-471a-a3c9-0fc0be7a4093/.default\",\n];\nconst OTHER: [&str; 2] = [\"x797f4846-ba00-4fd7-ba43-dac1f8f63013\", \"00000003-0000-0000-c000-0000000000001\"];\n";
+        let finding = |line, service, id| {
+            format!(
+                "error: crates/a/src/lib.rs:{line}: This literal holds {service}'s application ID {id}. Read it from the cloud profile Azure Double runs under."
+            )
+        };
+
+        assert_eq!(
+            messages(&[("crates/a/src/lib.rs", text)]),
+            [
+                finding(
+                    1,
+                    "Resource Manager",
+                    "797f4846-ba00-4fd7-ba43-dac1f8f63013"
+                ),
+                finding(3, "Microsoft Graph", "00000003-0000-0000-c000-000000000000"),
+                finding(4, "Key Vault", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"),
             ]
         );
     }

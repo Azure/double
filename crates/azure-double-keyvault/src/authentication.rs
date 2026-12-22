@@ -12,10 +12,6 @@ use serde_json::{Value, json};
 
 use crate::{KeyVault, authority};
 
-/// The application ID of Azure Resource Manager, an audience its tokens may carry beside the cloud
-/// profile's Resource Manager audiences.
-const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
-
 pub(crate) fn challenge(vault: &KeyVault, call: &Call<'_>, configuration: &Value) -> Response {
     let origin = configuration["authority"]
         .as_str()
@@ -165,11 +161,12 @@ pub(crate) fn resource_manager_caller(
     now: i64,
 ) -> Option<Caller> {
     let origin = call.origins.get(Host::ResourceManager)?;
-    let mut audiences = call.origins.cloud().accepted_resource_manager_audiences();
+    let cloud = call.origins.cloud();
+    let mut audiences = cloud.accepted_resource_manager_audiences();
     audiences.extend([
         origin,
         origin.trim_end_matches('/'),
-        RESOURCE_MANAGER_APPLICATION,
+        cloud.resource_manager_app_id,
     ]);
     let expected = Expected {
         tenant: None,

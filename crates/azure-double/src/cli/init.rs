@@ -116,11 +116,12 @@ fn write(directory: &std::path::Path, seed: &Value) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The seed, with Resource Manager's service principal named for each audience `cloud`'s metadata
-/// publishes, with and without its final `/`, as the Azure CLI may ask for either.
+/// The seed, with Resource Manager's service principal under `cloud`'s Resource Manager
+/// application ID, named for each audience `cloud`'s metadata publishes, with and without its
+/// final `/`, as the Azure CLI may ask for either.
 fn seed(cloud: &CloudProfile) -> Value {
     let client = "33333333-3333-4333-8333-333333333333";
-    let arm = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+    let arm = cloud.resource_manager_app_id;
     let mut names = vec![arm];
     names.extend(cloud.accepted_resource_manager_audiences());
     json!({
