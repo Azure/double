@@ -73,7 +73,8 @@ document = {"document": {
         {"id": "3333cccc-3333-4333-8333-33333333cccc", "appId": "22222222-2222-4222-8222-222222222222"},
         {"id": "55555555-5555-4555-8555-555555555555", "appId": "cfa8b339-82a2-471a-a3c9-0fc0be7a4093",
          "servicePrincipalNames": ["cfa8b339-82a2-471a-a3c9-0fc0be7a4093", "https://vault.azure-double.localhost:" + os.environ["VAULT_PORT"]]},
-        {"id": "77777777-7777-4777-8777-777777777777", "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013"}]}}
+        {"id": "77777777-7777-4777-8777-777777777777", "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013",
+         "servicePrincipalNames": ["797f4846-ba00-4fd7-ba43-dac1f8f63013", "https://management.azure.com/", "https://management.azure.com"]}]}}
 request = urllib.request.Request(os.environ["PORTAL"] + "api/management/tenants",
     data=json.dumps(document).encode(), headers={"Content-Type": "application/json"}, method="POST")
 print("tenant import:", urllib.request.urlopen(request, timeout=10).status)

@@ -246,7 +246,7 @@ fn a_vault_created_through_resource_manager_is_named_under_the_name_suffix() {
     );
     let trusts_root = client(&export_root(BIN, &state));
     import_signing_client(&server);
-    let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+    let arm = token(&trusts_root, authority, &resource_manager_audience(&server));
     let vault = token(&trusts_root, authority, VAULT_APPLICATION);
 
     let created = create_sample_vault(&trusts_root, "management.team.localhost", management, &arm);
@@ -306,7 +306,7 @@ fn a_version_one_token_names_the_own_clouds_issuer() {
     server.stop_clock_at(ISSUED);
     let issuer = format!("https://sts.team.localhost/{TENANT}/");
 
-    let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+    let arm = token(&trusts_root, authority, &resource_manager_audience(&server));
     let vault = token(&trusts_root, authority, VAULT_APPLICATION);
     for bearer in [&arm, &vault] {
         let claims = claims(bearer.strip_prefix("Bearer ").expect("a bearer header"));
@@ -373,7 +373,7 @@ fn each_clouds_vaults_accept_its_key_vault_audience_only() {
         );
         let trusts_root = client(&export_root(BIN, &state));
         import_signing_client(&server);
-        let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+        let arm = token(&trusts_root, authority, &resource_manager_audience(&server));
         create_sample_vault(&trusts_root, "localhost", management, &arm);
 
         let host = format!("sample-vault.vault.{suffix}");
@@ -579,7 +579,7 @@ fn a_created_vault_is_certified_on_a_key_vault_listener_with_a_concrete_origin()
         );
         let trusts_root = client(&export_root(BIN, &state));
         import_signing_client(&server);
-        let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+        let arm = token(&trusts_root, authority, &resource_manager_audience(&server));
 
         let created = create_sample_vault(&trusts_root, "localhost", management, &arm);
         let host = format!("sample-vault.vault.{suffix}");
@@ -647,7 +647,7 @@ fn settings_report_a_vault_host_suffix_only_where_a_created_vault_is_served() {
         let settings: Value = serde_json::from_str(&printed).expect("the settings");
         let trusts_root = client(&export_root(BIN, &state));
         import_signing_client(&server);
-        let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+        let arm = token(&trusts_root, authority, &resource_manager_audience(&server));
         if creates {
             let suffix = settings["vaultHostSuffix"]
                 .as_str()
@@ -975,7 +975,8 @@ fn import_signing_client(server: &Server) {
         "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
             {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION,
                 "servicePrincipalNames": [PUBLIC_VAULTS, OWN_VAULTS]},
-            {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION}]
+            {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION,
+                "servicePrincipalNames": [RESOURCE_MANAGER_APPLICATION, resource_manager_audience(server)]}]
     })
     .to_string();
     stdout(&run(&[
@@ -1017,6 +1018,16 @@ fn claims(token: &str) -> Value {
     let payload = token.split('.').nth(1).expect("a JWT");
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64url"))
         .expect("JSON claims")
+}
+
+/// The Resource Manager origin of `server`, an audience every Resource Manager route accepts under
+/// each addressing.
+fn resource_manager_audience(server: &Server) -> String {
+    server.ready["endpoints"]["resourceManager"]
+        .as_str()
+        .expect("a Resource Manager origin")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 /// A bearer header with a client-credentials token for `resource` from the authority at
@@ -1065,14 +1076,30 @@ fn create_sample_vault(
     serde_json::from_str(&body).expect("the created vault")
 }
 
-/// Asks the Resource Manager at `host`:`management` to create `sample-vault` with `arm`, and
-/// returns the answer's status, head and body.
+/// Asks the Resource Manager at `host`:`management` to create `sample-vault` with `arm`, in
+/// `sample-group`, which it creates first, and returns the vault answer's status, head and body.
 fn put_sample_vault(
     trusts_root: &Arc<ClientConfig>,
     host: &str,
     management: u16,
     arm: &str,
 ) -> (u16, String, Vec<u8>) {
+    let (status, head, body) = request_at(
+        trusts_root,
+        host,
+        management,
+        "PUT",
+        &format!(
+            "/subscriptions/{SUBSCRIPTION}/resourcegroups/sample-group?api-version=2024-11-01"
+        ),
+        &[("Authorization", arm), ("Content-Type", "application/json")],
+        br#"{"location":"westus"}"#,
+    );
+    assert!(
+        status == 200 || status == 201,
+        "{head}\n{}",
+        String::from_utf8_lossy(&body)
+    );
     let document = json!({
         "location": "eastus",
         "properties": {
