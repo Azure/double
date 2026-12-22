@@ -81,7 +81,7 @@ fn a_selected_service_starts_with_what_it_needs_and_nothing_else() {
 
     assert_eq!(
         running(&server),
-        ["clock", "directory", "key-vault", "faults"]
+        ["clock", "directory", "arm", "key-vault", "faults"]
     );
     let services = services_of(&server);
     let not_started: Vec<&str> = services["notStarted"]
@@ -112,10 +112,52 @@ fn status_gives_each_running_service_the_reason_it_started() {
         [
             json!(["clock", "core", null]),
             json!(["directory", "dependency", ["key-vault", "directory"]]),
+            json!(["arm", "dependency", ["key-vault", "arm"]]),
             json!(["key-vault", "asked", null]),
             json!(["faults", "core", null]),
         ],
         "{status}"
+    );
+}
+
+/// Key Vault's vault routes on the Resource Manager listener run Resource Manager's checks, so
+/// selecting only Key Vault starts Resource Manager too, and a vault request without a token gets
+/// Resource Manager's `401 AuthenticationFailed`, not Azure Double's `501` for a service that isn't
+/// running.
+#[test]
+fn a_vault_request_with_only_key_vault_selected_gets_resource_managers_checks() {
+    const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+    const SUBSCRIPTION: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    let server = Instance::start(BIN, &["--service", "key-vault"]);
+    let tenant = json!({"document": {
+        "organization": {"id": TENANT, "displayName": "Contoso",
+            "verifiedDomains": [{"name": "contoso.example"}]},
+        "subscriptions": [{"subscriptionId": SUBSCRIPTION, "displayName": "First"}]
+    }});
+    let imported = server.call(
+        "POST",
+        "/api/management/tenants",
+        None,
+        Some(&tenant.to_string()),
+    );
+    assert_eq!(imported.status, 200, "{}", imported.text());
+
+    let answer = send(
+        server.port("resourceManager"),
+        "PUT",
+        &format!(
+            "/subscriptions/{SUBSCRIPTION}/resourceGroups/g/providers/Microsoft.KeyVault/vaults/v?api-version=2026-05-15"
+        ),
+        &[("Content-Type", "application/json")],
+        br#"{"location":"westus"}"#,
+    );
+
+    assert_eq!(answer.status, 401, "{}", answer.text());
+    assert_eq!(
+        answer.json()["error"]["code"],
+        "AuthenticationFailed",
+        "{}",
+        answer.text()
     );
 }
 
@@ -260,7 +302,7 @@ fn the_services_variable_selects_what_starts_without_the_option() {
     started.sort_unstable();
     assert_eq!(
         started,
-        ["clock", "directory", "faults", "key-vault", "mail"]
+        ["arm", "clock", "directory", "faults", "key-vault", "mail"]
     );
 }
 

@@ -484,7 +484,7 @@ sealed class Product : IDisposable
     var status = JsonNode.Parse(await http.GetStringAsync(Portal + "api/status"))!;
     var running = status["providers"]!["running"]!.AsArray()
       .Select(service => service!["name"]!.GetValue<string>()).Order().ToArray();
-    Tests.Check(running.SequenceEqual(new[] { "clock", "directory", "faults" }.Concat(services).Order()),
+    Tests.Check(running.SequenceEqual(new[] { "arm", "clock", "directory", "faults" }.Concat(services).Order()),
       $"The instance runs only Key Vault and what it needs, not {string.Join(", ", running)}.");
     var document = new JsonObject
     {
