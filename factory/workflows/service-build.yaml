@@ -121,10 +121,12 @@ steps:
 
   # 5. Register the service. A service the registry doesn't serve gets its registry entry,
   # its provider crate linked from the executable, and its empty executable test module, in one
-  # commit on the protocol crates' commit; a registered service needs nothing and returns that
-  # commit. The command refuses a name, crate, or test module another service already has. The
-  # check accepts only the registration files and one appended entry with the standard paths,
-  # each file exactly as the command generates it from the protocol crates' commit.
+  # commit on the protocol crates' commit. A registered service whose entry lists its
+  # acceptance folder needs nothing and returns that commit; otherwise that path is added. The
+  # command refuses a name, crate, or test module another service already has. The check
+  # requires the acceptance path, and accepts only that addition, or the registration files and
+  # one appended entry with the standard paths, each file exactly as the command generates it
+  # from the protocol crates' commit.
   # Every route that builds the double, `double` and `both`, registers here; `official` ends
   # at official integration and registers nothing.
   - id: register-service

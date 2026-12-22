@@ -3,12 +3,14 @@
 //! an empty provider crate linked from the `azure-double` executable, and an empty test module,
 //! and commits them on the protocol crates' commit. The build then starts from that commit, so
 //! the service's registry paths and its provider crate are its own when the ownership check
-//! reads them. A service the registry already serves needs nothing, and a second run for a
-//! service an earlier run registered writes nothing.
+//! reads them. A service the registry already serves needs nothing when its entry lists its
+//! acceptance folder, and otherwise gets that one path added. A second run for a service an
+//! earlier run registered writes nothing.
 //!
-//! The step's check holds the commit to the registration files of exactly one new, well-formed
-//! entry, and generates those files again from the protocol crates' commit and compares them
-//! byte for byte, so registration can't widen what a build may change.
+//! The step's check requires the entry to list the acceptance folder. It holds the commit to
+//! that one added path, or to the registration files of exactly one new, well-formed entry,
+//! and generates those files again from the protocol crates' commit and compares them byte for
+//! byte, so registration can't widen what a build may change.
 use crate::{
     Defect, defect, late,
     registry::{self, Registry},
@@ -114,7 +116,7 @@ impl Names {
             format!("crates/azure-double/tests/{}.rs", self.module),
             format!("crates/azure-double/tests/{}/**", self.module),
             format!("docs/services/{}/**", self.short),
-            format!("tests/acceptance/{}/**", self.short),
+            registry::acceptance(&self.short),
         ]
     }
 }
@@ -167,7 +169,10 @@ pub(crate) fn run(
         )]));
     }
     let before = registry_at(root, base)?;
-    if let Some(short) = before.serving(service) {
+    let served = before.serving(service);
+    if let Some(short) = served
+        && before.owns_acceptance(short)
+    {
         return Ok(Ok(output(service, short, &before, base, base)));
     }
     // A failed earlier run leaves nothing behind, so changes here aren't registration's own.
@@ -178,9 +183,14 @@ pub(crate) fn run(
         )]));
     }
     let current = Registry::read(&root.join(registry::PATH))?;
-    if let Some(short) = current.serving(service) {
+    if let Some(short) = current.serving(service)
+        && (served.is_none() || current.owns_acceptance(short))
+    {
         // An earlier run registered it; the step's check holds that commit to the rules.
         return Ok(Ok(output(service, short, &current, base, &head(root)?)));
+    }
+    if let Some(short) = served {
+        return claim(root, base, service, short);
     }
     let names = Names::of(service);
     let refused = refusals(root, base, &names, &current)?;
@@ -195,7 +205,13 @@ pub(crate) fn run(
     if registered.serving(service) != Some(names.short.as_str()) {
         return Err(format!("the new entry doesn't serve `{service}`"));
     }
-    if let Err(error) = commit(root, &names, &written) {
+    let message = format!(
+        "Register {} as `{}`\n\nAdd the service registry entry, the provider crate crates/{} \
+         with a declaration that serves no route, its link from azure-double, and the empty \
+         test module, so the service build can change them.\n",
+        names.name, names.short, names.directory
+    );
+    if let Err(error) = commit(root, &written, &message) {
         // Put the clean tree back, so a rerun registers again rather than reading a partial
         // registration as an earlier run's.
         let restored = late::git(root, &["reset", "--quiet", "--hard", "HEAD"])
@@ -228,6 +244,77 @@ pub(crate) fn run(
         base,
         &head(root)?,
     )))
+}
+
+/// Adds the acceptance folder to the registered service `short`, in one commit on `base`.
+fn claim(
+    root: &Path,
+    base: &str,
+    service: &str,
+    short: &str,
+) -> Result<Result<Value, Vec<Defect>>, String> {
+    let at = head(root)?;
+    if at != base {
+        return Ok(Err(vec![moved(&at, base)]));
+    }
+    let text = fs::read_to_string(root.join(registry::PATH))
+        .map_err(|error| format!("cannot read {}: {error}", registry::PATH))?;
+    let claimed = claimed(&text, short).map_err(|error| format!("{}: {error}", registry::PATH))?;
+    let after = Registry::parse(&claimed, registry::PATH)?;
+    let message = format!(
+        "Give `{short}` its acceptance folder\n\nAdd {} to the service's registry paths, so \
+         the service build can change its acceptance suite.\n",
+        registry::acceptance(short)
+    );
+    if let Err(error) = commit(root, &[(registry::PATH.to_owned(), claimed)], &message) {
+        return Err(
+            match late::git(root, &["reset", "--quiet", "--hard", "HEAD"]) {
+                Ok(_) => error,
+                Err(cleanup) => {
+                    format!("{error}; restoring the working tree also failed: {cleanup}")
+                }
+            },
+        );
+    }
+    Ok(Ok(output(service, short, &after, base, &head(root)?)))
+}
+
+/// The registry `text` with the acceptance folder of the service `short` as its last path.
+fn claimed(text: &str, short: &str) -> Result<String, String> {
+    let n = ending(text);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let header = format!("  - short: {short}");
+    let start = lines
+        .iter()
+        .position(|line| line.trim_end() == header)
+        .ok_or(format!("no `{header}` line"))?;
+    let paths = lines[start + 1..]
+        .iter()
+        .take_while(|line| !line.starts_with("  - "))
+        .position(|line| line.trim_end() == "    paths:")
+        .map(|at| start + 1 + at)
+        .ok_or(format!("`{short}` has no `paths:` list"))?;
+    let after = paths
+        + 1
+        + lines[paths + 1..]
+            .iter()
+            .take_while(|line| line.starts_with("      "))
+            .count();
+    let mut out = lines[..after].concat();
+    if !out.ends_with('\n') {
+        out.push_str(n);
+    }
+    let _ = write!(out, "      - {}{n}", registry::acceptance(short));
+    out.push_str(&lines[after..].concat());
+    Ok(out)
+}
+
+/// The defect of a working tree at `at` rather than the protocol crates' commit `base`.
+fn moved(at: &str, base: &str) -> Defect {
+    defect(
+        "head-moved",
+        format!("the working tree is at {at}, not the protocol crates' commit {base}"),
+    )
 }
 
 /// Whether the working tree has uncommitted changes to tracked files.
@@ -273,7 +360,7 @@ fn generated(
 }
 
 /// Writes `written` in the repository at `root` and commits those files.
-fn commit(root: &Path, names: &Names, written: &[(String, String)]) -> Result<(), String> {
+fn commit(root: &Path, written: &[(String, String)], message: &str) -> Result<(), String> {
     for (file, content) in written {
         let path = root.join(file);
         if let Some(parent) = path.parent() {
@@ -281,17 +368,10 @@ fn commit(root: &Path, names: &Names, written: &[(String, String)]) -> Result<()
         }
         fs::write(&path, content).map_err(|error| format!("cannot write {file}: {error}"))?;
     }
-    let files = names.files();
     let mut add = vec!["add", "--"];
-    add.extend(files.iter().map(String::as_str));
+    add.extend(written.iter().map(|(file, _)| file.as_str()));
     late::git(root, &add)?;
-    let message = format!(
-        "Register {} as `{}`\n\nAdd the service registry entry, the provider crate crates/{} \
-         with a declaration that serves no route, its link from azure-double, and the empty \
-         test module, so the service build can change them.\n",
-        names.name, names.short, names.directory
-    );
-    late::git(root, &["commit", "--quiet", "--message", &message]).map(|_| ())
+    late::git(root, &["commit", "--quiet", "--message", message]).map(|_| ())
 }
 
 /// Why `names` can't be registered in the repository at `root`, at `base`: the working tree
@@ -306,10 +386,7 @@ fn refusals(
     let mut refused = Vec::new();
     let at = head(root)?;
     if at != base {
-        refused.push(defect(
-            "head-moved",
-            format!("the working tree is at {at}, not the protocol crates' commit {base}"),
-        ));
+        refused.push(moved(&at, base));
     }
     if names.short.is_empty() {
         refused.push(defect(
@@ -725,6 +802,15 @@ pub(crate) fn check<'v>(
             format!("the output's `provider_crate` isn't the registry's for `{short}`"),
         ));
     }
+    if !after.owns_acceptance(short) {
+        defects.push(defect(
+            "acceptance-unowned",
+            format!(
+                "`{short}` doesn't list `{}` in its paths at {commit}",
+                registry::acceptance(short)
+            ),
+        ));
+    }
     if let Some(scenarios) = input("write-and-validate-scenarios") {
         let described = text(scenarios, "service");
         if after.serving(described) != Some(short) {
@@ -745,9 +831,10 @@ pub(crate) fn check<'v>(
     defects
 }
 
-/// The defects of the registration's changes from `base` to `commit`: none at all for a
-/// service the registry served at `base`, and otherwise only the registration files of one new
-/// entry for `short`, whose provider crate the executable links.
+/// The defects of the registration's changes from `base` to `commit`: for a service the
+/// registry served at `base`, none but the acceptance folder its entry lacked, and otherwise
+/// only the registration files of one new entry for `short`, whose provider crate the
+/// executable links.
 fn changes(
     root: &Path,
     (base, commit): (&str, &str),
@@ -761,10 +848,16 @@ fn changes(
         Err(error) => return vec![defect("diff-failed", format!("{base}...{commit}: {error}"))],
     };
     if before.serving(service).is_some() {
-        return files
+        let claims = !before.owns_acceptance(short) && after.owns_acceptance(short);
+        let mut defects: Vec<Defect> = files
             .into_iter()
+            .filter(|file| !claims || file != registry::PATH)
             .map(|file| defect("path-not-owned", file))
             .collect();
+        if claims {
+            defects.extend(reclaimed(root, (base, commit), short));
+        }
+        return defects;
     }
     let mut defects = Vec::new();
     let names = Names::of(service);
@@ -793,6 +886,26 @@ fn changes(
         Err(error) => defects.push(defect("provider-manifest", error)),
     }
     defects
+}
+
+/// The defect of a registry at `commit` that differs from the one at `base` by more than the
+/// acceptance folder registration adds to `short`.
+fn reclaimed(root: &Path, (base, commit): (&str, &str), short: &str) -> Option<Defect> {
+    let at = |commit: &str| {
+        late::text_at(root, commit, registry::PATH)?
+            .ok_or(format!("{} at {commit}: no such file", registry::PATH))
+    };
+    match at(base).and_then(|before| Ok((claimed(&before, short)?, at(commit)?))) {
+        Ok((expected, found)) if expected == found => None,
+        Ok(_) => Some(defect(
+            "registration-differs",
+            format!(
+                "{} at {commit} isn't the file registration writes",
+                registry::PATH
+            ),
+        )),
+        Err(error) => Some(defect("registration-differs", error)),
+    }
 }
 
 /// The defects of the registration files at `commit` that differ from the files registration

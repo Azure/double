@@ -211,7 +211,9 @@
 //!   doesn't serve, it appends the entry, adds and links the provider crate with a declaration
 //!   that serves no route, adds the empty executable test module, commits those files, and
 //!   prints the step output with the new commit. A service the registry already serves gets no
-//!   commit; one an earlier run registered gets that run's commit. Exit status 1 prints one
+//!   commit when its entry lists `tests/acceptance/<short>/**`, and otherwise a commit that adds
+//!   that one path; one an earlier run registered gets that run's commit. The step's check fails
+//!   `acceptance-unowned` for an entry without that path. Exit status 1 prints one
 //!   `register-service: CODE: DETAIL` line per reason it refuses, such as `name-taken`, or
 //!   `short-invalid` for a short name whose test module would start with a digit or be a Rust
 //!   keyword, and writes nothing. Exit status 2 is a usage, file, or Git error; a commit that

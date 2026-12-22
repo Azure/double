@@ -268,6 +268,57 @@ pub(crate) fn registration_is_idempotent() {
     validate(&tree, &output, served, &base).passes("register-service");
 }
 
+/// A registered service whose entry lacks its acceptance folder fails the registration's
+/// check; the command adds that path alone, and the build may then change the suite.
+pub(crate) fn registration_gives_a_served_service_its_acceptance_folder() {
+    let (tree, _) = workspace("register-unowned");
+    let service = "Azure Key Vault";
+    let line = "      - tests/acceptance/key-vault/**";
+    edit(&tree, "docs/services/services.yaml", line, "");
+    let base = commit(&tree.work(), "An entry without its acceptance folder");
+    let unchanged = json!({
+        "service": service,
+        "short": "key-vault",
+        "provider_crate": "azure-double-keyvault",
+        "base": base,
+        "commit": base,
+    });
+    validate(&tree, &unchanged, service, &base).names("register-service: acceptance-unowned: ");
+
+    let output = registered(&register(&tree, service, &base));
+    let registration = head(&tree);
+    assert_eq!(output["commit"], json!(registration));
+    validate(&tree, &output, service, &base).passes("register-service");
+    assert_eq!(registered(&register(&tree, service, &base)), output);
+    assert_eq!(head(&tree), registration);
+    let changed = git(&tree.work(), &["diff", "--numstat", &base, &registration]);
+    assert!(
+        changed.starts_with("1\t") && changed.ends_with("docs/services/services.yaml"),
+        "{changed}"
+    );
+
+    write(&tree, "tests/acceptance/key-vault/suite.toml", "# suite\n");
+    let build = commit(&tree.work(), "Add the acceptance suite");
+    let current = contract(&tree);
+    check_under(&tree, &registration, &build, service, &current, &[]).passes("build-the-fake");
+
+    git(
+        &tree.work(),
+        &["checkout", "--quiet", "--detach", &registration],
+    );
+    let mut wider = output.clone();
+    wider["commit"] = json!(amended(&tree, |tree| edit(
+        tree,
+        "docs/services/services.yaml",
+        "name: Microsoft Graph",
+        "name: Microsoft Graph API",
+    )));
+    fails_with(
+        &validate(&tree, &wider, service, &base),
+        "registration-differs",
+    );
+}
+
 /// A name whose short name another service already registers is refused, with nothing
 /// written or committed.
 pub(crate) fn registration_refuses_a_taken_name() {
