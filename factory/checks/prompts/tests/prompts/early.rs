@@ -194,8 +194,9 @@ pub(crate) fn emulator_takes_the_requested_outcome() {
 }
 
 /// A request that names no outcome the service can take holds the run at scope selection with a
-/// block that names the `service` input and the `Outcome:` lines that clear it, and no line for
-/// an outcome the service can't take, and only then:
+/// block that names the `service` input and the `Outcome:` lines that clear it, each read
+/// whole as the request reads it, and no line for an outcome the service can't take, and only
+/// then:
 /// an official emulator without an outcome, a local runtime asked for a double, a service
 /// without an official implementation asked for an integration, or a request whose `Outcome:`
 /// lines name a value that isn't an outcome or two different outcomes.
@@ -258,6 +259,11 @@ pub(crate) fn missing_outcome_holds_the_run() {
     check(&runtime, &request("both")).names(
         "select-scope: outcome-unusable: block.clears offers `Outcome: both`, which this \
          service can't take: ",
+    );
+    runtime["block"]["clears"] = json!("Use `Outcome: official/both`.");
+    check(&runtime, &request("both")).names(
+        "select-scope: outcome-unusable: block.clears offers `Outcome: official/both`, which \
+         this service can't take: ",
     );
     runtime["block"]["clears"] = json!("Use `Outcome: official`.");
     check(&runtime, &request("both")).passes("select-scope");
