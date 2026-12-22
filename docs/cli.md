@@ -49,6 +49,15 @@ Pass `--directory <directory>` to write somewhere else. The directory's parent m
 
 The Azure CLI signs in only over HTTPS. The `start` command above serves Resource Manager and the sign-in authority over HTTPS at `localhost`, with a certificate from the [installation root](manage-installation-root.md). [Sign in with the Azure CLI](services/arm/README.md#sign-in-with-the-azure-cli) describes the client configuration. Use the seed's values in place of that page's fictional ones: tenant `11111111-1111-4111-8111-111111111111`, application ID `33333333-3333-4333-8333-333333333333`, and password `not-a-real-secret`.
 
+`init` names Resource Manager's service principal for each audience that the cloud publishes, with and without its final `/`, so a token for any of them signs in. The [`--addressing` and `--name-suffix` options](start-azure-double.md#choose-the-addressing) choose the cloud, as they do for `start`. By default, the names are the public cloud's audiences, such as `https://management.core.windows.net/`. To start Azure Double's own cloud, initialize with the options that you pass to `start`:
+
+```shell
+azure-double init --addressing named
+azure-double start --addressing named --seed .double/tenant.json
+```
+
+An invalid `--addressing` or `--name-suffix` is a usage error (exit `2`), and `init` writes nothing.
+
 ## Run a Client Scenario
 
 Install the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), tested with version 2.94.1, and initialize the scenario above. Start Azure Double with the seed and local HTTPS origins:

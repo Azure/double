@@ -7,6 +7,7 @@
 //! don't change its result. Both read the repository that contains the current
 //! directory, and neither uses the network.
 
+mod cloud_names;
 mod final_newline;
 mod layout;
 mod links;
@@ -135,6 +136,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
     // A link names another file, which the staged check may not see, so only
     // the full check reads the links, after it has every page.
     let mut pages = BTreeMap::new();
+    let mut sources = BTreeMap::new();
     for path in &paths {
         // A name alone makes a script, even a symbolic link that the other
         // rules don't read.
@@ -144,7 +146,10 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         let shebang = scripts::needs_contents(path);
         let linked = scope == Scope::Tree && links::applies(path);
         let pinned = pins::applies(path);
-        if !newline && !documentation && !shebang && !linked && !pinned {
+        // The cloud name rule finds a test module's file from the file that
+        // declares it, which the staged check may not see.
+        let product = scope == Scope::Tree && cloud_names::applies(path);
+        if !newline && !documentation && !shebang && !linked && !pinned && !product {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -156,7 +161,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
-        if !documentation && !linked && !pinned {
+        if !documentation && !linked && !pinned && !product {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
@@ -166,11 +171,15 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if pinned {
             findings.extend(pins::check(path, &text));
         }
+        if product {
+            sources.insert(path.clone(), text.to_string());
+        }
         if linked {
             pages.insert(path.clone(), text.into_owned());
         }
     }
     findings.extend(links::check(&paths, &pages));
+    findings.extend(cloud_names::check(&sources));
     Ok(findings)
 }
 

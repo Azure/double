@@ -36,6 +36,11 @@ impl StateHome {
     pub fn variable(&self) -> (&'static str, &OsStr) {
         ("XDG_STATE_HOME", self.0.as_os_str())
     }
+
+    /// The directory, where a test may also keep files of its own that it removes with it.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
 impl Drop for StateHome {
