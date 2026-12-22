@@ -3,7 +3,7 @@
 //! owning step answers it, and the asking step fails naming the question only when the loop
 //! couldn't answer it.
 use crate::{
-    support::{Tree, fixture},
+    support::{BEFORE_CLIENT_ROUTE, CLIENT_ROUTE, Tree, fixture},
     version,
 };
 use serde_json::{Value, json};
@@ -67,6 +67,33 @@ pub(crate) fn question_without_route_back_decides_from_inputs() {
             "{step}: reply-asks-question: {question}: {decide}"
         ));
     }
+}
+
+/// Discovery routes back to scope only to ask about a client it names, so a question its reply
+/// ends with still has no step to ask: the question result fails as `reply-asks-question` and
+/// tells the agent to decide from its inputs, and the run doesn't route back to scope. A run on
+/// contract 27 fails it the same way, as it did before the route back.
+pub(crate) fn discovery_question_decides_from_inputs() {
+    discovery_question_fails_under(CLIENT_ROUTE);
+}
+
+/// A discovery question result fails as `reply-asks-question` under contract 27, as it did
+/// before discovery routed back to scope.
+pub(crate) fn discovery_question_keeps_its_verdict_before_the_client_route() {
+    discovery_question_fails_under(BEFORE_CLIENT_ROUTE);
+}
+
+/// Checks that a discovery question result under `contract` fails as `reply-asks-question` and
+/// tells the agent to decide from its inputs.
+fn discovery_question_fails_under(contract: &str) {
+    let tree = Tree::new(&format!("question-discovery-{contract}"));
+    let question = declined_question();
+    let discovery = asked(question, "select-scope");
+    tree.check_under(Some(contract), "discover-behavior", &discovery, &[])
+        .names(&format!(
+            "discover-behavior: reply-asks-question: {question}: no one answers during a run, so \
+             decide from the step's inputs"
+        ));
 }
 
 /// A question result that asks a step the asking step doesn't route back to, adds another field,

@@ -311,6 +311,14 @@ const TESTS: &[harness::Test] = &[
         questions::question_without_route_back_decides_from_inputs,
     ),
     (
+        "discovery_question_decides_from_inputs",
+        questions::discovery_question_decides_from_inputs,
+    ),
+    (
+        "discovery_question_keeps_its_verdict_before_the_client_route",
+        questions::discovery_question_keeps_its_verdict_before_the_client_route,
+    ),
+    (
         "question_result_must_ask_through_a_route_back",
         questions::question_result_must_ask_through_a_route_back,
     ),
@@ -349,6 +357,10 @@ const TESTS: &[harness::Test] = &[
     (
         "scenarios_question_routes_back_and_resumes",
         walk::scenarios_question_routes_back_and_resumes,
+    ),
+    (
+        "no_request_client_routes_back_to_scope",
+        walk::no_request_client_routes_back_to_scope,
     ),
     (
         "rerun_after_a_question_keeps_the_coverage_check",
@@ -467,6 +479,34 @@ const TESTS: &[harness::Test] = &[
     (
         "pinned_client_must_be_analyzed",
         early::pinned_client_must_be_analyzed,
+    ),
+    (
+        "unasked_scope_client_must_be_analyzed",
+        early::unasked_scope_client_must_be_analyzed,
+    ),
+    (
+        "no_request_client_goes_back_to_scope",
+        early::no_request_client_goes_back_to_scope,
+    ),
+    (
+        "scope_drops_only_the_client_discovery_asked_about",
+        early::scope_drops_only_the_client_discovery_asked_about,
+    ),
+    (
+        "discovery_analyzes_a_client_scope_keeps",
+        early::discovery_analyzes_a_client_scope_keeps,
+    ),
+    (
+        "scope_keeps_a_client_its_definition_keeps",
+        early::scope_keeps_a_client_its_definition_keeps,
+    ),
+    (
+        "discovery_keeps_its_verdicts_before_the_client_route",
+        early::discovery_keeps_its_verdicts_before_the_client_route,
+    ),
+    (
+        "scope_keeps_its_verdicts_before_the_client_route",
+        early::scope_keeps_its_verdicts_before_the_client_route,
     ),
     (
         "selected_operation_must_be_discovered",
