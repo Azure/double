@@ -165,7 +165,8 @@
 //!   needs no `cases`, and the check compares numbers as they read.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
-//!   the build request as text, and an input named `target-base` is text; every other input is
+//!   the build request as text, and an input named `target-base` is text whose first line names
+//!   the commit the build starts from; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step that
 //!   routes back when no route back is active, and so is an input with an empty path, as the runner
 //!   passes for an optional input whose step the run didn't take. When build-the-fake or, from
