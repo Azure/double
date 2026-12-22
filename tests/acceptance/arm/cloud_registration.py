@@ -87,6 +87,28 @@ def register(env, endpoints):
     print("AzureDouble: discovered local endpoints, selected the cloud and restored the original list.")
 
 
+def list_clouds(env, endpoints):
+    """Read the metadata list as the Azure CLI does from ARM_CLOUD_METADATA_URL."""
+    arm = endpoints["resourceManager"].removesuffix("/")
+    env = dict(env, AZURE_CONFIG_DIR=str(Path(env["HOME"]) / "list"),
+               ARM_CLOUD_METADATA_URL=arm + "/metadata/endpoints?api-version=2019-05-01")
+
+    def az(*args):
+        result = subprocess.run(
+            ["az", "cloud", *args, "--output", "json"],
+            env=env, check=True, stdout=subprocess.PIPE, timeout=30,
+        )
+        return json.loads(result.stdout or "null")
+
+    clouds = [cloud["name"] for cloud in az("list")]
+    assert sorted(clouds) == ["AzureDouble", "AzureStack"], clouds
+    az("set", "--name", "AzureStack")
+    cloud = az("show")
+    assert cloud["name"] == "AzureStack", cloud
+    assert cloud["endpoints"]["activeDirectory"] == endpoints["authority"], cloud
+    print("AzureStack: listed the two clouds of the metadata list and selected the cloud.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("scheme", choices=("http", "https"), nargs="?", default="https")
@@ -121,7 +143,10 @@ def main():
                         ["azure-double", "certificate", "export"], env=env, timeout=10,
                     ))
                     env["REQUESTS_CA_BUNDLE"] = str(root)
+                    # The fetch of ARM_CLOUD_METADATA_URL reads Python's default trust, not the bundle above.
+                    env["SSL_CERT_FILE"] = str(root)
                 register(env, endpoints)
+                list_clouds(env, endpoints)
             finally:
                 server.terminate()
 
