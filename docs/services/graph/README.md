@@ -58,7 +58,18 @@ To point the released Microsoft.Graph 5.99.0 client at the local HTTPS listener:
 | Azure.Identity | 1.21.0 | None, for the same reason. |
 | Microsoft.Identity.Web | 4.16.1 | None, for the same reason. |
 | Microsoft.Identity.Web.TokenCache | 4.16.1 | None. It caches tokens that a sign-in authority issued. |
+| msgraph-sdk | 1.68.0 | The `GraphRequestAdapter` takes an `httpx.AsyncClient` with the local `base_url` and root, and an authentication provider that supplies the access token. |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect | 10.0.0 | None. It signs users in through a sign-in authority. |
+
+### Use the Python SDK
+
+The Python suite configures the released Microsoft Graph SDK for Python 1.68.0 like this:
+
+1. Create an `httpx.AsyncClient` that verifies certificates against the installation root and has `base_url` set to the Graph URL with `/v1.0`, and add the SDK's middleware with `GraphClientFactory.create_with_default_middleware`.
+2. Create a `BaseBearerTokenAuthenticationProvider` whose token provider supplies the access token and allows the host `localhost`.
+3. Pass the provider and the client to `GraphRequestAdapter`, and the adapter to `GraphServiceClient`.
+
+The suite's token comes from a test issuer that the product trusts through `AZURE_DOUBLE_GRAPH_AUTHORITY`. It doesn't cover sign-in with Azure Identity. [#389](https://github.com/Azure/double/issues/389) reviews the decision about clients that sign in only with instance discovery off.
 
 ### Accept the Azure CLI's Graph token
 
@@ -169,6 +180,16 @@ Each row here gives the contract a matrix row follows, the tests that assert it,
 [cli-filter]: https://github.com/Azure/azure-cli/blob/4e50574c20036bc712cf918e63d211c2a35eb32a/src/azure-cli/azure/cli/command_modules/role/util.py#L19
 [sp-builder]: https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/ServicePrincipals/ServicePrincipalsRequestBuilder.cs
 [me-builder]: https://github.com/microsoftgraph/msgraph-sdk-dotnet/blob/e5344a986b532dc59c63035c5fb30c5ca605b176/src/Microsoft.Graph/Generated/Me/MeRequestBuilder.cs
+
+### Python Client
+
+The [Python suite](../../../tests/acceptance/graph/python/suite.toml) runs msgraph-sdk 1.68.0 with an application token from a test issuer, over HTTPS with certificate validation. It covers these three scenarios and no sign-in. The [Python expectations](../../../tests/acceptance/graph/python/pack.json) give each scenario's contract. No acceptance run is recorded here, and none of the scenarios is compared with a live Azure tenant.
+
+| Scenario | Assertion |
+|---|---|
+| `python-list-groups` | [run.py](../../../tests/acceptance/graph/python/run.py): the 3 seeded groups |
+| `python-follow-group-continuation` | [run.py](../../../tests/acceptance/graph/python/run.py): 1 continuation link on the Graph origin |
+| `python-read-missing-user-error` | [run.py](../../../tests/acceptance/graph/python/run.py): the 404 `ODataError` with its code, message and inner error |
 
 ## Seed and inspect data
 
