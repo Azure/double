@@ -540,6 +540,66 @@ fn a_taken_branch_counts_before_its_target_has_a_result() {
 }
 
 #[test]
+fn a_path_that_supply_replaced_is_not_counted() {
+    let state = State::new("replaced");
+    let run = state.run("mu-1");
+    state.record_in(LONG_DEFAULT, "mu-1", "running", "b", &["a"], &[]);
+    let moved = |to: &str| json!({"from": "a", "to": to, "passed": true, "reused": false});
+    patch(&state, "mu-1", |record| {
+        // The run routed a to z, then supply restarted the walk and a routed to b instead.
+        record["transitions"] = json!([moved("z"), moved("b")]);
+        record["walk"] = json!(1);
+    });
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-03T00:00:00.000Z",
+    );
+    let cells = row(&stdout(&state.report(false)), "mu-1");
+    // z never ran and the current walk doesn't go there: a, b and c.
+    assert_eq!(cells[3], "[#>.] 1/3");
+    assert_eq!(cells[4], "b");
+}
+
+#[test]
+fn identifiers_that_parse_but_are_not_valid_are_not_printed() {
+    let state = State::new("identifiers");
+    state.record("nu-1", "running", "a", &[], &[]);
+    patch(&state, "nu-1", |record| {
+        record["current"] = json!("/home/secret-user/step");
+    });
+    state.record("nu-2", "running", "a", &[], &[]);
+    patch(&state, "nu-2", |record| {
+        record["pending"] = json!({"step": "C:\\secret-user\\step", "attempt": 1,
+            "inputs": {}, "reserved": 0});
+    });
+    state.record_in(
+        &WORKFLOW.replacen("name: sample", "name: /home/secret-user/flow", 1),
+        "nu-3",
+        "running",
+        "a",
+        &[],
+        &[],
+    );
+    for json in [false, true] {
+        let text = stdout(&state.report(json));
+        assert!(!text.contains("secret-user"), "{text}");
+    }
+    let table = stdout(&state.report(false));
+    for run in ["nu-1", "nu-2"] {
+        let cells = row(&table, run);
+        assert_eq!(cells[4], "-", "{table}");
+        assert!(cells[9].contains("not in the workflow"), "{table}");
+    }
+    assert!(
+        row(&table, "nu-3")[9].contains("workflow name is not valid"),
+        "{table}"
+    );
+}
+
+#[test]
 fn an_unreadable_row_prints_no_value_from_the_bad_record_or_workflow() {
     let state = State::new("badpath");
     state.record("lambda-1", "running", "a", &[], &[]);

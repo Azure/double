@@ -1,6 +1,7 @@
 //! How far a run has come, in the steps of its workflow: what `runner report` shows.
 use super::Run;
 use crate::run::record::Status;
+use crate::validate::identifier;
 
 /// A run's place in its workflow.
 #[derive(Debug)]
@@ -11,8 +12,10 @@ pub(crate) struct Progress {
     pub(crate) passed: usize,
     /// The step the run is at, or `None` once it is complete or abandoned.
     pub(crate) current: Option<String>,
-    /// The workflow's name.
-    pub(crate) workflow: String,
+    /// The run is unfinished, but the step the record names is not a step of its workflow.
+    pub(crate) lost: bool,
+    /// The workflow's name, when it is a valid identifier.
+    pub(crate) workflow: Option<String>,
 }
 
 impl Run {
@@ -37,16 +40,20 @@ impl Run {
             })
             .count();
         let total = self.steps_taken();
-        let current = match self.record.status {
+        let named = match self.record.status {
             Status::Complete | Status::Abandoned => None,
             Status::Running | Status::Blocked => Some(
                 self.record
                     .pending
                     .as_ref()
-                    .map_or(&self.record.current, |pending| &pending.step)
-                    .clone(),
+                    .map_or(&self.record.current, |pending| &pending.step),
             ),
         };
+        // Only a step id the workflow declares is shown; the record's text is not.
+        let current = named
+            .filter(|id| self.workflow.steps.iter().any(|step| step.id == **id))
+            .cloned();
+        let lost = named.is_some() && current.is_none();
         let passed = if self.record.status == Status::Complete {
             total
         } else {
@@ -56,15 +63,17 @@ impl Run {
             total,
             passed,
             current,
-            workflow: self.workflow.name.clone(),
+            lost,
+            workflow: identifier(&self.workflow.name).then(|| self.workflow.name.clone()),
         }
     }
 
     /// The steps the run takes. The run's path is what the record says it chose: the step it is
-    /// at, each step with a result, and each step a result or a transition went to. From a step
-    /// whose latest passing result is recorded, the path follows that result's `next`, which is
-    /// the branch it took; from any other step it follows the success transition. A branch the
-    /// record doesn't show was taken is not counted.
+    /// at, each step with a result, and each step the current walk's transitions went to. From a
+    /// step whose latest passing result is recorded, the path follows that result's `next`,
+    /// which is the branch it took; from any other step it follows the success transition. A
+    /// branch the record doesn't show was taken is not counted, and neither is a target that
+    /// only an earlier walk, before `supply` restarted the run, or an earlier result chose.
     fn steps_taken(&self) -> usize {
         let record = &self.record;
         let mut seen: Vec<&str> = Vec::new();
@@ -72,11 +81,8 @@ impl Run {
         if let Some(pending) = &record.pending {
             todo.push(pending.step.as_str());
         }
-        for result in &record.results {
-            todo.push(result.step.as_str());
-            todo.push(result.next.as_str());
-        }
-        todo.extend(record.transitions.iter().map(|moved| moved.to.as_str()));
+        todo.extend(record.results.iter().map(|result| result.step.as_str()));
+        todo.extend(self.walked().iter().map(|moved| moved.to.as_str()));
         while let Some(id) = todo.pop() {
             let Some(step) = self.workflow.steps.iter().find(|step| step.id == id) else {
                 continue;

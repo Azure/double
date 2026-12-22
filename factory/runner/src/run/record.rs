@@ -135,11 +135,11 @@ const KNOWN: [&str; 8] = [
 /// A change with one key that isn't a known kind.
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
-pub(crate) struct Unknown(serde_json::Value);
+pub(crate) struct Unknown(Value);
 
 impl<'de> Deserialize<'de> for Unknown {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
+        let value = Value::deserialize(deserializer)?;
         let one_unknown_key = value.as_object().is_some_and(|map| {
             map.len() == 1 && map.keys().all(|key| !KNOWN.contains(&key.as_str()))
         });

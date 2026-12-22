@@ -23,7 +23,7 @@ The command reads `STATE/runs` and never writes to it. It prints a Markdown tabl
 | Service | The run's name without its trailing number and without a `-docs` suffix, such as `key-vault-keys` for `key-vault-keys-1`. |
 | Run | The run's ID, which is its folder name. |
 | Status | `running`, `blocked`, `complete`, `abandoned`, or `unreadable`. |
-| Progress | A bar with one mark for each step the run takes. `#` is a passed step, `>` is the step the run is at, and `.` is a step still to come. The numbers are passed steps of total steps. A step on a branch the run does not take is not counted. The run's steps are those reached from the workflow's start, following each step's recorded next step where it has a passing result and its success transition otherwise, plus the step the run is at, any pending step, and every step a recorded result or transition names. A branch that has just been taken counts at once, before its target has a result. A complete run counts every one of its steps as passed. |
+| Progress | A bar with one mark for each step the run takes. `#` is a passed step, `>` is the step the run is at, and `.` is a step still to come. The numbers are passed steps of total steps. A step on a branch the run does not take is not counted. The run's steps are those reached from the workflow's start, following each step's recorded next step where it has a passing result and its success transition otherwise, plus the step the run is at, any pending step, every step that has a result, and every step the current walk's transitions went to. A branch that has just been taken counts at once, before its target has a result. After supply restarts the run from its start step, only the transitions since the restart count, and a step's latest passing result names its next step, so a target that only an earlier walk chose, and that never ran, is not counted. A complete run counts every one of its steps as passed. |
 | Step | The step the run is at. It is `-` for a complete or abandoned run. |
 | AI credits | The sum of `totalNanoAiu / 1e9` over each dispatch's `usage.json`. A dispatch without one counts as 0. |
 | Attempts | The number of dispatches, which is the number of attempt folders. |
@@ -58,7 +58,8 @@ A change of a kind this version of the runner does not know is read and skipped.
 
 ## Paths
 
-The report prints no absolute path. The run's working directory, validation commands, inputs, and outputs stay in the record. The report does not read free text such as a restore's reason.
+The report prints no absolute path. Every identifier it prints is checked: a step is shown only when the workflow declares it, and the workflow name in the JSON is shown only when it is a valid workflow name (lowercase letters, digits and hyphens, starting with a letter). Otherwise the step shows as - and the workflow is 
+ull, and the row's note says 	he step the record names is not in the workflow or 	he workflow name is not valid. The run's working directory, validation commands, inputs, and outputs stay in the record. The report does not read free text such as a restore's reason.
 
 ## JSON
 

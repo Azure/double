@@ -117,7 +117,13 @@ fn row(state: &Path, name: &str) -> Row {
                 Status::Abandoned => "abandoned",
             };
             let progress = run.progress();
-            (status, Some(progress.workflow.clone()), Some(progress))
+            if progress.lost {
+                notes.push("the step the record names is not in the workflow".to_owned());
+            }
+            if progress.workflow.is_none() {
+                notes.push("the workflow name is not valid".to_owned());
+            }
+            (status, progress.workflow.clone(), Some(progress))
         }
         Err(error) => {
             // The error quotes the input it rejected, which can hold a path, so only a fixed
@@ -261,7 +267,7 @@ impl Row {
     fn over(&self) -> bool {
         self.progress
             .as_ref()
-            .is_some_and(|progress| progress.current.is_none())
+            .is_some_and(|progress| progress.current.is_none() && !progress.lost)
     }
 
     /// `[###>...] 3/7`: the passed steps, the step in progress, and the steps still to come.
