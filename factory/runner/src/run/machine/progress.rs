@@ -60,20 +60,23 @@ impl Run {
         }
     }
 
-    /// The steps the run takes: from the start and from every step that has a result, along each
-    /// step's success transition. A branch that leaves for another step is a path the run takes
-    /// only once that step has a result, and then the branching step's success isn't followed.
+    /// The steps the run takes. The run's path is what the record says it chose: the step it is
+    /// at, each step with a result, and each step a result or a transition went to. From a step
+    /// whose latest passing result is recorded, the path follows that result's `next`, which is
+    /// the branch it took; from any other step it follows the success transition. A branch the
+    /// record doesn't show was taken is not counted.
     fn steps_taken(&self) -> usize {
-        let ran = |id: &str| self.record.results.iter().any(|result| result.step == id);
+        let record = &self.record;
         let mut seen: Vec<&str> = Vec::new();
-        let mut todo: Vec<&str> = vec![self.workflow.start.as_str()];
-        todo.extend(
-            self.workflow
-                .steps
-                .iter()
-                .filter(|step| ran(&step.id))
-                .map(|step| step.id.as_str()),
-        );
+        let mut todo: Vec<&str> = vec![self.workflow.start.as_str(), record.current.as_str()];
+        if let Some(pending) = &record.pending {
+            todo.push(pending.step.as_str());
+        }
+        for result in &record.results {
+            todo.push(result.step.as_str());
+            todo.push(result.next.as_str());
+        }
+        todo.extend(record.transitions.iter().map(|moved| moved.to.as_str()));
         while let Some(id) = todo.pop() {
             let Some(step) = self.workflow.steps.iter().find(|step| step.id == id) else {
                 continue;
@@ -82,12 +85,15 @@ impl Run {
                 continue;
             }
             seen.push(id);
-            let left = step
-                .transitions
-                .branches
+            let chosen = record
+                .results
                 .iter()
-                .any(|branch| branch.route_back.is_none() && ran(&branch.to));
-            if let (false, Some(next)) = (left, step.transitions.success.as_deref()) {
+                .rev()
+                .find(|result| {
+                    result.step == id && result.passed && !result.interrupted && !result.asked_again
+                })
+                .map(|result| result.next.as_str());
+            if let Some(next) = chosen.or(step.transitions.success.as_deref()) {
                 todo.push(next);
             }
         }

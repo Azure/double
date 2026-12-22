@@ -452,6 +452,128 @@ fn the_estimate_counts_only_the_steps_the_run_takes() {
     assert_eq!(cells[8], "~2.00 credits, ~1h 0m");
 }
 
+/// A workflow whose default path from `a` is `a`, `b`, `c` and whose branch is `a`, `z`.
+const LONG_DEFAULT: &str = r#"
+name: long-default
+inputs: [scope]
+required_checks: []
+start: a
+steps:
+  - id: a
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions:
+      success: b
+      failure: blocked
+      branches:
+        - when: /other
+          to: z
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: b
+    kind: command
+    command: [git, hash-object, "{input:a}"]
+    inputs: [a]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: c, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: c
+    kind: command
+    command: [git, hash-object, "{input:b}"]
+    inputs: [b]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+  - id: z
+    kind: command
+    command: [git, hash-object, "{input:a}"]
+    inputs: [a]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// Rewrites a field of the run's record version 1.
+fn patch(state: &State, run: &str, change: impl FnOnce(&mut Value)) {
+    let file = state.run(run).join("record").join("1.json");
+    let mut record: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    change(&mut record);
+    fs::write(file, record.to_string()).unwrap();
+}
+
+#[test]
+fn a_taken_branch_counts_before_its_target_has_a_result() {
+    let state = State::new("taken");
+    let run = state.run("kappa-1");
+    state.record_in(
+        LONG_DEFAULT,
+        "kappa-1",
+        "running",
+        "z",
+        &["a"],
+        &[json!({"acted": {"action": 1}})],
+    );
+    patch(&state, "kappa-1", |record| {
+        record["results"][0]["next"] = json!("z");
+    });
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-03T00:00:00.000Z",
+    );
+    let cells = row(&stdout(&state.report(false)), "kappa-1");
+    // The run took the branch to z, which has no result yet: a and z, not a, b and c.
+    assert_eq!(cells[3], "[#>] 1/2");
+    assert_eq!(cells[4], "z");
+    assert_eq!(cells[8], "~2.00 credits, ~1h 0m");
+}
+
+#[test]
+fn an_unreadable_row_prints_no_value_from_the_bad_record_or_workflow() {
+    let state = State::new("badpath");
+    state.record("lambda-1", "running", "a", &[], &[]);
+    patch(&state, "lambda-1", |record| {
+        record["status"] = json!("/home/secret-user/status");
+    });
+    state.record_in(
+        "name: x\nunknown_/home/secret-user/flow: 1\n",
+        "lambda-2",
+        "running",
+        "a",
+        &[],
+        &[],
+    );
+    state.record("lambda-3", "running", "a", &[], &[]);
+    patch(&state, "lambda-3", |record| {
+        record["workflow"] = json!("start: C:\\secret-user\\flow\nsteps: 5\n");
+    });
+    for json in [false, true] {
+        let text = stdout(&state.report(json));
+        assert!(!text.contains("secret-user"), "{text}");
+        assert!(text.matches("unreadable").count() >= 3, "{text}");
+    }
+    let table = stdout(&state.report(false));
+    assert!(
+        row(&table, "lambda-1")[9].contains("record is not valid"),
+        "{table}"
+    );
+    assert!(
+        row(&table, "lambda-2")[9].contains("workflow is not valid"),
+        "{table}"
+    );
+}
+
 #[test]
 fn a_running_run_with_every_step_passed_has_nothing_left_to_estimate() {
     let state = State::new("allpassed");

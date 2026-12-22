@@ -120,19 +120,16 @@ fn row(state: &Path, name: &str) -> Row {
             (status, Some(progress.workflow.clone()), Some(progress))
         }
         Err(error) => {
-            // The message can name a file, so only a parse failure's own words are kept.
-            let why = error
-                .strip_prefix("the run record is not valid: ")
-                .map(|why| format!("the record is not valid: {why}"))
-                .or_else(|| {
-                    let first = error.lines().next().unwrap_or_default();
-                    let short = first.split(", expected").next().unwrap_or(first);
-                    short
-                        .strip_prefix("invalid workflow: ")
-                        .map(|why| format!("the workflow is not valid: {why}"))
-                })
-                .unwrap_or_else(|| "the record cannot be read".to_owned());
-            notes.push(why);
+            // The error quotes the input it rejected, which can hold a path, so only a fixed
+            // message about the kind of failure is kept.
+            let why = if error.starts_with("the run record is not valid") {
+                "the record is not valid"
+            } else if error.starts_with("invalid workflow") {
+                "the workflow is not valid"
+            } else {
+                "the record cannot be read"
+            };
+            notes.push(why.to_owned());
             ("unreadable", None, None)
         }
     };
