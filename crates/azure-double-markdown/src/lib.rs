@@ -4,7 +4,8 @@
 //! footnotes turned on and heading attributes off; a heading's anchor then follows GitHub's slug
 //! rule. Block structure comes from the parser; the crate's own code is the slug rule, reading
 //! HTML `id`s and link reference definitions, and decoding a fragment. [`anchors`] is the one
-//! place that finds the anchors of a page's headings and HTML `id`s, [`decoded`] reads the `%`
+//! place that finds the anchors of a page's headings and HTML `id`s, [`headings`] gives each
+//! heading's line, level, and anchor from the same reading, [`decoded`] reads the `%`
 //! escapes of a link's fragment, and [`names`] says whether a fragment names an anchor, so the
 //! checks that compare a fragment with a page's anchors find the same anchors and read a
 //! fragment the same way.
@@ -98,7 +99,7 @@ mod lines;
 mod percent;
 mod tables;
 
-pub use anchors::{anchors, definition};
+pub use anchors::{Heading, anchors, definition, headings};
 pub use lines::{fenced, lines, outside_code, without_code};
 pub use percent::{decoded, names};
 pub use tables::{Table, cell_texts, tables};

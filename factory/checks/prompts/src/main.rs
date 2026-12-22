@@ -192,6 +192,21 @@
 //!   `client-file-stale`. When select-package pins a container image, expose-controls and
 //!   test-client-view fail `commands-empty` for an empty `commands`.
 //!
+//!   From contract 29, write-service-docs reconciles the page with the guides, the Markdown files
+//!   directly under `docs/` other than `docs/services.md`. A claim names the service when it holds
+//!   a registry form of the service or its provider crate outside link targets and URLs. A guide
+//!   section the page links or whose heading names the service, whose text before its first
+//!   subsection names a pinned client with its version, fails
+//!   `guide-setting-unmentioned: VAR (PATH#ANCHOR)` for each environment variable it shows as a
+//!   setting that the page neither names nor reaches by a link to that section. When the build
+//!   implements a scenario, a guide line with a claim that says `501`, `no provider`,
+//!   `without a provider`, `no route`, `serves no`, or `unserved`, other than of an unknown or
+//!   unrouted path or a request-log status filter, fails `guide-stale: PATH:LINE` when the claim
+//!   names a request path of the scope's operations, or names no request path and names the
+//!   service or lies in a section whose heading names it. From the build's commit, a guide change
+//!   outside the text about the service there, or a new guide file, fails
+//!   `guide-edit-outside: PATH:LINE`.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -288,6 +303,7 @@ mod digest;
 mod docs;
 mod external;
 mod forms;
+mod guides;
 mod late;
 mod listeners;
 mod markdown;
@@ -365,9 +381,11 @@ pub(crate) const ROUTING: u8 = 22;
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
-/// check build the package and run its tests itself, contract 28 routes a scope client that
-/// sends no requests from discovery back to scope, and contract 38 fails a build that reads
-/// the process environment or holds a credential constant.
+/// check build the package and run its tests itself, contract 28,
+/// [`scope::CLIENT_ROUTE`], routes a scope client that sends no requests from discovery back to
+/// scope, contract 29, [`guides::FROM`], reconciles the service page with the repository's
+/// guides, and contract 38 fails a build that reads the process environment or holds a
+/// credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.

@@ -154,6 +154,8 @@ Some jobs recur across the code, the build, and the test infrastructure. This ca
 
 A row that names an issue has a second way to do its job in the code, and the issue asks a maintainer to choose one. Until the issue is decided, use the home the row names. A row with no shared home does its job in several places. A change to that job keeps the way the code it changes already uses and adds no other. The Guard column names the behavior test or code-analysis lint, such as a Clippy disallowed method, that fails when code does the job another way. Documentation that repeats a fact is not a row: the change that edits the fact updates its documentation in review.
 
+The [service guide check](../factory/checks/prompts/src/guides.rs) gives each guide section the line, level, and anchor returned by `headings` in the [shared Markdown reader](../crates/azure-double-markdown/src/anchors.rs). It uses the same heading anchors as link lint.
+
 | Job | Home | Guard |
 |---|---|---|
 | Read the service time | `ServiceClock` in [azure-double-ambient/src/service_clock.rs](../crates/azure-double-ambient/src/service_clock.rs). The `clock` declaration in [assembly.rs](../crates/azure-double/src/assembly.rs) creates the instance's one clock and offers it as the `CLOCK` dependency, as [Service clock](#service-clock) describes. | [clippy.toml](../clippy.toml) disallows `SystemTime::now`, `Instant::now`, their `elapsed` methods, and the `time` and `chrono` crates' `now` functions. |
