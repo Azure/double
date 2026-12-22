@@ -485,7 +485,7 @@ impl Provider for KeyVault {
                     .get("authority")
                     .and_then(Value::as_str)
                     .is_some_and(|url| {
-                        authority::local_uri(url)
+                        authority::local_uri(url, call.origins.get(Host::Authority))
                             .is_some_and(|uri| uri.path() == "/" && uri.query().is_none())
                     })
                 && document
@@ -517,7 +517,7 @@ impl Provider for KeyVault {
                     .is_none_or(Value::is_boolean);
             if !valid {
                 return Err(ManagementError::invalid_input(
-                    "The vault configuration is invalid. Supply an imported tenant, an IPv4 loopback authority origin (localhost or 127.0.0.1) and operation grants.",
+                    "The vault configuration is invalid. Supply an imported tenant, an authority origin at localhost, 127.0.0.1 or the sign-in authority Azure Double serves, and operation grants.",
                 ));
             }
             if !vault_origin::accepts_vault_name(
