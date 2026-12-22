@@ -1,6 +1,6 @@
 //! How the server dispatches a provider call: a provider can call another provider in the same
-//! process, a slow provider doesn't hold up unrelated requests, and a plain call stays within the
-//! response time the values set.
+//! process, a slow provider doesn't hold up unrelated requests, a plain call stays within the
+//! response time the values set, and a declared body limit never goes below the default.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -13,8 +13,8 @@ use azure_double_ambient::ServiceClock;
 use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
-    Ask, Authorizer, Bytes, Call, Decision, Host, Plane, Principal, Provider, Reason, Refusal,
-    Response, Route, Stage, Standard, Verdict,
+    Ask, Authorizer, BODY_LIMIT, Bytes, Call, Decision, Host, Plane, Principal, Provider, Reason,
+    Refusal, Response, Route, Stage, Standard, Verdict,
 };
 
 use super::{Listener, Services, Transport, run};
@@ -143,6 +143,23 @@ impl Provider for Guarded {
             Decision::Allow { principal, .. } => answer(StatusCode::OK, &principal.object_id),
             Decision::Deny { response, .. } => response,
         }
+    }
+}
+
+/// A provider that declares a body limit of 0 for its one route, `GET /small`.
+struct Small;
+
+impl Provider for Small {
+    fn routes(&self) -> Vec<Route> {
+        vec![route("small", Host::ResourceManager, "/small")]
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        answer(StatusCode::OK, &call.request.body().len().to_string())
+    }
+
+    fn body_limit(&self, _id: &str) -> usize {
+        0
     }
 }
 
@@ -304,6 +321,39 @@ fn an_unrelated_request_completes_while_the_authority_is_slow() {
     let (status, body) = slow.join().expect("the slow call's thread finishes");
     assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
     assert_eq!(body.as_bytes(), Authority::KEYS);
+}
+
+/// A provider that declares less than the default body limit still receives a body of up to the
+/// default, and a larger one gets 413.
+#[test]
+fn a_declared_body_limit_below_the_default_counts_as_the_default() {
+    let server = start(vec![Arc::new(Small)]);
+    let send = |length: usize| {
+        let mut stream = TcpStream::connect(server.manager).expect("the listener accepts");
+        stream
+            .set_read_timeout(Some(STEP_LIMIT))
+            .expect("the timeout is valid");
+        let head = format!(
+            "GET /small HTTP/1.1\r\nHost: {}\r\nContent-Length: {length}\r\n\
+             Connection: close\r\n\r\n",
+            server.manager
+        );
+        stream.write_all(head.as_bytes()).expect("the head is sent");
+        stream
+            .write_all(&vec![b'x'; length])
+            .expect("the body is sent");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .expect("the response is text");
+        response
+    };
+
+    let response = send(BODY_LIMIT);
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    assert!(response.ends_with(&BODY_LIMIT.to_string()), "{response}");
+    let response = send(BODY_LIMIT + 1);
+    assert!(response.starts_with("HTTP/1.1 413 "), "{response}");
 }
 
 /// The server gives each provider call a gate over the instance's authorization point. The

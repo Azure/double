@@ -30,7 +30,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{Map, Value, json};
 
 use super::query::add_query;
-use super::respond::{BODY_LIMIT, answer_unread, waits_to_send_too_much};
+use super::respond::{answer_unread, body_limit, waits_to_send_too_much};
 use crate::management::{Catalog, Lookup, usage};
 
 /// The header in which a browser says whether the page that sent a request has the same origin.
@@ -106,7 +106,8 @@ async fn answer(
     if operation.changes_state() {
         check_content_type(&parts.headers)?;
         refuse_unversioned_if_match(operation, entry.versioned, &parts.headers)?;
-        let body = read(&parts.headers, body).await?;
+        let limit = body_limit(&*entry.provider, operation.id);
+        let body = read(&parts.headers, body, limit).await?;
         add_body(operation, &body, &mut input)?;
         if_match = version(&parts.headers)?;
     }
@@ -209,27 +210,41 @@ fn check_content_type(headers: &HeaderMap) -> Result<(), ManagementError> {
     ))
 }
 
-/// Reads the whole body, up to [`BODY_LIMIT`] bytes.
-async fn read(headers: &HeaderMap, body: &mut Incoming) -> Result<Bytes, ManagementError> {
+/// Reads the whole body, up to `limit` bytes.
+async fn read(
+    headers: &HeaderMap,
+    body: &mut Incoming,
+    limit: usize,
+) -> Result<Bytes, ManagementError> {
     let too_large = || {
         ManagementError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "TooLarge",
             format!(
-                "The request body is larger than {} MiB, the most a management request can send. Send less in one request.",
-                BODY_LIMIT / (1024 * 1024)
+                "The request body is larger than {}, the most this management request can send. Send less in one request.",
+                size(limit)
             ),
         )
     };
-    if waits_to_send_too_much(headers) {
+    if waits_to_send_too_much(headers, limit) {
         return Err(too_large());
     }
-    match Limited::new(body, BODY_LIMIT).collect().await {
+    match Limited::new(body, limit).collect().await {
         Ok(collected) => Ok(collected.to_bytes()),
         Err(error) if error.is::<LengthLimitError>() => Err(too_large()),
         Err(_) => Err(ManagementError::invalid_input(
             "The request body couldn't be read, because the connection ended before it did. Send the request again.",
         )),
+    }
+}
+
+/// `bytes` as whole MiB where that is exact, and as bytes otherwise.
+fn size(bytes: usize) -> String {
+    const MIB: usize = 1024 * 1024;
+    if bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} bytes")
     }
 }
 
@@ -537,7 +552,14 @@ fn json_kind(value: &Value) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, is_loopback, is_management};
+    use super::{decode, is_loopback, is_management, size};
+
+    #[test]
+    fn a_body_limit_is_named_exactly() {
+        assert_eq!(size(32 * 1024 * 1024), "32 MiB");
+        assert_eq!(size(16 * 1024 * 1024 + 512 * 1024), "17301504 bytes");
+        assert_eq!(size(16 * 1024 * 1024 + 1), "16777217 bytes");
+    }
 
     #[test]
     fn only_paths_under_the_prefix_are_management_paths() {

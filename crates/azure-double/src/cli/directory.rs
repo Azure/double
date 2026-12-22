@@ -7,9 +7,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use azure_double_directory::{Collection, DOCUMENT_REFERENCE, Problem};
+use azure_double_provider::BODY_LIMIT;
 use serde_json::{Map, Value, json};
-
-use crate::server::BODY_LIMIT;
 
 const HELP: &str = "\
 Usage: azure-double directory <command> [arguments]
