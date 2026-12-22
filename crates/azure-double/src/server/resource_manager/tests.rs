@@ -300,12 +300,34 @@ impl Authorizer for SendsScopes {
     }
 }
 
-/// The running server, the widget type it serves, and the service clock that the server and its
-/// Resource Manager read.
+/// The Key Vault service, which counts the calls its handler receives.
+struct CountedVaults {
+    vault: KeyVault,
+    handled: Arc<AtomicUsize>,
+}
+
+impl Provider for CountedVaults {
+    fn routes(&self) -> Vec<Route> {
+        self.vault.routes()
+    }
+
+    fn access(&self, route: &str) -> Option<Access> {
+        self.vault.access(route)
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        self.handled.fetch_add(1, Ordering::SeqCst);
+        self.vault.handle(call)
+    }
+}
+
+/// The running server, the widget type it serves, the number of calls its Key Vault handler
+/// received, and the service clock that the server and its Resource Manager read.
 struct Server {
     manager: SocketAddr,
     authority: SocketAddr,
     widgets: Arc<Widgets>,
+    vaults_handled: Arc<AtomicUsize>,
     clock: ServiceClock,
 }
 
@@ -331,7 +353,7 @@ impl Server {
 
     /// Starts the server with the widget and gadget types, the relay, the fault rule and
     /// `authorizer`, with the Resource Manager service and its checks when `resource_manager` is
-    /// set, and with the Key Vault service when `vaults` is set.
+    /// set, and with the Key Vault service, counting its handler's calls, when `vaults` is set.
     fn with_tenant(authorizer: Arc<dyn Authorizer>, resource_manager: bool, vaults: bool) -> Self {
         let directory = Directory::new();
         let tenant = value!({
@@ -362,14 +384,20 @@ impl Server {
             admission = Some(arm.admission());
             providers.insert(1, Arc::new(arm));
         }
+        let vaults_handled = Arc::new(AtomicUsize::new(0));
         if vaults {
             let vault = KeyVault::with_clock(directory, ServiceClock::new());
-            providers.push(Arc::new(vault.with_resources(resources.clone())));
+            providers.push(Arc::new(CountedVaults {
+                vault: vault.with_resources(resources.clone()),
+                handled: Arc::clone(&vaults_handled),
+            }));
         }
         let catalog = Catalog::new(&providers).expect("the providers declare no operations");
-        Self::serving(
+        let mut server = Self::serving(
             providers, catalog, widgets, authorizer, admission, resources, clock,
-        )
+        );
+        server.vaults_handled = vaults_handled;
+        server
     }
 
     /// Starts the server with only the relay, on the authority listener, as the running service
@@ -458,6 +486,7 @@ impl Server {
             manager,
             authority,
             widgets,
+            vaults_handled: Arc::default(),
             clock,
         }
     }
@@ -827,8 +856,8 @@ fn a_pending_group_delete_counts_as_present_and_a_finished_one_answers_404() {
 }
 
 /// A Key Vault vault request passes the same checks: a caller the authorization point refuses
-/// gets its `403` for an existing and a missing group alike, and the vault service never sees the
-/// request. With the refusal let through, a missing group is Resource Manager's `404`.
+/// gets its `403` for an existing and a missing group alike, and the vault handler never runs.
+/// With the refusal let through, a missing group is Resource Manager's `404`.
 #[test]
 fn a_refused_vault_caller_learns_nothing_about_the_group() {
     let refusing = Server::with_vaults(Arc::new(NoWidgetRole));
@@ -853,6 +882,11 @@ fn a_refused_vault_caller_learns_nothing_about_the_group() {
         r#"{"error":{"code":"AuthorizationFailed","message":"no role"}}"#.to_owned(),
     );
     assert_eq!(answers, vec![forbidden; 2]);
+    assert_eq!(
+        refusing.vaults_handled.load(Ordering::SeqCst),
+        0,
+        "the vault handler never runs for a refused caller"
+    );
 
     let allowed = Server::with_vaults(Arc::new(LetsRefusalsThrough));
     let absent = allowed.send("PUT", &vault("absent"), &body);
