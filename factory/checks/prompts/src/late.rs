@@ -46,11 +46,14 @@ fn named_test(test: &str) -> bool {
 /// question in `needs_evidence` names waits for the answer, so it may stay unimplemented. The
 /// package may fail while the build waits only when a question names a scenario that exists and
 /// that the build leaves not implemented; a question with no such scenario waits for nothing.
+/// With `checked`, the check builds the package itself, so the build's record of whether it
+/// passed fails nothing here.
 pub(crate) fn build(
     build: &Value,
     scenarios: Option<&Value>,
     discovery: Option<&Value>,
     current: bool,
+    checked: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     let Some(scenarios) = scenarios else {
@@ -58,10 +61,7 @@ pub(crate) fn build(
     };
     let cases = by_id(Some(scenarios));
     let review = build["scenario_review"].as_bool() == Some(true);
-    let asked: Vec<&Value> = ["select-scope", "discover-behavior"]
-        .iter()
-        .flat_map(|step| items(&build["needs_evidence"], step))
-        .collect();
+    let asked = asked(build);
     let reviewed = |id: &str| {
         (review && items(&build["review"], "scenarios").iter().any(|r| r == id))
             || asked
@@ -147,36 +147,65 @@ pub(crate) fn build(
             format!("{test}: {}", ids.join(", ")),
         ));
     }
-    defects.extend(package(build, review, &asked, &cases));
+    defects.extend(package(build, review, &asked, &cases, checked));
     defects
 }
 
-/// A defect for each scenario a question names that doesn't exist, and `package-failed` when the
-/// package fails outside a review and no question names a scenario that exists and that the build
-/// leaves not implemented.
-fn package(
-    build: &Value,
-    review: bool,
-    asked: &[&Value],
-    cases: &BTreeMap<&str, &Value>,
-) -> Vec<Defect> {
-    let named = || {
-        asked
-            .iter()
-            .flat_map(|question| items(question, "scenarios"))
-            .filter_map(Value::as_str)
-    };
+/// The questions the build sends back to scope and discovery.
+fn asked(build: &Value) -> Vec<&Value> {
+    ["select-scope", "discover-behavior"]
+        .iter()
+        .flat_map(|step| items(&build["needs_evidence"], step))
+        .collect()
+}
+
+/// Whether a question in `asked` names a scenario that exists and that the build leaves not
+/// implemented, so the package may fail while it waits for the answer.
+fn waiting(build: &Value, asked: &[&Value], cases: &BTreeMap<&str, &Value>) -> bool {
     let open = |id: &str| {
         items(build, "scenarios")
             .iter()
             .any(|entry| text(entry, "id") == id && text(entry, "status") != "implemented")
     };
-    let waiting = named().any(|id| cases.contains_key(id) && open(id));
-    let mut defects: Vec<Defect> = named()
+    asked
+        .iter()
+        .flat_map(|question| items(question, "scenarios"))
+        .filter_map(Value::as_str)
+        .any(|id| cases.contains_key(id) && open(id))
+}
+
+/// Whether the build's package may fail: during a review, or while a question waits for a
+/// scenario, as [`build`] describes. Without the scenarios the check doesn't judge the package.
+pub(crate) fn package_may_fail(build: &Value, scenarios: Option<&Value>) -> bool {
+    let Some(scenarios) = scenarios else {
+        return true;
+    };
+    build["scenario_review"].as_bool() == Some(true)
+        || waiting(build, &asked(build), &by_id(Some(scenarios)))
+}
+
+/// A defect for each scenario a question names that doesn't exist, and, unless the check builds
+/// the package itself, `package-failed` when the build records a failed package outside a review
+/// and no question names a scenario that exists and that the build leaves not implemented.
+fn package(
+    build: &Value,
+    review: bool,
+    asked: &[&Value],
+    cases: &BTreeMap<&str, &Value>,
+    checked: bool,
+) -> Vec<Defect> {
+    let mut defects: Vec<Defect> = asked
+        .iter()
+        .flat_map(|question| items(question, "scenarios"))
+        .filter_map(Value::as_str)
         .filter(|id| !cases.contains_key(id))
         .map(|id| defect("unknown-scenario", id))
         .collect();
-    if text(&build["package"], "result") != "passed" && !review && !waiting {
+    if !checked
+        && text(&build["package"], "result") != "passed"
+        && !review
+        && !waiting(build, asked, cases)
+    {
         defects.push(defect("package-failed", text(&build["package"], "command")));
     }
     defects
@@ -572,10 +601,18 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// From contract 10, `scenarios-unlisted` when the build's only defects come from an empty
-/// `scenarios` list: its commit is the repository's `HEAD` at `root` and its package passed, so
-/// the work stands and only the list that describes it is missing. The check then exits 3, and
-/// the runner asks the build once for the list instead of counting a failed attempt.
-pub(crate) fn unlisted(build: &Value, root: &Path, defects: &[Defect]) -> Option<Defect> {
+/// `scenarios` list: its commit is the `HEAD` of the repository that holds `workflow` and its
+/// package passed, so the work stands and only the list that describes it is missing. The check
+/// then exits 3, and the runner asks the build once for the list instead of counting a failed
+/// attempt. With `own_build`, the check built the package itself, and a failure is among `defects`,
+/// so the build's record of the package doesn't count. When the check doesn't build the package,
+/// the build's record says whether it passed.
+pub(crate) fn unlisted(
+    build: &Value,
+    workflow: &Path,
+    defects: &[Defect],
+    own_build: bool,
+) -> Option<Defect> {
     let empty = build["scenarios"].as_array().is_some_and(Vec::is_empty);
     let missing = defects.iter().any(|found| found.code == "scenario-missing");
     let only = defects.iter().all(|found| {
@@ -584,11 +621,12 @@ pub(crate) fn unlisted(build: &Value, root: &Path, defects: &[Defect]) -> Option
     });
     let commit = text(build, "commit");
     if !(empty && missing && only)
-        || text(&build["package"], "result") != "passed"
+        || (!own_build && text(&build["package"], "result") != "passed")
         || !commit_id(commit)
     {
         return None;
     }
+    let root = &crate::workflow::root(workflow);
     let head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok()?;
     (String::from_utf8_lossy(&head).trim() == commit).then(|| {
         defect(
@@ -742,7 +780,8 @@ fn pin_changes(
 }
 
 /// The build changes only the files of the service the scenarios describe, its registered
-/// and declared crate, and the `shared` files every service build may change.
+/// and declared crate, and the `shared` files every service build may change. With `package`,
+/// the check also builds the package and runs its tests at the build commit, in `place`.
 pub(crate) fn owned(
     build: &Value,
     scenarios: Option<&Value>,
@@ -750,6 +789,7 @@ pub(crate) fn owned(
     root: &Path,
     shared: &[String],
     place: Option<Place>,
+    package: bool,
 ) -> Vec<Defect> {
     let base = text(build, "base");
     let commit = text(build, "commit");
@@ -802,37 +842,58 @@ pub(crate) fn owned(
             .map(|file| defect("path-not-owned", file)),
     );
     if let Some(place) = place {
-        defects.extend(operations(root, commit, short, place));
+        defects.extend(tasks(root, commit, short, place, package));
     }
     defects
 }
 
-/// The findings of `cargo xtask coverage --check`, run in `place`, at the build commit when the
-/// service has a `spec` pin there. The check runs in the working directory, so that directory
-/// must be at the build commit.
-fn operations(root: &Path, commit: &str, short: &str, place: Place) -> Vec<Defect> {
-    match text_at(root, commit, pins::REGISTRY) {
-        Err(error) => return vec![defect("operations-check", error)],
-        Ok(registry)
-            if !registry
-                .as_deref()
-                .is_some_and(|registry| pins::pinned(short, registry)) =>
-        {
-            return Vec::new();
+/// The defects of the tasks the check runs at the build commit, in `place`: the findings of
+/// `cargo xtask coverage --check` when the service has a `spec` pin there, and, with `package`,
+/// whether the package builds and passes its tests. The tasks run in the working directory, or
+/// the build image's clone of its `HEAD`, so that directory must be at the build commit.
+fn tasks(root: &Path, commit: &str, short: &str, place: Place, package: bool) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let coverage = match text_at(root, commit, pins::REGISTRY) {
+        Ok(registry) => registry
+            .as_deref()
+            .is_some_and(|registry| pins::pinned(short, registry)),
+        Err(error) => {
+            defects.push(defect("operations-check", error));
+            false
         }
-        Ok(_) => {}
+    };
+    let failed = |defects: &mut Vec<Defect>, error: &dyn Fn(&str) -> String| {
+        for (code, runs, task) in [
+            (
+                "operations-check",
+                coverage,
+                "`cargo xtask coverage --check` can't check the build",
+            ),
+            (
+                "package-failed",
+                package,
+                "the check can't build the package",
+            ),
+        ] {
+            if runs {
+                defects.push(defect(code, error(task)));
+            }
+        }
+    };
+    if !coverage && !package {
+        return defects;
     }
     match git(root, &["rev-parse", "HEAD"]) {
         Ok(head) if String::from_utf8_lossy(&head).trim() == commit => {
-            crate::operations::build(root, place)
+            defects.extend(crate::operations::build(root, place, coverage, package));
         }
-        Ok(head) => vec![defect(
-            "operations-check",
+        Ok(head) => failed(&mut defects, &|task| {
             format!(
-                "the working directory is at {}, not at the build commit {commit}, so `cargo xtask coverage --check` can't check the build",
+                "the working directory is at {}, not at the build commit {commit}, so {task}",
                 String::from_utf8_lossy(&head).trim()
-            ),
-        )],
-        Err(error) => vec![defect("operations-check", error)],
+            )
+        }),
+        Err(error) => failed(&mut defects, &|_| error.clone()),
     }
+    defects
 }

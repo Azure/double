@@ -7,8 +7,9 @@
 use crate::engine::{
     BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
-use crate::owned::{check_under, pin_graph};
+use crate::owned::{check_claim, check_claim_with, check_under, commit, git, pin_graph};
 use crate::support::{Checked, Tree, repo};
+use serde_json::json;
 use std::{fs, path::PathBuf};
 
 /// The task's check, as the container and the host's cargo receive it.
@@ -52,11 +53,27 @@ fn lints(args: &[String]) -> bool {
     args.ends_with(&LINT.map(str::to_owned))
 }
 
+/// The package build and tests, as the container and the host's cargo receive them.
+const PACKAGE: [&str; 4] = ["--quiet", "test", "--workspace", "--locked"];
+
+/// Whether the cargo container `args` builds the package and runs its tests.
+fn packages(args: &[String]) -> bool {
+    args.ends_with(&PACKAGE.map(str::to_owned))
+}
+
 /// Each `cargo xtask coverage` container the engine ran, as its arguments.
 fn containers(tree: &Tree) -> Vec<Vec<String>> {
     cargo_containers(tree)
         .into_iter()
-        .filter(|args| !lints(args))
+        .filter(|args| !lints(args) && !packages(args))
+        .collect()
+}
+
+/// Each package build container the engine ran, as its arguments.
+fn package_containers(tree: &Tree) -> Vec<Vec<String>> {
+    cargo_containers(tree)
+        .into_iter()
+        .filter(|args| packages(args))
         .collect()
 }
 
@@ -430,6 +447,186 @@ pub(crate) fn draft_check_skips_what_needs_the_build_image() {
         draft.stdout
     );
     assert_eq!(tree.engine_commands().len(), image_backed);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// A Graph source that compiles and passes its one test.
+const COMPILES: &str = "pub fn answer() -> u32 {\n    42\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn answers() {\n        assert_eq!(super::answer(), 42);\n    }\n}\n";
+
+/// A Graph source that doesn't compile: it returns text where a number is due.
+const BROKEN: &str = "pub fn answer() -> u32 {\n    \"forty-two\"\n}\n";
+
+/// A Graph source that compiles and fails its one test.
+const FAILS_TEST: &str = "pub fn answer() -> u32 {\n    41\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn answers() {\n        assert_eq!(super::answer(), 42);\n    }\n}\n";
+
+/// The Graph source the base holds before the build changes it.
+const STARTED: &str = "pub fn answer() -> u32 {\n    0\n}\n";
+
+/// Makes the tree's copy a Git repository whose base holds a workspace with one crate, built
+/// from Graph's `crates/azure-double/src/graph.rs`, and whose last commit, the build's, writes
+/// `source` there. Returns the base and the build commit.
+fn package_graph(tree: &Tree, source: &str) -> (String, String) {
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    for (path, contents) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/azure-double\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "crates/azure-double/Cargo.toml",
+            "[package]\nname = \"package-check-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\npath = \"src/graph.rs\"\n",
+        ),
+        ("crates/azure-double/src/graph.rs", STARTED),
+    ] {
+        let file = work.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    }
+    let locked = std::process::Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    let base = commit(&work, "Base");
+    fs::write(work.join("crates/azure-double/src/graph.rs"), source).unwrap();
+    (base, commit(&work, "Build Graph"))
+}
+
+/// A build whose committed tree doesn't compile fails `package-failed` with the compiler's
+/// output, even though the build records that its package passed.
+pub(crate) fn a_claimed_pass_on_a_tree_that_does_not_compile_fails() {
+    let tree = Tree::new("package-broken");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, BROKEN);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(
+        result.stderr.contains(
+            "build-the-fake: package-failed: `cargo test --workspace --locked` failed with"
+        ),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("error[E0308]: mismatched types"),
+        "the defect doesn't carry the compiler's output: {}",
+        result.stderr
+    );
+}
+
+/// A build whose committed tree compiles but fails a test fails `package-failed` with the failing
+/// test's output, even though the build records that its package passed.
+pub(crate) fn a_claimed_pass_on_a_tree_whose_test_fails_fails() {
+    let tree = Tree::new("package-test-fails");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, FAILS_TEST);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    assert!(
+        result.stderr.contains(
+            "build-the-fake: package-failed: `cargo test --workspace --locked` failed with"
+        ),
+        "{}",
+        result.stderr
+    );
+    for printed in ["---- tests::answers stdout ----", "left: 41"] {
+        assert!(
+            result.stderr.contains(printed),
+            "the defect doesn't carry the failing test's output: {}",
+            result.stderr
+        );
+    }
+    assert_eq!(package_containers(&tree).len(), 1);
+}
+
+/// A build whose commit isn't the working directory's `HEAD` fails `package-failed` without a
+/// package build, so the check never builds a tree other than the one the build committed.
+pub(crate) fn a_build_behind_head_fails_without_a_package_build() {
+    let tree = Tree::new("package-behind");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    fs::write(tree.work().join("crates/azure-double/src/graph.rs"), BROKEN).unwrap();
+    let later = commit(&tree.work(), "Change Graph after the build");
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    let expected = format!(
+        "build-the-fake: package-failed: the working directory is at {later}, not at the build commit {own}, so the check can't build the package"
+    );
+    let found: Vec<&str> = result
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("build-the-fake: "))
+        .collect();
+    assert_eq!(found, [expected.as_str()], "{}", result.stderr);
+    assert_eq!(package_containers(&tree), Vec::<Vec<String>>::new());
+}
+
+/// A build whose committed tree compiles and passes its tests passes whatever result it records
+/// for its package.
+pub(crate) fn a_tree_that_compiles_passes_whatever_the_claim() {
+    let tree = Tree::new("package-compiles");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    for claim in ["failed", "passed"] {
+        check_claim(&tree, &base, &own, claim, &[]).passes("build-the-fake");
+    }
+    assert_eq!(package_containers(&tree).len(), 2);
+}
+
+/// A build that returns an empty scenario list for a committed tree that builds and passes its
+/// tests is asked once for the list, even though it records a failed package: the check's own
+/// package build decides whether the work stands.
+pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
+    let tree = Tree::new("package-unlisted");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    let result = check_claim_with(&tree, (&base, &own), "failed", &[], |output| {
+        output["scenarios"] = json!([]);
+    });
+    assert_eq!(result.code, Some(3), "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("build-the-fake: scenarios-unlisted: "),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(package_containers(&tree).len(), 1);
+}
+
+/// The build-the-fake check builds the package and runs its tests in the build image, in the
+/// image's clone of the committed `HEAD` with no part of the worktree mounted and no network,
+/// with the committed Rust channel, and never with the host's cargo.
+pub(crate) fn build_the_fake_runs_the_package_build_in_the_build_image() {
+    let tree = Tree::new("package-image");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, COMPILES);
+    check_claim(&tree, &base, &own, "passed", &[]).passes("build-the-fake");
+    let runs = package_containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let args = &runs[0];
+    let at = args.iter().position(|arg| arg == "cargo").unwrap();
+    assert_eq!(args[at - 1], PROVISIONED, "{args:?}");
+    assert_eq!(&args[at + 1..], PACKAGE, "{args:?}");
+    assert_eq!(options(args, "--workdir"), ["/build"], "{args:?}");
+    assert_eq!(options(args, "--network"), ["none"], "{args:?}");
+    let root = root(&tree).display().to_string();
+    let volumes = options(args, "--volume");
+    assert!(
+        !volumes.iter().any(|volume| volume.starts_with(&root)),
+        "the package container mounts the worktree: {args:?}"
+    );
+    assert!(
+        options(args, "--env").contains(&format!("RUSTUP_TOOLCHAIN={}", channel())),
+        "{args:?}"
+    );
+    assert_eq!(containers(&tree), Vec::<Vec<String>>::new());
     assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 }
 
@@ -877,4 +1074,32 @@ pub(crate) fn no_prompt_runs_a_build_image_command() {
         })
         .collect();
     assert_eq!(named, Vec::<String>::new());
+}
+
+/// With `--draft` the build-the-fake check leaves the package build out: a tree that doesn't
+/// compile passes the draft, the check lists the package build as skipped, and no container
+/// or host cargo runs.
+pub(crate) fn draft_build_check_skips_the_package_build() {
+    let tree = Tree::new("package-draft");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, BROKEN);
+    let draft = check_claim(&tree, &base, &own, "passed", &["--draft"]);
+    assert_eq!(draft.code, Some(0), "{}", draft.stderr);
+    assert!(
+        draft
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("build-the-fake: skipped: package-failed:")),
+        "{}",
+        draft.stdout
+    );
+    assert!(
+        draft
+            .stdout
+            .ends_with("step `build-the-fake` draft passed its checks\n"),
+        "{}",
+        draft.stdout
+    );
+    assert_eq!(tree.engine_commands(), Vec::<Vec<String>>::new());
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
 }

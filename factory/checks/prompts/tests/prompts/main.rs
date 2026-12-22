@@ -130,6 +130,34 @@ const TESTS: &[harness::Test] = &[
         image::draft_check_skips_what_needs_the_build_image,
     ),
     (
+        "a_claimed_pass_on_a_tree_that_does_not_compile_fails",
+        image::a_claimed_pass_on_a_tree_that_does_not_compile_fails,
+    ),
+    (
+        "a_claimed_pass_on_a_tree_whose_test_fails_fails",
+        image::a_claimed_pass_on_a_tree_whose_test_fails_fails,
+    ),
+    (
+        "a_build_behind_head_fails_without_a_package_build",
+        image::a_build_behind_head_fails_without_a_package_build,
+    ),
+    (
+        "a_tree_that_compiles_passes_whatever_the_claim",
+        image::a_tree_that_compiles_passes_whatever_the_claim,
+    ),
+    (
+        "an_unlisted_build_whose_package_builds_is_asked_for_its_list",
+        image::an_unlisted_build_whose_package_builds_is_asked_for_its_list,
+    ),
+    (
+        "build_the_fake_runs_the_package_build_in_the_build_image",
+        image::build_the_fake_runs_the_package_build_in_the_build_image,
+    ),
+    (
+        "draft_build_check_skips_the_package_build",
+        image::draft_build_check_skips_the_package_build,
+    ),
+    (
         "coverage_refuses_settings_that_keep_crates_io",
         image::coverage_refuses_settings_that_keep_crates_io,
     ),

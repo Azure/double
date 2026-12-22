@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 26` to every step, and the version-update
+//!   The service-build workflow passes `--contract 27` to every step, and the version-update
 //!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -141,10 +141,10 @@
 //!   From contract 20, an agent step's prompt gives the agent its step check as `{check}` to run on
 //!   a draft before it replies. `--draft` makes the check skip what builds crates or needs the
 //!   build image: write-service-docs' `cargo xtask coverage --check` and `cargo xtask
-//!   lint-content`, and build-the-fake's `cargo xtask coverage --check`. For build-protocol-crates
-//!   it runs the checks that read only Git and stops before the first Cargo step, so the crate
-//!   build and the dependency policy are left out. It reports every other defect the full check
-//!   reports, prints one
+//!   lint-content`, and build-the-fake's `cargo xtask coverage --check` and, from contract 27,
+//!   its package build. For build-protocol-crates it runs the checks that read only Git and
+//!   stops before the first Cargo step, so the crate build and the dependency policy are left
+//!   out. It reports every other defect the full check reports, prints one
 //!   `ID: skipped: NAME: WHY` line on standard output for each check it left out, and never
 //!   starts the build image or the host's cargo. A draft that passes is not a verdict: the
 //!   runner's check after the reply, without `--draft`, decides.
@@ -172,6 +172,17 @@
 //!   `evaluation-file-missing` or `evaluation-file-stale`, and `package.record`, failing
 //!   `package-record-missing` or `package-record-stale`. From contract 26, `package.record` is
 //!   required.
+//!
+//!   From contract 27, the build-the-fake check builds the package and runs its tests itself
+//!   with `cargo test --workspace --locked`, in the build image's clone of the committed `HEAD`,
+//!   with no network, the same image the coverage task runs in, and fails `package-failed` with
+//!   what the command printed. The build's `package.result` doesn't pass or fail the step, and
+//!   a build whose commit isn't the working directory's `HEAD` fails `package-failed`. The check
+//!   skips the package during a review, or while a question waits for a scenario that exists
+//!   and that the build leaves not implemented. `DOUBLE_PROMPTS_HOST_CARGO=1` runs the command
+//!   with the host's cargo in the worktree instead. A run that started under contract 26 or
+//!   earlier fails `package-failed` when the build records a failed package, under the same
+//!   exceptions. `--draft` leaves the package build out and lists it as skipped.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -319,12 +330,13 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows. Contract 19 adds the list of provided operations
-/// to discovery's prompt, contract 20 adds the step check to the prompts of the agent steps,
-/// contract 21 registers a new service before its build, contract 22 is [`ROUTING`], and
-/// contract 25 reads the shared files from the registry, and contract 26 requires the
-/// evaluation to name the record of its own package run.
-const CURRENT: u8 = late::PACKAGE_RECORD_FROM;
+/// The newest step contract this check knows, [`operations::PACKAGE_BUILD`]. Contract 19 adds
+/// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
+/// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
+/// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
+/// the evaluation to name the record of its own package run, and contract 27 has the
+/// build-the-fake check build the package and run its tests itself.
+const CURRENT: u8 = operations::PACKAGE_BUILD;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -674,8 +686,8 @@ fn check_step(
                 &output, workflow, contract, &input, shared, draft,
             )?);
             if contract >= 10 {
-                let root = workflow::root(workflow);
-                defects.extend(late::unlisted(&output, &root, &defects));
+                let built = builds_package(&output, contract, &input, draft);
+                defects.extend(late::unlisted(&output, workflow, &defects, built));
             }
         }
         "check-and-repair" => defects.extend(check_and_repair(&output, retained, &input, contract)),
@@ -873,11 +885,13 @@ fn build_the_fake<'v>(
     if contract >= register::FROM && input(from).is_none() {
         defects.push(defect("input-missing", from));
     }
+    let checked = contract >= operations::PACKAGE_BUILD;
     defects.extend(late::build(
         output,
         input("write-and-validate-scenarios"),
         input("discover-behavior"),
         contract >= 2,
+        checked,
     ));
     if contract >= 4 {
         let registry = Registry::load(workflow)?;
@@ -922,6 +936,7 @@ fn build_the_fake<'v>(
             } else {
                 Some(operations::place(contract)?)
             },
+            builds_package(output, contract, input, draft),
         ));
     }
     if contract >= trailers::FROM {
@@ -940,6 +955,19 @@ fn check_and_repair<'v>(
     let attempt = record::attempt(retained, "check-and-repair");
     let scenarios = input("write-and-validate-scenarios");
     late::evaluate(output, scenarios, attempt.as_ref(), contract)
+}
+
+/// Whether the build-the-fake check builds the package and runs its tests itself: from contract
+/// [`operations::PACKAGE_BUILD`], outside a draft, unless a review or a question that waits for
+/// a scenario lets the package fail.
+fn builds_package<'v>(
+    output: &Value,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+    draft: bool,
+) -> bool {
+    let scenarios = input("write-and-validate-scenarios");
+    contract >= operations::PACKAGE_BUILD && !draft && !late::package_may_fail(output, scenarios)
 }
 
 /// The `run-acceptance` rules: every contract proves implemented claims. A pinned run passes no
@@ -1034,8 +1062,9 @@ fn provided_operations(scope: &Path) -> Result<ExitCode, String> {
 }
 
 /// Prints, on standard output, each check a draft run leaves out for `step` because it builds
-/// crates or needs the build image, so a clean draft is not read as a complete check.
-fn skipped(step: &str) {
+/// crates or needs the build image under `contract`, so a clean draft is not read as a complete
+/// check.
+fn skipped(step: &str, contract: u8) {
     let tasks: &[(&str, &str)] = match step {
         "write-service-docs" => &[
             (
@@ -1045,6 +1074,16 @@ fn skipped(step: &str) {
             (
                 "content-lint",
                 "`cargo xtask lint-content` needs the build image",
+            ),
+        ],
+        "build-the-fake" if contract >= operations::PACKAGE_BUILD => &[
+            (
+                "operations-check",
+                "`cargo xtask coverage --check` on the build commit needs the build image",
+            ),
+            (
+                "package-failed",
+                "`cargo test --workspace --locked` on the build commit needs the build image",
             ),
         ],
         "build-the-fake" => &[(
@@ -1113,7 +1152,7 @@ fn main() -> ExitCode {
         } => check_step(&workflow, &step, &output, contract, &inputs, &shared, draft).map(
             |defects| {
                 if draft {
-                    skipped(&step);
+                    skipped(&step, contract);
                 }
                 let kind = if draft { "draft" } else { "output" };
                 report(

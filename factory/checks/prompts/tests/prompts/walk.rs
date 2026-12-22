@@ -85,7 +85,8 @@ struct Walk {
 
 impl Walk {
     /// Agents answer with each step's fixture unless `answers` lists other outputs for it. The
-    /// tree's copy is a Git repository, and each build starts from and returns its first commit.
+    /// tree's copy is a Git repository with a package at its root that builds and passes its
+    /// tests, and each build starts from and returns its first commit.
     fn new(test: &str, references: &Value, answers: &[(&str, Vec<Value>)]) -> Self {
         Self::requesting(test, SERVICE, references, answers)
     }
@@ -100,6 +101,7 @@ impl Walk {
     ) -> Self {
         let tree = Tree::new(test);
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
+        package_stand_in(&tree.work());
         let base = commit_all(&tree.work(), "Base");
         let runner = build_runner();
         let mut script = Map::new();
@@ -293,6 +295,29 @@ impl Walk {
             .iter()
             .map(|order| order["step"].as_str().unwrap().to_owned())
             .collect()
+    }
+}
+
+/// Writes a package at the root of `work` that builds and passes its tests, with a lockfile so
+/// that `--locked` passes, for the build-the-fake check's package build on the commits the
+/// scripted builds return.
+fn package_stand_in(work: &Path) {
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"walk\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"walk\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "//! The package the scripted builds commit.\n",
+        ),
+    ] {
+        fs::create_dir_all(work.join(path).parent().unwrap()).unwrap();
+        fs::write(work.join(path), text).unwrap();
     }
 }
 

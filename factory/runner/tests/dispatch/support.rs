@@ -72,6 +72,9 @@ pub(crate) struct Scratch {
     search: RefCell<Option<OsString>>,
     /// The runner binary later commands start, when set; otherwise the one Cargo built.
     binary: RefCell<Option<PathBuf>>,
+    /// Variables set in the environment of later runner commands, which the steps and checks
+    /// they start inherit.
+    vars: RefCell<Vec<(&'static str, &'static str)>>,
 }
 
 impl Drop for Scratch {
@@ -108,7 +111,13 @@ impl Scratch {
             minute: Cell::new(None),
             search: RefCell::new(None),
             binary: RefCell::new(None),
+            vars: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Sets `name` to `value` in the environment of every later runner command.
+    pub(crate) fn var(&self, name: &'static str, value: &'static str) {
+        self.vars.borrow_mut().push((name, value));
     }
 
     /// Makes a minute of a step's time limit last `seconds` in the commands that follow, through
@@ -218,6 +227,7 @@ impl Scratch {
         if let Some(search) = self.search.borrow().as_ref() {
             runner.env("PATH", search);
         }
+        runner.envs(self.vars.borrow().iter().copied());
         runner
     }
 
