@@ -843,6 +843,10 @@ const TESTS: &[harness::Test] = &[
         forms::credential_bearing_scenario_names_its_form,
     ),
     (
+        "raw_protocol_case_covers_its_own_form",
+        forms::raw_protocol_case_covers_its_own_form,
+    ),
+    (
         "credential_form_cites_its_client_source",
         forms::credential_form_cites_its_client_source,
     ),
