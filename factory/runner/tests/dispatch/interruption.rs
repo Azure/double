@@ -2,7 +2,7 @@
 //! an interruption charged nothing does, because the budget can't bound its reruns.
 use crate::support::{BUILD, PLAN, Scratch, start_args, text};
 use serde_json::{Value, json};
-use std::{fs, process::Child};
+use std::{fmt::Write as _, fs, process::Child};
 
 /// The attempt number of each work order the stand-in received for `step`.
 fn attempts(scratch: &Scratch, step: &str) -> Vec<Value> {
@@ -85,6 +85,44 @@ pub(crate) fn failure_before_starting_uses_no_attempt() {
     let status = scratch.status("silent");
     assert_eq!(status["status"], "complete");
     assert_eq!(status["budget"]["spent"], 6);
+}
+
+/// A dispatch program that prints a long log before its error and exits before it reports
+/// starting the work has its error quoted: the runner keeps the end of the program's error
+/// output, where the error is, and says how many bytes of its start it left out.
+pub(crate) fn long_dispatch_error_keeps_its_end() {
+    let scratch = Scratch::new("long-error");
+    let mut log = String::new();
+    for n in 1..=100 {
+        writeln!(
+            log,
+            "Loading {n:03}: agent-host profile /opt/agent-host/profiles/{n:03}.json"
+        )
+        .unwrap();
+    }
+    let error = "agent-host: error: the model quota for this subscription is exhausted";
+    scratch.answers(&json!({
+        "plan": [{ "silent": true, "exit": 1, "stderr": format!("{log}{error}") }],
+    }));
+    let out = scratch.start("long-error", "20");
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("\n{error}")),
+        "the error lacks {error:?}:\n{stderr}"
+    );
+    let marker = format!(
+        "[{} earlier bytes of standard error omitted]\n",
+        log.len() + error.len() - 4096
+    );
+    assert!(
+        stderr.contains(&marker),
+        "the error lacks {marker:?}:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("Loading 001:"),
+        "the error keeps the start of the output:\n{stderr}"
+    );
 }
 
 /// A dispatch program the runner can't find spends nothing and uses no attempt, and the error

@@ -6,7 +6,7 @@
 //! Without the opt-in, status 3 is an ordinary failure.
 use super::Run;
 use super::evidence::resolve;
-use super::process::{Ended, limit, outcome};
+use super::process::{Ended, checked, limit};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
 use std::{collections::BTreeMap, fs::File};
@@ -56,7 +56,7 @@ impl Run {
             &ended,
             Ok(Ended::Exited(status, ..)) if status.code() == Some(UNLISTED)
         );
-        let failure = outcome(validation, ended)
+        let failure = checked(&step.id, validation, ended)
             .1
             .map(|detail| (validation.to_vec(), detail));
         Ok((failure, unlisted))
