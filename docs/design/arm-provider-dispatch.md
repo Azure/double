@@ -111,7 +111,7 @@ The deployments service needs the type table, the dispatch API and ARM's checks.
 4. **Deployment record.** Serve deployment `PUT`, `GET`, `DELETE` and list at resource group scope, with `operationStatuses` polling. The deployment holds only its template, parameters and lifecycle.
 5. **Template engine.** Evaluate `parameters()`, `resourceId()` and `reference()`, build the graph from `dependsOn` and implicit `reference()` targets, and dispatch independent resources concurrently through `dispatch`.
 6. **Operations list.** Record one operation per dispatched write and serve the deployment operations list.
-7. **Compiled Bicep.** Accept the ARM JSON that the Bicep CLI compiles from the sample's Bicep, at the version the [app input workflow](../factory/workflows/app-input.md#run-the-synthetic-example) records, 0.24.24. It needs no function beyond layer 5.
+7. **Compiled Bicep.** Accept the ARM JSON that Bicep CLI v0.50.24, the version the [samples workflow](../../.github/workflows/samples.yml) pins, compiles from the [sample's Bicep file](../../samples/contoso-dotnet/infra/main.bicep). That template deploys at subscription scope, holds its module as a nested deployment and calls `tenant()` and `subscriptionResourceId()`, none of which layers 4 and 5 include.
 
 ## The factory build of the deployments service
 
