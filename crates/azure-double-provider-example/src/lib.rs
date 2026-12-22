@@ -32,7 +32,9 @@
 //! that names the host, the TLS server name, and the portal's origin, and then writes back what it
 //! reads, so a test can see that a provider gets the connection itself. It also
 //! adds the `example` command group, and five management operations that list, show, set, import,
-//! and delete items in its own store.
+//! and delete items in its own store. In the portal it adds one header action, whose module
+//! announces that the provider is installed, so a test can see a provider's addition reach the
+//! portal through the extension host.
 //!
 //! The crate's tests start the `azure-double-example` executable and check each route over HTTP.
 
@@ -44,6 +46,7 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use azure_double_provider::http::StatusCode;
 use azure_double_provider::http::header::{CONTENT_TYPE, HOST, HeaderValue};
+use azure_double_provider::portal_extension::{File, HeaderAction, PortalExtension};
 use azure_double_provider::registry::{Built, CLOCK, Declaration, Endpoint, Protocol};
 use azure_double_provider::stream::StreamHandler;
 use azure_double_provider::{
@@ -237,6 +240,29 @@ impl Provider for Example {
 
     fn management(&self) -> Vec<Operation> {
         manage::operations()
+    }
+
+    fn portal(&self) -> Option<(&'static str, PortalExtension)> {
+        const FILES: &[File] = &[File::new(
+            "header.js",
+            include_bytes!("../portal/header.js"),
+        )];
+        Some((
+            "example",
+            PortalExtension {
+                title: "Example",
+                summary: "The provider that tests the provider contract.",
+                resource_views: &[],
+                header: Some(HeaderAction {
+                    id: "about",
+                    label: "Example provider",
+                    module: "header.js",
+                }),
+                pages: &[],
+                search: &[],
+                files: FILES,
+            },
+        ))
     }
 
     /// Importing only creates items, so it keeps no version worth sending back in `If-Match`.

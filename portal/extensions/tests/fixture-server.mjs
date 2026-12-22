@@ -1,9 +1,9 @@
 // A small server that stands in for the Azure Double portal in the extension tests.
 //
-// It serves the built portal pages with the extension host's script added to each page, which is
-// the one line the shell adds when the host is registered; the built extension assets under
-// `portal/extensions/dist`; the built provider modules under `portal/extensions/modules`; test-only
-// provider modules under `tests/providers`; and the JSON the
+// It serves the built portal pages, each of which loads the extension host's script as the shell
+// does (a test that asks for no host gets the pages without that line); the built extension
+// assets under `portal/extensions/dist`; the built provider modules under
+// `portal/extensions/modules`; test-only provider modules under `tests/providers`; and the JSON the
 // portal reads: the extension descriptor, the runtime status, the management operations, and
 // whatever extra routes a test hands in. It records every request so a test can check what a
 // page asked for.
@@ -103,8 +103,8 @@ export async function startFixture({ descriptor = { extensions: [] }, routes = {
         return response.end("not found");
       }
       const page = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
-      const served = await file(response, portalDist, page, page.endsWith(".html") && hostScript
-        ? (html) => html.replace("</head>", `  ${HOST_SCRIPT}\n</head>`)
+      const served = await file(response, portalDist, page, page.endsWith(".html") && !hostScript
+        ? (html) => html.replace(`  ${HOST_SCRIPT}\n`, "")
         : undefined);
       if (served) return undefined;
       response.writeHead(404, { "content-type": "text/plain" });
