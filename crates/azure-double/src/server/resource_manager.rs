@@ -44,14 +44,16 @@ impl std::fmt::Debug for Dispatcher {
 }
 
 impl Dispatcher {
-    /// Calls the route `id` of `provider`, with the segments `params` captured, for `request`, on
-    /// the calling thread. A route that declares access first passes Resource Manager's checks,
-    /// with `dispatched` as the caller of a dispatched call, and its handler receives the admitted
-    /// caller in [`Call::admitted`]. A route that declares none receives the call as before.
+    /// Calls the route `id` of `provider`, whose path template is `template`, with the segments
+    /// `params` captured, for `request`, on the calling thread. A route that declares access first
+    /// passes Resource Manager's checks, with `dispatched` as the caller of a dispatched call, and
+    /// its handler receives the admitted caller in [`Call::admitted`]. A route that declares none
+    /// receives the call as before.
     pub(super) fn call(
         &self,
         provider: &dyn Provider,
         id: &'static str,
+        template: &str,
         params: &[(&'static str, String)],
         request: &azure_double_provider::Request,
         dispatched: Option<Principal>,
@@ -64,7 +66,7 @@ impl Dispatcher {
         let Some(admission) = &self.admission else {
             return without_resource_manager(request.method(), request.uri().path());
         };
-        match admission.admit(&call, &access, dispatched) {
+        match admission.admit(&call, &access, template, dispatched) {
             Ok(principal) => provider.handle(&call.with_admitted(principal)),
             Err(refused) => refused,
         }
@@ -126,8 +128,16 @@ impl ResourceManager for Dispatcher {
             Found::Route {
                 provider,
                 id,
+                template,
                 params,
-            } => self.call(&*provider, id, &params, &request, Some(dispatch.principal)),
+            } => self.call(
+                &*provider,
+                id,
+                template,
+                &params,
+                &request,
+                Some(dispatch.principal),
+            ),
             Found::OtherMethods(methods) => respond::method_not_allowed(&methods),
             Found::Nothing => self.unrouted(Host::ResourceManager, request.method(), path),
         }

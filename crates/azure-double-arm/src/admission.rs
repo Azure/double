@@ -109,8 +109,9 @@ impl Admission for Gateway {
     /// 1. The request sends at most one `api-version`, and a sent one is in
     ///    [`Access::api_versions`]. Otherwise the answer is the route's
     ///    [`Access::unsupported_version`], before the token check and the authorization point.
-    /// 2. [`Checks::admit`], for the route's action on the request's path, where `PUT`, `PATCH`
-    ///    and `DELETE` write and a missing `api-version` gets the route's
+    /// 2. [`Checks::admit`], for the route's action on the resource ID that [`resource_id`]
+    ///    builds from `template`, where `PUT`, `PATCH` and `DELETE` write and a missing
+    ///    `api-version` gets the route's
     ///    [`Access::unsupported_version`]. The authorization point answers before any check of
     ///    the scope, so a caller it denies learns nothing about whether the scope exists. The gate
     ///    of the call refuses a `PUT` into a resource group whose delete is in progress with
@@ -122,6 +123,7 @@ impl Admission for Gateway {
         &self,
         call: &Call<'_>,
         access: &Access,
+        template: &str,
         dispatched: Option<Principal>,
     ) -> Result<Principal, Response> {
         let sent = api_versions(call.request.uri().query().unwrap_or_default());
@@ -138,7 +140,7 @@ impl Admission for Gateway {
             call,
             Asked {
                 action: access.action,
-                scope: call.request.uri().path(),
+                scope: &resource_id(template, call),
                 writes: [Method::PUT, Method::PATCH, Method::DELETE]
                     .contains(call.request.method()),
                 dispatched,
@@ -158,4 +160,21 @@ impl Admission for Gateway {
         }
         Ok(principal)
     }
+}
+
+/// The resource ID Resource Manager builds for `call` from its route's path `template`: the
+/// template's literal text in the template's own case, with each `{name}` replaced by the segment
+/// `call` captured for it, percent-decoded. A request that spells the literals in another case, or
+/// encodes a name, asks the authorization point about the same resource ID.
+fn resource_id(template: &str, call: &Call<'_>) -> String {
+    let mut id = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((literal, capture)) = rest.split_once('{') {
+        let (name, after) = capture.split_once('}').unwrap_or((capture, ""));
+        id.push_str(literal);
+        id.push_str(&decode(call.param(name).unwrap_or_default()));
+        rest = after;
+    }
+    id.push_str(rest);
+    id
 }
