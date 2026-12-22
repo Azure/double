@@ -40,6 +40,8 @@ const CALLER: &str = "99999999-9999-4999-8999-999999999999";
 /// The one api-version the widget routes serve.
 const WIDGET_VERSION: &str = "2030-01-01";
 const GROUP_VERSION: &str = "api-version=2024-11-01";
+/// How long a resource group's delete runs in service time before the group is gone.
+const GROUP_DELETE: Duration = Duration::from_secs(10);
 
 /// The path of the widget `name` in the group `group` of `subscription`, at `query`.
 fn widget(subscription: &str, group: &str, name: &str, query: &str) -> String {
@@ -281,11 +283,13 @@ impl Authorizer for NoWidgetRole {
     }
 }
 
-/// The running server, and the widget type it serves.
+/// The running server, the widget type it serves, and the service clock that the server and its
+/// Resource Manager read.
 struct Server {
     manager: SocketAddr,
     authority: SocketAddr,
     widgets: Arc<Widgets>,
+    clock: ServiceClock,
 }
 
 impl Server {
@@ -326,16 +330,17 @@ impl Server {
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
         ];
+        let clock = ServiceClock::new();
         let mut admission = None;
         if resource_manager {
-            let clock = ServiceClock::new();
-            let arm = Arm::new(Arc::new(directory), clock).with_resources(resources.clone());
+            let arm =
+                Arm::new(Arc::new(directory), clock.clone()).with_resources(resources.clone());
             admission = Some(arm.admission());
             providers.insert(1, Arc::new(arm));
         }
         let catalog = Catalog::new(&providers).expect("the providers declare no operations");
         Self::serving(
-            providers, catalog, widgets, authorizer, admission, resources,
+            providers, catalog, widgets, authorizer, admission, resources, clock,
         )
     }
 
@@ -368,12 +373,14 @@ impl Server {
             Arc::new(Standard),
             None,
             Resources::default(),
+            ServiceClock::new(),
         )
     }
 
     /// Starts the listeners for `providers`, `catalog` and `authorizer`, with `admission` as
-    /// Resource Manager's checks when the Resource Manager service runs, and `resources` as the
-    /// instance's resource index, with the scope of [`CLOSING`] in it.
+    /// Resource Manager's checks when the Resource Manager service runs, `resources` as the
+    /// instance's resource index, with the scope of [`CLOSING`] in it, and `clock` as the service
+    /// clock.
     fn serving(
         providers: Vec<Arc<dyn Provider>>,
         catalog: Catalog,
@@ -381,8 +388,10 @@ impl Server {
         authorizer: Arc<dyn Authorizer>,
         admission: Option<Arc<dyn Admission>>,
         resources: Resources,
+        clock: ServiceClock,
     ) -> Self {
         resources.govern("closing", Arc::new(Closing));
+        let service_clock = clock.clone();
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let listener = |host| Listener {
@@ -403,7 +412,7 @@ impl Server {
                 &providers,
                 catalog,
                 Services {
-                    service_clock: ServiceClock::new(),
+                    service_clock,
                     requests: Arc::new(Requests::default()),
                     authorizer,
                     resources,
@@ -421,6 +430,7 @@ impl Server {
             manager,
             authority,
             widgets,
+            clock,
         }
     }
 
@@ -686,6 +696,80 @@ fn a_disabled_subscription_refuses_a_widget_write_and_lets_a_read_pass() {
         assert_eq!(answer.json(), group_not_found);
     }
     assert_eq!(server.handled(), 0);
+}
+
+/// Resource Manager's group check settles a group's delete itself. While the delete of an empty
+/// group is pending, a widget read through a route that declares access reaches the handler, since
+/// a pending delete still counts as present, and a widget write gets the group's `409
+/// ResourceGroupBeingDeleted`. Once the stopped service clock moves past the delete's end, a read
+/// sent before anything polls the group gets the gateway's `404 ResourceGroupNotFound` without
+/// calling the handler, and so does each later `GET`, `PUT` and `DELETE`, sent or dispatched.
+#[test]
+fn a_pending_group_delete_counts_as_present_and_a_finished_one_answers_404() {
+    let server = Server::start(Arc::new(LetsRefusalsThrough));
+    server.create_group("gone");
+    let start = server
+        .clock
+        .stop(None)
+        .expect("the clock stops")
+        .reading
+        .instant;
+    let group = format!("/subscriptions/{SUBSCRIPTION}/resourcegroups/gone?{GROUP_VERSION}");
+    let path = widget(
+        SUBSCRIPTION,
+        "gone",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let deleting = server.send("DELETE", &group, "");
+    assert_eq!(deleting.status, 202, "{}", deleting.body);
+    for read in [
+        server.send("GET", &path, ""),
+        server.dispatch("GET", &path, "", None),
+    ] {
+        assert_eq!(read.status, 200, "{}", read.body);
+        assert_eq!(read.json()["route"], "widget-get");
+    }
+    assert_eq!(server.handled(), 2);
+    for write in [
+        server.send("PUT", &path, "{}"),
+        server.dispatch("PUT", &path, "{}", None),
+    ] {
+        assert_eq!(write.status, 409, "{}", write.body);
+        assert_eq!(write.json()["error"]["code"], "ResourceGroupBeingDeleted");
+    }
+    assert_eq!(server.handled(), 2);
+
+    server
+        .clock
+        .set(start + GROUP_DELETE + Duration::from_secs(1), None)
+        .expect("the clock moves past the delete's end");
+    let gone = |answer: &Answer, what: &str| {
+        assert_eq!(answer.status, 404, "{what}: {}", answer.body);
+        assert_eq!(
+            answer.json()["error"]["code"],
+            "ResourceGroupNotFound",
+            "{what}"
+        );
+        assert!(
+            answer
+                .headers
+                .contains(&"x-ms-failure-cause: gateway".to_owned()),
+            "{what}: {:?}",
+            answer.headers
+        );
+    };
+    // A read is the first request after the end, and the gate asks the group's scope only about
+    // a `PUT`, so only the group check can settle the delete here.
+    gone(&server.send("GET", &path, ""), "the first read");
+    assert_eq!(server.handled(), 2);
+    for method in ["GET", "PUT", "DELETE"] {
+        gone(&server.send(method, &path, "{}"), method);
+        gone(&server.dispatch(method, &path, "{}", None), method);
+    }
+    assert_eq!(server.handled(), 2);
+    let polled = server.send("GET", &group, "");
+    assert_eq!(polled.status, 404, "the delete finished: {}", polled.body);
 }
 
 /// An api-version the route doesn't declare, a repeated one, or none gets the route's declared
