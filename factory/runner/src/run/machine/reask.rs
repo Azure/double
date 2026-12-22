@@ -10,10 +10,11 @@ use super::halt::INPUT_ONLY;
 use super::process::{Ended, checked, limit, reports};
 use crate::run::record::{Check, Pending};
 use crate::schema::workflow::Step;
+use serde_json::Value;
 use std::{collections::BTreeMap, fs::File};
 
 /// The exit status with which a check says that the output it rejected leaves out only a list
-/// describing work the step committed. Any other failing status is an ordinary failure.
+/// describing work the step committed.
 pub(super) const UNLISTED: i32 = 3;
 
 /// The exit status with which a check says that every finding is about the output itself, and
@@ -33,6 +34,9 @@ pub(super) fn exit_status(ended: &Result<Ended, String>) -> Option<i32> {
     }
 }
 
+/// A refused output whose validator separately checked a recovery request on standard output.
+const RECOVERY: i32 = 7;
+
 /// What a step's validation decided about a settled result.
 #[derive(Default)]
 pub(super) struct Validated {
@@ -44,6 +48,8 @@ pub(super) struct Validated {
     pub(super) named: Vec<String>,
     /// What the check reported for the pull request, whether it passed or failed.
     pub(super) reports: Vec<String>,
+    /// The recovery request the check wrote when it exited `RECOVERY`.
+    pub(super) recovery: Option<Value>,
 }
 
 /// What the repair task expects of the next attempt. When the step is asked again, it names the
@@ -104,6 +110,12 @@ impl Run {
             None => self.spawn(validation, Some(bytes), limit(step)?),
         };
         let status = exit_status(&ended);
+        let recovery = match &ended {
+            Ok(Ended::Exited(_, stdout, _)) if status == Some(RECOVERY) => {
+                serde_json::from_slice(stdout).ok()
+            }
+            _ => None,
+        };
         let reports = reports(&ended);
         let (stdout, failure) = checked(&step.id, validation, ended);
         let named = if status == Some(INPUT_ONLY) {
@@ -121,6 +133,7 @@ impl Run {
             status,
             named,
             reports,
+            recovery,
         })
     }
 

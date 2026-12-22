@@ -65,6 +65,26 @@ pub(crate) fn validate_without(
     contract: u8,
     omitted: Option<&str>,
 ) -> Result<Vec<Defect>, String> {
+    validate_subschema(schema, output, contract, omitted, "")
+}
+
+/// Validates `output` against a subschema at `pointer`, independently of the containing result.
+pub(crate) fn validate_at(
+    schema: &Path,
+    pointer: &str,
+    output: &Value,
+    contract: u8,
+) -> Result<Vec<Defect>, String> {
+    validate_subschema(schema, output, contract, None, pointer)
+}
+
+fn validate_subschema(
+    schema: &Path,
+    output: &Value,
+    contract: u8,
+    omitted: Option<&str>,
+    pointer: &str,
+) -> Result<Vec<Defect>, String> {
     let url = location(schema)?;
     let mut document: Value = serde_json::from_slice(
         &fs::read(schema).map_err(|error| format!("cannot read {}: {error}", schema.display()))?,
@@ -82,8 +102,13 @@ pub(crate) fn validate_without(
     compiler
         .add_resource(&url, document)
         .map_err(|error| format!("cannot load {}: {error}", schema.display()))?;
+    let location = if pointer.is_empty() {
+        url.clone()
+    } else {
+        format!("{url}#{pointer}")
+    };
     let index = compiler
-        .compile(&url, &mut schemas)
+        .compile(&location, &mut schemas)
         .map_err(|error| format!("cannot compile {}: {error}", schema.display()))?;
     let Err(error) = schemas.validate(output, index) else {
         return Ok(Vec::new());
