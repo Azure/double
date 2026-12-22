@@ -220,7 +220,7 @@ class Cases(unittest.TestCase):
             status = http.get(endpoints["portal"] + "api/status", timeout=10).json()
         self.assertEqual(
             sorted(service["name"] for service in status["providers"]["running"]),
-            sorted(["clock", "directory", "faults", *services]))
+            sorted(["arm", "clock", "directory", "faults", *services]))
         return endpoints, root
 
     @staticmethod
