@@ -185,3 +185,13 @@ The repository contains only the product and its documentation. It never contain
 **When it may bend:** Never. A file that the product or its documentation needs, such as a test fixture, belongs to the product.
 
 **Test:** Is every file this change adds part of the product or its documentation?
+
+## P18: Fix causes, not symptoms
+
+When something fails, find out why and change the thing that caused it. A retry limit, extra check, or workaround that stops the failure from showing doesn't fix it. [For example](https://github.com/Azure/double/pull/546), if a factory step keeps retrying in a loop because an earlier step gave it a bad input, the fix goes in the earlier step, so the loop never starts. A limit that stops the retries can stay too, so a run can't loop forever, but the earlier step still gets fixed.
+
+**Why:** Each workaround adds code that someone has to read and keep working. Workarounds pile up on each other, and the original defect is still there underneath them all.
+
+**When it may bend:** A safeguard can land first when the failure is wasting money or blocking other work. Its pull request links the issue for the real fix, and that issue stays open until the cause is fixed.
+
+**Test:** After this change, does the failure still happen, with a safeguard catching it each time?
