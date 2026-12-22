@@ -1,13 +1,15 @@
 //! Self-hosted agent pools: registration, the listener's OAuth token, sessions, job messages,
-//! and the task a job runs, as the released Azure Pipelines agent
+//! and the job's timeline, logs and completion event, as the released Azure Pipelines agent
 //! 5.282.0 sends them. See
 //! docs/services/azure-devops/operations.md.
 
 mod jobs;
 mod registration;
+mod reports;
 
 use registration::{locations, pools};
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use azure_double_ambient::{Randomness, ServiceClock};
@@ -33,7 +35,7 @@ const LOCK_SECONDS: i64 = 300;
 /// How far ahead of the service clock an agent's client assertion may start.
 const CLOCK_SKEW_SECONDS: i64 = 300;
 
-/// The routes the agent calls.
+/// The routes the agent and its worker call.
 pub(crate) fn routes() -> Vec<Route> {
     [
         (
@@ -103,6 +105,7 @@ pub(crate) fn routes() -> Vec<Route> {
         ),
     ]
     .into_iter()
+    .chain(reports::ROUTES)
     .map(|(id, method, path)| Route {
         id,
         method,
@@ -163,7 +166,7 @@ impl Grant {
 #[derive(Clone, Copy, Debug)]
 enum Holder {
     Listener(u64),
-    Job,
+    Job(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -257,16 +260,24 @@ impl Agents {
     }
 
     fn update<T>(&self, change: impl Fn(&mut Database) -> T) -> T {
+        match self.try_update(|db| Ok::<T, Infallible>(change(db))) {
+            Ok(out) => out,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Applies `change` to the database, and stores nothing when it refuses.
+    fn try_update<T, E>(&self, change: impl Fn(&mut Database) -> Result<T, E>) -> Result<T, E> {
         loop {
             let current = self.store.get(KEY).expect("the database is initialized");
             let mut next = (*current.value).clone();
-            let out = change(&mut next);
+            let out = change(&mut next)?;
             if self
                 .store
                 .put(KEY, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                return out;
+                return Ok(out);
             }
         }
     }
@@ -302,6 +313,9 @@ impl Agents {
                 "requests.update" => self.update_request(call, organization, agent),
                 _ => forbidden(),
             },
+            (_, Caller::Token(Holder::Job(request))) if call.param("planId").is_some() => {
+                self.job_call(route, call, organization, request)
+            }
             _ => forbidden(),
         };
         Some(response)

@@ -66,6 +66,34 @@ const LOCATIONS: &[(&str, &str, &str, &str, u32)] = &[
         "_apis/distributedtask/tasks/{taskId}/{versionString}",
         1,
     ),
+    (
+        "8893bc5b-35b2-4be7-83cb-99e683551db4",
+        "distributedtask",
+        "records",
+        "{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records",
+        2,
+    ),
+    (
+        "858983e4-19bd-4c5e-864c-507b59b58b12",
+        "distributedtask",
+        "feed",
+        "{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/timelines/{timelineId}/records/{recordId}/feed",
+        1,
+    ),
+    (
+        "46f5667d-263a-4684-91b1-dff7fdcf64e2",
+        "distributedtask",
+        "logs",
+        "{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/logs/{logId}",
+        1,
+    ),
+    (
+        "557624af-b29e-4c20-8ab0-0399d2204f3f",
+        "distributedtask",
+        "events",
+        "{scopeIdentifier}/_apis/distributedtask/hubs/{hubName}/plans/{planId}/events",
+        1,
+    ),
 ];
 
 impl Agents {
