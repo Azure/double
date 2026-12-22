@@ -890,6 +890,18 @@ const TESTS: &[harness::Test] = &[
     ("split_trailers_fail", owned::split_trailers_fail),
     ("repeated_trailers_pass", owned::repeated_trailers_pass),
     (
+        "shared_files_come_from_the_registry_from_contract_25",
+        owned::shared_files_come_from_the_registry_from_contract_25,
+    ),
+    (
+        "shared_argument_is_refused_from_contract_25",
+        owned::shared_argument_is_refused_from_contract_25,
+    ),
+    (
+        "a_build_cannot_change_the_shared_list",
+        owned::a_build_cannot_change_the_shared_list,
+    ),
+    (
         "build_within_its_service_files_passes",
         owned::build_within_its_service_files_passes,
     ),

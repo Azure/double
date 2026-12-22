@@ -79,6 +79,29 @@ pub fn paths(service: &Yaml) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
+/// The registry's top-level `shared` paths: the files every service build may change, each
+/// checked with [`pattern`]. A registry without `shared` lists none.
+///
+/// # Errors
+///
+/// Returns `isn't YAML: <reason>` when the text doesn't parse, and otherwise the problem when
+/// `shared` isn't a list of valid patterns.
+pub fn shared(text: &str) -> Result<Vec<String>, String> {
+    let documents =
+        YamlLoader::load_from_str(text).map_err(|error| format!("isn't YAML: {error}"))?;
+    let mut paths = Vec::new();
+    for path in documents
+        .first()
+        .and_then(|document| document["shared"].as_vec())
+        .map_or(&[][..], Vec::as_slice)
+    {
+        let path = path.as_str().ok_or("a `shared` path is text")?;
+        pattern(path).map_err(|error| format!("`shared`: {error}"))?;
+        paths.push(path.to_owned());
+    }
+    Ok(paths)
+}
+
 /// The `provider_crate` of a registry entry: one crate directory name under `crates/`, of
 /// lowercase ASCII letters, digits, and hyphens, or `None` when the entry names none.
 ///
@@ -179,6 +202,22 @@ mod tests {
         assert_eq!(
             provider_crate(&entry("provider_crate: Vault_Provider\n")),
             Err("`provider_crate` must be a crate directory name".to_owned())
+        );
+    }
+
+    #[test]
+    fn shared_paths_are_a_checked_list_that_may_be_absent() {
+        assert_eq!(
+            shared("shared: [Cargo.lock, docs/a/**]\nservices: []\n"),
+            Ok(vec!["Cargo.lock".to_owned(), "docs/a/**".to_owned()])
+        );
+        assert_eq!(shared("services: []\n"), Ok(Vec::new()));
+        assert!(
+            shared("shared: [\"docs/*.md\"]\n").is_err_and(|error| error.starts_with("`shared`: "))
+        );
+        assert_eq!(
+            shared("shared: [7]\n"),
+            Err("a `shared` path is text".to_owned())
         );
     }
 }

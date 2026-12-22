@@ -701,11 +701,11 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             ", target-base]",
         )
         .replace(
-            "--input, build-protocol-crates, \"{input:build-protocol-crates}\", ",
+            ", --input, build-protocol-crates, \"{input:build-protocol-crates}\"",
             "",
         )
         .replace(
-            "--input, register-service, \"{input:register-service}\", ",
+            ", --input, register-service, \"{input:register-service}\"",
             "",
         )
         .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");

@@ -5,9 +5,8 @@
 # nothing else: a name that isn't listed here is unregistered. `aliases` lists, explicitly,
 # other names that step outputs already use for the service. `source` is Microsoft's public page
 # for the service. `paths` lists where the service's own code, documentation, and tests live:
-# the files a build of the service may change, beside the shared files the service-build
-# workflow passes to the build-the-fake check as `--shared`. Each path is relative to the
-# repository: a file, or a directory followed by `/**` for every file under it. A
+# the files a build of the service may change, beside the `shared` files below. Each path is
+# relative to the repository: a file, or a directory followed by `/**` for every file under it. A
 # `provider_crate` gives one crate directory under `crates/`. See
 # ../factory/workflows/service-build.md for when the build can edit that crate. `spec` pins the
 # REST specification of a service that has one: its `name` in the operations table, the full
@@ -17,6 +16,50 @@
 # `cargo xtask coverage` reads each pin (../xtask.md). The service-build workflow's
 # register-service step appends the entry of a service the registry doesn't serve, without
 # a `source`, which a maintainer may add; the service's build may not.
+#
+# `shared` lists the files that every service build may change, in the same path form: the files
+# that belong to no one service. The service-build workflow's build-the-fake check reads it from
+# contract 25. It holds the shared program and manifest files, the generated management page, and
+# the test files no single service owns: the command line, the certificate and trust commands,
+# the management API, the tests that cover several services, and the test support code.
+# `cargo xtask lint-content` checks that each file under crates/azure-double/tests/ matches the
+# `paths` of exactly one service or `shared`.
+shared:
+  - Cargo.lock
+  - crates/azure-double/Cargo.toml
+  - crates/azure-double/src/main.rs
+  - crates/azure-double/tests/addressing.rs
+  - crates/azure-double/tests/authority_metadata.rs
+  - crates/azure-double/tests/bind.rs
+  - crates/azure-double/tests/certificate.rs
+  - crates/azure-double/tests/certificate_browser_profile.rs
+  - crates/azure-double/tests/certificate_env_curl.rs
+  - crates/azure-double/tests/certificate_env_dotnet.rs
+  - crates/azure-double/tests/cli.rs
+  - crates/azure-double/tests/client.rs
+  - crates/azure-double/tests/clients/**
+  - crates/azure-double/tests/cloud_register.rs
+  - crates/azure-double/tests/cloud_settings.rs
+  - crates/azure-double/tests/directory.rs
+  - crates/azure-double/tests/fault.rs
+  - crates/azure-double/tests/flag.rs
+  - crates/azure-double/tests/init.rs
+  - crates/azure-double/tests/main.rs
+  - crates/azure-double/tests/management.rs
+  - crates/azure-double/tests/monitor.rs
+  - crates/azure-double/tests/portal.rs
+  - crates/azure-double/tests/process_helper.rs
+  - crates/azure-double/tests/registry.rs
+  - crates/azure-double/tests/request.rs
+  - crates/azure-double/tests/seed.rs
+  - crates/azure-double/tests/start.rs
+  - crates/azure-double/tests/start/**
+  - crates/azure-double/tests/support/**
+  - crates/azure-double/tests/tenant.rs
+  - crates/azure-double/tests/time.rs
+  - crates/azure-double/tests/trust_store.rs
+  - crates/azure-double/tests/version.rs
+  - docs/management-reference.md
 services:
   - short: entra
     name: Microsoft Entra ID
@@ -24,6 +67,12 @@ services:
     aliases: [Microsoft Entra ID authority emulator]
     provider_crate: azure-double-entra
     paths:
+      - crates/azure-double/tests/entra.rs
+      - crates/azure-double/tests/entra_alias.rs
+      - crates/azure-double/tests/entra_https_metadata.rs
+      - crates/azure-double/tests/entra_instance.rs
+      - crates/azure-double/tests/entra_service_time.rs
+      - crates/azure-double/tests/entra_tenancy.rs
       - docs/services/entra/**
       - tests/acceptance/entra/**
   - short: graph
@@ -33,6 +82,8 @@ services:
     paths:
       - crates/azure-double/src/graph.rs
       - crates/azure-double/src/graph/**
+      - crates/azure-double/tests/graph_bearer.rs
+      - crates/azure-double/tests/graph_service_principals.rs
       - docs/services/graph/**
       - tests/acceptance/graph/**
   - short: arm
@@ -43,6 +94,10 @@ services:
     paths:
       - crates/azure-double/src/arm/**
       - crates/azure-double/tests/arm_deployments.rs
+      - crates/azure-double/tests/arm_resource_groups.rs
+      - crates/azure-double/tests/arm_subscription_audience.rs
+      - crates/azure-double/tests/arm_subscriptions.rs
+      - crates/azure-double/tests/arm_tenants.rs
       - docs/services/arm/**
       - tests/acceptance/arm/**
     spec:
@@ -57,6 +112,11 @@ services:
     aliases: [Azure Key Vault emulator]
     provider_crate: azure-double-keyvault
     paths:
+      - crates/azure-double/tests/key_vault_authorization.rs
+      - crates/azure-double/tests/key_vault_backup.rs
+      - crates/azure-double/tests/key_vault_endpoint.rs
+      - crates/azure-double/tests/key_vault_service_time.rs
+      - crates/azure-double/tests/key_vault_wildcard_origin.rs
       - docs/services/key-vault/**
       - tests/acceptance/key-vault/**
     # The provider also serves 7.4 and 7.5; the pin names the newest secrets version it serves.
@@ -93,6 +153,7 @@ services:
     aliases: []
     provider_crate: azure-double-devops
     paths:
+      - crates/azure-double/tests/devops_node.rs
       - docs/services/azure-devops/**
   # Blob Storage is the first part of Azure Storage that Azure Double covers. Queue Storage,
   # Table Storage and Azure Files aren't covered.
