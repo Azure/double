@@ -132,7 +132,7 @@ impl<D: DirectoryRead> Entra<D> {
             };
             resumed
         };
-        self.issue_code(&query, &*home, user, account, now)
+        self.issue_code(call, &query, &*home, user, account, now)
     }
 
     /// Redeems a code or refresh token issued at the signed-in user's home tenant, after the client

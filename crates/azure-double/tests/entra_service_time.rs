@@ -39,8 +39,7 @@ impl Server {
 
     /// Stops the service clock at `instant`.
     fn stop_at(&self, instant: &str) {
-        self.graph.instance.run_json(&["time", "stop"]);
-        self.set(instant);
+        self.graph.stop_clock_at(instant);
     }
 
     fn set(&self, instant: &str) {

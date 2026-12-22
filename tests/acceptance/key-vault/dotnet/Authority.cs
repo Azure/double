@@ -39,6 +39,8 @@ sealed class Authority : IDisposable
   internal string Issuer => LocalOidc
       ? $"{Origin}dstsv2/{Tenant}"
       : $"https://login.microsoftonline.com/{Tenant}/v2.0";
+  // The issuer Microsoft Entra ID's v1.0 discovery document publishes and its v1.0 tokens carry.
+  internal string VersionOneIssuer => $"https://sts.windows.net/{Tenant}/";
   internal bool UserCaller { get; set; }
   internal string? Variant { get; set; }
   internal string Audience { get; set; } = "https://vault.azure.net";
@@ -116,7 +118,7 @@ sealed class Authority : IDisposable
       claims["ver"] = "1.0";
       claims["appid"] = Application;
       claims.Remove("azp");
-      claims["iss"] = $"https://sts.windows.net/{Tenant}/";
+      claims["iss"] = VersionOneIssuer;
     }
     if (changes is not null)
       foreach (var pair in changes)
@@ -173,7 +175,7 @@ sealed class Authority : IDisposable
       IssuerSigningKeys = keys.GetSigningKeys(),
       ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
       ValidateIssuer = true,
-      ValidIssuer = versionOne ? $"https://sts.windows.net/{Tenant}/" : discovery["issuer"]!.GetValue<string>(),
+      ValidIssuer = versionOne ? VersionOneIssuer : discovery["issuer"]!.GetValue<string>(),
       ValidateAudience = true,
       ValidAudiences = validAudiences ?? ["https://vault.azure.net", "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"],
       ValidateLifetime = true,
@@ -230,7 +232,9 @@ sealed class Authority : IDisposable
       if (path.EndsWith("/.well-known/openid-configuration"))
         response = new JsonObject
         {
-          ["issuer"] = Issuer,
+          // The v1.0 document at /{tenant}/.well-known/openid-configuration names the v1.0 issuer;
+          // the v2.0 document and the local OIDC document name their own.
+          ["issuer"] = path.Contains("/v2.0/") || path.StartsWith("/dstsv2") ? Issuer : VersionOneIssuer,
           ["jwks_uri"] = $"{MetadataOrigin}{Tenant}/discovery/v2.0/keys",
           ["authorization_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/authorize",
           ["token_endpoint"] = $"{Origin}{Tenant}/oauth2/v2.0/token"

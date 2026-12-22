@@ -53,6 +53,14 @@ pub const KEY_VAULT_WILDCARD: &str = concat!("*.vault.", default_suffix!());
 /// local addresses can't take the public cloud's name.
 pub const CLOUD_NAME: &str = "AzureDouble";
 
+/// The instance discovery host MSAL for Python 1.39.0 uses for an unknown authority.
+///
+/// MSAL sends instance discovery to this host, and names it in the alias lookup's authorization
+/// endpoint, for an authority whose host isn't a Microsoft cloud's
+/// (`_get_instance_discovery_host` in `msal/authority.py`). It is a client's fixed value, not one
+/// of a cloud's identities, so it is the same under every profile.
+pub const MSAL_DISCOVERY_HOST: &str = "login.microsoftonline.com";
+
 /// Microsoft Graph's application ID, an audience Graph accepts in every cloud
 /// (<https://learn.microsoft.com/en-us/graph/permissions-reference>).
 const GRAPH_APP_ID: &str = "00000003-0000-0000-c000-000000000000";
@@ -88,6 +96,12 @@ pub struct CloudProfile {
     /// The DNS suffix a vault's name goes before, such as `vault.azure-double.localhost`, or
     /// `None` when the Key Vault origin decides vault addresses.
     pub key_vault_dns_suffix: Option<String>,
+    /// The security token service host that names a v1.0 token's issuer: `sts.windows.net` in
+    /// the public cloud ([access token claims]) and `sts.<suffix>` in Azure Double's own cloud.
+    /// It is a name in the token, not an address any client calls.
+    ///
+    /// [access token claims]: https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference
+    pub v1_issuer_host: String,
     /// Resource Manager's token audiences as the cloud metadata publishes them, the one the Azure
     /// CLI asks for first.
     pub resource_manager_audiences: Vec<String>,
@@ -111,6 +125,7 @@ impl CloudProfile {
             resource_manager_host: None,
             graph_host: None,
             key_vault_dns_suffix: None,
+            v1_issuer_host: "sts.windows.net".to_owned(),
             resource_manager_audiences: vec![
                 "https://management.core.windows.net/".to_owned(),
                 "https://management.azure.com/".to_owned(),
@@ -142,6 +157,7 @@ impl CloudProfile {
             resource_manager_host: Some(name("management")),
             graph_host: Some(name("graph")),
             key_vault_dns_suffix: Some(name("vault")),
+            v1_issuer_host: name("sts"),
             resource_manager_audiences: vec![format!("https://{}/", name("management"))],
             graph_resource_id: format!("https://{}/", name("graph")),
             graph_app_id: GRAPH_APP_ID,
@@ -175,6 +191,20 @@ impl CloudProfile {
             .iter()
             .flat_map(|audience| [audience.as_str(), audience.trim_end_matches('/')])
             .collect()
+    }
+
+    /// The issuer of a v1.0 token for `tenant_id`, which the authority's v1.0 metadata publishes.
+    #[must_use]
+    pub fn v1_issuer(&self, tenant_id: &str) -> String {
+        format!("https://{}/{tenant_id}/", self.v1_issuer_host)
+    }
+
+    /// The resource a delegated scope without a resource identifier names: Microsoft Graph's
+    /// resource ID without its final `/`, as the scopes reference writes it
+    /// (<https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc>).
+    #[must_use]
+    pub fn default_scope_resource(&self) -> &str {
+        self.graph_resource_id.trim_end_matches('/')
     }
 
     /// The audiences Microsoft Graph accepts: its resource ID, with and without its final `/`, and
@@ -276,6 +306,16 @@ mod tests {
             ["https://management.contoso.localhost/"]
         );
         assert_eq!(own.graph_resource_id, "https://graph.contoso.localhost/");
+        assert_eq!(own.v1_issuer("t"), "https://sts.contoso.localhost/t/");
+        assert_eq!(
+            own.default_scope_resource(),
+            "https://graph.contoso.localhost"
+        );
+        assert_eq!(public.v1_issuer("t"), "https://sts.windows.net/t/");
+        assert_eq!(
+            public.default_scope_resource(),
+            "https://graph.microsoft.com"
+        );
         let default = CloudProfile::azure_double(DEFAULT_SUFFIX).expect("the default suffix");
         assert_eq!(
             format!(

@@ -180,7 +180,7 @@ impl<D: DirectoryRead> Entra<D> {
                     .ok_or("The authority origin is unavailable.")?;
                 Ok(json_response(
                     StatusCode::OK,
-                    &versions::discovery(origin, tenant_id),
+                    &versions::discovery(call.origins.cloud(), origin, tenant_id),
                 ))
             }
             "keys" => Ok(json_response(
@@ -236,13 +236,14 @@ impl<D: DirectoryRead> Entra<D> {
                 guests::picker_home(&*self.directory, tenant, guest).is_some()
             }));
         };
-        self.issue_code(&query, tenant, user, account, now)
+        self.issue_code(call, &query, tenant, user, account, now)
     }
 
     /// Issues an authorization code for `user`, signed in at `tenant`, and starts a local session
     /// there.
     fn issue_code(
         &self,
+        call: &Call<'_>,
         query: &HashMap<String, String>,
         tenant: &D::Tenant,
         user: String,
@@ -251,7 +252,13 @@ impl<D: DirectoryRead> Entra<D> {
     ) -> Result<Response, String> {
         let client = value(query, "client_id");
         let callback = value(query, "redirect_uri");
-        if !consented(tenant, client, &user, value(query, "scope")) {
+        if !consented(
+            tenant,
+            client,
+            &user,
+            value(query, "scope"),
+            call.origins.cloud(),
+        ) {
             return Ok(error(
                 "unsupported_operation",
                 "The delegated grant is not imported. Import consent for this resource.",

@@ -10,12 +10,15 @@
 //! time, so no other test may bind those ports.
 
 use crate::support::child;
+use crate::support::graph::{self, Graph};
 use crate::support::tls_client;
 use crate::support::unseeded;
 use std::net::TcpStream;
 use std::process::ExitStatus;
 use std::sync::Arc;
 
+use azure_double_provider::cloud::CloudProfile;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use child::{Child, HANG_LIMIT};
 use rustls::pki_types::ServerName;
 use rustls::{CertificateError, ClientConfig, ClientConnection};
@@ -31,6 +34,9 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+/// The service time a test that signs in stops the clock at, inside every fixture credential's
+/// validity window.
+const ISSUED: &str = "2030-01-02T03:04:05Z";
 
 #[test]
 fn each_addressing_serves_its_names_over_https_with_its_profile() {
@@ -277,6 +283,100 @@ fn a_vault_created_through_resource_manager_is_named_under_the_name_suffix() {
             .is_some_and(|id| id.starts_with(&format!("{uri}secrets/sample-secret/"))),
         "{secret}"
     );
+}
+
+/// Under Azure Double's own cloud a v1.0 token names `sts.<suffix>` as its issuer, as the v1.0
+/// metadata publishes it, never the public cloud's `sts.windows.net`, and Resource Manager and Key
+/// Vault accept it.
+#[test]
+fn a_version_one_token_names_the_own_clouds_issuer() {
+    let state = StateHome::new("addressing-own-issuer");
+    let server = own_cloud(&state);
+    let (management, authority, key_vault) = (
+        port_of(&server, "resourceManager"),
+        port_of(&server, "authority"),
+        port_of(&server, "keyVault"),
+    );
+    let trusts_root = client(&export_root(BIN, &state));
+    import_signing_client(&server);
+    server.stop_clock_at(ISSUED);
+    let issuer = format!("https://sts.team.localhost/{TENANT}/");
+
+    let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+    let vault = token(&trusts_root, authority, VAULT_APPLICATION);
+    for bearer in [&arm, &vault] {
+        let claims = claims(bearer.strip_prefix("Bearer ").expect("a bearer header"));
+        assert_eq!(claims["ver"], "1.0", "{claims}");
+        assert_eq!(claims["iss"], issuer, "{claims}");
+    }
+    let metadata = published(get_at(
+        &trusts_root,
+        "localhost",
+        authority,
+        &format!("/{TENANT}/.well-known/openid-configuration"),
+    ));
+    assert_eq!(metadata["issuer"], issuer, "{metadata}");
+    create_sample_vault(&trusts_root, "management.team.localhost", management, &arm);
+    let (status, head, body) = request_at(
+        &trusts_root,
+        "sample-vault.vault.team.localhost",
+        key_vault,
+        "PUT",
+        "/secrets/sample-secret?api-version=7.5",
+        &[
+            ("Authorization", vault.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        br#"{"value": "synthetic-value"}"#,
+    );
+    assert_eq!(status, 200, "{head}\n{}", String::from_utf8_lossy(&body));
+}
+
+/// A delegated scope without a resource identifier, such as `User.Read`, asks the serving cloud's
+/// Microsoft Graph: `graph.microsoft.com` by default and `graph.<suffix>` under Azure Double's own
+/// cloud. The v1.0 tokens the code and its refresh token redeem for name that cloud's issuer, and
+/// Microsoft Graph accepts both.
+#[test]
+fn a_scope_without_a_resource_asks_the_clouds_graph_on_sign_in_and_refresh() {
+    let own = CloudProfile::azure_double("team.localhost").expect("a valid name suffix");
+    for (cloud, audience, issuer) in [
+        (
+            CloudProfile::public(),
+            "https://graph.microsoft.com",
+            format!("https://sts.windows.net/{TENANT}/"),
+        ),
+        (
+            own,
+            "https://graph.team.localhost",
+            format!("https://sts.team.localhost/{TENANT}/"),
+        ),
+    ] {
+        let graph = Graph::start_in(&cloud, |_, _| {});
+        graph.stop_clock_at(ISSUED);
+        let redeemed = graph.redeem(&graph.sign_in_for("User.Read offline_access"));
+        assert_eq!(redeemed.status, 200, "{audience}: {}", redeemed.body);
+        let refresh_token = redeemed.json()["refresh_token"]
+            .as_str()
+            .expect("a refresh token")
+            .to_owned();
+        let refreshed = graph.refresh(&refresh_token, "User.Read");
+        assert_eq!(refreshed.status, 200, "{audience}: {}", refreshed.body);
+        for answer in [redeemed, refreshed] {
+            let token = answer.json()["access_token"]
+                .as_str()
+                .expect("an access token")
+                .to_owned();
+            let claims = claims(&token);
+            assert_eq!(claims["ver"], "1.0", "{claims}");
+            assert_eq!(claims["aud"], audience, "{claims}");
+            assert_eq!(claims["iss"], issuer, "{claims}");
+            let me = graph
+                .instance
+                .graph("GET", "/v1.0/me", Some(&format!("Bearer {token}")));
+            assert_eq!(me.status, 200, "{audience}: {}", me.text());
+            assert_eq!(me.json()["id"], graph::USER, "{audience}");
+        }
+    }
 }
 
 /// A vault created through the Resource Manager is served at `<vault>.vault.<suffix>` on the Key
@@ -726,6 +826,37 @@ fn import_signing_client(server: &Server) {
     ]));
 }
 
+/// Starts Azure Double's own cloud at `team.localhost` with every listener on a free port, and
+/// the authority at `localhost`, where the token helpers reach it.
+fn own_cloud(state: &StateHome) -> Server {
+    Server::start(
+        state,
+        &[
+            "--addressing",
+            "named",
+            "--name-suffix",
+            "team.localhost",
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://management.team.localhost:0",
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-origin",
+            "https://graph.team.localhost:0",
+            "--key-vault-origin",
+            "https://*.vault.team.localhost:0",
+        ],
+    )
+}
+
+/// The claims of a token, read without checking its signature.
+fn claims(token: &str) -> Value {
+    let payload = token.split('.').nth(1).expect("a JWT");
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64url"))
+        .expect("JSON claims")
+}
+
 /// A bearer header with a client-credentials token for `resource` from the authority at
 /// `localhost:<authority>`, signed in as the client [`import_signing_client`] imports.
 fn token(trusts_root: &Arc<ClientConfig>, authority: u16, resource: &str) -> String {
@@ -855,5 +986,21 @@ impl Server {
             _child: child,
             ready,
         }
+    }
+
+    /// Stops the server's service clock at `instant`, written `YYYY-MM-DDTHH:MM:SSZ`.
+    fn stop_clock_at(&self, instant: &str) {
+        let portal = self.ready["endpoints"]["portal"]
+            .as_str()
+            .expect("a portal address");
+        stdout(&run(&["time", "stop", "--portal", portal]));
+        stdout(&run(&[
+            "time",
+            "set",
+            "--instant",
+            instant,
+            "--portal",
+            portal,
+        ]));
     }
 }

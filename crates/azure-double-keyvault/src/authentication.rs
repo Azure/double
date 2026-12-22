@@ -204,17 +204,23 @@ fn verify(vault: &KeyVault, call: &Call<'_>, expected: &Expected<'_>, now: i64) 
         return None;
     }
     let fetch = |url: &str| authority::fetch(&vault.authority_cache, call.origins, url, now);
+    // The token's `ver` claim picks one discovery document, and both its issuer and its signing
+    // keys come from that document, so a token reads one document and one key set. That is Azure
+    // Double's choice: Microsoft.IdentityModel's AadIssuerValidator also picks the v1.0 or v2.0
+    // document by version, but reads the version from `iss` and takes only the issuer from it.
+    // The v1.0 document names the cloud's security token service, which the authority's cloud
+    // decides.
+    let version = match claims["ver"].as_str()? {
+        "2.0" => "v2.0/",
+        "1.0" => "",
+        _ => return None,
+    };
     let metadata = fetch(&format!(
-        "{}/{tenant_id}/v2.0/.well-known/openid-configuration",
+        "{}/{tenant_id}/{version}.well-known/openid-configuration",
         expected.authority.trim_end_matches('/')
     ))
     .ok()?;
-    let issuer = match claims["ver"].as_str()? {
-        "2.0" => metadata["issuer"].as_str()?.to_owned(),
-        "1.0" => format!("https://sts.windows.net/{tenant_id}/"),
-        _ => return None,
-    };
-    if claims["iss"] != issuer {
+    if claims["iss"].as_str()? != metadata["issuer"].as_str()? {
         return None;
     }
     let keys = fetch(metadata["jwks_uri"].as_str()?).ok()?;

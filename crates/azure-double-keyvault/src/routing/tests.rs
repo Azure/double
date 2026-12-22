@@ -1,9 +1,11 @@
 //! A configuration change that lands between the vault-name check and authorization.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
 use aws_lc_rs::rsa::{KeyPair, KeySize};
@@ -79,40 +81,113 @@ impl Signer {
     }
 }
 
-/// Serves the tenant's discovery document and the signer's keys on loopback, and returns the
-/// authority origin and the issuer the discovery document names.
-fn authority(jwk: &Value) -> (String, String) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-    let origin = format!("http://{}", listener.local_addr().expect("an address"));
-    let issuer = format!("{origin}/{TENANT}/v2.0");
-    let discovery = json!({"issuer": issuer, "jwks_uri": format!("{origin}/keys")}).to_string();
-    let keys = json!({"keys": [jwk]}).to_string();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { break };
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                continue;
+/// A loopback sign-in authority that serves distinct v1.0 and v2.0 discovery documents for
+/// [`TENANT`], each naming its own issuer and its own key set, and records the path of every
+/// request it answers.
+struct Authority {
+    /// The authority's origin, with a final `/`, as a vault's configuration names it.
+    origin: String,
+    v1_issuer: String,
+    v2_issuer: String,
+    requests: Receiver<String>,
+}
+
+impl Authority {
+    /// Serves `v1_jwk` at the v1.0 document's `jwks_uri` and `v2_jwk` at the v2.0 document's.
+    fn serve(v1_jwk: &Value, v2_jwk: &Value) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let origin = format!("http://{}", listener.local_addr().expect("an address"));
+        let v1_issuer = format!("{origin}/{TENANT}/");
+        let v2_issuer = format!("{origin}/{TENANT}/v2.0");
+        let bodies: HashMap<String, String> = [
+            (
+                format!("/{TENANT}/.well-known/openid-configuration"),
+                json!({"issuer": v1_issuer, "jwks_uri": format!("{origin}/{TENANT}/discovery/keys")}),
+            ),
+            (
+                format!("/{TENANT}/v2.0/.well-known/openid-configuration"),
+                json!({"issuer": v2_issuer, "jwks_uri": format!("{origin}/{TENANT}/discovery/v2.0/keys")}),
+            ),
+            (
+                format!("/{TENANT}/discovery/keys"),
+                json!({"keys": [v1_jwk]}),
+            ),
+            (
+                format!("/{TENANT}/discovery/v2.0/keys"),
+                json!({"keys": [v2_jwk]}),
+            ),
+        ]
+        .into_iter()
+        .map(|(path, body)| (path, body.to_string()))
+        .collect();
+        let (recorded, requests) = channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() {
+                    continue;
+                }
+                while reader
+                    .read_line(&mut String::new())
+                    .is_ok_and(|read| read > 2)
+                {}
+                let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+                let (status, body) = bodies
+                    .get(&path)
+                    .map_or(("404 Not Found", "{}"), |body| ("200 OK", body.as_str()));
+                let _ = recorded.send(path);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.shutdown(std::net::Shutdown::Write);
             }
-            while reader
-                .read_line(&mut String::new())
-                .is_ok_and(|read| read > 2)
-            {}
-            let body = if line.contains("openid-configuration") {
-                &discovery
-            } else {
-                &keys
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.shutdown(std::net::Shutdown::Write);
+        });
+        Self {
+            origin: format!("{origin}/"),
+            v1_issuer,
+            v2_issuer,
+            requests,
         }
-    });
-    (format!("{origin}/"), issuer)
+    }
+
+    /// Takes the paths the authority answered since the last call.
+    fn take_requests(&self) -> Vec<String> {
+        self.requests.try_iter().collect()
+    }
+}
+
+/// Serves the tenant's discovery documents with the signer's keys on loopback, and returns the
+/// authority origin and the issuer the v2.0 discovery document names.
+fn authority(jwk: &Value) -> (String, String) {
+    let authority = Authority::serve(jwk, jwk);
+    (authority.origin, authority.v2_issuer)
+}
+
+/// Sets secret `s1` in vault `name` with `token`, through the vault's routing and `gate`.
+fn set_secret(
+    vault: &KeyVault,
+    origins: &Origins,
+    gate: &Gate,
+    name: &str,
+    token: &str,
+) -> http::Response<Bytes> {
+    let params = [("name", "s1".to_owned())];
+    let request = http::Request::builder()
+        .method(http::Method::PUT)
+        .uri(format!(
+            "https://{name}.vault.azure-double.localhost:7404/secrets/s1?api-version=7.5"
+        ))
+        .header("authorization", format!("Bearer {token}"))
+        .body(Bytes::from_static(br#"{"value":"x"}"#))
+        .expect("a valid request");
+    super::handle(
+        vault,
+        &Call::new("set-secret", &params, &request, origins, gate),
+    )
 }
 
 /// Lets the vault's own verdict decide.
@@ -172,21 +247,7 @@ fn a_change_between_the_name_check_and_authorization_does_not_grant_the_request(
         "https://*.vault.azure-double.localhost:7404/".to_owned(),
     )]);
     let gate = Gate::new(Arc::new(Verdicts));
-    let params = [("name", "s1".to_owned())];
-    let set = |name: &str| {
-        let request = http::Request::builder()
-            .method(http::Method::PUT)
-            .uri(format!(
-                "https://{name}.vault.azure-double.localhost:7404/secrets/s1?api-version=7.5"
-            ))
-            .header("authorization", format!("Bearer {token}"))
-            .body(Bytes::from_static(br#"{"value":"x"}"#))
-            .expect("a valid request");
-        super::handle(
-            &vault,
-            &Call::new("set-secret", &params, &request, &origins, &gate),
-        )
-    };
+    let set = |name: &str| set_secret(&vault, &origins, &gate, name, &token);
 
     let changed = Arc::clone(&vault);
     let grants = json!({(PRINCIPAL): ["set"]});
@@ -212,6 +273,95 @@ fn a_change_between_the_name_check_and_authorization_does_not_grant_the_request(
         http::StatusCode::OK,
         "the token is valid and the replacement grants it `set`: {}",
         String::from_utf8_lossy(granted.body())
+    );
+}
+
+/// A token's signing keys come from the discovery document for its own `ver`. The authority
+/// publishes different key sets at its v1.0 and v2.0 documents, so a v1.0 token signed with the
+/// v1.0 key and a v2.0 token signed with the v2.0 key each set a secret, and each is refused when
+/// it is signed with the other document's key. Each token reads only its own version's document
+/// and that document's keys, once, and cached metadata answers the second request.
+#[test]
+fn each_token_version_takes_its_issuer_and_signing_keys_from_its_own_discovery_document() {
+    let directory = Arc::new(Directory::new());
+    let tenant = json!({"organization": {"id": TENANT, "verifiedDomains": [{"name": "tenant.example"}]},
+        "users": [{"id": PRINCIPAL, "accountEnabled": true, "userType": "Member",
+            "displayName": "Caller", "userPrincipalName": "caller@tenant.example"}]});
+    directory
+        .import(tenant.as_object().expect("an object"), None)
+        .expect("the tenant imports");
+    let vault = KeyVault::with_clock(directory, ServiceClock::new());
+    let (v1_signer, v2_signer) = (Signer::generate(), Signer::generate());
+    let authority = Authority::serve(&v1_signer.jwk, &v2_signer.jwk);
+    configure(
+        &vault,
+        json!({"tenant": TENANT, "authority": authority.origin, "vaultName": "contoso",
+            "grants": {(PRINCIPAL): ["set"]}}),
+        None,
+    );
+    let origins = Origins::new(vec![(
+        Host::KeyVault,
+        "https://*.vault.azure-double.localhost:7404/".to_owned(),
+    )]);
+    let gate = Gate::new(Arc::new(Verdicts));
+    let now = vault.now();
+    let claims = |ver: &str, iss: &str| {
+        json!({"tid": TENANT, "aud": AUDIENCE, "iss": iss, "ver": ver, "oid": PRINCIPAL,
+            "nbf": now - 60, "exp": now + 600})
+    };
+    let v1 = claims("1.0", &authority.v1_issuer);
+    let v2 = claims("2.0", &authority.v2_issuer);
+    let v1_document = format!("/{TENANT}/.well-known/openid-configuration");
+    let v2_document = format!("/{TENANT}/v2.0/.well-known/openid-configuration");
+    let v1_keys = format!("/{TENANT}/discovery/keys");
+    let v2_keys = format!("/{TENANT}/discovery/v2.0/keys");
+    let status = |token: &str| {
+        let response = set_secret(&vault, &origins, &gate, "contoso", token);
+        (
+            response.status(),
+            String::from_utf8_lossy(response.body()).into_owned(),
+        )
+    };
+
+    let (accepted, body) = status(&v1_signer.token(&v1));
+    assert_eq!(
+        accepted,
+        http::StatusCode::OK,
+        "a v1.0 token signed with the v1.0 document's key: {body}"
+    );
+    assert_eq!(
+        authority.take_requests(),
+        [v1_document, v1_keys],
+        "a v1.0 token reads the v1.0 document and its keys, and nothing else"
+    );
+    let (accepted, body) = status(&v2_signer.token(&v2));
+    assert_eq!(
+        accepted,
+        http::StatusCode::OK,
+        "a v2.0 token signed with the v2.0 document's key: {body}"
+    );
+    assert_eq!(
+        authority.take_requests(),
+        [v2_document, v2_keys],
+        "a v2.0 token reads the v2.0 document and its keys, and nothing else"
+    );
+
+    let (refused, body) = status(&v2_signer.token(&v1));
+    assert_eq!(
+        refused,
+        http::StatusCode::UNAUTHORIZED,
+        "a v1.0 token signed with a key only the v2.0 document lists: {body}"
+    );
+    let (refused, body) = status(&v1_signer.token(&v2));
+    assert_eq!(
+        refused,
+        http::StatusCode::UNAUTHORIZED,
+        "a v2.0 token signed with a key only the v1.0 document lists: {body}"
+    );
+    assert_eq!(
+        authority.take_requests(),
+        Vec::<String>::new(),
+        "cached metadata answers the later requests"
     );
 }
 

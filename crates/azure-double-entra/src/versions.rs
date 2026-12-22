@@ -6,10 +6,11 @@
 //! the endpoint the client called: the resource application's
 //! `api.requestedAccessTokenVersion` selects it.
 
+use azure_double_provider::cloud::CloudProfile;
 use azure_double_provider::http::Method;
 use serde_json::{Value, json};
 
-use super::{TenantRead, issuance::TokenVersion, issuance::v1_issuer};
+use super::{TenantRead, issuance::TokenVersion};
 
 /// Routes that exist only in the v1.0 endpoint family.
 ///
@@ -32,10 +33,11 @@ pub(super) fn routes() -> [(Method, &'static str, &'static str); 5] {
 
 /// The tenant's v1.0 sign-in metadata document, served at `openid-configuration`.
 ///
-/// `origin` is the authority origin, ending with `/`.
-pub(super) fn discovery(origin: &str, tenant_id: &str) -> Value {
+/// `origin` is the authority origin, ending with `/`. The issuer names `cloud`'s security token
+/// service, not the authority host, as the global service's v1.0 metadata does.
+pub(super) fn discovery(cloud: &CloudProfile, origin: &str, tenant_id: &str) -> Value {
     json!({
-        "issuer": v1_issuer(tenant_id),
+        "issuer": cloud.v1_issuer(tenant_id),
         "authorization_endpoint": format!("{origin}{tenant_id}/oauth2/authorize"),
         "token_endpoint": format!("{origin}{tenant_id}/oauth2/token"),
         "jwks_uri": format!("{origin}{tenant_id}/discovery/keys"),

@@ -131,6 +131,7 @@ impl<D: DirectoryRead> Entra<D> {
             value(fields, "client_id"),
             &grant.user,
             &grant.scopes,
+            call.origins.cloud(),
         ) {
             return Ok(error(
                 "invalid_grant",
@@ -170,7 +171,8 @@ impl<D: DirectoryRead> Entra<D> {
             .ok_or("The authority origin is unavailable.")?;
         let key = self.key(&grant.tenant)?;
         let (name, requested) =
-            delegated(&grant.scopes).ok_or("The grant's resource is unavailable.")?;
+            delegated(&grant.scopes, call.origins.cloud().default_scope_resource())
+                .ok_or("The grant's resource is unavailable.")?;
         let resource = tenant
             .service_principal_by_name(name)
             .ok_or("The grant's resource is unavailable.")?;
@@ -181,7 +183,7 @@ impl<D: DirectoryRead> Entra<D> {
         let app_id = text(resource.graph(), "appId");
         let version = versions::requested(tenant, app_id);
         let mut claims = json!({
-            "iss":version.issuer(origin,&grant.tenant),
+            "iss":version.issuer(call.origins.cloud(),origin,&grant.tenant),
             "iat":now,"nbf":now,"exp":now+3600,"tid":grant.tenant,
             "oid":grant.user,"sub":subject,
             "scp":requested.join(" "),
