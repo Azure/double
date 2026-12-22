@@ -170,10 +170,11 @@ impl Run {
     }
 
     /// The call step that hasn't yet taken the output of `id`, the step of its workflow whose
-    /// transition to `complete` is the last one saved: a run that stopped after that save resumes
-    /// by returning the output, without running `id` again.
+    /// transition to `complete` is the last one of the current walk: a run that stopped after
+    /// that save resumes by returning the output, without running `id` again. A changed input
+    /// starts a new walk, where `id` runs again on it.
     pub(super) fn unreturned(&self, id: &str) -> Option<String> {
-        let last = self.record.transitions.last()?;
+        let last = self.walked().last()?;
         let call = caller(id)?;
         (last.from == id && last.to == COMPLETE && last.passed).then(|| call.to_owned())
     }
