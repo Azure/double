@@ -227,7 +227,11 @@ fn imports(executable: &[u8]) -> Result<Vec<String>, String> {
     let (count, directories) = match u16_at(optional)? {
         0x20b => (optional + 108, optional + 112),
         0x10b => (optional + 92, optional + 96),
-        magic => return Err(format!("the optional header has the unknown magic {magic:#x}")),
+        magic => {
+            return Err(format!(
+                "the optional header has the unknown magic {magic:#x}"
+            ));
+        }
     };
     let count = offset(u32_at(count)?)?;
     // Maps an address relative to the image base to its offset in the file.
@@ -335,8 +339,11 @@ mod tests {
 
     #[test]
     fn accepts_windows_dlls_and_api_sets() {
-        let executable =
-            executable_importing(&["KERNEL32.dll", "api-ms-win-core-synch-l1-2-0.dll", "ntdll.dll"]);
+        let executable = executable_importing(&[
+            "KERNEL32.dll",
+            "api-ms-win-core-synch-l1-2-0.dll",
+            "ntdll.dll",
+        ]);
 
         assert_eq!(
             checked_imports("runner", &executable),
