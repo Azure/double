@@ -42,8 +42,8 @@ pub(crate) fn started_as_acceptance() -> bool {
         .is_some_and(|stem| stem == "acceptance")
 }
 
-/// Whether this process was started under the name `cargo` from the directory
-/// [`install_cargo`] links it into, not as the stand-in engine's host cargo.
+/// Whether this process was started under the name `cargo` from the directory every tree
+/// links it into, not as the stand-in engine's host cargo.
 pub(crate) fn started_as_cargo() -> bool {
     let exe = env::current_exe().unwrap();
     exe.file_stem().is_some_and(|stem| stem == "cargo")
@@ -51,11 +51,6 @@ pub(crate) fn started_as_cargo() -> bool {
             .parent()
             .and_then(Path::file_name)
             .is_some_and(|dir| dir.to_string_lossy().ends_with("-engine"))
-}
-
-/// Installs this binary as the tree's `cargo` stand-in.
-pub(crate) fn install_cargo(tree: &Tree) {
-    tree.install_tool(&env::current_exe().unwrap(), "cargo");
 }
 
 /// The commands the tree's `cargo` stand-in ran, one line each: the arguments, then the
@@ -114,6 +109,10 @@ pub(crate) fn cargo() -> ExitCode {
         .unwrap();
     writeln!(file, "{toolchain}").unwrap();
     drop(file);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(code) = crate::engine::package_tests(&words, Path::new(".")) {
+        return code;
+    }
     let status = Command::new(env!("CARGO"))
         .args(&args)
         .env("CARGO", env!("CARGO"))

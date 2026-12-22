@@ -36,7 +36,7 @@ const DIRS: &[&str] = &["factory/workflows/schemas", "factory/prompts/service-bu
 const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "21";
+pub(crate) const CONTRACT: &str = "22";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";
@@ -179,6 +179,8 @@ impl Tree {
         copy_tree(&repo().join(DOCS), &tree.work().join("docs"));
         // A build of a pinned service runs `cargo xtask coverage --check` in the work tree.
         coverage_stand_in(&tree.work());
+        // A build's check runs the package's tests, which the `cargo` stand-in answers.
+        tree.install_tool(&env::current_exe().unwrap(), "cargo");
         for dir in ["files", "state"] {
             fs::create_dir_all(tree.root.join(dir)).unwrap();
         }

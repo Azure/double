@@ -54,6 +54,14 @@ use std::{env, process::ExitCode};
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
     (
+        "build_recorded_as_passed_fails_when_the_package_fails",
+        image::build_recorded_as_passed_fails_when_the_package_fails,
+    ),
+    (
+        "build_whose_package_passes_in_the_image_passes",
+        image::build_whose_package_passes_in_the_image_passes,
+    ),
+    (
         "build_the_fake_runs_coverage_in_the_build_image",
         image::build_the_fake_runs_coverage_in_the_build_image,
     ),

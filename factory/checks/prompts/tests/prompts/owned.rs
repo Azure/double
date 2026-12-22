@@ -522,7 +522,8 @@ pub(crate) fn build_may_change_only_its_own_spec_pin() {
     assert_eq!(
         defects(&result),
         format!(
-            "build-the-fake: operations-check: the working directory is at {later}, not at the build commit {own}, so `cargo xtask coverage --check` can't check the build"
+            "build-the-fake: operations-check: the working directory is at {later}, not at the build commit {own}, so `cargo xtask coverage --check` can't check the build\n\
+             build-the-fake: package-failed: the working directory is at {later}, not at the build commit {own}, so the check can't test the build's package"
         )
     );
 
@@ -583,6 +584,7 @@ fn defects(result: &Checked) -> String {
                 && !line.starts_with("Worktree mount: ")
                 && !line.starts_with("Run storage mount: ")
                 && !line.starts_with("The coverage task runs: ")
+                && !line.starts_with("The package test runs: ")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -644,6 +646,16 @@ pub(crate) fn check_under(
     build["base"] = json!(base);
     build["commit"] = json!(head);
     validate_against(tree, &build, &build, contract, service, vars)
+}
+
+/// Runs the workflow's current build-the-fake validation on the recorded build at `head` from
+/// `base`, with the build recording its package's result as `result`.
+pub(crate) fn check_recording(tree: &Tree, base: &str, head: &str, result: &str) -> Checked {
+    let mut build = recorded();
+    build["base"] = json!(base);
+    build["commit"] = json!(head);
+    build["package"]["result"] = json!(result);
+    validate_against(tree, &build, &build, &current(tree), "graph", &[])
 }
 
 fn refuses(result: &Checked, path: &str) {

@@ -640,7 +640,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             "--input, register-service, \"{input:register-service}\", ",
             "",
         )
-        .replace("--contract, \"21\"", "--contract, \"19\"");
+        .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
     assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();

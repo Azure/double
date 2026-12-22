@@ -1025,7 +1025,6 @@ fn lock(tree: &Tree) {
 /// Cargo serves them from `vendor` offline and still reports crates.io as their source, as it
 /// does for a real release. Returns the base commit.
 fn workspace(tree: &Tree, releases: &[(&str, &str, &str)]) -> String {
-    stand_in::install_cargo(tree);
     let work = tree.work();
     git(&work, &["init", "--quiet"]);
     write(tree, "Cargo.toml", MEMBERS);

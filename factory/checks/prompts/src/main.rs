@@ -11,7 +11,7 @@
 //!   status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 21` to every step, and the version-update
+//!   The service-build workflow passes `--contract 22` to every step, and the version-update
 //!   workflow `--contract 14`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -73,7 +73,7 @@
 //!   contract 11 or earlier compares the whole `api_version`.
 //!
 //!   From contract 10, a build-the-fake output whose `scenarios` list is empty, whose `commit` is
-//!   the repository's `HEAD`, whose package passed, and whose only other defects are the
+//!   the repository's `HEAD`, whose recorded package result is `passed`, and whose only other defects are the
 //!   scenarios the empty list leaves out also reports `scenarios-unlisted` and exits 3, so the
 //!   runner asks the build once for the list that describes its committed work instead of
 //!   counting a failed attempt. A run that started under an earlier contract exits 1 for that
@@ -137,7 +137,8 @@
 //!   From contract 20, an agent step's prompt gives the agent its step check as `{check}` to run on
 //!   a draft before it replies. `--draft` makes the check skip what builds crates or needs the
 //!   build image: write-service-docs' `cargo xtask coverage --check` and `cargo xtask
-//!   lint-content`, and build-the-fake's `cargo xtask coverage --check`. For build-protocol-crates
+//!   lint-content`, and build-the-fake's `cargo xtask coverage --check` and package tests. For
+//!   build-protocol-crates
 //!   it runs the checks that read only Git and stops before the first Cargo step, so the crate
 //!   build and the dependency policy are left out. It reports every other defect the full check
 //!   reports, prints one
@@ -150,6 +151,15 @@
 //!   rather than the protocol crates' commit, failing `input-missing` without it. A run that
 //!   started under contract 20 or earlier has no registration step and keeps the protocol
 //!   crates' commit as its base.
+//!
+//!   From contract 22, the build-the-fake check decides `package-failed` itself, whatever result
+//!   the build recorded: at the build `commit`, which must be the working directory's `HEAD`, it
+//!   runs `cargo --locked test -p azure-double`, with `-p` for the service's provider crate when
+//!   the commit holds one, where and as the content lint runs, and fails with what the tests
+//!   printed last. It runs no tests for a build that holds for scenario review, or that waits
+//!   for the answer to a question naming a scenario it leaves not implemented, where a failing
+//!   package is no defect. A run that started under contract 21 or earlier fails
+//!   `package-failed` only when the result the build recorded isn't `passed`.
 //!
 //!   An input named `use-case` is the run's use case as markdown text; every other input is
 //!   JSON. An input whose file is `none` is absent, as the runner passes the output of a step
@@ -283,10 +293,10 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 }
 
 /// The newest step contract this check knows. Contract 19 adds the list of provided operations
-/// The newest step contract this check knows. Contract 19 adds the list of provided operations
 /// to discovery's prompt, contract 20 adds the step check to the prompts of the agent steps,
-/// and contract 21 registers a new service before its build.
-const CURRENT: u8 = register::FROM;
+/// contract 21 registers a new service before its build, and contract 22 makes the build's check
+/// test its package.
+const CURRENT: u8 = late::PACKAGE_FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -791,6 +801,7 @@ fn build_the_fake<'v>(
         input("write-and-validate-scenarios"),
         input("discover-behavior"),
         contract >= 2,
+        contract < late::PACKAGE_FROM,
     ));
     if contract >= 4 {
         let registry = Registry::load(workflow)?;
@@ -821,6 +832,8 @@ fn build_the_fake<'v>(
             } else {
                 Some(operations::place(contract)?)
             },
+            contract >= late::PACKAGE_FROM
+                && !late::excused(output, input("write-and-validate-scenarios")),
         ));
     }
     if contract >= trailers::FROM {
@@ -934,10 +947,16 @@ fn skipped(step: &str) {
                 "`cargo xtask lint-content` needs the build image",
             ),
         ],
-        "build-the-fake" => &[(
-            "operations-check",
-            "`cargo xtask coverage --check` on the build commit needs the build image",
-        )],
+        "build-the-fake" => &[
+            (
+                "operations-check",
+                "`cargo xtask coverage --check` on the build commit needs the build image",
+            ),
+            (
+                "package-failed",
+                "the package's tests on the build commit need the build image",
+            ),
+        ],
         "build-protocol-crates" => &[(
             "crates-built",
             "the checks that run cargo on the commit need cargo; the Git checks ran",

@@ -4,8 +4,10 @@
 //!
 //! From the same contract the docs check also runs `cargo xtask lint-content`, the repository's
 //! content rules, on the committed tree.
+//! From contract 22 the build-the-fake check runs the tests of the build's package the same way,
+//! on the committed tree.
 //!
-//! Both tasks build product crates, so from contract [`BUILD_IMAGE`] the check runs them in the
+//! These tasks build product crates, so from contract [`BUILD_IMAGE`] the check runs them in the
 //! pinned build image rather than with the host's cargo, as the acceptance check runs its own
 //! cargo commands, unless `DOUBLE_PROMPTS_HOST_CARGO=1` opts out and keeps the host's cargo.
 //! `DOUBLE_PROMPTS_BUILD_IMAGE=1` opts a run on an earlier contract in, so a run whose workflow
@@ -70,23 +72,38 @@ fn opted(variable: &str) -> bool {
     std::env::var_os(variable).is_some_and(|value| value == "1")
 }
 
-/// A defect for each finding of the check when the build-the-fake step builds a service with a
-/// `spec` pin: a route whose method or path differs from its operation, an operation without a
-/// covering test, a stale table, and the rest. The build fixes them before the docs step runs. In
-/// the build image, the check carries out a finding's remedy that the task names, refreshing the
-/// snapshot or writing the tables, so the build's agent never starts the image itself.
-pub(crate) fn build(root: &Path, place: Place) -> Vec<Defect> {
+/// The build-the-fake step's defects from the repository's own tasks, run with one build image:
+/// with `coverage`, a defect for each finding of the check when the step builds a service with a
+/// `spec` pin, such as a route whose method or path differs from its operation, an operation
+/// without a covering test, or a stale table, which the build fixes before the docs step runs;
+/// and, when `packages` lists any, a `package-failed` defect when their tests fail. In the build
+/// image, the check carries out a finding's remedy that the task names, refreshing the snapshot
+/// or writing the tables, so the build's agent never starts the image itself.
+pub(crate) fn build(root: &Path, place: Place, coverage: bool, packages: &[String]) -> Vec<Defect> {
+    let code = if coverage {
+        "operations-check"
+    } else {
+        "package-failed"
+    };
     let task = match Task::new(root, place) {
         Ok(task) => task,
-        Err(error) => return vec![defect("operations-check", error)],
+        Err(error) => return vec![defect(code, error)],
     };
-    match task.findings().and_then(|found| task.carry_out(found)) {
-        Ok(found) => found
-            .into_iter()
-            .map(|line| defect("operations-check", line))
-            .collect(),
-        Err(error) => vec![defect("operations-check", error)],
+    let mut defects = Vec::new();
+    if coverage {
+        match task.findings().and_then(|found| task.carry_out(found)) {
+            Ok(found) => defects.extend(
+                found
+                    .into_iter()
+                    .map(|line| defect("operations-check", line)),
+            ),
+            Err(error) => defects.push(defect("operations-check", error)),
+        }
     }
+    if !packages.is_empty() {
+        defects.extend(task.test(packages));
+    }
+    defects
 }
 
 /// The docs check's defects from the repository's own tasks, run with one build image: with
@@ -280,6 +297,36 @@ impl<'a> Task<'a> {
         ))
     }
 
+    /// A `package-failed` defect with the end of what `cargo test` printed when the tests of
+    /// `packages`, which build them first, fail. In the build image they run in the image's clone
+    /// of the committed `HEAD`, without the network, as [`Task::lint`] does.
+    fn test(&self, packages: &[String]) -> Option<Defect> {
+        let mut command = self.cargo(&Access {
+            committed: true,
+            ..Access::default()
+        });
+        command.args(["--locked", "test"]);
+        let mut shown = "`cargo test --locked".to_owned();
+        for package in packages {
+            command.args(["-p", package]);
+            shown = format!("{shown} -p {package}");
+        }
+        shown.push('`');
+        self.show("The package test", &command);
+        let detail = match command.stdin(Stdio::null()).output() {
+            Ok(output) if output.status.success() => return None,
+            // Failing tests report on standard output, and a failing build on standard error.
+            Ok(output) => format!(
+                "{shown} failed with {}:\n{}\n{}",
+                output.status,
+                tail(&output.stdout),
+                tail(&output.stderr)
+            ),
+            Err(error) => format!("cannot run {shown}: {error}"),
+        };
+        Some(defect("package-failed", detail))
+    }
+
     /// The findings that `cargo xtask coverage --check` prints, one per line, or why it couldn't
     /// run.
     fn findings(&self) -> Result<Vec<String>, String> {
@@ -339,6 +386,13 @@ impl<'a> Task<'a> {
         }
         Ok(found.into_iter().map(|line| carried(&line)).collect())
     }
+}
+
+/// The last lines of what a command wrote to one stream.
+fn tail(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
 /// The text a task printed: its standard error, or its standard output when it printed no error.

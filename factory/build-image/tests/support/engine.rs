@@ -172,23 +172,7 @@ fn podman(args: &[String]) -> ExitCode {
         }
         ["run", ..] if fails_created(args, &words) => ExitCode::from(125),
         ["run", "--pull=never", "--rm", .., "rustc", "--version"] => rustc(),
-        ["run", "--rm", ..] => {
-            let at = words.iter().position(|word| *word == "cargo").unwrap();
-            if words[at + 1..]
-                .windows(2)
-                .any(|pair| pair == ["xtask", "run"])
-            {
-                say(&mut io::stderr(), REFUSED);
-                return ExitCode::from(1);
-            }
-            let mut cargo = Command::new(env!("CARGO"));
-            // A container in the image's clone runs in the clone the check copied in.
-            if options(args, "--workdir") == ["/build"] {
-                cargo.current_dir(fs::read_to_string(state("record", "build")).unwrap());
-            }
-            let status = cargo.args(&words[at + 1..]).status().unwrap();
-            ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
-        }
+        ["run", "--rm", ..] => run_cargo(args, &words),
         ["container" | "image" | "volume", "exists", name] => {
             ExitCode::from(u8::from(!state(words[0], name).exists()))
         }
@@ -242,6 +226,44 @@ fn podman(args: &[String]) -> ExitCode {
             ExitCode::from(125)
         }
     }
+}
+
+/// The cargo command of a one-off container.
+fn run_cargo(args: &[String], words: &[&str]) -> ExitCode {
+    let at = words.iter().position(|word| *word == "cargo").unwrap();
+    let run = &words[at + 1..];
+    if run.windows(2).any(|pair| pair == ["xtask", "run"]) {
+        say(&mut io::stderr(), REFUSED);
+        return ExitCode::from(1);
+    }
+    let mut cargo = Command::new(env!("CARGO"));
+    // A container in the image's clone runs in the clone the check copied in.
+    let mut dir = PathBuf::from(".");
+    if options(args, "--workdir") == ["/build"] {
+        dir = PathBuf::from(fs::read_to_string(state("record", "build")).unwrap());
+        cargo.current_dir(&dir);
+    }
+    if let Some(code) = package_tests(run, &dir) {
+        return code;
+    }
+    let status = cargo.args(run).status().unwrap();
+    ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
+}
+
+/// Stands in for the tests of the `azure-double` package, which a copy of a few files can't
+/// run: when `args` run them, they pass, unless `dir` holds a `package-findings` file, whose text
+/// they print before failing.
+pub(crate) fn package_tests(args: &[&str], dir: &Path) -> Option<ExitCode> {
+    if !args.contains(&"test") || !args.contains(&"azure-double") {
+        return None;
+    }
+    Some(match fs::read_to_string(dir.join("package-findings")) {
+        Ok(text) => {
+            say(&mut io::stdout(), text.trim_end());
+            ExitCode::from(101)
+        }
+        Err(_) => ExitCode::SUCCESS,
+    })
 }
 
 /// Whether the run that `args`, `words` as text, describes fails after the engine created its

@@ -377,7 +377,7 @@ pub(crate) fn contract_21_build_starts_from_the_registration() {
     );
     let build = commit(&tree.work(), "Build");
     let current = contract(&tree);
-    assert_eq!(current, "21");
+    assert_eq!(current, crate::support::CONTRACT);
     let from = |registration| Based {
         crates: &base,
         registration,

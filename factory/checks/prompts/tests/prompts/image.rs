@@ -7,8 +7,8 @@
 use crate::engine::{
     BREAK, CHECKED, FAIL_CREATED, MOVE, PROVISIONED, STAND_IN_IMAGE, committed_pins, options,
 };
-use crate::owned::{check_under, pin_graph};
-use crate::support::{Checked, Tree, repo};
+use crate::owned::{check_recording, check_under, pin_graph};
+use crate::support::{CONTRACT, Checked, Tree, repo};
 use std::{fs, path::PathBuf};
 
 /// The task's check, as the container and the host's cargo receive it.
@@ -125,6 +125,87 @@ fn in_image(tree: &Tree, args: &[String], task: &[&str], writes: bool, network: 
                 || *volume == docs),
         "{args:?}"
     );
+}
+
+/// Asserts `args` tests `packages` in the image the check provisioned, in the image's clone of
+/// the committed `HEAD`, with no network and no part of the worktree mounted.
+fn tests_in_image(tree: &Tree, args: &[String], packages: &[&str]) {
+    let at = args.iter().position(|arg| arg == "cargo").unwrap();
+    assert_eq!(args[at - 1], PROVISIONED, "{args:?}");
+    let mut task = vec!["--locked", "test"];
+    for package in packages {
+        task.extend(["-p", package]);
+    }
+    assert_eq!(args[at + 1..], task, "{args:?}");
+    assert_eq!(options(args, "--workdir"), ["/build"], "{args:?}");
+    assert_eq!(options(args, "--network"), ["none"], "{args:?}");
+    let root = root(tree).display().to_string();
+    assert!(
+        !options(args, "--volume")
+            .iter()
+            .any(|volume| volume.starts_with(&root)),
+        "the test container mounts the worktree: {args:?}"
+    );
+}
+
+/// Each `cargo test` container the engine ran, as its arguments.
+fn test_containers(tree: &Tree) -> Vec<Vec<String>> {
+    cargo_containers(tree)
+        .into_iter()
+        .filter(|args| args.contains(&"test".to_owned()))
+        .collect()
+}
+
+/// A build that records its package as passed fails `package-failed`, with what the tests
+/// printed, when the package's tests fail on the committed tree in the build image.
+pub(crate) fn build_recorded_as_passed_fails_when_the_package_fails() {
+    let tree = Tree::new("image-package-fails");
+    tree.install_engine();
+    fs::write(
+        tree.work().join("package-findings"),
+        "test graph::reads_a_user ... FAILED\n",
+    )
+    .unwrap();
+    let (base, own, _) = pin_graph(&tree);
+    let checked = check_under(&tree, &base, &own, "graph", CONTRACT, &[]);
+    checked
+        .names("build-the-fake: package-failed: `cargo test --locked -p azure-double` failed with");
+    assert!(
+        checked
+            .stderr
+            .contains("test graph::reads_a_user ... FAILED"),
+        "{}",
+        checked.stderr
+    );
+    let runs = test_containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    tests_in_image(&tree, &runs[0], &["azure-double"]);
+    assert_eq!(host_cargo(&tree), Vec::<Vec<String>>::new());
+}
+
+/// A build whose package's tests pass in the build image passes, whatever it recorded. The
+/// tests include the service's provider crate when the commit holds one.
+pub(crate) fn build_whose_package_passes_in_the_image_passes() {
+    let tree = Tree::new("image-package-passes");
+    tree.install_engine();
+    let (base, own, _) = pin_graph(&tree);
+    for recorded in ["passed", "failed"] {
+        check_recording(&tree, &base, &own, recorded).passes("build-the-fake");
+    }
+    let runs = test_containers(&tree);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    tests_in_image(&tree, &runs[0], &["azure-double"]);
+
+    let tree = Tree::new("image-package-provider");
+    tree.install_engine();
+    let manifest = tree.work().join("crates/azure-double-keyvault/Cargo.toml");
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(manifest, "[package]\nname = \"azure-double-keyvault\"\n").unwrap();
+    let (base, own, _) = pin_graph(&tree);
+    check_under(&tree, &base, &own, "key-vault", CONTRACT, &[]);
+    let runs = test_containers(&tree);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    tests_in_image(&tree, &runs[0], &["azure-double", "azure-double-keyvault"]);
 }
 
 /// Asserts the check ran `cargo xtask coverage --check` in `runs` containers of the build image,
