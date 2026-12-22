@@ -81,9 +81,10 @@ impl Run {
     /// `{contract:N}` stays only for contract `N` or later, and one that cites `{contract:<N}`
     /// only for a contract before `N`, so a run pinned to an older contract gets that contract's
     /// instructions; each `{contract}` becomes the step's contract, and a line that cites it is
-    /// left out of a step without one. A step without a `validation`, or whose agent can't run a
-    /// command, gets no `{check}`: its prompt leaves out each section that cites `{check}` or
-    /// `{draft}`, and the runner still checks its reply. A step without a template is dispatched
+    /// left out of a step without one. A step without a `validation` gets no `{check}`: its
+    /// prompt leaves out each line that cites `{check}` or `{draft}`. A step whose agent can't
+    /// run a command gets no `{check}` either: its prompt leaves out each section that cites
+    /// one, and the runner still checks its reply. A step without a template is dispatched
     /// without a prompt; its work order still lists the repair tasks.
     pub(super) fn prompt(
         &self,
@@ -131,21 +132,16 @@ impl Run {
                 && conditions(line).all(|(_, condition)| condition.admits(contract))
         };
         let cites_check = |line: &str| line.contains("{check}") || line.contains("{draft}");
-        let check = match &step.validation {
-            Some(argv)
-                if text
-                    .split_inclusive('\n')
-                    .any(|line| kept(line) && cites_check(line))
-                    && self.runs_commands(step)? =>
-            {
-                Some(self.draft_check(workflow, step, argv, inputs, &draft)?)
-            }
-            _ => None,
-        };
-        let text = if check.is_some() {
-            text
-        } else {
-            without_check_sections(&text, cites_check)
+        let cites = text
+            .split_inclusive('\n')
+            .any(|line| kept(line) && cites_check(line));
+        let (check, text) = match &step.validation {
+            Some(argv) if cites && self.runs_commands(step)? => (
+                Some(self.draft_check(workflow, step, argv, inputs, &draft)?),
+                text,
+            ),
+            Some(_) if cites => (None, without_check_sections(&text, cites_check)),
+            _ => (None, text),
         };
         let text: String = text
             .split_inclusive('\n')
@@ -181,10 +177,11 @@ impl Run {
         self.store.retain(&relative, expanded.as_bytes()).map(Some)
     }
 
-    /// Whether step `step`'s agent can run a command: the `tools` its definition
-    /// `factory/com.github.copilot/agents/AGENT.agent.md` under the working directory lists
-    /// include `shell`. An agent without a definition there, or one whose definition lists no
-    /// `tools`, which Copilot reads as every tool, can.
+    /// Whether step `step`'s agent can run a command: its definition
+    /// `factory/com.github.copilot/agents/AGENT.agent.md` under the working directory, read as
+    /// the `agent-routing` check reads it, grants `shell`. An agent without a definition there
+    /// can. A definition that reader rejects is an error naming the file, since
+    /// `agent-routing` rejects it too.
     fn runs_commands(&self, step: &Step) -> Result<bool, String> {
         let Some(agent) = &step.agent else {
             return Ok(true);
@@ -198,7 +195,20 @@ impl Run {
             .join(format!("{}.agent.md", agent.to_lowercase()));
         match fs::read_to_string(&file) {
             Ok(text) => {
-                Ok(tools(&text).is_none_or(|tools| tools.iter().any(|tool| tool == "shell")))
+                let name = file.display().to_string();
+                let definition = crate::agent::read(&name, &text);
+                if definition.problems.is_empty() {
+                    return Ok(definition.runs_commands());
+                }
+                let problems: Vec<String> = definition
+                    .problems
+                    .into_iter()
+                    .map(|problem| problem.message)
+                    .collect();
+                Err(format!(
+                    "the agent definition `{name}` is invalid: {}",
+                    problems.join("; ")
+                ))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
             Err(error) => Err(format!(
@@ -388,36 +398,6 @@ fn shell_word(arg: &str) -> String {
         arg.replace('\'', r"'\''")
     };
     format!("'{escaped}'")
-}
-
-/// The `tools` an agent definition's front matter lists, as `tools: [a, b]` or as a list of
-/// `- a` lines under `tools:`, or `None` when it lists none.
-fn tools(definition: &str) -> Option<Vec<String>> {
-    let definition = definition.replace("\r\n", "\n");
-    let front = definition.strip_prefix("---\n")?.split("\n---").next()?;
-    let mut lines = front.lines();
-    let value = lines.find_map(|line| line.strip_prefix("tools:"))?.trim();
-    let unquote = |tool: &str| tool.trim().trim_matches(['"', '\'']).to_owned();
-    if let Some(list) = value
-        .strip_prefix('[')
-        .and_then(|list| list.strip_suffix(']'))
-    {
-        return Some(
-            list.split(',')
-                .map(unquote)
-                .filter(|tool| !tool.is_empty())
-                .collect(),
-        );
-    }
-    if !value.is_empty() {
-        return Some(vec![unquote(value)]);
-    }
-    Some(
-        lines
-            .map_while(|line| line.trim_start().strip_prefix("- "))
-            .map(unquote)
-            .collect(),
-    )
 }
 
 /// `text` without each Markdown section that has a line that `cites_check`, from the nearest
