@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope whose holds sit beside or in schemas that compare numbers",
+  "type": "object",
+  "required": ["official_implementation"],
+  "properties": {
+    "official_implementation": { "type": "boolean" },
+    "beyond": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": 9007199254740993, "enum": [9007199254740992.0] }
+      }
+    },
+    "rounded": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": 9007199254740992, "enum": [9007199254740993.0] }
+      }
+    },
+    "one": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": 1, "enum": [1.0] }
+      }
+    },
+    "largest": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": 9007199254740992, "enum": [9007199254740992.0] }
+      }
+    },
+    "nested": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": [{ "n": 9007199254740993 }], "enum": [[{ "n": 9007199254740992.0 }]] }
+      }
+    },
+    "spelled": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": 0.1, "enum": [0.10000000000000001] }
+      }
+    },
+    "bounded": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "integer", "const": 9007199254740993, "maximum": 9007199254740992 }
+      }
+    },
+    "stepped": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": {
+          "type": "number",
+          "multipleOf": 0.75,
+          "minimum": 9007199254740991,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "tiny": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "number", "multipleOf": 2, "minimum": 5e-324, "maximum": 5e-324 }
+      }
+    },
+    "decimal": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "number", "minimum": 0.25, "maximum": 0.75, "multipleOf": 0.5 }
+      }
+    },
+    "referenced": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "$ref": "#/$defs/beyond" }
+      }
+    },
+    "compared": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "kind": { "const": 9007199254740993, "enum": [9007199254740992.0] }
+      },
+      "anyOf": [{ "properties": { "kind": { "const": "a" } } }, { "required": ["block"] }]
+    },
+    "unread": {
+      "type": "object",
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "number", "multipleOf": 0.01, "maximum": 9007199254740993 }
+      }
+    },
+    "unused": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "string", "$defs": { "unused": { "const": 9007199254740993 } } }
+      }
+    },
+    "annotated": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "type": "string", "x-note": { "const": 9007199254740993 } }
+      }
+    },
+    "anchored": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "$ref": "anchored.schema.json#beyond" }
+      }
+    },
+    "listed": {
+      "type": "object",
+      "required": ["cause", "clears", "n"],
+      "properties": {
+        "cause": { "type": "string" },
+        "clears": { "type": "string" },
+        "n": { "type": "integer" }
+      },
+      "const": { "cause": "c", "clears": "k", "n": 9007199254740993 },
+      "enum": [{ "cause": "c", "clears": "k", "n": 9007199254740992.0 }]
+    }
+  },
+  "$defs": {
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears"],
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } }
+    },
+    "beyond": { "const": 9007199254740993, "enum": [9007199254740992.0] }
+  }
+}

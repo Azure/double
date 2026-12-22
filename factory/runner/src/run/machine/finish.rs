@@ -3,10 +3,15 @@
 use super::pins::Program;
 use super::reask::expected;
 use super::{CANNOT_START, Run};
-use crate::run::record::{Cause, Checking, Pending, Repair, Route, Status, StepResult, Transition};
-use crate::schema::workflow::{BLOCKED, COMPLETE, Step};
-use serde_json::Value;
-use std::{collections::BTreeSet, fs};
+use crate::run::record::{
+    Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
+};
+use crate::schema::workflow::{BLOCKED, Branch, COMPLETE, Step};
+use serde_json::{Value, value::RawValue};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
 
 impl Run {
     /// Settles spending, runs the validation command on the retained output, and takes the
@@ -42,6 +47,7 @@ impl Run {
         }
         let step = self.step(&pending.step)?;
         let validation = self.expand(
+            step,
             step.validation.as_deref().unwrap_or_default(),
             &pending.inputs,
             output.as_deref(),
@@ -62,9 +68,9 @@ impl Run {
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, unlisted));
-        let (next, exhausted, route) = match &asked {
-            Some(_) => (pending.step.clone(), None, None),
-            None => self.next_step(step, &pending.step, failure.is_some(), &bytes),
+        let (next, exhausted, route, holds) = match &asked {
+            Some(_) => (pending.step.clone(), None, None, None),
+            None => self.settled_move(step, &pending.step, failure.is_some(), &bytes),
         };
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
@@ -97,34 +103,64 @@ impl Run {
         });
         self.record.pending = None;
         let passed = failure.is_none();
+        if passed {
+            let at = self.record.results.len() - 1;
+            self.record.walked.insert(pending.step.clone(), at);
+        }
         if let Some(when) = exhausted {
             return self.limited(&pending.step, passed, false, when);
         }
         let unstarted = failure
             .map(|(_, detail)| detail)
             .filter(|detail| detail.starts_with(CANNOT_START));
-        self.advance(&pending.step, next, passed, false, unstarted, route)
+        let why = unstarted.map(Why::Unstarted).or(holds);
+        self.advance(&pending.step, next, passed, false, why, route)
     }
 
-    /// The step a settled result moves to, what the blocked run waits for when a route back is
-    /// over its limit, and how the move takes part in a route back. A failure takes the failure
-    /// transition, a step answering an active route back goes on to the next step asked or returns
-    /// to the step that asked, and otherwise the first chosen branch or success applies. A chosen
-    /// route back goes first to the earliest step asked in workflow order.
-    pub(super) fn next_step(
+    /// The step a settled result moves to, as `next_step` decides it, and why the run waits when
+    /// it moves to `blocked`. A checked output that isn't JSON blocks the run on a corrected
+    /// output, and the branch that `next_step` chose for a passing output holds the run with the
+    /// block it names, so the move and its hold come from one selection.
+    fn settled_move(
         &self,
         step: &Step,
         id: &str,
         failed: bool,
         bytes: &[u8],
-    ) -> (String, Option<String>, Option<Route>) {
+    ) -> (String, Option<String>, Option<Route>, Option<Why>) {
+        if !failed && let Err(problem) = read_checked(step, bytes) {
+            return (
+                BLOCKED.to_owned(),
+                None,
+                None,
+                Some(Why::Held(Err(problem))),
+            );
+        }
+        let (next, exhausted, route, branch) = self.next_step(step, id, failed, bytes);
+        let holds = branch.and_then(|branch| hold_of(step, &self.workflow.inputs, branch, bytes));
+        (next, exhausted, route, holds)
+    }
+
+    /// The step a settled result moves to, what the blocked run waits for when a route back is
+    /// over its limit, how the move takes part in a route back, and the branch it took when it
+    /// took one that isn't a route back. A failure takes the failure transition, a step answering
+    /// an active route back goes on to the next step asked or returns to the step that asked, and
+    /// otherwise the first chosen branch or success applies. A chosen route back goes first to the
+    /// earliest step asked in workflow order.
+    pub(super) fn next_step<'a>(
+        &self,
+        step: &'a Step,
+        id: &str,
+        failed: bool,
+        bytes: &[u8],
+    ) -> (String, Option<String>, Option<Route>, Option<&'a Branch>) {
         if failed {
             let next = step.transitions.failure.clone();
-            return (next.unwrap_or_else(|| BLOCKED.to_owned()), None, None);
+            return (next.unwrap_or_else(|| BLOCKED.to_owned()), None, None, None);
         }
         if let Some(caller) = self.called_by(id) {
             let (next, route) = self.answered(id, caller);
-            return (next, None, Some(route));
+            return (next, None, Some(route), None);
         }
         let checked: Option<Value> = serde_json::from_slice(bytes).ok();
         let asked = |when: &str| {
@@ -133,12 +169,8 @@ impl Run {
                 .and_then(|value| value.pointer(when))
                 .cloned()
         };
-        let taken = step
-            .transitions
-            .branches
-            .iter()
-            .find(|branch| asked(&branch.when).is_some_and(|value| chosen(&value)));
-        match taken.map(|branch| (branch, branch.route_back)) {
+        let branch = taken(step, checked.as_ref(), true);
+        match branch.map(|branch| (branch, branch.route_back)) {
             Some((_, Some(limit))) if self.routed_back(id) >= limit => {
                 let open: Vec<String> = step
                     .transitions
@@ -154,14 +186,14 @@ impl Run {
                     "answers to what `{id}` still needs after {limit} route backs, {}",
                     open.join("; ")
                 );
-                (BLOCKED.to_owned(), Some(when), None)
+                (BLOCKED.to_owned(), Some(when), None, None)
             }
             Some((branch, Some(_))) => {
                 let first = self.targets(step, bytes).into_iter().next();
                 let first = first.unwrap_or_else(|| branch.to.clone());
-                (first, None, Some(Route::Back))
+                (first, None, Some(Route::Back), None)
             }
-            _ => (ordinary(step, bytes), None, None),
+            _ => (destination(step, branch), None, None, branch),
         }
     }
 
@@ -223,12 +255,20 @@ impl Run {
             .collect()
     }
 
-    /// The output of `caller`'s latest result that took a route back.
+    /// The output of the result of `caller` that took its active route back.
     pub(super) fn asking(&self, caller: &str) -> Option<Vec<u8>> {
-        let result = self.record.results.iter().rev().find(|result| {
-            result.step == caller && result.passed && result.route == Some(Route::Back)
-        })?;
+        let result = self.routing(caller)?;
         fs::read(self.store.path(result.output.as_ref()?)).ok()
+    }
+
+    /// The result of `caller` that took a route back: the one the current walk ran or reused, or
+    /// else `caller`'s latest such result.
+    pub(super) fn routing(&self, caller: &str) -> Option<&StepResult> {
+        let back = |result: &&StepResult| result.passed && result.route == Some(Route::Back);
+        self.walked_result(caller).filter(back).or_else(|| {
+            let mut results = self.record.results.iter().rev();
+            results.find(|result| result.step == caller && back(result))
+        })
     }
 
     /// How many times `id` has taken a `route_back` branch in this run, not counting a walk
@@ -243,6 +283,17 @@ impl Run {
             })
             .count();
         u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Why a passing move that took `branch` holds the run: why its checked output, `bytes`,
+    /// can't be read, as when the result was checked, or the block that `branch` names in it.
+    /// The caller passes the branch that chose the move's destination, so the hold comes from the
+    /// same selection.
+    pub(super) fn held(&self, step: &Step, branch: Option<&Branch>, bytes: &[u8]) -> Option<Why> {
+        if let Err(problem) = read_checked(step, bytes) {
+            return Some(Why::Held(Err(problem)));
+        }
+        hold_of(step, &self.workflow.inputs, branch?, bytes)
     }
 
     /// The role that receives a repair task: the agent of the step the failure leads to, the
@@ -274,13 +325,14 @@ impl Run {
     }
 
     /// Moves to `next`. Reaching `complete` requires a passing result for every required check.
+    /// `why` says what a move to `blocked` waits for beyond a corrected input.
     pub(super) fn advance(
         &mut self,
         from: &str,
         next: String,
         passed: bool,
         reused: bool,
-        unstarted: Option<String>,
+        why: Option<Why>,
         route: Option<Route>,
     ) -> Result<(), String> {
         self.record.transitions.push(Transition {
@@ -291,11 +343,32 @@ impl Run {
             route,
         });
         if next == BLOCKED {
-            let when = unstarted.map_or_else(
-                || "a corrected input".to_owned(),
-                |reason| format!("a new run whose step programs start: {reason}"),
-            );
-            return self.block(from, Cause::FailureTransition, when, None);
+            let (when, hold) = match why {
+                Some(Why::Unstarted(reason)) => {
+                    let when = format!("a new run whose step programs start: {reason}");
+                    (when, None)
+                }
+                Some(Why::Held(Err(problem))) => (format!("a corrected output: {problem}"), None),
+                Some(Why::Held(Ok(hold))) => {
+                    let when = hold.input().map_or_else(
+                        || "a corrected input".to_owned(),
+                        |input| format!("a new `{input}` input"),
+                    );
+                    (when, Some(hold))
+                }
+                None => ("a corrected input".to_owned(), None),
+            };
+            self.record.status = Status::Blocked;
+            self.record.blocked = Some(Block {
+                step: from.to_owned(),
+                cause: Cause::FailureTransition,
+                resume_when: when,
+                role: None,
+                decision: None,
+                check: None,
+                hold,
+            });
+            return self.save();
         }
         if next == COMPLETE {
             let missing = self.missing_checks();
@@ -333,20 +406,18 @@ impl Run {
     }
 }
 
-/// Where a passing result goes outside a route back: the first chosen branch that isn't a route
-/// back, or the step's success target.
-pub(super) fn ordinary(step: &Step, bytes: &[u8]) -> String {
+/// Where a passing result goes outside a route back, with the branch it takes: the first chosen
+/// branch that isn't a route back, or the step's success target and no branch.
+pub(super) fn ordinary<'a>(step: &'a Step, bytes: &[u8]) -> (String, Option<&'a Branch>) {
     let checked: Option<Value> = serde_json::from_slice(bytes).ok();
-    step.transitions
-        .branches
-        .iter()
-        .filter(|branch| branch.route_back.is_none())
-        .find(|branch| {
-            checked
-                .as_ref()
-                .and_then(|value| value.pointer(&branch.when))
-                .is_some_and(chosen)
-        })
+    let branch = taken(step, checked.as_ref(), false);
+    (destination(step, branch), branch)
+}
+
+/// Where a passing result goes when it takes `branch`, or the step's success target when it
+/// takes none.
+fn destination(step: &Step, branch: Option<&Branch>) -> String {
+    branch
         .map(|branch| branch.to.clone())
         .or_else(|| step.transitions.success.clone())
         .unwrap_or_else(|| BLOCKED.to_owned())
@@ -376,4 +447,93 @@ fn questions(value: &Value) -> String {
         })
         .collect();
     asked.join("; ")
+}
+
+/// What, beyond its transition, sends a step's result to `blocked`.
+pub(super) enum Why {
+    /// The step's own programs couldn't start.
+    Unstarted(String),
+    /// The branch the checked output took names the output's block: the block, or why it can't
+    /// be read.
+    Held(Result<Hold, String>),
+}
+
+/// The checked output as JSON for a step whose branches read it, or why it isn't JSON. A step
+/// without branches reads nothing from its output. An output that passes its check but isn't
+/// JSON, such as one with a byte-order mark, a second value, a number past the range of a double,
+/// or a lone surrogate, can't take a branch or a route back, so it holds the run rather than
+/// taking `success`.
+fn read_checked(step: &Step, bytes: &[u8]) -> Result<Option<Value>, String> {
+    if step.transitions.branches.is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_slice(bytes)
+        .map(Some)
+        .map_err(|error| format!("the checked output isn't JSON: {error}"))
+}
+
+/// The branch a passing checked output takes: the first whose `when` value is `true` or a
+/// non-empty array, among all branches or, with `route_backs` false, among those that aren't
+/// route backs. Every move picks its branch here once, through `next_step` or `ordinary`, which
+/// return the branch with the destination, and the block a branch holds the run with comes from
+/// that branch.
+fn taken<'a>(step: &'a Step, checked: Option<&Value>, route_backs: bool) -> Option<&'a Branch> {
+    step.transitions
+        .branches
+        .iter()
+        .filter(|branch| route_backs || branch.route_back.is_none())
+        .find(|branch| {
+            checked
+                .and_then(|value| value.pointer(&branch.when))
+                .is_some_and(chosen)
+        })
+}
+
+/// The block at the branch's `hold` pointer in `checked`, the checked output, or why it can't
+/// be read or can't resume the run. A block that names an input names a workflow input `step`
+/// reads, because only a new version of such an input runs the step again. `None` when the
+/// branch names no block.
+fn hold_of(step: &Step, inputs: &[String], branch: &Branch, checked: &[u8]) -> Option<Why> {
+    let pointer = branch.hold.as_deref()?;
+    let reads = |input: &str| {
+        inputs.iter().any(|name| name == input)
+            && step.inputs.iter().flatten().any(|read| read == input)
+    };
+    let text = std::str::from_utf8(checked).ok();
+    let block = text
+        .and_then(|text| written_at(text, pointer))
+        .ok_or_else(|| format!("the checked output has no block at `{pointer}`"))
+        .and_then(|block| {
+            Hold::read(block.get())
+                .map_err(|error| format!("the block at `{pointer}` is malformed: {error}"))
+        })
+        .and_then(|block| match block.input() {
+            Some(input) if !reads(&input) => Err(format!(
+                "the block at `{pointer}` names input `{input}`, which isn't a workflow input \
+                 that step `{}` reads, so a new version of it can't resume the run",
+                step.id
+            )),
+            _ => Ok(block),
+        });
+    Some(Why::Held(block))
+}
+
+/// The JSON text at `pointer` in `text`, one JSON value, where `Value::pointer` finds a value: a
+/// token reads an object's member, the last of that name, or an array's item by its index.
+fn written_at<'a>(text: &'a str, pointer: &str) -> Option<&'a RawValue> {
+    let root: &RawValue = serde_json::from_str(text).ok()?;
+    if pointer.is_empty() {
+        return Some(root);
+    }
+    let mut tokens = pointer.strip_prefix('/')?.split('/');
+    tokens.try_fold(root, |value: &'a RawValue, token| {
+        let token = token.replace("~1", "/").replace("~0", "~");
+        if let Ok(object) = serde_json::from_str::<BTreeMap<String, &RawValue>>(value.get()) {
+            return object.get(&token).copied();
+        }
+        let list: Vec<&RawValue> = serde_json::from_str(value.get()).ok()?;
+        let leading = token.starts_with('+') || (token.starts_with('0') && token.len() > 1);
+        list.get(token.parse::<usize>().ok().filter(|_| !leading)?)
+            .copied()
+    })
 }

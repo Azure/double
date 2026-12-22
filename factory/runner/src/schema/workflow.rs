@@ -34,6 +34,10 @@ pub(crate) struct Step {
     pub(crate) agent: Option<String>,
     pub(crate) workflow: Option<String>,
     pub(crate) inputs: Option<Vec<String>>,
+    /// Earlier steps whose passed outputs the step reads when the run took them, and otherwise
+    /// reads as empty.
+    #[serde(default)]
+    pub(crate) optional_inputs: Vec<String>,
     /// The step reads its own latest passing output, when it has one, as an input named after
     /// itself, so a step that runs again can compare its new output with the one it replaces.
     #[serde(default)]
@@ -116,6 +120,9 @@ pub(crate) struct Branch {
     /// number is how many times the step may route back in a run, all its route backs together,
     /// so every route back on a step sets the same number.
     pub(crate) route_back: Option<u32>,
+    /// On a branch to `blocked`, the JSON pointer to the output's block: its cause, the input
+    /// whose new version resumes the run, and what clears it.
+    pub(crate) hold: Option<String>,
 }
 
 impl Workflow {

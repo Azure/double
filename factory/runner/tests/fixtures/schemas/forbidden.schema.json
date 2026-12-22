@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope that declares a block that can hold the run and forbids it",
+  "type": "object",
+  "required": ["operations", "clients", "official_implementation"],
+  "properties": {
+    "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "official_implementation": { "type": "boolean" },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears"],
+      "properties": {
+        "cause": { "type": "string" },
+        "clears": { "type": "string" },
+        "input": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "not": { "required": ["block"] }
+}

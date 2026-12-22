@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope whose block has a cause no hold can read",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operations", "clients", "official_implementation"],
+  "properties": {
+    "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "official_implementation": { "type": "boolean" },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears"],
+      "properties": {
+        "cause": { "type": "integer" },
+        "clears": { "type": "string" }
+      }
+    }
+  }
+}

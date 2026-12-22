@@ -10,7 +10,9 @@
 # step that holds the run with a gap names one of them in its block when a decision can settle
 # each blocked item, and a new version of that input, with those decisions, resumes the run:
 # steps whose inputs didn't change are reused, and the blocked step runs again. A block that no
-# decision settles, such as a package that can't run offline, names no input.
+# decision settles, such as a package that can't run offline, names no input. Each gap branch
+# holds the run with the output's block, so `runner next` shows its cause, items, input and what
+# clears it.
 name: official-integration
 inputs: [select-scope, target-base, versions, package-decisions, test-decisions]
 required_checks: [package, controls, acceptance, coverage]
@@ -32,6 +34,7 @@ steps:
       branches:
         - when: /gap
           to: blocked
+          hold: /block
     limits: { attempts: 3, minutes: 60, spending: 10 }
     after_interruption: { mode: rerun }
 
@@ -66,6 +69,7 @@ steps:
       branches:
         - when: /gap
           to: blocked
+          hold: /block
     limits: { attempts: 3, minutes: 120, spending: 15 }
     after_interruption: { mode: rerun }
 

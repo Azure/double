@@ -51,6 +51,7 @@ const TESTS: &[harness::Test] = &[
         run::rendered_check_survives_a_shell,
     ),
     ("run_completes_a_workflow", run::run_completes_a_workflow),
+    ("run_shows_a_held_block", run::run_shows_a_held_block),
     (
         "resume_after_kill_skips_completed_steps",
         run::resume_after_kill_skips_completed_steps,

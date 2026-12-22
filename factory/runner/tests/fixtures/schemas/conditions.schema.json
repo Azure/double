@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope whose holds sit under conditions that allow or forbid their blocks",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operations", "clients", "official_implementation"],
+  "properties": {
+    "operations": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "clients": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+    "official_implementation": { "type": "boolean" },
+    "negated": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "not": { "required": ["block"] }
+    },
+    "all": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" }, "flag": { "type": "boolean" } },
+      "allOf": [{ "required": ["flag"] }, { "not": { "required": ["block"] } }]
+    },
+    "any": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" }, "flag": { "type": "boolean" } },
+      "anyOf": [
+        { "not": { "required": ["block"] } },
+        { "properties": { "flag": { "const": true } }, "not": { "required": ["block"] } }
+      ]
+    },
+    "one": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "oneOf": [{ "required": ["block"] }, { "required": ["block"] }]
+    },
+    "then": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "if": { "required": ["block"] },
+      "then": false
+    },
+    "else": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "if": false,
+      "else": { "not": { "required": ["block"] } }
+    },
+    "fixed": {
+      "type": "object",
+      "required": ["flag"],
+      "properties": { "block": { "$ref": "#/$defs/block" }, "flag": { "type": "boolean", "const": false } },
+      "if": { "properties": { "flag": { "const": true } } },
+      "then": true,
+      "else": { "not": { "required": ["block"] } }
+    },
+    "vetoed": {
+      "type": "object",
+      "required": ["veto"],
+      "properties": { "block": { "$ref": "#/$defs/block" }, "veto": false }
+    },
+    "ghost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ghost"],
+      "properties": { "block": { "$ref": "#/$defs/block" } }
+    },
+    "depended": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "dependentRequired": { "block": ["ghost"] }
+    },
+    "dependent": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "dependentSchemas": { "block": false }
+    },
+    "named": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" } },
+      "propertyNames": { "maxLength": 4 }
+    },
+    "typed": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" }, "flag": { "type": "boolean" } },
+      "if": { "properties": { "flag": { "type": "boolean" } } },
+      "then": { "not": { "required": ["block"] } }
+    },
+    "numbered": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" }, "count": { "type": "integer" } },
+      "if": { "properties": { "count": { "const": 1 } } },
+      "then": { "not": { "required": ["block"] } }
+    },
+    "referenced": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" }, "flag": { "$ref": "#/$defs/flag" } },
+      "if": { "properties": { "flag": { "const": true } } },
+      "then": { "not": { "required": ["block"] } }
+    },
+    "gapped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gap"],
+      "properties": { "gap": { "type": "boolean" }, "block": { "$ref": "#/$defs/block" } },
+      "if": { "required": ["gap"], "properties": { "gap": { "const": true } } },
+      "then": { "required": ["block"] },
+      "else": { "not": { "required": ["block"] } }
+    },
+    "scoped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["official_implementation"],
+      "properties": {
+        "official_implementation": { "type": "boolean" },
+        "official": { "type": "object" },
+        "outcome": { "type": "string" },
+        "outcome_needed": { "type": "boolean" },
+        "block": { "$ref": "#/$defs/block" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "official_implementation": { "const": true } } },
+          "then": { "required": ["official"] }
+        },
+        {
+          "if": { "required": ["outcome_needed"], "properties": { "outcome_needed": { "const": true } } },
+          "then": { "required": ["block"], "not": { "required": ["outcome"] } },
+          "else": { "not": { "required": ["block"] } }
+        }
+      ]
+    },
+    "spared": {
+      "type": "object",
+      "properties": { "block": { "$ref": "#/$defs/block" }, "veto": false }
+    },
+    "noted": {
+      "type": "object",
+      "required": ["cause", "clears", "note"],
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" }, "note": false }
+    },
+    "listed_noted": {
+      "type": "object",
+      "properties": { "note": false },
+      "enum": [{ "cause": "No outcome.", "clears": "An outcome.", "note": "n" }]
+    },
+    "quiet": {
+      "type": "object",
+      "required": ["cause", "clears"],
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" }, "note": false }
+    }
+  },
+  "$defs": {
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears"],
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } }
+    },
+    "flag": { "type": "boolean" }
+  }
+}

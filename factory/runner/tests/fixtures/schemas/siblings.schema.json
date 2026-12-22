@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Service scope whose holds sit beside properties that an output may or may not be able to have",
+  "type": "object",
+  "required": ["official_implementation"],
+  "properties": {
+    "official_implementation": { "type": "boolean" },
+    "impossible": {
+      "type": "object",
+      "required": ["extra"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "extra": { "type": "object", "required": ["detail"], "properties": { "detail": false } }
+      }
+    },
+    "optional": {
+      "type": "object",
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "extra": { "type": "object", "required": ["detail"], "properties": { "detail": false } }
+      }
+    },
+    "referenced": {
+      "type": "object",
+      "required": ["extra"],
+      "properties": { "block": { "$ref": "#/$defs/block" }, "extra": { "$ref": "#/$defs/never" } }
+    },
+    "mentioned": {
+      "type": "object",
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "extra": { "type": "array", "minItems": 1, "items": false }
+      },
+      "anyOf": [{ "required": ["extra"] }, { "not": { "required": ["block"] } }]
+    },
+    "nested": {
+      "type": "object",
+      "required": ["extra"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "extra": {
+          "type": "object",
+          "required": ["detail"],
+          "properties": {
+            "detail": {
+              "type": "object",
+              "required": ["text"],
+              "properties": { "text": { "type": "string", "minLength": 2 } }
+            }
+          }
+        }
+      }
+    },
+    "counted": {
+      "type": "object",
+      "required": ["count"],
+      "properties": { "block": { "$ref": "#/$defs/block" }, "count": { "const": 1.0, "enum": [1] } }
+    },
+    "listed_counts": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": [1.0, { "a": 2.0 }], "enum": [[1, { "a": 2 }]] }
+      }
+    },
+    "unequal_counts": {
+      "type": "object",
+      "required": ["count"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "count": { "const": [1.5], "enum": [[1]] }
+      }
+    },
+    "unsettled": {
+      "type": "object",
+      "required": ["extra"],
+      "properties": {
+        "block": { "$ref": "#/$defs/block" },
+        "extra": { "type": "string", "pattern": "^a$", "not": { "pattern": "a" } }
+      }
+    },
+    "noted_deep": {
+      "type": "object",
+      "required": ["cause", "clears", "note"],
+      "properties": {
+        "cause": { "type": "string" },
+        "clears": { "type": "string" },
+        "note": { "type": "object", "required": ["detail"], "properties": { "detail": false } }
+      }
+    },
+    "listed_deep": {
+      "type": "object",
+      "properties": {
+        "note": { "type": "object", "properties": { "detail": { "type": "string" } } }
+      },
+      "const": { "cause": "No outcome.", "clears": "An outcome.", "note": { "detail": 1 } }
+    },
+    "listed_number": {
+      "type": "object",
+      "properties": { "note": { "enum": [1] } },
+      "const": { "cause": "No outcome.", "clears": "An outcome.", "note": 1.0 }
+    },
+    "short_cause": {
+      "type": "object",
+      "required": ["cause", "clears"],
+      "properties": {
+        "cause": { "type": "string", "pattern": "^a$", "minLength": 2 },
+        "clears": { "type": "string" }
+      }
+    },
+    "long_cause": {
+      "type": "object",
+      "required": ["cause", "clears"],
+      "properties": {
+        "cause": { "type": "string", "pattern": "^[a-z]+$", "minLength": 3 },
+        "clears": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cause", "clears"],
+      "properties": { "cause": { "type": "string" }, "clears": { "type": "string" } }
+    },
+    "never": {
+      "type": "object",
+      "required": ["text"],
+      "properties": { "text": { "type": "string", "minLength": 2, "maxLength": 1 } }
+    }
+  }
+}

@@ -168,6 +168,7 @@ impl Run {
             role: None,
             decision: None,
             check: Some(Box::new(changed)),
+            hold: None,
         });
         self.save()
     }

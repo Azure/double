@@ -1,6 +1,7 @@
 //! The durable run record. Each change writes a new numbered version; none is rewritten.
 use super::spending::{Budget, Decision};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, value::RawValue};
 use std::{
     collections::BTreeMap,
     fs,
@@ -26,6 +27,10 @@ pub(crate) struct Record {
     pub(crate) blocked: Option<Block>,
     pub(crate) results: Vec<StepResult>,
     pub(crate) transitions: Vec<Transition>,
+    /// The latest passing result each step ran or reused on the current walk from the start
+    /// step, by its position in `results`. A changed input starts a new walk.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) walked: BTreeMap<String, usize>,
     pub(crate) repairs: Vec<Repair>,
     /// The commands that started the run and each that resumed it, in order.
     #[serde(default)]
@@ -284,6 +289,67 @@ pub(crate) struct Block {
     /// For `check-binary-changed`, the pinned file and the file found now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) check: Option<Box<Changed>>,
+    /// For a branch that holds the run, the block from the step's checked output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) hold: Option<Hold>,
+}
+
+/// The block a step's checked output records when a branch holds the run, kept as the output
+/// wrote it, with only the whitespace between its tokens taken out so that it prints on one
+/// line: why the run stops, the input whose new version resumes it, if any, what clears the
+/// cause, and every other field, such as the items that need a decision. Its numbers keep every
+/// digit the output wrote, also past what a 64-bit integer or a double holds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Hold(Box<RawValue>);
+
+impl Hold {
+    /// Reads the block `text`, one JSON value, or says why it can't hold the run.
+    pub(crate) fn read(text: &str) -> Result<Self, String> {
+        let block: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        Self::check(&block)?;
+        let compact = RawValue::from_string(compact(text));
+        compact.map(Self).map_err(|error| error.to_string())
+    }
+
+    /// Says why `block` can't hold the run: it isn't an object, or its `cause` or `clears` isn't
+    /// a string, or its `input` is neither absent, null, nor a string.
+    pub(crate) fn check(block: &Value) -> Result<(), String> {
+        let object = block
+            .as_object()
+            .ok_or_else(|| format!("`{block}` isn't an object"))?;
+        for (field, optional) in [("cause", false), ("input", true), ("clears", false)] {
+            match object.get(field) {
+                Some(Value::String(_)) => {}
+                None | Some(Value::Null) if optional => {}
+                None => return Err(format!("missing field `{field}`")),
+                Some(other) => return Err(format!("`{field}` is `{other}`, not a string")),
+            }
+        }
+        Ok(())
+    }
+
+    /// The workflow input whose new version resumes the run, when the block names one.
+    pub(crate) fn input(&self) -> Option<String> {
+        let block: Value = serde_json::from_str(self.0.get()).ok()?;
+        block.get("input")?.as_str().map(str::to_owned)
+    }
+}
+
+/// `text`, one JSON value, without the whitespace between its tokens. Whitespace inside a string
+/// stays.
+fn compact(text: &str) -> String {
+    let (mut kept, mut quoted, mut escaped) = (String::with_capacity(text.len()), false, false);
+    for c in text.chars() {
+        if quoted {
+            kept.push(c);
+            (quoted, escaped) = (escaped || c != '"', !escaped && c == '\\');
+        } else if !matches!(c, ' ' | '\t' | '\n' | '\r') {
+            kept.push(c);
+            quoted = c == '"';
+        }
+    }
+    kept
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
