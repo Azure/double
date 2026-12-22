@@ -263,7 +263,7 @@ The listener validates requests. Token issuance requires a provider route, which
 
 `--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage and App Configuration are named per resource, such as `<account>.blob.core.windows.net` and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
 
-Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, or a trust store; a client without native `*.localhost` resolution uses the default.
+Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, a trust store, or a client's configuration, and it prints the same on a machine that's ready for its addressing as on one that isn't; `azure-double status` reports what's missing. A client without native `*.localhost` resolution uses the default.
 
 In this run, `start --addressing named` serves Azure Double's own cloud under `azure-double.localhost`, and `GET /metadata/endpoints` publishes its name, audience, and Key Vault suffix:
 
