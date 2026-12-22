@@ -28,6 +28,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double flag show` | `GET /api/management/flags/{name}` | no |
 | `azure-double flag set` | `PUT /api/management/flags/{name}` | yes |
 | `azure-double request list` | `GET /api/management/requests` | no |
+| `azure-double request show` | `GET /api/management/requests/{sequence}` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
 
 ## `azure-double example item list`
@@ -57,7 +58,7 @@ Show one example item.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -77,7 +78,7 @@ Create an example item, or change one at the version you read.
 | `--name <text>` | `name` | path | string | yes | The item's name: 1 to 63 letters, digits, and hyphens. |
 | `--value <text>` | `value` | body | string | yes | The item's value. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -166,7 +167,7 @@ Show the service time and whether it follows the host, runs from a set instant, 
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -184,7 +185,7 @@ Set the service time, earlier or later, and keep the clock running or stopped.
 | --- | --- | --- | --- | --- | --- |
 | `--instant <text>` | `instant` | body | string | yes | The service instant in UTC, such as 2030-01-02T03:04:05Z, with up to three fraction digits. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -199,7 +200,7 @@ Stop the service time at its current instant.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -214,7 +215,7 @@ Resume a stopped service time from where it stopped.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -229,7 +230,7 @@ Make the service time follow the host's time again, running.
 - Changes state: yes
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -266,7 +267,7 @@ Show one feature flag and whether it's on.
 | --- | --- | --- | --- | --- | --- |
 | `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -289,7 +290,7 @@ Turn a feature flag on or off in this running instance.
 | `--name <text>` | `name` | path | string | yes | The flag's name, such as test. |
 | `--on <true\|false>` | `on` | body | boolean | yes | Whether the flag is on in this instance: true or false. |
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -319,7 +320,7 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after. |
+| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after and in request show. |
 | `time` | string | When the request arrived, in UTC to the millisecond. |
 | `host` | string | The listener the request arrived on, named as azure-double start names its endpoint. |
 | `method` | string | The request's HTTP method. |
@@ -328,7 +329,33 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `status` | integer | The HTTP status code of the answer. |
 | `durationMs` | integer | How long the answer took, in milliseconds. |
 | `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
-| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after, when the answer carried one. |
+| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one. |
+
+## `azure-double request show`
+
+Show one request by its sequence, while the request log still holds it.
+
+- Request: `GET /api/management/requests/{sequence}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--sequence <text>` | `sequence` | path | string | yes | The request's sequence, as request list --after shows it or an Activity Log event's properties.requestSequence names it. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `sequence` | integer | The request's number in the log, counting from 1, which an Activity Log event shows as properties.requestSequence. Present with after and in request show. |
+| `time` | string | When the request arrived, in UTC to the millisecond. |
+| `host` | string | The listener the request arrived on, named as azure-double start names its endpoint. |
+| `method` | string | The request's HTTP method. |
+| `path` | string | The request's path. |
+| `query` | string | The request's query string, with every value but api-version shown as REDACTED, or empty. |
+| `status` | integer | The HTTP status code of the answer. |
+| `durationMs` | integer | How long the answer took, in milliseconds. |
+| `answeredBy` | string | What answered: route:<id> for a provider route, fault:<name> for a fault rule, interceptor for another provider interceptor, management for the management API, portal for the portal itself, identity-header when the managed identity listener refuses an App Service request without its secret, metadata-header when it refuses an IMDS request without the Metadata: true header, unrouted when nothing serves the path, or misdirected when an HTTPS listener answered 421 Misdirected Request. |
+| `correlationId` | string | The GUID in the answer's x-ms-correlation-request-id header. Present with after and in request show, when the answer carried one. |
 
 ## `azure-double service show`
 
@@ -338,7 +365,7 @@ Show the services that run and why, whether each optional integration is present
 - Changes state: no
 - Input: none
 
-Returns one JSON object with these fields, and its `etag`:
+Returns one JSON object with these fields, and its `etag` if it has a version:
 
 | Field | Type | Description |
 | --- | --- | --- |

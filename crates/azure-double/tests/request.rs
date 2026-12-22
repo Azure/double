@@ -332,7 +332,8 @@ fn after_pages_forward_through_the_requests_by_sequence() {
 }
 
 /// An Activity Log event names its request by sequence. A page that follows the log lists that
-/// request with the same sequence and the correlation ID its answer carried.
+/// request with the same sequence and the correlation ID its answer carried, and `request show`
+/// returns the same entry.
 #[test]
 fn an_activity_log_event_names_its_request_by_sequence() {
     let server = Instance::start(BIN, &[]);
@@ -387,12 +388,62 @@ fn an_activity_log_event_names_its_request_by_sequence() {
     assert_eq!(entry["status"], 409);
     assert_eq!(entry["answeredBy"], "fault:conflict");
     assert_eq!(entry["correlationId"], correlation);
+    let shown = server.run_json(&["request", "show", "--sequence", &sequence.to_string()]);
+    assert_eq!(&shown, entry);
+    let api = server.call(
+        "GET",
+        &format!("/api/management/requests/{sequence}"),
+        None,
+        None,
+    );
+    assert_eq!(api.status, 200, "{}", api.text());
+    assert_eq!(api.json(), shown);
 
     // An answer without the header shows no correlation ID.
     assert_eq!(server.send("graph", "GET", UNROUTED, &[]).status, 501);
     let unrouted = list(&server, &format!("?host=graph&after={sequence}"));
     assert_eq!(paths(&unrouted), [UNROUTED]);
     assert!(unrouted[0].get("correlationId").is_none(), "{unrouted:?}");
+}
+
+/// `request show` answers 404 for a sequence the log no longer holds or hasn't reached, and 400 for
+/// one that isn't a request's number.
+#[test]
+fn request_show_refuses_a_sequence_the_log_does_not_hold() {
+    let server = Instance::start(BIN, &[]);
+    assert_eq!(server.send("graph", "GET", UNROUTED, &[]).status, 501);
+    let first = list(&server, "?host=graph&after=0");
+    let sequence = first[0]["sequence"].as_u64().expect("a sequence");
+    let show = |sequence: &str| {
+        server.call(
+            "GET",
+            &format!("/api/management/requests/{sequence}"),
+            None,
+            None,
+        )
+    };
+    assert_eq!(show(&sequence.to_string()).json(), first[0]);
+
+    let ahead = show(&(sequence + 100).to_string());
+    assert_eq!(ahead.status, 404, "{}", ahead.text());
+    assert_eq!(ahead.json()["error"]["code"], "NotFound");
+    for invalid in ["0", "-1", "x"] {
+        let answer = show(invalid);
+        assert_eq!(answer.status, 400, "{invalid}: {}", answer.text());
+        assert_eq!(answer.json()["error"]["code"], "InvalidInput");
+    }
+
+    for index in 0..RING_SIZE {
+        server.send("keyVault", "GET", &format!("/bound/{index}"), &[]);
+    }
+    let gone = server.run(&["request", "show", "--sequence", &sequence.to_string()]);
+    assert_eq!(gone.status.code(), Some(1));
+    assert_eq!(
+        stderr(&gone).trim_end(),
+        format!(
+            "NotFound: The request log does not hold request {sequence}. Run azure-double request list --after 0 to read the available entries."
+        )
+    );
 }
 
 /// Each filter narrows the entries, and the filters combine.

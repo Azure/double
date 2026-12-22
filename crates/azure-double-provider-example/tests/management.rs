@@ -50,7 +50,7 @@ struct Step {
 }
 
 /// Uses every management operation the plain example binary declares and leaves one item behind.
-const STEPS: [Step; 19] = [
+const STEPS: [Step; 20] = [
     Step {
         args: &[
             "example", "item", "set", "--name", "alpha", "--value", "blue",
@@ -131,6 +131,14 @@ const STEPS: [Step; 19] = [
         args: &["request", "list", "--host", "graph"],
         method: "GET",
         path: "/api/management/requests?host=graph",
+        if_match: None,
+        body: None,
+    },
+    // Each instance's first request is the operation listing `declared_commands` reads.
+    Step {
+        args: &["request", "show", "--sequence", "1"],
+        method: "GET",
+        path: "/api/management/requests/1",
         if_match: None,
         body: None,
     },
@@ -259,6 +267,8 @@ fn api_without_portal_or_cli() {
                 .unwrap_or_else(|error| panic!("{:?} printed {printed:?}: {error}", step.args));
             let (printed, answered) = if step.path.starts_with("/api/management/time") {
                 (steady_time(step, printed), steady_time(step, answer.json()))
+            } else if step.path.starts_with("/api/management/requests/") {
+                (steady_request(printed), steady_request(answer.json()))
             } else {
                 (printed, answer.json())
             };
@@ -281,6 +291,14 @@ fn steady_time(step: &Step, mut reading: Value) -> Value {
         reading["instant"] = Value::Null;
     }
     reading
+}
+
+/// A request log entry without its arrival time and duration, which depend on when each instance
+/// answered.
+fn steady_request(mut entry: Value) -> Value {
+    entry["time"] = Value::Null;
+    entry["durationMs"] = Value::Null;
+    entry
 }
 
 /// One way an operation fails, sent once over HTTP and once as a command line.
@@ -1143,9 +1161,9 @@ fn loopback_only() {
     let ports: BTreeSet<u16> = HOSTS.into_iter().map(|host| server.port(host)).collect();
     let listing = server.call("GET", PREFIX, None, None);
     assert_eq!(listing.status, 200, "{}", listing.text());
-    // The example and service clock declare five operations each, flags declare three, and the
-    // request log, Activity Log, and service report each declare one.
-    assert_eq!(operations(&server).len(), 16);
+    // The example and service clock declare five operations each, flags declare three, the
+    // request log two, and the Activity Log and service report one each.
+    assert_eq!(operations(&server).len(), 17);
 
     if let Some(listening) = listening_sockets(server.child.id()) {
         let addresses: BTreeSet<SocketAddr> = listening.into_iter().collect();

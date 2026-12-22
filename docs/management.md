@@ -434,7 +434,7 @@ A request appears when its answer is ready, so the list is in the order requests
 
 ### Read the Activity Log
 
-`azure-double monitor activity-log list` lists the Resource Manager writes in the request log as events in [Azure Monitor's Activity Log](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log), oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
+`azure-double monitor activity-log list` lists the Resource Manager writes in the request log as events in [Azure Monitor's Activity Log](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log), oldest first. A request becomes an event when it is a `PUT`, `PATCH`, or `DELETE` on the Resource Manager listener, it names a resource group or a resource, and it wasn't refused for want of a route or a listener. A read, a write that nothing served (`unrouted`), and a `421` (`misdirected`) are in the request log and not in the Activity Log. An event dates from the [service time](#service-time) at which the write ended, and its `correlationId` is the `x-ms-correlation-request-id` the response carried when that was a GUID. Each event's `properties.requestSequence` is the number of its request in the log, which `--after` takes to read the next page, and `azure-double request show --sequence <n>` returns that request. [Azure Monitor emulation](providers/monitor/README.md) lists what the events hold and what they leave out.
 
 ### Choose the entries
 
@@ -477,6 +477,8 @@ curl -s 'http://127.0.0.1:7400/api/management/requests?after=2&limit=2'
 ```
 
 The first page holds requests 1 and 2: the Graph read, which `route:me` answered with `401`, and the `fault set` call, a `PUT` on the `portal` host that `management` answered with `200`. The second page holds request 3 and request 4. Request 3 is the resource group `PUT`, with `status` `409`, `answeredBy` `fault:arm-busy`, and the rule's header value as its `correlationId`. Request 4 is the first `request list` call. The last `curl` reads the same second page over HTTP. Each entry also has the fields that every list shows, such as `time` and `durationMs`.
+
+`azure-double request show --sequence <n>`, or `GET /api/management/requests/<n>`, returns the one request with that sequence, with its `sequence` and `correlationId` as `--after` shows them. A sequence that isn't a whole number from 1 gets `400 InvalidInput`, and one the log no longer holds, or hasn't reached, gets `404 NotFound`.
 
 ### How much it keeps
 
