@@ -34,6 +34,10 @@ const CLIENT: &str = "22222222-2222-4222-8222-222222222222";
 const SECRET: &str = "synthetic-client-secret";
 const VAULT_APPLICATION: &str = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093";
 const RESOURCE_MANAGER_APPLICATION: &str = "797f4846-ba00-4fd7-ba43-dac1f8f63013";
+/// Key Vault's audience in the public cloud.
+const PUBLIC_VAULTS: &str = "https://vault.azure.net";
+/// Key Vault's audience in Azure Double's own cloud at `team.localhost`.
+const OWN_VAULTS: &str = "https://vault.team.localhost";
 /// The service time a test that signs in stops the clock at, inside every fixture credential's
 /// validity window.
 const ISSUED: &str = "2030-01-02T03:04:05Z";
@@ -330,6 +334,73 @@ fn a_version_one_token_names_the_own_clouds_issuer() {
         br#"{"value": "synthetic-value"}"#,
     );
     assert_eq!(status, 200, "{head}\n{}", String::from_utf8_lossy(&body));
+}
+
+/// Each cloud's vaults accept a token for that cloud's Key Vault audience, which a client asks for
+/// without waiting for a challenge: `https://vault.azure.net` by default, as Azure PowerShell's
+/// public environment names it, and `https://vault.<suffix>` under Azure Double's own cloud.
+/// Neither cloud's vaults accept the other cloud's audience.
+#[test]
+fn each_clouds_vaults_accept_its_key_vault_audience_only() {
+    let state = StateHome::new("addressing-key-vault-audience");
+    for (addressing, suffix, accepted, refused) in [
+        (&[][..], "azure-double.localhost", PUBLIC_VAULTS, OWN_VAULTS),
+        (
+            &["--addressing", "named", "--name-suffix", "team.localhost"][..],
+            "team.localhost",
+            OWN_VAULTS,
+            PUBLIC_VAULTS,
+        ),
+    ] {
+        let mut args = addressing.to_vec();
+        args.extend([
+            "--portal-port",
+            "0",
+            "--resource-manager-origin",
+            "https://localhost:0",
+            "--authority-origin",
+            "https://localhost:0",
+            "--graph-port",
+            "0",
+            "--key-vault-origin",
+            "https://localhost:0",
+        ]);
+        let server = Server::start(&state, &args);
+        let (management, authority, key_vault) = (
+            port_of(&server, "resourceManager"),
+            port_of(&server, "authority"),
+            port_of(&server, "keyVault"),
+        );
+        let trusts_root = client(&export_root(BIN, &state));
+        import_signing_client(&server);
+        let arm = token(&trusts_root, authority, RESOURCE_MANAGER_APPLICATION);
+        create_sample_vault(&trusts_root, "localhost", management, &arm);
+
+        let host = format!("sample-vault.vault.{suffix}");
+        for (audience, status) in [(accepted, 200), (refused, 401)] {
+            let bearer = token(&trusts_root, authority, audience);
+            let claims = claims(bearer.strip_prefix("Bearer ").expect("a bearer header"));
+            assert_eq!(claims["aud"], audience, "{claims}");
+            let (answered, head, body) = request_at(
+                &trusts_root,
+                &host,
+                key_vault,
+                "PUT",
+                "/secrets/sample-secret?api-version=7.5",
+                &[
+                    ("Authorization", bearer.as_str()),
+                    ("Content-Type", "application/json"),
+                ],
+                br#"{"value": "synthetic-value"}"#,
+            );
+            assert_eq!(
+                answered,
+                status,
+                "{audience} at {host}: {head}\n{}",
+                String::from_utf8_lossy(&body)
+            );
+        }
+    }
 }
 
 /// A delegated scope without a resource identifier, such as `User.Read`, asks the serving cloud's
@@ -887,7 +958,9 @@ fn name_the_vault(server: &Server, vault_name: &str) {
 
 /// Imports a tenant that owns one subscription, an application that signs in with a client
 /// secret, and the Key Vault and Resource Manager service principals by their public application
-/// identifiers, through `server`'s portal.
+/// identifiers, through `server`'s portal. Key Vault's is also named for the Key Vault audience of
+/// the public cloud and of Azure Double's own cloud at `team.localhost`, so the authority issues a
+/// token for either.
 fn import_signing_client(server: &Server) {
     let portal = server.ready["endpoints"]["portal"]
         .as_str()
@@ -900,7 +973,8 @@ fn import_signing_client(server: &Server) {
                 "secretText": SECRET, "startDateTime": "2020-01-01T00:00:00Z",
                 "endDateTime": "2099-01-01T00:00:00Z"}]}],
         "servicePrincipals": [{"id": PRINCIPAL, "appId": CLIENT},
-            {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION},
+            {"id": "55555555-5555-4555-8555-555555555555", "appId": VAULT_APPLICATION,
+                "servicePrincipalNames": [PUBLIC_VAULTS, OWN_VAULTS]},
             {"id": "77777777-7777-4777-8777-777777777777", "appId": RESOURCE_MANAGER_APPLICATION}]
     })
     .to_string();

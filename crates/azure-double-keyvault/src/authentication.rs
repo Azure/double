@@ -142,11 +142,13 @@ struct Expected<'a> {
 
 fn validate(vault: &KeyVault, call: &Call<'_>, configuration: &Value, now: i64) -> Option<Caller> {
     let audience = vault.audience(call);
+    let cloud = call.origins.cloud();
+    let [key_vault, application] = cloud.accepted_key_vault_audiences();
     // A vault the operator configured names its authority; a vault created through the Resource
     // Manager trusts the sign-in authority Azure Double runs.
     let expected = Expected {
         tenant: Some(configuration["tenant"].as_str()?),
-        audiences: &[&audience, call.origins.cloud().key_vault_app_id],
+        audiences: &[&audience, key_vault, application],
         authority: configuration["authority"]
             .as_str()
             .or_else(|| call.origins.get(Host::Authority))?,

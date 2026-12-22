@@ -5,8 +5,9 @@
 //! The rule tokenizes each tracked Rust file under a crate's `src`, except the cloud profile
 //! crate's, and reads every literal outside a doc comment. A literal breaks the rule when it names
 //! a public cloud host, or a name under one, in any letter case. The hosts are the public
-//! profile's: each Resource Manager audience's and Microsoft Graph's host, the v1.0 issuer host,
-//! and the instance discovery host. The cloud profile crate holds them, so this rule keeps no list.
+//! profile's: each Resource Manager audience's, Microsoft Graph's and Key Vault's host, the v1.0
+//! issuer host, and the instance discovery host. The cloud profile crate holds them, so this rule
+//! keeps no list.
 //!
 //! Test code sets up names of its own, so the rule skips each item under `#[cfg(test)]` and each
 //! module file that a `#[cfg(test)] mod` declaration names. A module file is found from the file
@@ -77,7 +78,7 @@ fn public_hosts() -> Vec<String> {
     let mut hosts: Vec<String> = public
         .resource_manager_audiences
         .iter()
-        .chain([&public.graph_resource_id])
+        .chain([&public.graph_resource_id, &public.key_vault_audience])
         .map(|url| {
             let name = url.strip_prefix("https://").unwrap_or(url);
             name.split(['/', ':']).next().unwrap_or(name).to_owned()
@@ -278,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_literal_that_names_a_public_host_fails() {
-        let text = "fn seed() -> [&'static str; 4] {\n    [\n        \"https://management.azure.com/\",\n        \"HTTPS://Management.Core.Windows.Net\", r#\"graph.microsoft.com.\"#,\n        \"https://x.sts.windows.net/tenant/\",\n    ]\n}\n";
+        let text = "fn seed() -> [&'static str; 5] {\n    [\n        \"https://management.azure.com/\",\n        \"HTTPS://Management.Core.Windows.Net\", r#\"graph.microsoft.com.\"#,\n        \"https://x.sts.windows.net/tenant/\",\n        \"*.Vault.Azure.Net\",\n    ]\n}\n";
 
         assert_eq!(
             messages(&[("crates/a/src/lib.rs", text)]),
@@ -287,6 +288,7 @@ mod tests {
                 message("crates/a/src/lib.rs", 4, "management.core.windows.net"),
                 message("crates/a/src/lib.rs", 4, "graph.microsoft.com"),
                 message("crates/a/src/lib.rs", 5, "sts.windows.net"),
+                message("crates/a/src/lib.rs", 6, "vault.azure.net"),
             ]
         );
     }
