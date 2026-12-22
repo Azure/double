@@ -600,6 +600,68 @@ fn identifiers_that_parse_but_are_not_valid_are_not_printed() {
 }
 
 #[test]
+fn a_step_that_has_not_run_since_supply_takes_its_success_transition() {
+    let state = State::new("fresh");
+    let run = state.run("xi-1");
+    state.record_in(LONG_DEFAULT, "xi-1", "running", "a", &["a"], &[]);
+    patch(&state, "xi-1", |record| {
+        // a passed and routed to z; supply then changed an input, so the walk starts again at a.
+        record["results"][0]["next"] = json!("z");
+        record["transitions"] = json!([{"from": "a", "to": "z", "passed": true, "reused": false}]);
+        record["walk"] = json!(1);
+    });
+    state.attempt(
+        &run,
+        "a",
+        1,
+        Some(2_000_000_000),
+        "2030-01-03T00:00:00.000Z",
+    );
+    let cells = row(&stdout(&state.report(false)), "xi-1");
+    // Nothing has run in the new walk, so a is not known to route to z: a, b and c.
+    assert_eq!(cells[3], "[#>.] 1/3");
+    assert_eq!(cells[4], "a");
+}
+
+/// A workflow that declares a step whose id is not a valid identifier.
+const BAD_ID: &str = r#"
+name: bad-id
+inputs: [scope]
+required_checks: []
+start: "/home/secret-user/step"
+steps:
+  - id: "/home/secret-user/step"
+    kind: command
+    command: [git, hash-object, "{input:scope}"]
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+#[test]
+fn a_declared_step_id_that_is_not_valid_is_not_printed() {
+    let state = State::new("badid");
+    let id = "/home/secret-user/step";
+    state.record_in(BAD_ID, "omicron-1", "running", id, &[], &[]);
+    state.record_in(BAD_ID, "omicron-2", "running", "x", &[], &[]);
+    patch(&state, "omicron-2", |record| {
+        record["pending"] = json!({"step": id, "attempt": 1, "inputs": {}, "reserved": 0});
+    });
+    for json in [false, true] {
+        let text = stdout(&state.report(json));
+        assert!(!text.contains("secret-user"), "{text}");
+    }
+    let table = stdout(&state.report(false));
+    for run in ["omicron-1", "omicron-2"] {
+        let cells = row(&table, run);
+        assert_eq!(cells[4], "-", "{table}");
+        assert!(cells[9].contains("not in the workflow"), "{table}");
+    }
+}
+#[test]
 fn an_unreadable_row_prints_no_value_from_the_bad_record_or_workflow() {
     let state = State::new("badpath");
     state.record("lambda-1", "running", "a", &[], &[]);
