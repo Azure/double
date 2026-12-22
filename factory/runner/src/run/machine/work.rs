@@ -311,11 +311,12 @@ impl Run {
         };
         let submitted = super::evidence::invocation(command, Some(changed))?;
         self.record.invocations.push(submitted);
-        self.complete(id, Some(&bytes), Some(spent), None)
+        self.complete(id, Some(&bytes), Some(spent), None, false)
     }
 
     /// Records how dispatched work ended and checks any output. A `failure`, which names the
-    /// program that failed and what went wrong, skips the check.
+    /// program that failed and what went wrong, skips the check. `stopped` says the runner
+    /// stopped the work at the step's time limit.
     /// Spending the work didn't report counts as its whole reservation. Returns whether the
     /// result passed.
     pub(crate) fn complete(
@@ -324,6 +325,7 @@ impl Run {
         output: Option<&[u8]>,
         spent: Option<u64>,
         failure: Option<(Vec<String>, String)>,
+        stopped: bool,
     ) -> Result<bool, String> {
         let pending = self.dispatched(id)?;
         let output = output
@@ -333,7 +335,7 @@ impl Run {
         // The step's result is the next one recorded. When it completes a called workflow, the
         // call step's result follows it.
         let index = self.record.results.len();
-        self.finish(&pending, output, spent, failure)?;
+        self.finish(&pending, output, spent, failure, stopped)?;
         Ok(self
             .record
             .results

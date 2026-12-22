@@ -204,6 +204,6 @@ impl Run {
             answers: false,
         };
         let output = self.retain_output(&pending, &bytes)?;
-        self.finish(&pending, Some(output), 0, None)
+        self.finish(&pending, Some(output), 0, None, false)
     }
 }

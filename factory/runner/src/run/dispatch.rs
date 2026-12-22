@@ -161,6 +161,7 @@ fn dispatch(
     // Once the program and every process it started were stopped at the limit, nothing more
     // can spend, so the spending it last reported while it worked is what the work spent.
     let spent = charged(&status, &report);
+    let at_limit = matches!(status, Ended::Stopped { .. });
     let failure = match status {
         Ended::Stopped { tree, waits } => Some(stopped(&shown, &order["minutes"], tree, waits)),
         Ended::Exited(status) if !status.success() => Some(format!(
@@ -175,7 +176,7 @@ fn dispatch(
     };
     let bytes = fs::read(&output).ok();
     let failure = failure.map(|detail| (program.to_vec(), detail));
-    let passed = run.complete(&step, bytes.as_deref(), spent, failure)?;
+    let passed = run.complete(&step, bytes.as_deref(), spent, failure, at_limit)?;
     let verdict = if run.record.pending.is_some() {
         "finished, and its check waits for `runner pin`"
     } else if passed {

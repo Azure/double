@@ -16,23 +16,27 @@ use std::{
 
 /// The exit status with which a check says that the step's own work didn't finish, such as an
 /// evaluation whose package run never exited. A step with `retry_unfinished` takes its next
-/// attempt instead of the failure transition; for any other step it is an ordinary failure.
+/// attempt instead of the failure transition, as it does when the runner stopped the work at
+/// its time limit; for any other step either is an ordinary failure.
 const UNFINISHED: i32 = 4;
 
 impl Run {
     /// Settles spending, runs the validation command on the retained output, and takes the
     /// success or failure transition, or the step's next attempt when a step with
-    /// `retry_unfinished` failed only because its work didn't finish. A failure also records a
-    /// repair task. `failure` names the step's own command and what went wrong when that command
-    /// failed. When the check program is no longer the pinned file, the result is kept unchecked
-    /// with the reservation still held, and the run blocks until `runner pin`. Otherwise the
-    /// check starts from the pinned program's file as it was read to compare it with the pin.
+    /// `retry_unfinished` failed only because its work didn't finish: its check exited with
+    /// `UNFINISHED`, or `stopped` says the runner stopped the work at its time limit. A failure
+    /// also records a repair task. `failure` names the step's own command and what went wrong
+    /// when that command failed. When the check program is no longer the pinned file, the
+    /// result is kept unchecked with the reservation still held, and the run blocks until
+    /// `runner pin`. Otherwise the check starts from the pinned program's file as it was read to
+    /// compare it with the pin.
     pub(super) fn finish(
         &mut self,
         pending: &Pending,
         output: Option<String>,
         spent: u64,
         failure: Option<(Vec<String>, String)>,
+        stopped: bool,
     ) -> Result<(), String> {
         let mut held = None;
         if failure.is_none()
@@ -76,7 +80,8 @@ impl Run {
         let asked = failure
             .as_ref()
             .and_then(|_| self.ask_again(pending, code == Some(UNLISTED)));
-        let unfinished = failure.is_some() && step.retry_unfinished && code == Some(UNFINISHED);
+        let unfinished =
+            failure.is_some() && step.retry_unfinished && (stopped || code == Some(UNFINISHED));
         let (next, exhausted, route, holds) = match &asked {
             Some(_) => (pending.step.clone(), None, None, None),
             None if unfinished => (pending.step.clone(), None, None, None),
