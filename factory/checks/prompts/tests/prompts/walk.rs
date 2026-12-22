@@ -694,8 +694,9 @@ pub(crate) fn resumed_run_builds_on_a_verified_factory_update() {
 
 /// The update check takes only full commit IDs. A branch name resolves to wherever the branch
 /// is when the check runs, so a run whose target base is `main` would be compared with the
-/// branch's later tip, which already holds the update: the check refuses it, and a shortened
-/// ID, and passes the same update named by full IDs.
+/// branch's later tip, which already holds the update: the check refuses it, a shortened ID,
+/// and an annotated tag's own ID, which Git peels to the commit it tags, and passes the same
+/// update named by full commit IDs.
 pub(crate) fn target_base_update_takes_only_commit_ids() {
     let walk = Walk::new("walk-update-names", &fixture("references"), &[]);
     let work = walk.tree.work();
@@ -723,6 +724,25 @@ pub(crate) fn target_base_update_takes_only_commit_ids() {
     let shortened = verify(&recorded, &target("short", short));
     shortened.names(&format!(
         "target-base-update: target-base-not-commit: --to: {short}"
+    ));
+    for (tag, commit) in [
+        ("recorded-tag", base.as_str()),
+        ("updated-tag", update.as_str()),
+    ] {
+        let mut args = vec!["-c", "tag.gpgSign=false", "tag", "--annotate"];
+        args.extend([tag, "--message", tag, commit]);
+        git(&work, &args);
+    }
+    let tag_of = |tag: &str| git(&work, &["rev-parse", tag]);
+    let (base_tag, update_tag) = (tag_of("recorded-tag"), tag_of("updated-tag"));
+    assert_ne!(base_tag, base);
+    let tagged_from = verify(&target("tagged-from", &base_tag), &updated);
+    tagged_from.names(&format!(
+        "target-base-update: target-base-not-commit: --from: {base_tag}"
+    ));
+    let tagged_to = verify(&recorded, &target("tagged-to", &update_tag));
+    tagged_to.names(&format!(
+        "target-base-update: target-base-not-commit: --to: {update_tag}"
     ));
     let passed = verify(&recorded, &updated);
     assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
