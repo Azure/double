@@ -746,8 +746,7 @@ fn stopped_in_a_call(state: &State, run: &str, current: &str, pending: bool) {
         record["children"] = json!({"checks": CHECKS, "probes": PROBES});
         if pending {
             record["current"] = json!("build");
-            record["pending"] =
-                json!({"step": current, "attempt": 1, "inputs": {}, "reserved": 0});
+            record["pending"] = json!({"step": current, "attempt": 1, "inputs": {}, "reserved": 0});
         }
     });
 }
