@@ -13,7 +13,9 @@ use azure_double_provider::{
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue};
+use hyper::header::{
+    ALLOW, CONTENT_LENGTH, CONTENT_TYPE, EXPECT, HeaderMap, HeaderValue, USER_AGENT,
+};
 use hyper::{Method, Request, Response, StatusCode};
 
 use super::resource_manager::Dispatcher;
@@ -22,7 +24,7 @@ use super::{Services, assets, manage};
 use crate::cli;
 use crate::faults::FaultName;
 use crate::management::Catalog;
-use crate::requests::{Answerer, Arrival, CORRELATION_ID, Ending, Requests};
+use crate::requests::{self, Answerer, Arrival, CORRELATION_ID, Ending, Requests};
 
 /// How much more of a body over its limit the server reads and discards before the 413. A
 /// client that sends its whole body before it reads the answer then gets the 413; closing the
@@ -80,8 +82,8 @@ impl Served {
         request: Request<Incoming>,
     ) -> Response<Full<Bytes>> {
         let arrival = self.arrival(host, &request);
-        let (response, by) = self.answer(host, request).await;
-        self.answered(arrival, &response, &by);
+        let (response, by, service) = self.answer(host, request).await;
+        self.answered(arrival, &response, &by, service);
         response
     }
 
@@ -102,13 +104,20 @@ impl Served {
             authority::misdirected(target.as_deref()).map(Full::new),
         )
         .await;
-        self.answered(arrival, &response, &Answerer::Misdirected);
+        self.answered(arrival, &response, &Answerer::Misdirected, None);
         response
     }
 
     /// Records the request that arrived as `arrival` as answered by `response`, which `by`
-    /// produced. The log keeps the service time and the answer's correlation ID for the monitor.
-    fn answered(&self, arrival: Arrival, response: &Response<Full<Bytes>>, by: &Answerer) {
+    /// produced in front of or on a route of `service`. The log keeps the service time and the
+    /// answer's correlation ID for the monitor.
+    fn answered(
+        &self,
+        arrival: Arrival,
+        response: &Response<Full<Bytes>>,
+        by: &Answerer,
+        service: Option<&'static str>,
+    ) {
         let correlation_id = response
             .headers()
             .get(CORRELATION_ID)
@@ -118,6 +127,7 @@ impl Served {
             done: self.clock.now(),
             service_time: self.service_clock.now(),
             correlation_id,
+            service,
         };
         self.requests.record(arrival, ending, response.status(), by);
     }
@@ -129,20 +139,46 @@ impl Served {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
             query: request.uri().query().map(str::to_owned),
+            client: request
+                .headers()
+                .get(USER_AGENT)
+                .and_then(|agent| requests::client(agent.as_bytes())),
             at: self.clock.now(),
         }
     }
 
-    /// Answers a request that arrived on the listener for `host`, and says what answered it.
+    /// Sends `intercepted`, an interceptor's answer to `request` on the listener for `host`, with
+    /// what answered it and the service whose route the interceptor stands in front of.
+    async fn intercepted(
+        &self,
+        host: Host,
+        request: Request<Incoming>,
+        mut intercepted: Response<Bytes>,
+    ) -> (Response<Full<Bytes>>, Answerer, Option<&'static str>) {
+        let service = self
+            .dispatcher
+            .routes
+            .service(host, request.method(), request.uri().path());
+        // Reading the body keeps the connection open for the client's retry.
+        discard(request.into_body()).await;
+        let by = intercepted
+            .extensions_mut()
+            .remove::<FaultName>()
+            .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
+        (intercepted.map(Full::new), by, service)
+    }
+
+    /// Answers a request that arrived on the listener for `host`, and says what answered it and
+    /// the service whose route the request matches, if any.
     async fn answer(
         &self,
         host: Host,
         request: Request<Incoming>,
-    ) -> (Response<Full<Bytes>>, Answerer) {
+    ) -> (Response<Full<Bytes>>, Answerer, Option<&'static str>) {
         if host == Host::Portal && manage::is_management(request.uri().path()) {
             let response =
                 manage::respond(&self.dispatcher.catalog, &self.dispatcher.origins, request).await;
-            return (response, Answerer::Management);
+            return (response, Answerer::Management, None);
         }
         let intercepted = self.dispatcher.intercept(
             host,
@@ -150,21 +186,15 @@ impl Served {
             request.uri().path(),
             request.headers(),
         );
-        if let Some(mut intercepted) = intercepted {
-            // Reading the body keeps the connection open for the client's retry.
-            discard(request.into_body()).await;
-            let by = intercepted
-                .extensions_mut()
-                .remove::<FaultName>()
-                .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
-            return (intercepted.map(Full::new), by);
+        if let Some(intercepted) = intercepted {
+            return self.intercepted(host, request, intercepted).await;
         }
         if host == Host::ManagedIdentity
             && request.uri().path() == APP_SERVICE_TOKEN_PATH
             && !carries_secret(request.headers(), self.identity_header.as_deref())
         {
             discard(request.into_body()).await;
-            return (identity_header_refused(), Answerer::IdentityHeader);
+            return (identity_header_refused(), Answerer::IdentityHeader, None);
         }
         if host == Host::ManagedIdentity
             && request.uri().path() == IMDS_TOKEN_PATH
@@ -174,9 +204,9 @@ impl Served {
                 .is_none_or(|value| value.as_bytes() != b"true")
         {
             discard(request.into_body()).await;
-            return (metadata_header_missing(), Answerer::MetadataHeader);
+            return (metadata_header_missing(), Answerer::MetadataHeader, None);
         }
-        let (provider, id, params) =
+        let (provider, service, id, params) =
             match self
                 .dispatcher
                 .routes
@@ -184,16 +214,17 @@ impl Served {
             {
                 Found::Route {
                     provider,
+                    service,
                     id,
                     params,
-                } => (provider, id, params),
+                } => (provider, service, id, params),
                 Found::OtherMethods(methods) => {
                     let response = answer_unread(request, full(method_not_allowed(&methods))).await;
-                    return (response, Answerer::Unrouted);
+                    return (response, Answerer::Unrouted, None);
                 }
                 Found::Nothing if host == Host::Portal => {
                     let (response, by) = self.portal(request.method(), request.uri().path());
-                    return (answer_unread(request, response).await, by);
+                    return (answer_unread(request, response).await, by, None);
                 }
                 Found::Nothing => {
                     let response = full(self.dispatcher.unrouted(
@@ -202,7 +233,7 @@ impl Served {
                         request.uri().path(),
                     ));
                     let response = answer_unread(request, response).await;
-                    return (response, Answerer::Unrouted);
+                    return (response, Answerer::Unrouted, None);
                 }
             };
         let by = Answerer::Route(id);
@@ -211,20 +242,20 @@ impl Served {
         if waits_to_send_too_much(&parts.headers, limit) {
             // Hyper asks for the body only when it is read, so answering now means the client
             // never sends it.
-            return (too_large(), by);
+            return (too_large(), by, service);
         }
         let body = match Limited::new(&mut body, limit).collect().await {
             Ok(collected) => collected.to_bytes(),
             Err(error) if error.is::<LengthLimitError>() => {
                 discard(body).await;
-                return (too_large(), by);
+                return (too_large(), by, service);
             }
             Err(_) => {
                 let response = full(text(
                     StatusCode::BAD_REQUEST,
                     "The request body could not be read.\n",
                 ));
-                return (response, by);
+                return (response, by, service);
             }
         };
         let request = Request::from_parts(parts, body);
@@ -241,7 +272,7 @@ impl Served {
                 "The server is stopping.\n",
             )),
         };
-        (response, by)
+        (response, by, service)
     }
 
     /// Answers a portal request that no provider route matched: the status report or an embedded

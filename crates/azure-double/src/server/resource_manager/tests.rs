@@ -362,7 +362,10 @@ impl Server {
             .start(&["relay"], Handles::new())
             .expect("the relay starts")
             .into_parts();
-        let providers: Vec<Arc<dyn Provider>> = started.into_iter().map(Arc::from).collect();
+        let providers: Vec<Arc<dyn Provider>> = started
+            .into_iter()
+            .map(|(_, provider)| Arc::from(provider))
+            .collect();
         let catalog = Catalog::new(&providers)
             .expect("the relay declares no operations")
             .with_roster(roster);
@@ -417,6 +420,7 @@ impl Server {
                     authorizer,
                     resources,
                     admission,
+                    service_names: Vec::new(),
                 },
                 None,
                 CloudProfile::public(),

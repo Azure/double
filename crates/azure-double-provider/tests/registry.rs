@@ -351,11 +351,22 @@ fn two_providers_serve_one_host_with_disjoint_routes() {
     let running = start(registry, &[]).expect("the routes are disjoint");
 
     let (providers, roster) = running.into_parts();
-    let served: Vec<Vec<&str>> = providers
+    let served: Vec<(&str, Vec<&str>)> = providers
         .iter()
-        .map(|provider| provider.routes().iter().map(|route| route.id).collect())
+        .map(|(service, provider)| {
+            (
+                *service,
+                provider.routes().iter().map(|route| route.id).collect(),
+            )
+        })
         .collect();
-    assert_eq!(served, [vec!["organization"], vec!["sync", "write"]]);
+    assert_eq!(
+        served,
+        [
+            ("graph", vec!["organization"]),
+            ("entra-sync", vec!["sync", "write"])
+        ]
+    );
     assert_eq!(roster.names(), ["graph", "entra-sync"]);
 }
 
