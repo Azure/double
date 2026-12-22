@@ -109,6 +109,13 @@ pub struct CloudProfile {
     pub graph_resource_id: String,
     /// Microsoft Graph's application ID audience.
     pub graph_app_id: &'static str,
+    /// Key Vault's URL audience, which a client asks for without waiting for a vault's challenge:
+    /// `https://vault.azure.net` in the public cloud, as Azure PowerShell's built-in environment
+    /// names it ([`AzureEnvironmentConstants`]), and `https://vault.<suffix>` in Azure Double's own
+    /// cloud.
+    ///
+    /// [`AzureEnvironmentConstants`]: https://github.com/Azure/azure-powershell-common/blob/653d8bf90f56c6a910a430c1bea457fcb1846b41/src/Authentication.Abstractions/AzureEnvironmentConstants.cs#L140
+    pub key_vault_audience: String,
     /// Key Vault's application ID audience.
     pub key_vault_app_id: &'static str,
 }
@@ -132,6 +139,7 @@ impl CloudProfile {
             ],
             graph_resource_id: "https://graph.microsoft.com/".to_owned(),
             graph_app_id: GRAPH_APP_ID,
+            key_vault_audience: "https://vault.azure.net".to_owned(),
             key_vault_app_id: KEY_VAULT_APP_ID,
         }
     }
@@ -161,6 +169,7 @@ impl CloudProfile {
             resource_manager_audiences: vec![format!("https://{}/", name("management"))],
             graph_resource_id: format!("https://{}/", name("graph")),
             graph_app_id: GRAPH_APP_ID,
+            key_vault_audience: format!("https://{}", name("vault")),
             key_vault_app_id: KEY_VAULT_APP_ID,
         })
     }
@@ -216,6 +225,14 @@ impl CloudProfile {
             self.graph_resource_id.trim_end_matches('/'),
             self.graph_app_id,
         ]
+    }
+
+    /// The audiences every vault accepts, whatever its address: Key Vault's URL audience and its
+    /// application ID. A vault also accepts the resource its challenge names, which comes from
+    /// its address.
+    #[must_use]
+    pub fn accepted_key_vault_audiences(&self) -> [&str; 2] {
+        [&self.key_vault_audience, self.key_vault_app_id]
     }
 }
 
@@ -306,6 +323,13 @@ mod tests {
             ["https://management.contoso.localhost/"]
         );
         assert_eq!(own.graph_resource_id, "https://graph.contoso.localhost/");
+        assert_eq!(
+            own.accepted_key_vault_audiences(),
+            [
+                "https://vault.contoso.localhost",
+                "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"
+            ]
+        );
         assert_eq!(own.v1_issuer("t"), "https://sts.contoso.localhost/t/");
         assert_eq!(
             own.default_scope_resource(),
