@@ -16,7 +16,8 @@
 //!   as it accepts it, so no request gets an answer. The acceptance check runs it as the control
 //!   product. Once it listens, it prints the port on standard output; `PORT` 0 takes a free one.
 //!   IPv6 may be off in the namespace, so an address it can't bind is reported on standard
-//!   error, and the mode fails only when it binds neither address.
+//!   error, and the mode fails when it binds neither address, or when `PORT` is 0 and it can't
+//!   get a free port on both that way.
 //! - `hold` sleeps until it is stopped. With no network of its own, it owns the run's network
 //!   namespace while the address setup runs, before the product joins.
 //! - `addresses ADDRESS...` adds each address, a link-local IPv4 address written bare or with a
@@ -49,7 +50,7 @@ const EXTERNAL: [&str; 2] = ["1.1.1.1", "2606:4700:4700::1111"];
 const PAUSE: Duration = Duration::from_millis(500);
 /// The iproute2 program the `addresses` mode runs, installed in the tools image.
 const IP: &str = "/usr/sbin/ip";
-/// How many free ports `control 0` tries before it settles for the addresses it could bind.
+/// How many free ports `control 0` tries before it gives up.
 const PORT_ATTEMPTS: u32 = 16;
 
 #[expect(
@@ -245,7 +246,7 @@ fn control(args: &[String]) -> Result<(), String> {
         return Err("give the product's port".into());
     };
     let port: u16 = port.parse().map_err(|e| format!("{port}: {e}"))?;
-    let (listeners, failures) = listen(port, |address| TcpListener::bind(address));
+    let (listeners, failures) = listen(port, TcpListener::bind);
     for failure in &failures {
         writeln!(io::stderr(), "{failure}").map_err(|e| e.to_string())?;
     }
@@ -266,7 +267,8 @@ fn control(args: &[String]) -> Result<(), String> {
 
 /// Binds `port` on 127.0.0.1 and `::1` with `bind`, and returns the listeners and a message for
 /// each address it couldn't bind. For port 0, `::1` takes the port the system gave 127.0.0.1,
-/// and both start again on another when `::1` has that one in use.
+/// and both start again on another when `::1` has that one in use. It returns no listener when
+/// 127.0.0.1 gets no port, or `::1` still has it in use on the last attempt.
 fn listen(
     port: u16,
     mut bind: impl FnMut(SocketAddr) -> io::Result<TcpListener>,
@@ -294,10 +296,17 @@ fn listen(
                     attempts += 1;
                     continue 'ports;
                 }
-                Err(error) => failures.push(format!(
-                    "no control listener on {address}:{chosen}: {}",
-                    describe(&error)
-                )),
+                Err(error) => {
+                    failures.push(format!(
+                        "no control listener on {address}:{chosen}: {}",
+                        describe(&error)
+                    ));
+                    // A reported port 0 choice must not name a port another process may hold.
+                    if port == 0 && (address.is_ipv4() || error.kind() == io::ErrorKind::AddrInUse)
+                    {
+                        return (Vec::new(), failures);
+                    }
+                }
             }
         }
         return (listeners, failures);
@@ -593,6 +602,38 @@ mod tests {
         assert_eq!(ports.len(), 2);
         assert_eq!(ports[0], ports[1]);
         assert!(refused.is_some_and(|port| port != 0), "{refused:?}");
+    }
+
+    #[test]
+    fn control_gives_up_on_port_0_when_the_second_address_stays_taken() {
+        let mut refused = 0;
+        let (listeners, failures) = listen(0, |address| {
+            if address.is_ipv6() {
+                refused += 1;
+                return Err(in_use());
+            }
+            TcpListener::bind(address)
+        });
+        assert!(listeners.is_empty(), "{listeners:?}");
+        assert_eq!(refused, PORT_ATTEMPTS);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+    }
+
+    #[test]
+    fn control_keeps_127_0_0_1_without_ipv6_or_on_a_fixed_port() {
+        for (port, kind) in [
+            (0, io::ErrorKind::AddrNotAvailable),
+            (8080, io::ErrorKind::AddrInUse),
+        ] {
+            let (listeners, failures) = listen(port, |address| {
+                if address.is_ipv6() {
+                    return Err(io::Error::from(kind));
+                }
+                TcpListener::bind((address.ip(), 0))
+            });
+            assert_eq!(listeners.len(), 1, "port {port}: {failures:?}");
+            assert_eq!(failures.len(), 1, "port {port}: {failures:?}");
+        }
     }
 
     #[test]
