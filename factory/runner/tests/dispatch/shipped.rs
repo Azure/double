@@ -1,5 +1,6 @@
 //! The runner with the shipped `prompts` check: a build that committed its work and returned an
-//! empty scenario list is asked once for the list, and the answer that lists it passes.
+//! empty scenario list is asked once for the list, and the answer that lists it passes. An agent
+//! can check its draft, and a target base with notes after the commit doesn't repeat a step.
 use crate::support::{Scratch, commit_all, head, text};
 use serde_json::{Value, json};
 use std::{
@@ -292,6 +293,85 @@ fn asks_for_the_commit(dispatch: &Value, commit: &str) {
         assert!(text.contains(commit), "{commit} is not in:\n{text}");
         assert!(text.contains("make no new commit"), "{text}");
     }
+}
+
+/// A `target-base` input that names the commit on its first line and goes on with notes for the
+/// agents reaches the shipped check through the production crate step's command. The correct
+/// all-HTTP result passes on the first attempt instead of failing `target-base-unresolved` until
+/// the attempts run out.
+pub(crate) fn target_base_notes_do_not_repeat_the_crate_step() {
+    let scratch = Scratch::new("shipped-target-base");
+    let work = scratch.work.clone();
+    copy_inputs(&work);
+    let step = "build-protocol-crates";
+    let prompts = work.join("factory/prompts");
+    fs::create_dir_all(prompts.join("flow")).unwrap();
+    fs::copy(
+        prompts.join(format!("service-build/{step}.md")),
+        prompts.join(format!("flow/{step}.md")),
+    )
+    .unwrap();
+    let production = fs::read_to_string(work.join("factory/workflows/service-build.yaml")).unwrap();
+    let validation = production
+        .lines()
+        .find(|line| line.contains(&format!("--step, {step},")))
+        .unwrap()
+        .trim();
+    let inputs = production_inputs(&work, step);
+    fs::write(
+        work.join("flow.yaml"),
+        format!(
+            "name: flow
+inputs: {inputs}
+required_checks: [scenarios]
+start: {step}
+steps:
+  - id: {step}
+    kind: agent
+    agent: Rowan
+    inputs: {inputs}
+    output_schema: result.schema.json
+    {validation}
+    checks: [scenarios]
+    transitions: {{ success: complete, failure: {step} }}
+    limits: {{ attempts: 3, minutes: 5, spending: 5 }}
+    after_interruption: {{ mode: rerun }}
+"
+        ),
+    )
+    .unwrap();
+    let base = commit_all(&work, "Base");
+
+    let fixtures = repo().join("factory/fixtures/prompts/service-build/returned");
+    let target = scratch.root.join("target-base.md");
+    fs::write(
+        &target,
+        format!("{base}\n\n# Target base\n\nStart from the commit above.\n"),
+    )
+    .unwrap();
+    let given = [
+        ("discover-behavior", fixtures.join("discover-behavior.json")),
+        ("select-scope", fixtures.join("select-scope.json")),
+        ("target-base", target),
+    ];
+    let binary = prompts_binary();
+    scratch.use_checks(binary.parent().unwrap());
+    let output = json!({ "base": base, "commit": base, "crates": [] }).to_string();
+    let answer = json!({ "output": output, "spent": 1 });
+    scratch.answers(&json!({ step: [answer, answer, answer] }));
+    let mut args = ["--workflow", "flow.yaml", "--budget", "20"]
+        .map(String::from)
+        .to_vec();
+    for (name, file) in &given {
+        args.extend(["--input".to_owned(), format!("{name}={}", file.display())]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = scratch.launch("shipped-target-base", &args);
+    let shown = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+
+    let status = scratch.status("shipped-target-base");
+    assert_eq!(status["status"], "complete", "{status}\n{shown}");
+    assert_eq!(scratch.dispatched_steps(), [step]);
 }
 
 /// The scenarios step's production validation and prompt in a one-step flow.
