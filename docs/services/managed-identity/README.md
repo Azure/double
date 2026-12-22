@@ -108,22 +108,23 @@ The Portal's [Management page](../../portal.md#management) exposes the same decl
 If assignment fails, check that the tenant is imported and that each assigned object has `servicePrincipalType` set to `ManagedIdentity`. An IMDS request requires `Metadata: true`; an App Service request requires the configured `X-IDENTITY-HEADER`. The listener checks these before token acquisition. Use the [request log](../../management.md#request-log) to distinguish `metadata-header` or `identity-header` rejection from `route:imds-token` or `route:app-service-token` handling. No token is printed in these demonstrations.
 
 ## Differences from Azure
-- `assignment-replacement-validation-and-concurrency`: The scenario remains open. The fixed client programs do not check assignment readback, invalid documents or stale If-Match rejection, and discovery identifies no selected released-client sender for these management operations.
-- `imds-wire-response-and-time-fields`: The scenario remains open. Discovery leaves the complete wire-field requirements and timing equalities unsettled; the fixed suite does not assert them.
-- `imds-without-assignment`: The scenario remains open and has no fixed released-client case. The requested local HTTP 400 response is restored and checked by Rust integration tests; that does not establish this scenario's Azure parity or released-client coverage.
-- `imds-unmatched-client-id`: The scenario remains open. Discovery does not settle exact Azure responses across unmatched assignment conditions, and no fixed client test asserts this negative case.
-- `app-service-exact-header-rejection`: The scenario remains open. The fixed clients assert a 4xx status, not exactly 401; discovery also records an Azure exact-status evidence gap.
-- `dotnet-imds-object-id`: The scenario remains open because the unchanged fixed suite cannot send this selector form.
-- `dotnet-imds-resource-id`: The scenario remains open. Discovery does not establish the requested alternativeNames matching rule, and the fixed suite cannot send this form.
-- `dotnet-app-service-client-id`: The scenario remains open because no permitted fixed test sends the App Service client-ID form.
-- `dotnet-app-service-object-id`: The scenario remains open because the unchanged fixed programs cannot send this selector form.
-- `dotnet-app-service-resource-id`: The scenario remains open. Discovery establishes mi_res_id serialization but not the requested matching rule, and no fixed test covers the form.
-- `python-imds-object-id`: The scenario remains open because no permitted fixed test sends this selector form.
-- `python-imds-resource-id`: The scenario remains open. The requested matching rule lacks evidence, and no permitted fixed test sends this form.
-- `python-app-service-client-id`: The scenario remains open because the unchanged fixed suite cannot send this App Service form.
-- `python-app-service-object-id`: The scenario remains open because no permitted fixed test sends this selector form.
-- `python-app-service-resource-id`: The scenario remains open. Discovery establishes mi_res_id serialization but leaves the matching algorithm unproven, and no fixed test covers the form.
-- "record-graph-gap": the emulator's coverage report records Graph acceptance as Unknown; use the validated Key Vault case rather than infer Graph acceptance.
+
+- `assignment-replacement-validation-and-concurrency`: seed and read host configuration through the local management API, as above. The accepted client cases do not establish invalid-document or stale-version rejection; do not infer those guarantees from successful setup.
+- `imds-wire-response-and-time-fields`: the accepted cases establish token acquisition and validation, rather than exact equality of every response time field. Keep service and validator clocks aligned.
+- `imds-without-assignment`: a header-valid request without host configuration gets local HTTP 400 with string `error` and `error_description` fields. The released-client negative scenario is not established; configure the host before acquiring a token.
+- `imds-unmatched-client-id`: use a client ID from an assigned user identity. The accepted cases do not establish the Azure error for an unmatched selector.
+- `app-service-exact-header-rejection`: wrong-header requests fail with a client-visible 4xx response. The accepted cases do not establish exactly HTTP 401 as Azure behavior.
+- `dotnet-imds-object-id`: use the tested IMDS client-ID selection instead; object-ID selection has no accepted case.
+- `dotnet-imds-resource-id`: use the tested IMDS client-ID selection instead; resource-ID matching has no accepted case.
+- `dotnet-app-service-client-id`: use the tested system-assigned App Service form, or IMDS for client-ID selection; this App Service form has no accepted case.
+- `dotnet-app-service-object-id`: use the tested system-assigned App Service form instead; object-ID selection has no accepted case.
+- `dotnet-app-service-resource-id`: use the tested system-assigned App Service form instead; resource-ID matching has no accepted case.
+- `python-imds-object-id`: use the tested IMDS client-ID selection instead; object-ID selection has no accepted case.
+- `python-imds-resource-id`: use the tested IMDS client-ID selection instead; resource-ID matching has no accepted case.
+- `python-app-service-client-id`: use the tested system-assigned App Service form, or IMDS for client-ID selection; this App Service form has no accepted case.
+- `python-app-service-object-id`: use the tested system-assigned App Service form instead; object-ID selection has no accepted case.
+- `python-app-service-resource-id`: use the tested system-assigned App Service form instead; resource-ID matching has no accepted case.
+- "record-graph-gap": the coverage report records Graph acceptance as Unknown; use the validated Key Vault case rather than infer Graph acceptance.
 - "graph-acceptance-unknown": no Graph acceptance result is established by these client cases.
 - "no-graph-host-check-relaxation": the examples keep the client's host checks unchanged instead of adding allowed-host overrides in application code.
 - "Microsoft Graph accepts a managed identity token and restricts an identity without application roles to its own service principal.": the selected tests do not establish this behavior; use the coverage of [Microsoft Graph](../graph/README.md) separately.
