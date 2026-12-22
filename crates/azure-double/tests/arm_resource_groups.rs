@@ -1677,45 +1677,115 @@ mod publish {
         );
     }
 
+    /// A scope that runs its armed step once, when a write asks its scopes about a resource whose
+    /// admission is `confirmed` or not, as the field says. Registered before the resource groups,
+    /// it pauses before they answer; registered after them, once they have answered.
+    struct Asked {
+        confirmed: bool,
+    }
+
+    impl Scopes for Asked {
+        fn refuse_write(&self, _path: &str, _resources: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn confirm(
+            &self,
+            _path: &str,
+            admission: &Admission,
+            _resources: &Resources,
+        ) -> Result<(), Response> {
+            if admission.confirmed == self.confirmed {
+                pause();
+            }
+            Ok(())
+        }
+    }
+
     /// A vault `PUT` is let publish before the group's delete starts, and the delete starts while
-    /// it pauses. Service time then reaches the delete's end, and the write goes on before any
-    /// poll. The write's check after it publishes is the first request to see the end, and it
-    /// settles the delete with the rule a poll applies: the write hasn't confirmed its vault, so
-    /// the vault doesn't count, and the group is deleted. The `PUT` is the gateway's `404`, the
-    /// poll that follows is `200`, and the vault isn't readable: the same results as when the
-    /// poll comes first.
+    /// it pauses. Service time then reaches the delete's end, with no poll, at one of three
+    /// points: before the write's check after it publishes; after the group answered that check
+    /// and before the write confirms its vault; or after the write confirmed its vault and before
+    /// the group hears it. The write's next check is then the first request to see the end, and
+    /// it settles the delete with the rule a poll applies: the group hadn't heard the write
+    /// confirm its vault before the end, so the vault doesn't count, and the group is deleted.
+    /// The `PUT` is the gateway's `404`, the poll that follows is `200`, and the vault is never
+    /// readable: the same results as when the poll comes first.
     #[test]
     fn a_write_that_reaches_the_delete_end_before_any_poll_settles_it_as_a_poll_would() {
-        let instance = Instance::new();
-        assert_eq!(
-            instance.group("group-create", Method::PUT).status(),
-            StatusCode::CREATED
-        );
-        instance.resources.govern("zz-pause", Arc::new(Publishing));
-        let started = Rc::new(Cell::new(None));
-        let (during, seen) = (Arc::clone(&instance), Rc::clone(&started));
-        arm(move || {
-            let deleted = during.group("group-delete", Method::DELETE);
-            assert_eq!(deleted.status(), StatusCode::ACCEPTED);
-            during.past_the_delete();
-            seen.set(Some(location(&deleted)));
-        });
+        let cases = [
+            ("before the write's check after the publish", None),
+            (
+                "after the group's answer, before the write confirms",
+                Some(("zz-asked", false)),
+            ),
+            (
+                "after the write confirmed, before the group hears it",
+                Some(("aa-asked", true)),
+            ),
+        ];
+        for (case, second) in cases {
+            let instance = Instance::new();
+            assert_eq!(
+                instance.group("group-create", Method::PUT).status(),
+                StatusCode::CREATED
+            );
+            instance.resources.govern("zz-pause", Arc::new(Publishing));
+            if let Some((name, confirmed)) = second {
+                instance
+                    .resources
+                    .govern(name, Arc::new(Asked { confirmed }));
+            }
+            let started = Rc::new(Cell::new(None));
+            let read = Rc::new(Cell::new(None));
+            let (during, seen, reads) =
+                (Arc::clone(&instance), Rc::clone(&started), Rc::clone(&read));
+            arm(move || {
+                let deleted = during.group("group-delete", Method::DELETE);
+                assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+                seen.set(Some(location(&deleted)));
+                if second.is_none() {
+                    during.past_the_delete();
+                    return;
+                }
+                // The next pause is the write's second one, where service time reaches the end.
+                let later = Arc::clone(&during);
+                arm(move || {
+                    reads.set(Some(later.vault("vault-get", Method::GET).status()));
+                    later.past_the_delete();
+                });
+            });
 
-        let put = instance.vault("vault-create-or-update", Method::PUT);
-        let link = started
-            .take()
-            .expect("the delete started while the write paused");
-        assert_group_not_found(&put);
-        assert_eq!(instance.poll(&link).status(), StatusCode::OK);
-        assert_eq!(
-            instance.vault("vault-get", Method::GET).status(),
-            StatusCode::NOT_FOUND,
-            "no vault outlives the delete"
-        );
-        assert_eq!(
-            instance.group("group-get", Method::GET).status(),
-            StatusCode::NOT_FOUND
-        );
+            let put = instance.vault("vault-create-or-update", Method::PUT);
+            let link = started
+                .take()
+                .expect("the delete started while the write paused");
+            assert_eq!(
+                put.status(),
+                StatusCode::NOT_FOUND,
+                "{case}: {:?}",
+                String::from_utf8_lossy(put.body())
+            );
+            assert_group_not_found(&put);
+            if second.is_some() {
+                assert_eq!(
+                    read.take(),
+                    Some(StatusCode::NOT_FOUND),
+                    "{case}: the vault isn't readable before the group hears it confirmed"
+                );
+            }
+            assert_eq!(instance.poll(&link).status(), StatusCode::OK, "{case}");
+            assert_eq!(
+                instance.vault("vault-get", Method::GET).status(),
+                StatusCode::NOT_FOUND,
+                "{case}: no vault outlives the delete"
+            );
+            assert_eq!(
+                instance.group("group-get", Method::GET).status(),
+                StatusCode::NOT_FOUND,
+                "{case}"
+            );
+        }
     }
 
     /// Writer A's vault `PUT` is admitted under group `g`, which is then deleted and created

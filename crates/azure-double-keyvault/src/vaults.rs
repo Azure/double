@@ -58,8 +58,8 @@ pub(crate) struct Vault {
     settings: Value,
     /// The vault that serves the vault's secrets at its `vaultUri`.
     child: Arc<KeyVault>,
-    /// The incarnation of the group that admitted the write that published the vault, and
-    /// whether the write confirmed it.
+    /// The incarnation of the group that admitted the write that published the vault, which
+    /// write it was, and whether the write confirmed it.
     admission: Admission,
 }
 

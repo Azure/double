@@ -16,7 +16,8 @@
 //! resource to the incarnation of the scope that admitted it (an [`Admission`]), asks the scope
 //! again after the publish, marks the resource confirmed, and asks once more. A scope whose
 //! incarnation is gone by then refuses the write, and the provider takes the resource back. Only
-//! a confirmed resource is readable, and only while the incarnation that admitted it lives. A
+//! a confirmed resource is readable, and only while the incarnation that admitted it lives; a
+//! scope may also hide it until the last question tells the scope that the write confirmed it. A
 //! scope's delete doesn't wait for writes in it.
 //!
 //! [`group_of`] and [`is_under`] read a group's identity from a path or a resource ID in one way
@@ -25,6 +26,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use azure_double_state::{Precondition, Store};
 
@@ -34,7 +36,8 @@ use crate::registry::Handle;
 /// The instance's one index of resource holders, which the platform supplies.
 pub const RESOURCES: Handle<Resources> = Handle::new("platform.resources");
 
-/// Which incarnation of its scope admitted a write, and whether the write has confirmed it.
+/// Which incarnation of its scope admitted a write, which write it is, and whether the write has
+/// confirmed it.
 ///
 /// A provider stores it with the resource it publishes through [`Resources::commit`], and passes it
 /// back in [`Holdings::under`] and [`Resources::reachable`].
@@ -44,22 +47,29 @@ pub struct Admission {
     /// or `None` when no registered scope keeps one for the resource. An incarnation is never
     /// reused: a scope deleted and created again with the same name is another incarnation.
     pub incarnation: Option<u64>,
+    /// The number the index's [`Resources::commit`] gives the write, never reused, so a scope
+    /// can tell the writes in it apart. `0` is a resource that no commit wrote.
+    pub write: u64,
     /// Whether the write asked its scope again after it published, and the scope kept it.
     pub confirmed: bool,
 }
 
 impl Admission {
     /// This admission for a write that replaces `previous`, the admission of the resource it
-    /// overwrites, if any. A write that updates a confirmed resource of the same incarnation is
-    /// confirmed from the start: the resource already counted as held, and stays readable while
-    /// the update publishes.
+    /// overwrites, if any. A write that updates a confirmed resource of the same incarnation
+    /// keeps that resource's admission, confirmed and with the number of the write that confirmed
+    /// it: the resource already counted as held, and stays readable while the update publishes.
+    /// Any other write is unconfirmed.
     #[must_use]
     pub fn replacing(self, previous: Option<&Self>) -> Self {
-        Self {
-            confirmed: previous.is_some_and(|previous| {
-                previous.confirmed && previous.incarnation == self.incarnation
-            }),
-            ..self
+        match previous {
+            Some(previous) if previous.confirmed && previous.incarnation == self.incarnation => {
+                *previous
+            }
+            _ => Self {
+                confirmed: false,
+                ..self
+            },
         }
     }
 }
@@ -97,7 +107,8 @@ pub trait Scopes: Send + Sync {
     /// The answer to a write that has published the resource at the request path `path` under
     /// `admission`, when the incarnation that admitted it is gone by now, so the write must take
     /// the resource back. [`Resources::commit`] asks this before and after it marks the resource
-    /// confirmed.
+    /// confirmed, with the same [`Admission::write`] both times, so a scope can note the write
+    /// at the first question and learn at the second that it confirmed the resource.
     ///
     /// # Errors
     ///
@@ -152,6 +163,8 @@ pub trait Scopes: Send + Sync {
 pub struct Resources {
     holders: Arc<Store<Arc<dyn Holdings>>>,
     scopes: Arc<Store<Arc<dyn Scopes>>>,
+    /// The number of the last write [`Resources::commit`] started.
+    writes: Arc<AtomicU64>,
 }
 
 impl fmt::Debug for Resources {
@@ -171,6 +184,7 @@ impl fmt::Debug for Resources {
         f.debug_struct("Resources")
             .field("holders", &names)
             .field("scopes", &scopes)
+            .field("writes", &self.writes)
             .finish()
     }
 }
@@ -220,18 +234,21 @@ impl Resources {
     ///
     /// 1. Every registered [`Scopes`] is asked with [`Scopes::enter`]. A scope that is being
     ///    deleted or is gone refuses the write, and nothing is published. The incarnation it
-    ///    returns is the write's [`Admission`].
+    ///    returns, with a new [`Admission::write`] number, is the write's [`Admission`].
     /// 2. `publish` writes the resource with that admission, unconfirmed unless
     ///    [`Admission::replacing`] carries the confirmation of the resource it updates. Nobody
     ///    reads an unconfirmed resource, and a scope's delete doesn't count it when it finishes.
     /// 3. Every scope is asked with [`Scopes::confirm`]. A scope whose admitting incarnation is
     ///    gone by now refuses the write: `retract` takes back what `publish` wrote, and the
     ///    refusal is returned. A delete that reached its end before this ask finished without the
-    ///    resource, and this ask records that.
+    ///    resource, and this ask records that. A scope that keeps the write notes it as
+    ///    unconfirmed.
     /// 4. `seal` marks the resource confirmed, on exactly the version `publish` wrote, and
-    ///    returns what it wrote. From here a delete that finishes counts the resource.
-    /// 5. Every scope is asked again. A delete that finished between 3 and 4 without the
-    ///    resource refuses it here, and `retract` takes back what `seal` wrote.
+    ///    returns what it wrote.
+    /// 5. Every scope is asked again, with the admission confirmed. A scope that noted the write
+    ///    counts the resource from here. A delete that reached its end before this ask finished
+    ///    without the resource, even if `seal` marked it before the end; the scope refuses it
+    ///    here, and `retract` takes back what `seal` wrote.
     ///
     /// # Errors
     ///
@@ -244,7 +261,10 @@ impl Resources {
         retract: impl Fn(&T),
     ) -> Result<T, Response> {
         let scopes = self.scopes.snapshot();
-        let mut admission = Admission::default();
+        let mut admission = Admission {
+            write: self.writes.fetch_add(1, Ordering::Relaxed) + 1,
+            ..Admission::default()
+        };
         for (_, scope) in scopes.iter() {
             if let Some(incarnation) = scope.value.enter(path, self)? {
                 admission.incarnation = Some(incarnation);
