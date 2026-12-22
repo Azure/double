@@ -154,9 +154,12 @@ impl Play<'_> {
             let plain = Path::new(file)
                 .components()
                 .all(|part| matches!(part, Component::Normal(_)));
-            if !plain || file.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            if !plain
+                || file.contains('\\')
+                || file.split('/').any(|part| matches!(part, "" | "." | ".."))
+            {
                 return Err(format!(
-                    "cannot write `{file}`: name it below the run's folder without empty, `.`, or `..` parts"
+                    "cannot write `{file}`: name it below the run's folder without empty, `.`, or `..` parts or backslashes"
                 ));
             }
             let path = folder.join(file);
