@@ -13,6 +13,7 @@ use serde_json::json;
 mod agent;
 mod commits;
 mod declaration;
+mod evidence;
 mod extensions;
 mod git;
 mod projects;
@@ -91,11 +92,13 @@ impl DevOps {
             "devops.locations" => protocol::locations(false),
             "devops.coreLocations" => protocol::locations(true),
             "devops.gitLocations" => protocol::git_locations(),
+            "devops.policyLocations" => protocol::policy_locations(),
             "devops.pullRequest.byId" => self.scenarios.by_id(call),
+            "devops.evaluations.list" => self.scenarios.evaluations(call),
             "devops.resourceAreas" => json_response(
                 StatusCode::OK,
                 &json!({
-                    "count": 2,
+                    "count": 3,
                     "value": [{
                         "id": "79134c72-4a58-4b42-976c-04e7115f32bf",
                         "name": "core",
@@ -103,6 +106,10 @@ impl DevOps {
                     }, {
                         "id": "4e080c62-fa21-4fbc-8fef-2a10a2b38049",
                         "name": "git",
+                        "locationUrl": organization_url(call),
+                    }, {
+                        "id": "fb13a388-40dd-4a04-b530-013a739c72ef",
+                        "name": "policy",
                         "locationUrl": organization_url(call),
                     }],
                 }),
@@ -129,6 +136,8 @@ impl DevOps {
                 _ => self.scenarios.list(call),
             },
             "devops.pullRequest.get"
+            | "devops.statuses.list"
+            | "devops.iterations.list"
             | "devops.threads.get"
             | "devops.threads.create"
             | "devops.reviewers.reset"
@@ -161,6 +170,7 @@ impl Provider for DevOps {
                 "/{organization}/_apis/core",
             ),
             ("devops.gitLocations", Method::OPTIONS, "/{organization}/_apis/git"),
+            ("devops.policyLocations", Method::OPTIONS, "/{organization}/_apis/policy"),
             (
                 "devops.resourceAreas",
                 Method::GET,
@@ -189,6 +199,11 @@ impl Provider for DevOps {
             ("devops.pullRequest.get", Method::GET,
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
             ("devops.pullRequest.byId", Method::GET, "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}"),
+            ("devops.statuses.list", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"),
+            ("devops.iterations.list", Method::GET,
+                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations"),
+            ("devops.evaluations.list", Method::GET, "/{organization}/{projectId}/_apis/policy/evaluations"),
             ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
             ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
             ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),

@@ -9,6 +9,7 @@ use azure_double_state::{Precondition, PutRefused, Store, Version};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::evidence::{self, Evidence};
 use crate::git::Repository as GitRepository;
 use crate::projects::Projects;
 use crate::protocol::{
@@ -101,6 +102,8 @@ struct Scenario {
     project: Value,
     actor: Value,
     pull_request: Value,
+    /// The imported fixture's evidence, or none for a pull request created through the API.
+    evidence: Option<Evidence>,
     threads: Vec<Value>,
     notifications: Vec<Value>,
 }
@@ -111,6 +114,12 @@ struct Input {
     actor: Identity,
     repository: Repository,
     pull_request: PullRequest,
+    #[serde(default)]
+    iterations: Vec<evidence::Iteration>,
+    #[serde(default)]
+    statuses: Vec<evidence::Status>,
+    #[serde(default)]
+    policy_evaluations: Vec<evidence::Evaluation>,
 }
 
 #[derive(Deserialize)]
@@ -193,6 +202,12 @@ impl Scenarios {
                 ManagementError::invalid_input(format!("Invalid local PR fixture: {why}"))
             })?;
         check_input(&input)?;
+        let evidence = Evidence::new(
+            &input.iterations,
+            &input.statuses,
+            &input.policy_evaluations,
+            (project_id, input.pull_request.id),
+        )?;
         let repository_id = &input.repository.id;
         let pr = &input.pull_request;
         let key = key(organization, project_id, repository_id, &pr.id.to_string());
@@ -224,11 +239,14 @@ impl Scenarios {
                 "sourceRefName": pr.source_ref_name, "targetRefName": pr.target_ref_name,
                 "createdBy": actor, "reviewers": reviewers,
             }),
+            evidence: Some(evidence),
             threads: Vec::new(),
             notifications: Vec::new(),
         };
         let unchanged = self.store.get(&key).filter(|item| {
-            item.value.actor == scenario.actor && item.value.pull_request == scenario.pull_request
+            item.value.actor == scenario.actor
+                && item.value.pull_request == scenario.pull_request
+                && item.value.evidence == scenario.evidence
         });
         let version = match unchanged {
             Some(item) => item.version,
@@ -282,16 +300,28 @@ impl Scenarios {
             ManagementError::not_found("No local PR fixture exists at these IDs.")
         })?;
         let pr = &current.value.pull_request;
+        let mut scenario = json!({
+            "actor": current.value.actor,
+            "repository": { "id": pr["repository"]["id"], "name": pr["repository"]["name"] },
+            "pullRequest": {
+                "pullRequestId": pr["pullRequestId"], "title": pr["title"], "status": pr["status"],
+                "sourceRefName": pr["sourceRefName"], "targetRefName": pr["targetRefName"],
+                "reviewers": pr["reviewers"],
+            },
+        });
+        if let Some(Value::Object(evidence)) =
+            current.value.evidence.as_ref().and_then(Evidence::export)
+        {
+            scenario
+                .as_object_mut()
+                .expect("a fixture is an object")
+                .extend(evidence);
+        }
         Ok(Reply::Item(Record {
-            fields: json!({ "scenario": {
-                "actor": current.value.actor,
-                "repository": { "id": pr["repository"]["id"], "name": pr["repository"]["name"] },
-                "pullRequest": {
-                    "pullRequestId": pr["pullRequestId"], "title": pr["title"], "status": pr["status"],
-                    "sourceRefName": pr["sourceRefName"], "targetRefName": pr["targetRefName"],
-                    "reviewers": pr["reviewers"],
-                },
-            } }).as_object().expect("a record is an object").clone(),
+            fields: json!({ "scenario": scenario })
+                .as_object()
+                .expect("a record is an object")
+                .clone(),
             version: Some(current.version.get()),
         }))
     }
@@ -336,6 +366,7 @@ impl Scenarios {
                 project: repository.metadata["project"].clone(),
                 actor: pull_request["createdBy"].clone(),
                 pull_request: pull_request.clone(),
+                evidence: None,
                 threads: Vec::new(),
                 notifications: Vec::new(),
             };
@@ -431,6 +462,49 @@ impl Scenarios {
         }
     }
 
+    /// Lists the seeded policy evaluations on one pull request artifact in the project.
+    pub(crate) fn evaluations(&self, call: &Call<'_>) -> Response {
+        let artifact = match decoded_query(call, "artifactId") {
+            Ok(Some(artifact)) => artifact,
+            Ok(None) => {
+                return unsupported("Policy evaluations are listed only for an artifactId.");
+            }
+            Err(response) => return response,
+        };
+        let include_not_applicable = match decoded_query(call, "includeNotApplicable") {
+            Ok(None) => false,
+            Ok(Some(text)) if text == "false" => false,
+            Ok(Some(text)) if text == "true" => true,
+            Ok(Some(_)) => return unsupported("includeNotApplicable must be true or false."),
+            Err(response) => return response,
+        };
+        let project = call.param("projectId").expect("the route captures project");
+        let snapshot = self.store.snapshot();
+        let mut matches = snapshot.iter().filter(|(_key, item)| {
+            let number = &item.value.pull_request["pullRequestId"];
+            in_project(&item.value, call)
+                && artifact == format!("vstfs:///CodeReview/CodeReviewId/{project}/{number}")
+        });
+        let values: Vec<&Value> = match (matches.next(), matches.next()) {
+            (Some((_key, item)), None) => item
+                .value
+                .evidence
+                .iter()
+                .flat_map(|evidence| evidence.evaluations(&artifact, include_not_applicable))
+                .collect(),
+            (None, _) => Vec::new(),
+            (Some(_), Some(_)) => {
+                return unsupported(
+                    "More than one local pull request in the project has this artifact's ID, because pull requests created through the API are numbered within their repository.",
+                );
+            }
+        };
+        json_response(
+            StatusCode::OK,
+            &json!({ "count": values.len(), "value": values }),
+        )
+    }
+
     pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
@@ -439,6 +513,25 @@ impl Scenarios {
             };
             if call.route == "devops.pullRequest.get" {
                 return json_response(StatusCode::OK, &current.value.pull_request);
+            }
+            if call.route == "devops.statuses.list" {
+                let statuses = current.value.evidence.as_ref();
+                return collection(statuses.map_or(&[], |evidence| &evidence.statuses));
+            }
+            if call.route == "devops.iterations.list" {
+                let Some(evidence) = &current.value.evidence else {
+                    return unsupported(
+                        "Iterations are listed only for imported pull requests, and this one was created through the API.",
+                    );
+                };
+                return match decoded_query(call, "includeCommits") {
+                    Ok(None) => collection(&evidence.iterations),
+                    Ok(Some(include)) if include == "false" => collection(&evidence.iterations),
+                    Ok(Some(_)) => unsupported(
+                        "Iteration commits are outside this scenario. Send includeCommits=false.",
+                    ),
+                    Err(response) => response,
+                };
             }
             if call.route == "devops.threads.get" {
                 return json_response(
@@ -629,6 +722,13 @@ fn not_found() -> Response {
         StatusCode::NOT_FOUND,
         "PullRequestNotFound",
         "No imported pull request exists at this organization, project, repository and PR ID.",
+    )
+}
+
+fn collection(values: &[Value]) -> Response {
+    json_response(
+        StatusCode::OK,
+        &json!({ "count": values.len(), "value": values }),
     )
 }
 

@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import net from "node:net";
+import { test } from "node:test";
+import sdk from "azure-devops-node-api";
+import { GitStatusState } from "azure-devops-node-api/interfaces/GitInterfaces.js";
+import { PolicyEvaluationStatus } from "azure-devops-node-api/interfaces/PolicyInterfaces.js";
+import { client, createProject, createReviewWorkflow, marker, start } from "./scenario-client.js";
+
+const repository = "10000000-0000-4000-8000-000000000001";
+const approved = "30000000-0000-4000-8000-000000000001";
+const skipped = "30000000-0000-4000-8000-000000000002";
+const first = "1".repeat(40);
+const second = "2".repeat(40);
+const context = { name: "build", genre: "ci" };
+const name = "Review Sandbox";
+
+const evidence = {
+  iterations: [
+    { id: 1, sourceRefCommit: { commitId: first } },
+    { id: 2, sourceRefCommit: { commitId: second } },
+  ],
+  statuses: [
+    { iterationId: 1, state: "succeeded", context },
+    { iterationId: 2, state: "pending", context },
+  ],
+  policyEvaluations: [
+    { evaluationId: approved, status: "approved" },
+    { evaluationId: skipped, status: "notApplicable" },
+  ],
+};
+
+const scenario = (seeded = evidence, pullRequestId = 101) => ({
+  actor: { id: "author-one", displayName: "Avery Author" },
+  repository: { id: repository, name: "evidence-demo" },
+  pullRequest: {
+    pullRequestId, title: `Change ${pullRequestId}`, status: "active", targetRefName: "refs/heads/main",
+    sourceRefName: "refs/heads/topic", reviewers: [],
+  },
+  ...seeded,
+});
+
+async function setup(t, pullRequestId = 101) {
+  const { devOps, portal } = await start(t);
+  const api = client(devOps);
+  const project = await createProject(await api.getCoreApi(), name);
+  const management = `api/management/devops/scenarios/fabrikam/${project}`;
+  const load = document => fetch(new URL(management, portal), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scenario: document }),
+  });
+  const response = await load(scenario(evidence, pullRequestId));
+  assert.equal(response.status, 200, await response.text());
+  const exported = async () => (await fetch(new URL(`${management}/${repository}/101`, portal))).json();
+  const artifact = `vstfs:///CodeReview/CodeReviewId/${project}/${pullRequestId}`;
+  return { devOps, api, project, load, exported, artifact };
+}
+
+const connect = (devOps, handler) =>
+  new sdk.WebApi(new URL("fabrikam/", devOps).href, handler, { allowRedirects: false, socketTimeout: 5000 });
+const passwords = () => [sdk.getPersonalAccessTokenHandler(marker), sdk.getBasicHandler("dev", marker)];
+
+// Reads name the project, as a caller of the released client does.
+async function checkGitEvidence(git) {
+  const iterations = await git.getPullRequestIterations(repository, 101, name, false);
+  assert.deepEqual(iterations.map(({ id, sourceRefCommit }) => [id, sourceRefCommit.commitId]), [[1, first], [2, second]]);
+  const statuses = await git.getPullRequestStatuses(repository, 101, name);
+  assert.deepEqual(
+    statuses.map(({ id, iterationId, state, context }) => [id, iterationId, state, context]),
+    [[1, 1, GitStatusState.Succeeded, context], [2, 2, GitStatusState.Pending, context]],
+  );
+  return { iterations, statuses };
+}
+
+test("the released client tells the current check from a stale one", { timeout: 30000 }, async t => {
+  const { api } = await setup(t);
+  const git = await api.getGitApi();
+  const { iterations, statuses } = await checkGitEvidence(git);
+  const current = Math.max(...iterations.map(({ id }) => id));
+  assert.deepEqual(statuses.filter(status => status.iterationId === current).map(({ state }) => state), [GitStatusState.Pending]);
+  await assert.rejects(git.getPullRequestIterations(repository, 101, name, true), { statusCode: 501 });
+});
+
+test("evidence reads take the marker as a Basic password", { timeout: 30000 }, async t => {
+  const { devOps, artifact } = await setup(t);
+  for (const handler of passwords()) {
+    const api = connect(devOps, handler);
+    await checkGitEvidence(await api.getGitApi());
+    const records = await (await api.getPolicyApi()).getPolicyEvaluations(name, artifact);
+    assert.deepEqual(records.map(record => record.evaluationId), [approved]);
+  }
+});
+
+test("evidence reads send traffic to the loopback listener only", { timeout: 30000 }, async t => {
+  const { devOps, artifact } = await setup(t);
+  const hosts = new Set();
+  const socketConnect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function (...args) {
+    const [target] = Array.isArray(args[0]) ? args[0] : args;
+    hosts.add(typeof target === "object" ? target.host ?? target.path : args[1]);
+    return socketConnect.apply(this, args);
+  };
+  t.after(() => { net.Socket.prototype.connect = socketConnect; });
+  const api = client(devOps);
+  await checkGitEvidence(await api.getGitApi());
+  await (await api.getPolicyApi()).getPolicyEvaluations(name, artifact);
+  assert.deepEqual([...hosts], [new URL(devOps).hostname]);
+});
+
+test("the released client lists the policy evaluations on one pull request", { timeout: 30000 }, async t => {
+  const { api, artifact, load } = await setup(t);
+  const running = { evaluationId: "30000000-0000-4000-8000-000000000003", status: "running" };
+  assert.equal((await load(scenario({ policyEvaluations: [running] }, 102))).status, 200);
+  const policy = await api.getPolicyApi();
+  const applicable = await policy.getPolicyEvaluations(name, artifact);
+  assert.deepEqual(applicable.map(record => [record.evaluationId, record.status, record.artifactId]),
+    [[approved, PolicyEvaluationStatus.Approved, artifact]]);
+  const all = await policy.getPolicyEvaluations(name, artifact, true);
+  assert.deepEqual(all.map(record => record.evaluationId), [approved, skipped]);
+  // An artifact that names no local pull request has no records.
+  assert.deepEqual(await policy.getPolicyEvaluations(name, artifact.replace(/101$/, "999")), []);
+  await assert.rejects(policy.getPolicyEvaluations(name, artifact, false, 1), { statusCode: 501 });
+});
+
+test("policy evaluation requests outside the served shape are refused", { timeout: 30000 }, async t => {
+  const { devOps, api, project, artifact } = await setup(t);
+  const route = new URL(`fabrikam/${project}/_apis/policy/evaluations`, devOps);
+  await assert.rejects(api.rest.get(`${route}?api-version=7.1-preview.1`), { statusCode: 501 });
+  const url = new URL(`fabrikam/${project}/_apis/policy/evaluations`, devOps);
+  url.searchParams.set("artifactId", artifact);
+  assert.equal((await api.rest.get(`${url}&api-version=7.1-preview.1`)).result.count, 1);
+  await assert.rejects(api.rest.get(`${url}&includeNotApplicable=maybe&api-version=7.1-preview.1`), { statusCode: 501 });
+  await assert.rejects(api.rest.get(`${url}&api-version=7.1`), { statusCode: 501 });
+});
+
+// The released client resolves a 404 to null instead of throwing.
+test("reads of an unknown pull request ID return nothing", { timeout: 30000 }, async t => {
+  const { api } = await setup(t);
+  const git = await api.getGitApi();
+  assert.equal(await git.getPullRequest(repository, 999, name), null);
+  assert.equal(await git.getPullRequestById(999, name), null);
+  assert.equal(await git.getPullRequestStatuses(repository, 999, name), null);
+  assert.equal(await git.getPullRequestIterations(repository, 999, name, false), null);
+});
+
+// The double numbers pull requests created through the API within their repository.
+test("a created pull request that shares an imported ID never borrows its evidence", { timeout: 30000 }, async t => {
+  const { api, project, artifact } = await setup(t, 1);
+  const created = await createReviewWorkflow(api, project, {
+    repository: { name: "created" },
+    pullRequest: {
+      title: "Created", sourceRefName: "refs/heads/topic", targetRefName: "refs/heads/main",
+      reviewers: [{ id: "reviewer-one", displayName: "Riley Reviewer", vote: 0 }],
+    },
+  });
+  assert.equal(created.pullRequestId, 1);
+  const git = await api.getGitApi();
+  await assert.rejects((await api.getPolicyApi()).getPolicyEvaluations(name, artifact), { statusCode: 501 });
+  await assert.rejects(git.getPullRequestIterations(created.repository.id, 1, name, false), { statusCode: 501 });
+  assert.deepEqual(await git.getPullRequestStatuses(created.repository.id, 1, name), []);
+  assert.equal((await git.getPullRequestIterations(repository, 1, name, false)).length, 2);
+});
+
+test("seeded evidence exports unchanged and invalid evidence is refused", { timeout: 30000 }, async t => {
+  const { load, exported } = await setup(t);
+  const document = (await exported()).scenario;
+  for (const field of Object.keys(evidence)) assert.deepEqual(document[field], evidence[field]);
+  assert.equal((await load(document)).status, 200);
+  const iteration = evidence.iterations[0];
+  const invalid = [
+    { iterations: [iteration, iteration] },
+    { iterations: [{ id: 1, sourceRefCommit: { commitId: "short" } }] },
+    { statuses: [{ iterationId: 1, state: "succeeded", context }] },
+    { iterations: [iteration], statuses: [{ iterationId: 1, state: "passed", context }] },
+    { policyEvaluations: [{ evaluationId: approved, status: "done" }] },
+    { policyEvaluations: [{ evaluationId: approved, status: "approved", extra: true }] },
+  ];
+  for (const seeded of invalid) assert.equal((await load(scenario(seeded))).status, 400, JSON.stringify(seeded));
+  assert.deepEqual((await exported()).scenario, document);
+});

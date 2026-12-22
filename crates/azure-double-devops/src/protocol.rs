@@ -164,6 +164,8 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
             "$skip",
             "$top",
         ],
+        "devops.iterations.list" => &["api-version", "includeCommits"],
+        "devops.evaluations.list" => &["api-version", "artifactId", "includeNotApplicable"],
         "devops.pushes.get" => &["api-version", "includeCommits", "includeRefUpdates"],
         "devops.items.get" => &[
             "api-version",
@@ -211,12 +213,17 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
     {
         return Ok(());
     }
-    if query_version.or(header_version) != Some("7.1")
-        || header_version.is_some_and(|version| version != "7.1")
+    let version = if call.route == "devops.evaluations.list" {
+        "7.1-preview.1"
+    } else {
+        "7.1"
+    };
+    if query_version.or(header_version) != Some(version)
+        || header_version.is_some_and(|sent| sent != version)
     {
-        return Err(unsupported(
-            "This experimental provider accepts only api-version 7.1.",
-        ));
+        return Err(unsupported(&format!(
+            "This experimental provider accepts only api-version {version} on this route."
+        )));
     }
     Ok(())
 }
@@ -266,6 +273,18 @@ pub(crate) fn git_locations() -> Response {
             2,
         ),
         (
+            "b5f6bb4f-8d1e-4d79-8d11-4c9172c99c35",
+            "statuses",
+            "{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/{resource}/{statusId}",
+            1,
+        ),
+        (
+            "d43911ee-6958-46b0-a42b-8445b8a0d004",
+            "iterations",
+            "{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/{resource}/{iterationId}",
+            2,
+        ),
+        (
             "4b6702c7-aa35-4b89-9c96-b9abf6d3e540",
             "reviewers",
             "{project}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/{resource}/{reviewerId}",
@@ -285,6 +304,23 @@ pub(crate) fn git_locations() -> Response {
     json_response(
         StatusCode::OK,
         &json!({ "count": values.len(), "value": values }),
+    )
+}
+
+/// The policy area's only served location. Its released version stays below its maximum, so the
+/// client, which asks for 7.2-preview.1, negotiates 7.1-preview.1, the version the Learn reference
+/// gives Evaluations - List.
+pub(crate) fn policy_locations() -> Response {
+    json_response(
+        StatusCode::OK,
+        &json!({
+            "count": 1,
+            "value": [{
+                "id": "c23ddff5-229c-4d04-a80b-0fdce9f360c8", "area": "policy",
+                "resourceName": "evaluations", "routeTemplate": "{project}/_apis/policy/{resource}",
+                "resourceVersion": 1, "minVersion": "7.1", "maxVersion": "7.1", "releasedVersion": "0.0",
+            }],
+        }),
     )
 }
 
