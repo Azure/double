@@ -692,6 +692,42 @@ pub(crate) fn resumed_run_builds_on_a_verified_factory_update() {
     assert_eq!(fs::read_to_string(&prompt).unwrap(), newer);
 }
 
+/// The update check takes only full commit IDs. A branch name resolves to wherever the branch
+/// is when the check runs, so a run whose target base is `main` would be compared with the
+/// branch's later tip, which already holds the update: the check refuses it, and a shortened
+/// ID, and passes the same update named by full IDs.
+pub(crate) fn target_base_update_takes_only_commit_ids() {
+    let walk = Walk::new("walk-update-names", &fixture("references"), &[]);
+    let work = walk.tree.work();
+    let base = git(&work, &["rev-parse", "HEAD"]);
+    let prompt = work.join("factory/prompts/service-build/build-the-fake.md");
+    let newer = format!(
+        "{}\nA newer instruction.\n",
+        fs::read_to_string(&prompt).unwrap()
+    );
+    fs::write(&prompt, newer).unwrap();
+    let update = commit_all(&work, "Take newer prompts");
+    let target = |name: &str, text: &str| {
+        let file = walk.tree.root.join("files").join(format!("{name}.txt"));
+        fs::write(&file, format!("{text}\n")).unwrap();
+        file.display().to_string()
+    };
+    let verify = |from: &str, to: &str| {
+        walk.tree
+            .prompts(&["--target-base-update", "--from", from, "--to", to])
+    };
+    let (recorded, updated) = (target("recorded", &base), target("updated", &update));
+    let symbolic = verify(&target("symbolic", "main"), &updated);
+    symbolic.names("target-base-update: target-base-not-commit: --from: main");
+    let short = &update[..12];
+    let shortened = verify(&recorded, &target("short", short));
+    shortened.names(&format!(
+        "target-base-update: target-base-not-commit: --to: {short}"
+    ));
+    let passed = verify(&recorded, &updated);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+}
+
 /// A run pinned to the contract 14 workflow, whose publication step has no discovery input,
 /// dispatches the newer publication prompt without the instruction that needs discovery, tells
 /// the agent to leave out the inventory the current schema lists as required, and expands every
