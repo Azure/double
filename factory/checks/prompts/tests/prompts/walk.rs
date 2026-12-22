@@ -590,6 +590,108 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     assert_eq!(next["step"], "write-and-validate-scenarios", "{status}");
 }
 
+/// The checked output a step's latest attempt kept in run `run`.
+fn kept(walk: &Walk, run: &str, step: &str) -> Value {
+    let runs = walk.tree.root.join("state/runs");
+    let dir = runs.join(run).join("steps").join(step);
+    let latest = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().to_str()?.parse::<u32>().ok())
+        .max()
+        .unwrap();
+    let bytes = fs::read(dir.join(latest.to_string())).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// An all-HTTP run that passed build-protocol-crates takes newer prompts as a new target base
+/// rather than as a commit above the one it recorded. The update must descend from the recorded
+/// base and change only the factory files: one that also changes the service's source, or that
+/// goes back, is refused. The approved update is supplied as the target base. The steps before
+/// the first one that reads it are reused, and their checks pass again on the updated worktree,
+/// while build-protocol-crates runs again, returns the update unchanged, and register-service
+/// starts from it, so the worktree keeps the newer files.
+pub(crate) fn resumed_run_builds_on_a_verified_factory_update() {
+    let run = "rg-update";
+    let walk = Walk::new("walk-update", &fixture("references"), &[]);
+    let work = walk.tree.work();
+    let base = git(&work, &["rev-parse", "HEAD"]);
+    let recorded = walk.tree.root.join("files").join("target-base.txt");
+    fs::write(&recorded, format!("{base}\n")).unwrap();
+    walk.start(run, false);
+    let run_until = |step: &str| {
+        let out = walk
+            .runner_command()
+            .args(["run", "--state", &walk.state(), "--run", run])
+            .args(["--stop-before", step, "--"])
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
+            .arg(&walk.script)
+            .output()
+            .unwrap();
+        let out = checked(&out);
+        assert_eq!(out.code, Some(4), "{}{}", out.stdout, out.stderr);
+    };
+    run_until("register-service");
+    assert_eq!(walk.steps(), AGENT_STEPS[..4]);
+    assert_eq!(kept(&walk, run, "build-protocol-crates")["commit"], base);
+
+    // The operator commits newer prompts on the recorded target base.
+    let prompt = work.join("factory/prompts/service-build/build-the-fake.md");
+    let before = fs::read_to_string(&prompt).unwrap();
+    let newer = format!("{before}\nA newer instruction.\n");
+    fs::write(&prompt, &newer).unwrap();
+    let update = commit_all(&work, "Take newer prompts");
+    git(&work, &["checkout", "--quiet", "--detach", &base]);
+    fs::write(&prompt, &newer).unwrap();
+    fs::write(work.join("src/lib.rs"), "//! Changed.\n").unwrap();
+    let unrelated = commit_all(&work, "Take newer prompts and change the service");
+    git(&work, &["checkout", "--quiet", "main"]);
+    let target = |name: &str, commit: &str| {
+        let file = walk.tree.root.join("files").join(format!("{name}.txt"));
+        fs::write(&file, format!("{commit}\n")).unwrap();
+        file.display().to_string()
+    };
+    let update_file = target("update", &update);
+    let unrelated_file = target("unrelated", &unrelated);
+    let recorded = recorded.display().to_string();
+    let verify = |from: &str, to: &str| {
+        walk.tree
+            .prompts(&["--target-base-update", "--from", from, "--to", to])
+    };
+    let unrelated = verify(&recorded, &unrelated_file);
+    unrelated.names("target-base-update: path-not-factory: src/lib.rs");
+    let back = target("back", &base);
+    let back = verify(&update_file, &back);
+    back.names("target-base-update: update-not-descendant");
+    let passed = verify(&recorded, &update_file);
+    assert_eq!(passed.code, Some(0), "{}{}", passed.stdout, passed.stderr);
+
+    let supplied = format!("target-base={update_file}");
+    walk.runner(run, "supply", &["--input", &supplied]);
+    for step in &AGENT_STEPS[..3] {
+        walk.runner(run, "revalidate", &["--step", step]);
+    }
+    walk.start_builds_at(&update);
+    run_until("build-the-fake");
+
+    let mut expected = AGENT_STEPS[..4].to_vec();
+    expected.push("build-protocol-crates");
+    assert_eq!(walk.steps(), expected);
+    let order = walk.orders().pop().unwrap();
+    let given = order["inputs"]["target-base"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(given).unwrap().trim(), update);
+    let crates = kept(&walk, run, "build-protocol-crates");
+    assert_eq!(crates["base"], update);
+    assert_eq!(crates["commit"], update);
+    let registration = kept(&walk, run, "register-service");
+    assert_eq!(registration["base"], update);
+    let registered = registration["commit"].as_str().unwrap();
+    let ancestor = ["merge-base", "--is-ancestor", update.as_str(), registered];
+    git(&work, &ancestor);
+    assert_eq!(git(&work, &["rev-parse", "HEAD"]), registered);
+    assert_eq!(fs::read_to_string(&prompt).unwrap(), newer);
+}
+
 /// A run pinned to the contract 14 workflow, whose publication step has no discovery input,
 /// dispatches the newer publication prompt without the instruction that needs discovery, tells
 /// the agent to leave out the inventory the current schema lists as required, and expands every
