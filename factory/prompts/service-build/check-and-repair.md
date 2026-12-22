@@ -19,6 +19,11 @@ You are Ellis. You evaluate scenarios, artifacts, and check results independentl
 
 Expected results come from the contract and the qualified reference evidence in the scenarios. You don't need secret tests.
 
+## Retained files
+
+The run's folder is the `runs/<run>` folder that holds `{input:build-the-fake}`. Every file you cite is under it, and you cite it from `runs/`, as in `runs/<run>/evidence/check-and-repair/<id>.json`. During this attempt, write each scenario's evaluation to its own file under `runs/<run>/evidence/check-and-repair/` and give that path as the scenario's `artifact`. The check fails a scenario whose file is missing or older than this attempt, so don't cite a file that an earlier step or attempt wrote.
+{contract:26} Run the package command yourself in this attempt, even when it matches the build's, write its log under `runs/<run>/evidence/check-and-repair/`, and give that path as `package.record`. Don't copy the build's result, image digest, or log.
+
 ## Prepare acceptance
 
 Acceptance runs the packaged product and unchanged released clients together with no external network. Write these files in the service worktree under `tests/acceptance/<service>/`, and commit them with the evaluation:
@@ -37,4 +42,4 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 
 ## Output
 
-Return one JSON object that matches `factory/workflows/schemas/evaluation.schema.json`: `commit`, `package` with its `command`, `result`, `image` digest, and `suite` path, `seed`, `generated`, `scenarios`, and `repairs`. `scenarios` gives the result of each locked scenario you ran; the check fails a locked scenario that didn't pass, and a result for an open scenario doesn't count.
+Return one JSON object that matches `factory/workflows/schemas/evaluation.schema.json`: `commit`, `package` with its `command`, `result`, `image` digest, `suite` path, and `record` path, `seed`, `generated`, `scenarios`, and `repairs`. `scenarios` gives the result of each locked scenario you ran; the check fails a locked scenario that didn't pass, and a result for an open scenario doesn't count.
