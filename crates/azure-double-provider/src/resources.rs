@@ -15,11 +15,13 @@
 //! provider publishes each resource in a scope through [`Resources::commit`], which ties the
 //! resource to the incarnation of the scope that admitted it (an [`Admission`]), asks the scope
 //! again after the publish, marks the resource confirmed, and asks once more. A scope whose
-//! incarnation is gone by then refuses the write, and the provider takes the resource back. Only
-//! a confirmed resource is readable, and only while the incarnation that admitted it lives; a
-//! scope may also hide it until a question tells the scope that a write confirmed it: that write's
-//! last question, or the question of a later write under the admission it kept. A scope's delete
-//! doesn't wait for writes in it.
+//! incarnation is gone by then refuses the write, and the provider takes the resource back. A
+//! write that would replace a resource published under a later incarnation writes nothing, since
+//! its own incarnation is gone, and the scope refuses it. Only a confirmed resource is readable,
+//! and only while the incarnation that admitted it lives; a scope may also hide it until a
+//! question tells the scope that a write confirmed it: that write's last question, or the
+//! question of a later write under the admission it kept. A scope's delete doesn't wait for
+//! writes in it.
 //!
 //! [`group_of`] and [`is_under`] read a group's identity from a path or a resource ID in one way
 //! for every check: each segment percent-decoded, and compared without regard to ASCII case, as
@@ -46,7 +48,8 @@ pub const RESOURCES: Handle<Resources> = Handle::new("platform.resources");
 pub struct Admission {
     /// The incarnation of the scope that admitted the write, as [`Scopes::enter`] returned it,
     /// or `None` when no registered scope keeps one for the resource. An incarnation is never
-    /// reused: a scope deleted and created again with the same name is another incarnation.
+    /// reused: a scope deleted and created again with the same name is another incarnation, with
+    /// a larger number, so of two incarnations of one scope the smaller is gone.
     pub incarnation: Option<u64>,
     /// The number the index's [`Resources::commit`] gives the write, never reused, so a scope
     /// can tell the writes in it apart. `0` is a resource that no commit wrote. A write that
@@ -79,6 +82,20 @@ impl Admission {
             },
         }
     }
+
+    /// Whether this write was admitted under an earlier incarnation of the scope than `previous`,
+    /// the admission of the resource the write would replace. That incarnation is gone, since a
+    /// scope's next incarnation has a larger number, so the scope refuses the write when
+    /// [`Resources::commit`] asks it after the publish. A provider that finds this writes
+    /// nothing, so a stale write can't replace a resource of the later incarnation and then take
+    /// it back. A write or resource under no incarnation predates nothing.
+    #[must_use]
+    pub fn predates(self, previous: &Self) -> bool {
+        matches!(
+            (self.incarnation, previous.incarnation),
+            (Some(mine), Some(theirs)) if mine < theirs
+        )
+    }
 }
 
 /// What one provider holds under a scope.
@@ -98,7 +115,8 @@ pub trait Scopes: Send + Sync {
     /// The incarnation of the scope that holds the resource at the request path `path`, for a
     /// write that is about to publish it, or the answer to the write when the scope refuses it
     /// now, such as a scope that is being deleted or is gone. Nothing is published then. `None`
-    /// is a scope this provider keeps no incarnation for.
+    /// is a scope this provider keeps no incarnation for. A scope's later incarnation has a
+    /// larger number, as [`Admission::predates`] relies on.
     ///
     /// # Errors
     ///
@@ -247,7 +265,9 @@ impl Resources {
     /// 2. `publish` writes the resource and returns what it wrote with the admission it stored
     ///    the resource under: the write's own, unconfirmed, or the confirmed admission of the
     ///    resource it updates, which [`Admission::replacing`] keeps. Nobody reads an unconfirmed
-    ///    resource, and a scope's delete doesn't count it when it finishes.
+    ///    resource, and a scope's delete doesn't count it when it finishes. A write that
+    ///    [`Admission::predates`] the resource it would replace writes nothing, and returns its
+    ///    own admission, which the scope refuses in the next step.
     /// 3. Every scope is asked with [`Scopes::confirm`] about the stored admission. A scope whose
     ///    admitting incarnation is gone by now refuses the write: `retract` takes back what
     ///    `publish` wrote, and the refusal is returned. A delete that reached its end before this

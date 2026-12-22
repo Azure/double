@@ -1351,17 +1351,22 @@ mod publish {
 
         fn vault(&self, route: &'static str, method: Method) -> Response {
             let body = if method == Method::PUT {
-                json!({
-                    "location": "eastus",
-                    "properties": {
-                        "tenantId": TENANT,
-                        "sku": {"family": "A", "name": "standard"},
-                        "accessPolicies": [],
-                    },
-                })
+                vault_document()
             } else {
                 Value::Null
             };
+            self.send_vault(route, method, &body)
+        }
+
+        /// A vault `PUT` whose vault has the tag `writer`, so a read shows which write the vault
+        /// holds.
+        fn vault_by(&self, writer: &str) -> Response {
+            let mut body = vault_document();
+            body["tags"] = json!({"writer": writer});
+            self.send_vault("vault-create-or-update", Method::PUT, &body)
+        }
+
+        fn send_vault(&self, route: &'static str, method: Method, body: &Value) -> Response {
             self.send(
                 &self.vaults,
                 (
@@ -1376,7 +1381,7 @@ mod publish {
                     ("resourceGroupName", "g".to_owned()),
                     ("vaultName", "vault-one".to_owned()),
                 ],
-                &body,
+                body,
             )
         }
 
@@ -1397,6 +1402,18 @@ mod publish {
 
     fn error(answer: &Response) -> Value {
         serde_json::from_slice::<Value>(answer.body()).expect("a JSON body")["error"].clone()
+    }
+
+    /// The body of a vault `PUT` in the tests' tenant.
+    fn vault_document() -> Value {
+        json!({
+            "location": "eastus",
+            "properties": {
+                "tenantId": TENANT,
+                "sku": {"family": "A", "name": "standard"},
+                "accessPolicies": [],
+            },
+        })
     }
 
     /// A vault `PUT` is admitted, then pauses before it publishes. Meanwhile the group's delete
@@ -1834,6 +1851,59 @@ mod publish {
             StatusCode::OK,
             "A's take-back left B's newer vault"
         );
+    }
+
+    /// Writer A's vault `PUT` is admitted under group `g`, then pauses before it publishes. The
+    /// group is deleted and created again, and writer B creates the same vault under the new
+    /// group, tagged as B's. When A goes on, the vault it would replace comes from a later
+    /// incarnation of the group than A's, so A's incarnation is gone: A is refused with the
+    /// gateway's `404` before it writes anything, and B's vault stays readable as B wrote it.
+    #[test]
+    fn a_write_admitted_under_a_deleted_group_leaves_the_new_groups_vault() {
+        let instance = Instance::new();
+        assert_eq!(
+            instance.group("group-create", Method::PUT).status(),
+            StatusCode::CREATED
+        );
+        instance.resources.govern("zz-pause", Arc::new(Publishing));
+        let seen = Rc::new(Cell::new(None));
+        let (during, record) = (Arc::clone(&instance), Rc::clone(&seen));
+        arm(move || {
+            let deleted = during.group("group-delete", Method::DELETE);
+            assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+            during.past_the_delete();
+            assert_eq!(during.poll(&location(&deleted)).status(), StatusCode::OK);
+            assert_eq!(
+                during.group("group-create", Method::PUT).status(),
+                StatusCode::CREATED
+            );
+            let b = during.vault_by("b").status();
+            record.set(Some((b, during.vault("vault-get", Method::GET))));
+        });
+
+        let a = instance.vault_by("a");
+        let (b, read) = seen.take().expect("B wrote while A paused");
+        assert_eq!(
+            b,
+            StatusCode::CREATED,
+            "B creates the vault in the new group"
+        );
+        assert_eq!(read.status(), StatusCode::OK, "B's vault is readable");
+        assert_group_not_found(&a);
+        let after = instance.vault("vault-get", Method::GET);
+        assert_eq!(
+            after.status(),
+            StatusCode::OK,
+            "A's refused write left B's vault: {:?}",
+            String::from_utf8_lossy(after.body())
+        );
+        let vault: Value = serde_json::from_slice(after.body()).expect("a JSON vault");
+        assert_eq!(
+            vault,
+            serde_json::from_slice::<Value>(read.body()).expect("a JSON vault"),
+            "B's vault is as B wrote it"
+        );
+        assert_eq!(vault["tags"], json!({"writer": "b"}));
     }
 
     /// Where a write on a writer thread stops until the test lets it go on.

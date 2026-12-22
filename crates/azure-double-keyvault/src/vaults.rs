@@ -296,7 +296,8 @@ struct Request<'a> {
 /// answer, which this returns as the error, and nothing is published. When the group that
 /// admitted the write is gone by the time the write asks again, after the publish or after it
 /// marks the vault confirmed, the write takes back exactly the entry it wrote, so the vault is
-/// never readable.
+/// never readable. A write that would replace a vault published under a later incarnation of the
+/// group writes nothing, and the group's refusal is the answer, so that vault stays.
 fn put(
     parent: &KeyVault,
     origins: &Origins,
@@ -437,7 +438,13 @@ fn seal(parent: &KeyVault, key: &str, version: Version) -> Option<Version> {
 /// the answer, the version it wrote or no version when it wrote nothing, and the admission it
 /// stored the vault under, as [`Admission::replacing`] chooses it from `current`'s, or
 /// `admission` when it wrote nothing. It returns `None` when another write changed the entry
-/// first, and the caller reads the entry again and retries.
+/// first, and the caller reads the entry again and retries, so each retry checks the entry it
+/// reads.
+///
+/// A write admitted under an earlier incarnation of the group than the vault it read was
+/// published under writes nothing: the group was deleted and created again after the write's
+/// admission, so the group refuses the write when it asks after this, and the vault from the
+/// later incarnation stays.
 fn attempt(
     parent: &KeyVault,
     request: &Request<'_>,
@@ -452,6 +459,20 @@ fn attempt(
                 "The vault name '{}' is already in use.",
                 request.name
             )),
+            None,
+            admission,
+        ));
+    }
+    if let Some(entry) = current
+        && admission.predates(&entry.value.admission)
+    {
+        let group = resources::group_of(request.id).map_or_else(String::new, |(_, name)| name);
+        return Some((
+            Answer::error(
+                StatusCode::NOT_FOUND,
+                "ResourceGroupNotFound",
+                &format!("Resource group '{group}' could not be found."),
+            ),
             None,
             admission,
         ));
