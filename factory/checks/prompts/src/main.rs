@@ -269,16 +269,14 @@
 //!   no page lies beside the folders, and every relative link in the folder's pages resolves
 //!   to a file and to the heading its fragment names. Exit status 1
 //!   prints one `service-links: CODE: DETAIL` line per defect.
-//! - `prompts --target-base-update --from FILE --to FILE` checks that the commit whose ID is the
-//!   first line of `--to`, blank lines aside, may replace the one `--from` names as the target
-//!   base of a run in progress, in the repository whose root is the working directory. The
-//!   update must descend from the recorded base and change only the files that the procedure
-//!   for a run in progress, in `docs/factory/README.md`, names: `factory/workflows/`,
-//!   `factory/schemas/`, `factory/prompts/`, `factory/checks/`,
-//!   `docs/design/ambient-conditions.md`, `docs/services/services.yaml`, the crates
-//!   `azure-double-service-registry`, `azure-double-markdown` and `azure-double-cloud`, and the
-//!   root `Cargo.toml` and `Cargo.lock`. Exit status 1 prints one
-//!   `target-base-update: CODE: DETAIL` line per defect: `target-base-unresolved`,
+//! - `prompts --target-base-update --from FILE --to FILE` checks that the commit whose full ID
+//!   is the first line of `--to`, blank lines aside, may replace the one `--from` names as the
+//!   target base of a run in progress, in the repository whose root is the working directory.
+//!   The update must descend from the recorded base and change only the paths in `ALLOWED` in
+//!   `update.rs`, the newer files that the procedure for a run in progress in
+//!   `docs/factory/README.md` lists. Exit status 1 prints one
+//!   `target-base-update: CODE: DETAIL` line per defect: `target-base-not-commit` when the
+//!   first line of `--from` or `--to` isn't a full commit ID, `target-base-unresolved`,
 //!   `update-not-descendant`, or `path-not-factory` for each other path the update changes.
 //!   Exit status 2 is a usage, file, or Git error.
 mod coverage;
