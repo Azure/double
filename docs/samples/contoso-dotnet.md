@@ -163,6 +163,14 @@ A test needs the same few steps for any app that signs in against Azure Double, 
 5. Walk the redirects as a browser does. `GET /signin` redirects to the authority's authorize page, which answers with two forms: pick an account, or enter the test password. Post one of them, and post the form that comes back to the app's `/signin-oidc` callback.
 6. For a browser, serve the app on a port the system picks, on the loopback address only, before importing the tenant, and register `http://localhost:<port>/signin-oidc` in it. Chromium accepts `Secure` cookies for `http://localhost`, so the app needs no certificate. Start Chromium with the pin of the authority's certificate, and drive the same pages with Playwright's locators and requests.
 
+## Check the infrastructure
+
+[samples/contoso-dotnet/infra/main.bicep](../../samples/contoso-dotnet/infra/main.bicep) is the Azure infrastructure of the sample as [Bicep](https://learn.microsoft.com/azure/azure-resource-manager/bicep/): a resource group, and in it, through [vault.bicep](../../samples/contoso-dotnet/infra/vault.bicep), the Key Vault that holds the app's sign-in client secret. The app reads its secret from configuration, so the file shows where the secret lives in Azure and nothing in the app uses the vault. The vault uses role-based access control, which Azure Double doesn't model, so a vault that it creates from this file refuses every secret request.
+
+`cargo xtask sample contoso-dotnet infra` compiles the file with the Bicep CLI and checks that it declares only resource types and API versions that Azure Double's [Resource Manager](../services/arm/README.md) serves: resource groups at `2024-11-01` and Key Vault vaults at `2026-05-15`. It needs no Podman. Install the [Bicep CLI](https://learn.microsoft.com/azure/azure-resource-manager/bicep/install) and put it on the `PATH`, or set `BICEP` to its path. The check fails on a compiler warning, so a version that the CLI has no types for shows up there.
+
+Azure Double serves no deployments, so `az deployment sub create` can't send this file to it. [#556](https://github.com/Azure/double/issues/556) tracks that, and the check keeps the file ready for it. It compares types and API versions, and doesn't check locations: Azure Double accepts `westus` and `westindia` for a resource group, and the file uses `westus`.
+
 ## Stop the sample
 
 The offline runner closes Edge, removes the profile opt-in, checks that the same profile rejects the certificate again, and discards the pod, profiles, and public certificate volume. Keep the receipts private because the sample log contains the fictional sign-in password for that run. If cleanup fails, the runner prints the commands to remove its own resources. For startup in Visual Studio Code, press Ctrl+C in the sample terminal to stop the app and Azure Double.

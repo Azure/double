@@ -1,10 +1,11 @@
-//! Builds, tests, and runs a sample as `cargo xtask sample <name> build|test|run`. `build` builds
+//! Builds, tests, and runs a sample as `cargo xtask sample <name> build|test|run|infra`. `build` builds
 //! the sample's dev container image from its Containerfile. `test` builds it, then runs the sample's
 //! tests in that image with no network, as a developer's offline dev container does. `run` builds
 //! it, then starts the sample in it with its ports published on this machine's loopback address, so
-//! a browser here can open it. The task needs only Podman and this repository's Rust toolchain, so
+//! a browser here can open it. `infra` compiles the sample's Bicep file and checks what it declares, with no
+//! Podman. The other actions need only Podman and this repository's Rust toolchain, so
 //! it needs no emulation on x86-64 or Arm machines that run Podman. The sample's page says where it was run. The
-//! Samples workflow runs `test` for each sample in its matrix. To add a sample, add an entry to
+//! Samples workflow runs `infra` and `test` for each sample in its matrix. To add a sample, add an entry to
 //! [`SAMPLES`] and to that matrix.
 
 use std::error::Error;
@@ -17,7 +18,7 @@ use std::process::{Command, Stdio};
 use crate::artifact_check::ENGINE;
 use crate::workspace_root;
 
-const USAGE: &str = "Usage: cargo xtask sample <name> build|test|run";
+const USAGE: &str = "Usage: cargo xtask sample <name> build|test|run|infra";
 
 /// A sample that the task checks.
 struct Sample {
@@ -35,6 +36,8 @@ struct Sample {
     tests: &'static str,
     /// How `run` starts the sample.
     run: Run,
+    /// The sample's Bicep file, relative to the workspace root, which `infra` compiles and checks.
+    infra: &'static str,
 }
 
 /// How `run` starts a sample in its image.
@@ -73,6 +76,7 @@ const SAMPLES: &[Sample] = &[Sample {
         r#"dotnet restore tests/ContosoExpenses.Tests --locked-mode --source "$HOME/.nuget/packages" -p:NuGetAudit=false --verbosity quiet
 dotnet test tests/ContosoExpenses.Tests --no-restore --nologo"#
     ),
+    infra: "samples/contoso-dotnet/infra/main.bicep",
     run: Run {
         script: concat!(copy_sample!(), "exec contoso-expenses-sample"),
         variables: &[("CONTOSO_EXPENSES_BIND", "0.0.0.0")],
@@ -93,23 +97,39 @@ enum Action {
     Test,
     /// Builds the image, then starts the sample in it.
     Run,
+    /// Compiles the sample's Bicep file with the Bicep CLI, and checks what it declares. It needs
+    /// no Podman.
+    Infra,
 }
 
-/// Builds the image of the sample that the arguments name, and with `test` runs its tests in it.
+/// Builds the image of the sample that the arguments name, and with `test` runs its tests in it. With
+/// `infra` it builds no image, and compiles and checks the sample's Bicep file instead.
 /// The image keeps its tag, `localhost/<name>-sample:ci`, so a later run reuses its layers.
 ///
 /// # Errors
 ///
 /// Returns an error when the arguments don't name one sample and one action, or when Podman can't
-/// pull the base image, build the sample's image, or run its tests, or when the tests fail.
+/// pull the base image, build the sample's image, or run its tests, when the tests fail, or when the
+/// Bicep CLI can't compile the sample's file or the file declares what Azure Double doesn't serve.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads its configuration from its own command line and environment"
+)]
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let (sample, action) = parse(args)?;
     let root = workspace_root();
+    if action == Action::Infra {
+        let bicep = std::env::var_os("BICEP").unwrap_or_else(|| "bicep".into());
+        let report = crate::sample_infra::check(&bicep, &root.join(sample.infra))?;
+        let _ = io::stdout().lock().write_all(report.as_bytes());
+        return Ok(());
+    }
     let tag = format!("localhost/{}-sample:ci", sample.name);
     engine(&words(["pull", crate::azure_linux_image()]))?;
     engine(&build(sample, root, &tag, &build_arguments(root)?))?;
     match action {
-        Action::Build => {}
+        // `Infra` returned above, before the image was built.
+        Action::Build | Action::Infra => {}
         Action::Test => engine(&test(sample, root, &tag))?,
         Action::Run => {
             let _ = io::stdout().lock().write_all(run_notes(sample).as_bytes());
@@ -128,6 +148,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(&'static Sample, A
         Some("build") => Action::Build,
         Some("test") => Action::Test,
         Some("run") => Action::Run,
+        Some("infra") => Action::Infra,
         _ => return Err(USAGE.into()),
     };
     let name = name.to_string_lossy();
@@ -302,6 +323,13 @@ mod tests {
         assert_eq!(action, Action::Build);
         let (_, action) = parse(args(&["contoso-dotnet", "run"])).unwrap();
         assert_eq!(action, Action::Run);
+        let (sample, action) = parse(args(&["contoso-dotnet", "infra"])).unwrap();
+        assert_eq!(action, Action::Infra);
+        assert!(
+            workspace_root().join(sample.infra).is_file(),
+            "{}",
+            sample.infra
+        );
     }
 
     #[test]
