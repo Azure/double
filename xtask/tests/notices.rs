@@ -331,6 +331,34 @@ fn license_file_named_with_a_license_suffix_ships() {
     );
 }
 
+/// A crate can ship the license of some of its data beside that data, as `regex-syntax` does for
+/// its Unicode tables. Source files, test data and other packages in the folder don't count.
+#[test]
+fn license_file_in_a_subfolder_ships() {
+    let run = Run::new("license-subfolder");
+
+    assert_success(&run.notices("complete", &[]));
+
+    let notices = run.read_notices("complete");
+    assert!(
+        notices.contains(
+            "--- src/tables/LICENSE-TABLES ---\n\n\
+             Terms for the tables that the licensed-dependency fixture keeps in a subfolder.\n"
+        ),
+        "the license file in a subfolder is missing:\n{notices}"
+    );
+    for unexpected in [
+        "src/license.rs",
+        "tests/fixtures/LICENSE",
+        "nested-package/LICENSE",
+    ] {
+        assert!(
+            !notices.contains(unexpected),
+            "{unexpected} isn't a license of the crate:\n{notices}"
+        );
+    }
+}
+
 #[test]
 fn only_normal_dependencies_of_the_release_package_ship() {
     let run = Run::new("shipped");
