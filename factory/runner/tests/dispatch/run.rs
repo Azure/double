@@ -261,6 +261,92 @@ pub(crate) fn resume_after_kill_skips_completed_steps() {
     assert_eq!(status["budget"]["spent"], 11);
 }
 
+/// A workflow whose one step runs the flow workflow, which the runner reads from `flow.yaml`
+/// beside it.
+const CALLING: &str = r#"
+name: calling
+inputs: [scope]
+required_checks: [scenarios]
+start: delegate
+steps:
+  - id: delegate
+    kind: workflow
+    workflow: flow
+    inputs: [scope]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [scenarios]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 0 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// A run killed while a step of the workflow its call step runs is working resumes that step in
+/// place: the called workflow's passed step is reused, the interrupted step starts its next
+/// attempt under the same path and is charged from the run's budget, and the call step
+/// completes the run with the called workflow's result.
+pub(crate) fn called_step_resumes_in_place_after_a_kill() {
+    let scratch = Scratch::new("called-resume");
+    fs::write(scratch.work.join("calling.yaml"), CALLING).unwrap();
+    scratch.answers(&json!({
+        "delegate/plan": [{ "output": PLAN, "spent": 2 }],
+        "delegate/build": [{ "hang": true }, { "output": BUILD, "spent": 4 }],
+    }));
+    let start = [
+        "--workflow",
+        "calling.yaml",
+        "--budget",
+        "20",
+        "--input",
+        "scope=scope.txt",
+    ];
+    let mut child = scratch.spawn_with("called", &start);
+    scratch.wait_while_running(&mut child, "started");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    scratch.release();
+    scratch.wait_for("done");
+    assert_eq!(
+        scratch.status("called")["pending"]["step"],
+        "delegate/build"
+    );
+
+    let out = scratch.resume("called");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        scratch.dispatched_steps(),
+        ["delegate/plan", "delegate/build", "delegate/build"]
+    );
+    let status = scratch.status("called");
+    assert_eq!(status["status"], "complete");
+    assert_eq!(results(&status, "delegate/plan").len(), 1, "plan ran once");
+    let build = results(&status, "delegate/build");
+    assert_eq!(
+        (
+            &build[0]["interrupted"],
+            &build[1]["attempt"],
+            &build[1]["passed"]
+        ),
+        (&json!(true), &json!(2), &json!(true))
+    );
+    assert_eq!(results(&status, "delegate/record")[0]["passed"], true);
+    let call = results(&status, "delegate");
+    assert_eq!(call.len(), 1);
+    assert_eq!(
+        read_state(&scratch, &call[0]["output"]),
+        read_state(&scratch, &results(&status, "delegate/record")[0]["output"])
+    );
+    assert_eq!(
+        status["budget"],
+        json!({ "authorized": 20, "spent": 11, "reserved": 0 })
+    );
+}
+
+/// The file a record cites, relative to the state directory.
+fn read_state(scratch: &Scratch, cited: &Value) -> String {
+    fs::read_to_string(scratch.state.join(cited.as_str().unwrap())).unwrap()
+}
+
 /// Spending stays cumulative across restarts: a resumed run can't start work the remaining
 /// authorization doesn't cover, and an operator authorization lets the same run continue.
 pub(crate) fn resume_keeps_cumulative_spending() {

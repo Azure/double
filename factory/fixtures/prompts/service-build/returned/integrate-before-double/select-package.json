@@ -1,0 +1,74 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "package": {
+    "name": "Example official implementation",
+    "version": "1.0.0",
+    "location": "example.com/resource-groups-emulator:1.0.0",
+    "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "source": {
+      "location": "https://learn.microsoft.com/example",
+      "retrieved_on": "2026-12-12"
+    }
+  },
+  "terms": {
+    "name": "MIT License",
+    "location": "https://example.com/resource-groups-emulator/license",
+    "requires_acceptance": false
+  },
+  "dependencies": [],
+  "offline": {
+    "runs": true,
+    "sources": [
+      "https://learn.microsoft.com/example"
+    ]
+  },
+  "operations": [
+    {
+      "name": "ResourceGroups_CreateOrUpdate",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/example"
+      ]
+    },
+    {
+      "name": "ResourceGroups_CheckExistence",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/example"
+      ]
+    },
+    {
+      "name": "ResourceGroups_List",
+      "supported": true,
+      "sources": [
+        "https://learn.microsoft.com/example"
+      ]
+    },
+    {
+      "name": "ResourceGroups_Delete",
+      "supported": false,
+      "sources": [
+        "https://learn.microsoft.com/example"
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "control": "docker run -d -p 8480:8480 example.com/resource-groups-emulator:1.0.0",
+      "purpose": "Starts the emulator on port 8480.",
+      "source": "https://learn.microsoft.com/example"
+    },
+    {
+      "control": "GET http://localhost:8480/health",
+      "purpose": "Reports whether the emulator is ready.",
+      "source": "https://learn.microsoft.com/example"
+    }
+  ],
+  "telemetry": {
+    "switch": null,
+    "sources": [
+      "https://learn.microsoft.com/example"
+    ]
+  },
+  "gap": false
+}

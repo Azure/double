@@ -1,0 +1,91 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "offline": true,
+  "commands": [
+    {
+      "command": "status",
+      "outcome": "passed",
+      "evidence": "runs/resource-groups/client-view/status.log shows the health check answered."
+    }
+  ],
+  "scenarios": [
+    {
+      "case": {
+        "id": "rg-create-or-update",
+        "kind": "positive",
+        "initial_state": "The subscription has no resource group with the test's name.",
+        "action": "create_or_update(resource_group_name, {\"location\": \"eastus\"}) sends PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01.",
+        "expected_result": "Status 200 or 201 with a ResourceGroup body: id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}, name {resourceGroupName}, location eastus, and properties.provisioningState Succeeded. The client accepts either status and returns the resource group.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json",
+          "license": "MIT",
+          "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+        },
+        "comparison_rules": "Compare id, name, location, and properties.provisioningState exactly after substituting the test's subscription and name. Either 200 or 201 passes.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "azure-mgmt-resource",
+          "version": "23.1.1"
+        }
+      },
+      "required": true,
+      "covers": [
+        "ResourceGroups_CreateOrUpdate",
+        "ResourceGroups_CheckExistence",
+        "ResourceGroups_List"
+      ],
+      "outcome": "passed",
+      "artifact": "runs/resource-groups/client-view/rg-create-or-update.json"
+    },
+    {
+      "case": {
+        "id": "rg-delete",
+        "kind": "state-transition",
+        "initial_state": "The resource group with the test's name exists and holds no resources.",
+        "action": "begin_delete(resource_group_name).result() sends DELETE /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01 and polls; then check_existence(resource_group_name).",
+        "expected_result": "DELETE returns 200 or 202, and the poller reaches a terminal state. check_existence then returns False.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682",
+          "license": "MIT",
+          "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+        },
+        "comparison_rules": "Compare the DELETE status, the poller's completion, and the later check_existence result. Polling headers aren't compared, because the specification doesn't declare them.",
+        "api_version": "2022-09-01",
+        "conditions": "Default ambient conditions; no injected faults.",
+        "client": {
+          "name": "azure-mgmt-resource",
+          "version": "23.1.1"
+        }
+      },
+      "required": true,
+      "covers": [
+        "ResourceGroups_Delete"
+      ],
+      "outcome": "failed",
+      "artifact": "runs/resource-groups/client-view/rg-delete.json"
+    }
+  ],
+  "limitations": [
+    {
+      "item": "rg-delete",
+      "required": true,
+      "reason": "The example emulator's feature table lists no resource group deletion.",
+      "sources": [
+        "rg-delete",
+        "https://learn.microsoft.com/example"
+      ]
+    },
+    {
+      "item": "ResourceGroups_Delete",
+      "required": true,
+      "reason": "The example emulator's feature table lists no resource group deletion.",
+      "sources": [
+        "rg-delete",
+        "https://learn.microsoft.com/example"
+      ]
+    }
+  ],
+  "gap": false
+}

@@ -124,15 +124,47 @@ impl Walk {
         self.root.join("work")
     }
 
-    /// Runs a runner command on this run and returns its standard output.
-    pub(crate) fn ok(&self, command: &str, rest: &[&str]) -> String {
+    /// Runs a runner command on this run.
+    pub(crate) fn invoke(&self, command: &str, rest: &[&str]) -> Output {
         let state = self.state.to_str().unwrap();
         let mut args = vec![command, "--state", state, "--run", self.run];
         args.extend_from_slice(rest);
-        let out = runner(&args, &self.work());
+        runner(&args, &self.work())
+    }
+
+    /// Runs a runner command on this run and returns its standard output.
+    pub(crate) fn ok(&self, command: &str, rest: &[&str]) -> String {
+        let out = self.invoke(command, rest);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "runner {args:?} failed: {stderr}");
+        assert!(
+            out.status.success(),
+            "runner {command} {rest:?} failed: {stderr}"
+        );
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Removes each saved version of the run record after the latest one that `stopped` picks,
+    /// as if the runner had stopped right after saving it.
+    pub(crate) fn stop_at(&self, stopped: impl Fn(&Value) -> bool) {
+        let records = self.state.join("runs").join(self.run).join("record");
+        let mut versions: Vec<(u64, PathBuf)> = fs::read_dir(&records)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let stem = path.file_stem().unwrap().to_str().unwrap();
+                (stem.parse().unwrap(), path)
+            })
+            .collect();
+        versions.sort();
+        let kept = versions
+            .iter()
+            .rposition(|(_, path)| {
+                stopped(&serde_json::from_slice(&fs::read(path).unwrap()).unwrap())
+            })
+            .expect("no saved record matches");
+        for (_, path) in &versions[kept + 1..] {
+            fs::remove_file(path).unwrap();
+        }
     }
 
     /// The next work order, or the blocked or complete message as a string.
@@ -141,14 +173,27 @@ impl Walk {
         serde_json::from_str(&out).unwrap_or_else(|_| Value::String(out.trim().to_owned()))
     }
 
+    /// Makes `output` the passing answer of `step`, whose check compares the file named for the
+    /// step's own ID, the last part of its path.
+    pub(crate) fn pass(&self, step: &str, output: &Value) {
+        let id = step.rsplit('/').next().unwrap_or(step);
+        fs::write(
+            self.work().join(format!("pass/{id}.json")),
+            output.to_string(),
+        )
+        .unwrap();
+    }
+
     /// Submits `output` for the dispatched `step`. When `passes`, the output becomes the step's
     /// passing answer first; otherwise its check fails. Asserts the runner's verdict.
     pub(crate) fn submit(&self, step: &str, output: &Value, passes: bool) {
         let text = output.to_string();
         if passes {
-            fs::write(self.work().join(format!("pass/{step}.json")), &text).unwrap();
+            self.pass(step, output);
         }
-        let file = self.root.join(format!("{step}-output.json"));
+        let file = self
+            .root
+            .join(format!("{}-output.json", step.replace('/', "-")));
         fs::write(&file, &text).unwrap();
         let said = self.ok(
             "submit",
@@ -166,20 +211,16 @@ impl Walk {
     }
 
     /// Takes each dispatched step in turn, answering with passing `outputs`, and returns the
-    /// steps with their performers in dispatch order.
+    /// steps with their agents in dispatch order.
     pub(crate) fn dispatches(&self, outputs: &[(&str, Value)]) -> Vec<(String, String)> {
         let mut order = Vec::new();
         for (expected, output) in outputs {
             let work = self.next();
             let step = work["step"].as_str().unwrap_or_default().to_owned();
-            let performer = work["agent"]
-                .as_str()
-                .or_else(|| work["workflow"].as_str())
-                .unwrap_or_default()
-                .to_owned();
+            let agent = work["agent"].as_str().unwrap_or_default().to_owned();
             assert_eq!(&step, expected, "unexpected work order {work}");
             self.submit(&step, output, true);
-            order.push((step, performer));
+            order.push((step, agent));
         }
         order
     }

@@ -2,6 +2,7 @@
 //! a step whose check fails to repair as if its first check had failed.
 use super::{
     Run,
+    calls::{beside, caller},
     pins::Started,
     process::{limit, locate, outcome},
 };
@@ -43,19 +44,15 @@ impl Run {
         if let Some(id) = only {
             self.step(id)?;
         }
-        let chosen: Vec<usize> = self
-            .workflow
-            .steps
-            .iter()
-            .filter(|step| only.is_none_or(|id| id == step.id))
-            .filter_map(|step| {
-                let walked = self.record.walked.get(&step.id).copied();
-                walked.or_else(|| {
-                    self.record
-                        .results
-                        .iter()
-                        .rposition(|result| result.step == step.id)
-                })
+        // Each step at any depth that has a result: the result the current walk ran or reused,
+        // or its latest result, when that result passed.
+        let mut seen = BTreeSet::new();
+        let chosen: Vec<usize> = (0..self.record.results.len())
+            .rev()
+            .filter_map(|index| {
+                let step = &self.record.results[index].step;
+                (only.is_none_or(|id| id == step) && seen.insert(step.clone()))
+                    .then(|| self.record.walked.get(step).copied().unwrap_or(index))
             })
             .filter(|&index| self.record.results[index].passed)
             .collect::<BTreeSet<_>>()
@@ -88,10 +85,10 @@ impl Run {
             };
             let failure = outcome(&argv, ended).1;
             let next = failure.as_ref().map(|_| {
-                step.transitions
-                    .failure
-                    .clone()
-                    .unwrap_or_else(|| BLOCKED.to_owned())
+                step.transitions.failure.as_deref().map_or_else(
+                    || BLOCKED.to_owned(),
+                    |failure| beside(&result.step, failure),
+                )
             });
             steps.push(Recheck {
                 step: result.step.clone(),
@@ -129,11 +126,12 @@ impl Run {
         let mut planned = Vec::new();
         for &index in chosen {
             let result = &self.record.results[index];
-            let step = self.step(&result.step)?;
+            let (workflow, step) = self.located(&result.step)?;
             let output = result.output.clone().ok_or_else(|| {
                 format!("step `{}` passed without a retained output", result.step)
             })?;
             let argv = self.expand(
+                workflow,
                 step,
                 step.validation.as_deref().unwrap_or_default(),
                 &result.inputs,
@@ -187,17 +185,31 @@ impl Run {
         next.clone_into(&mut result.next);
         result.revalidated = Some(Revalidated::Failed);
         let mut revoked: BTreeSet<String> = result.output.iter().cloned().collect();
+        let mut callers = BTreeSet::new();
+        add_callers(&result.step, &mut callers);
         let mut reset = Vec::new();
         for later in self.record.results.iter_mut().skip(index + 1) {
-            if later.passed && later.inputs.values().any(|cited| revoked.contains(cited)) {
+            // A call step's result returns an output of its workflow, so it falls with any
+            // result of that workflow.
+            let read = later.inputs.values().any(|cited| revoked.contains(cited));
+            if later.passed && (read || callers.contains(&later.step)) {
                 later.passed = false;
                 later.revalidated = Some(Revalidated::Reset);
                 revoked.extend(later.output.iter().cloned());
+                add_callers(&later.step, &mut callers);
                 if !reset.contains(&later.step) {
                     reset.push(later.step.clone());
                 }
             }
         }
         reset
+    }
+}
+
+/// Adds each call step that runs step `path`, directly or through another, to `callers`.
+fn add_callers(mut path: &str, callers: &mut BTreeSet<String>) {
+    while let Some(call) = caller(path) {
+        callers.insert(call.to_owned());
+        path = call;
     }
 }

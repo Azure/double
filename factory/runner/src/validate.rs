@@ -1,7 +1,7 @@
 //! Checks a workflow definition before the runner executes it.
 use crate::run::record::Hold;
 use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Interruption, Kind, Step, Workflow, cited_input},
+    workflow::{BLOCKED, COMPLETE, Derived, Interruption, Kind, Step, Workflow, cited_input},
     yaml,
 };
 use exists::{STRING, Verdict, exists, same, unreadable};
@@ -123,6 +123,7 @@ fn names(workflow: &Workflow) -> Vec<String> {
 fn contract(workflow: &Workflow, step: &Step, dir: &Path, reach: &Reach) -> Vec<String> {
     let mut findings = performer(step);
     findings.extend(inputs(workflow, step));
+    findings.extend(derived(workflow, step, dir));
     findings.extend(placeholders(workflow, step));
     let schema = output_schema(step, dir, &mut findings);
     match &step.validation {
@@ -183,6 +184,42 @@ fn performer(step: &Step) -> Vec<String> {
     };
     if !named {
         findings.push(format!("{a} {field} step needs its `{field}` field"));
+    }
+    findings
+}
+
+/// Reports each derived input that isn't a new name the call step reads from a property of one
+/// of its inputs. A step input's output schema must declare that property.
+fn derived(workflow: &Workflow, step: &Step, dir: &Path) -> Vec<String> {
+    let mut findings = Vec::new();
+    if !step.derived_inputs.is_empty() && step.kind != Some(Kind::Workflow) {
+        findings.push("only a workflow step derives inputs".into());
+    }
+    findings.extend(identifiers("derived input", step.derived_inputs.keys()));
+    let passed = |name: &String| step.inputs.iter().flatten().any(|input| input == name);
+    for (name, Derived { from, at }) in &step.derived_inputs {
+        if passed(name) {
+            findings.push(format!(
+                "derived input `{name}` is also one of the step's inputs"
+            ));
+        }
+        if !passed(from) {
+            findings.push(format!(
+                "derived input `{name}` reads `{from}`, which is not one of the step's inputs"
+            ));
+            continue;
+        }
+        let source = workflow.steps.iter().find(|other| &other.id == from);
+        let schema = source.and_then(|source| output_schema(source, dir, &mut Vec::new()));
+        let found = match &schema {
+            Some(schema) => property(schema, at).is_some(),
+            None => at.starts_with('/'),
+        };
+        if !found {
+            findings.push(format!(
+                "derived input `{name}` reads `{at}`, which is not a property in `{from}`'s output"
+            ));
+        }
     }
     findings
 }

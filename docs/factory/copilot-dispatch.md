@@ -70,7 +70,6 @@ A valid result file doesn't need the record. The recovered reply still decides a
 `copilot-dispatch` refuses a work order before Copilot starts in these cases:
 
 - the step has no prompt;
-- the step runs a child workflow, which needs a dispatch program that runs workflows;
 - the step's limit is under 30 AI credits. Copilot 1.0.125 refuses a lower `--max-ai-credits` with `Use at least 30 AI credits.` and does no work;
 - an option is malformed;
 - the Copilot program can't start;

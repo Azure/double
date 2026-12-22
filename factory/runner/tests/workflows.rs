@@ -8,12 +8,24 @@ use serde_json::{Value, json};
 use std::fs;
 use walk::{Walk, validate};
 
+/// The service build's inputs, and the decisions inputs that the official integration it calls
+/// takes from the run.
 const SERVICE_INPUTS: &[&str] = &[
     "service",
     "use-case",
     "target-base",
     "versions",
     "references",
+    "package-decisions",
+    "test-decisions",
+];
+
+/// The official integration's steps, in order, with their agents.
+const OFFICIAL_AGENTS: &[(&str, &str)] = &[
+    ("select-package", "Linden"),
+    ("expose-controls", "Rowan"),
+    ("test-client-view", "Ellis"),
+    ("return-result", "Sage"),
 ];
 
 /// The agent steps of the numbered procedure, in order, with their performers.
@@ -286,21 +298,148 @@ fn disputed_expectation_holds_for_scenario_review() {
     );
 }
 
-/// The `official` outcome calls official integration and completes with its result.
+/// Answers each step of the official integration that call step `call` runs, the last with
+/// `returned`, which also passes the call step's check. Returns each step's path and agent.
+fn integrate(walk: &Walk, call: &str, returned: &Value) -> Vec<(String, String)> {
+    walk.pass(call, returned);
+    let paths: Vec<String> = OFFICIAL_AGENTS
+        .iter()
+        .map(|(step, _)| format!("{call}/{step}"))
+        .collect();
+    let outputs: Vec<(&str, Value)> = paths
+        .iter()
+        .zip(OFFICIAL_AGENTS)
+        .map(|(path, (step, _))| match *step {
+            "return-result" => (path.as_str(), returned.clone()),
+            _ => (path.as_str(), json!({ "step": step })),
+        })
+        .collect();
+    walk.dispatches(&outputs)
+}
+
+/// The official integration's steps under `call`, with their agents.
+fn official_steps(call: &str) -> Vec<(String, String)> {
+    OFFICIAL_AGENTS
+        .iter()
+        .map(|(step, agent)| (format!("{call}/{step}"), (*agent).to_owned()))
+        .collect()
+}
+
+/// The `official` outcome runs official integration's steps in the same run, under the call
+/// step's path, and completes with the returned result once the call step's check passes it.
 #[test]
 fn official_outcome_calls_official_integration() {
     let walk = Walk::new("service-build", "service-official", &[], SERVICE_INPUTS);
     walk.dispatches(&[("select-scope", official_scope("official"))]);
-    let order = walk.dispatches(&[("official-integration", json!({ "integrated": true }))]);
-    assert_eq!(order[0].1, "official-integration");
+    let order = integrate(&walk, "official-integration", &json!({ "returned": true }));
+    assert_eq!(order, official_steps("official-integration"));
     assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let status = walk.status();
+    let call = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|result| result["step"] == "official-integration")
+        .unwrap();
+    assert_eq!(call["passed"], true, "{call}");
+    let returned = walk
+        .root
+        .join("state")
+        .join(call["output"].as_str().unwrap());
+    let returned: Value = serde_json::from_slice(&fs::read(returned).unwrap()).unwrap();
+    assert_eq!(returned, json!({ "returned": true }));
     // No double is built, so no step registers the service.
     let visited: Vec<String> = walk
         .transitions()
         .into_iter()
         .map(|(from, ..)| from)
         .collect();
-    assert_eq!(visited, ["select-scope", "official-integration"]);
+    let mut expected = vec!["select-scope".to_owned()];
+    expected.extend(official_visits("official-integration"));
+    assert_eq!(visited, expected);
+}
+
+/// A run that stops after the called workflow's last step passes, and before its call step
+/// takes the returned output, resumes by checking that output with the call step's check: the
+/// last step isn't dispatched again and nothing more is reserved.
+#[test]
+fn call_step_takes_the_returned_output_after_a_stop() {
+    let walk = Walk::new("service-build", "service-returned", &[], SERVICE_INPUTS);
+    walk.dispatches(&[("select-scope", official_scope("official"))]);
+    integrate(&walk, "official-integration", &json!({ "returned": true }));
+    let finished = walk.status();
+    let last = "official-integration/return-result";
+    walk.stop_at(|record| {
+        let moved = record["transitions"].as_array().unwrap().last();
+        record["current"] == last
+            && moved.is_some_and(|moved| moved["from"] == last && moved["to"] == "complete")
+    });
+    assert_eq!(walk.status()["current"], last);
+
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let resumed = walk.status();
+    assert_eq!(resumed["budget"], finished["budget"]);
+    let results = |step: &str| -> Vec<Value> {
+        resumed["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| result["step"] == step)
+            .cloned()
+            .collect()
+    };
+    assert_eq!(results(last).len(), 1, "{resumed}");
+    let call = results("official-integration");
+    assert_eq!(call.len(), 1, "{resumed}");
+    assert_eq!(call[0]["passed"], true);
+}
+
+/// When `revalidate` rejects a step of a called workflow, the call step's result, which
+/// returned that workflow's output, falls with it, and the call step checks the output its
+/// workflow returns after the repair.
+#[test]
+fn revalidate_resets_the_call_step_of_a_rejected_called_step() {
+    let walk = Walk::new("service-build", "service-recheck", &[], SERVICE_INPUTS);
+    walk.dispatches(&[("select-scope", official_scope("official"))]);
+    integrate(&walk, "official-integration", &json!({ "returned": true }));
+    let last = "official-integration/return-result";
+    walk.pass(last, &json!({ "returned": "again" }));
+
+    let out = walk.invoke("revalidate", &[]);
+    assert_eq!(
+        out.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        printed["revalidate"]["reset"],
+        json!(["official-integration"])
+    );
+    let status = walk.status();
+    let call = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|result| result["step"] == "official-integration")
+        .unwrap();
+    assert_eq!(
+        (&call["passed"], &call["revalidated"]),
+        (&json!(false), &json!("reset"))
+    );
+
+    walk.dispatches(&[(last, json!({ "returned": true }))]);
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let status = walk.status();
+    let calls: Vec<&Value> = status["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|result| result["step"] == "official-integration")
+        .collect();
+    assert_eq!(calls.len(), 2, "{status}");
+    assert_eq!(calls[1]["passed"], true);
 }
 
 /// The steps that build the double after scope selection, or after the official integration
@@ -318,17 +457,29 @@ const DOUBLE_BUILD: [&str; 10] = [
     "publish-results",
 ];
 
-/// The `both` outcome calls official integration, then builds the double in the same run. The
+/// Each step of the official integration that call step `call` runs, by its path, and then
+/// the call step, in the order the run passes them.
+fn official_visits(call: &str) -> Vec<String> {
+    official_steps(call)
+        .into_iter()
+        .map(|(path, _)| path)
+        .chain([call.to_owned()])
+        .collect()
+}
+
+/// The `both` outcome runs official integration, then builds the double in the same run. The
 /// scenarios and the published result read the official side's checked result.
 #[test]
 fn both_outcome_integrates_then_builds_the_double() {
     let walk = Walk::new("service-build", "service-both", &[], SERVICE_INPUTS);
-    let order = walk.dispatches(&[
-        ("select-scope", official_scope("both")),
-        ("integrate-before-double", json!({ "integrated": true })),
-        ("discover-behavior", json!({ "step": "discover-behavior" })),
-    ]);
-    assert_eq!(order[1].1, "official-integration");
+    walk.dispatches(&[("select-scope", official_scope("both"))]);
+    let order = integrate(
+        &walk,
+        "integrate-before-double",
+        &json!({ "returned": true }),
+    );
+    assert_eq!(order, official_steps("integrate-before-double"));
+    walk.dispatches(&[("discover-behavior", json!({ "step": "discover-behavior" }))]);
     assert!(reads_official_result(&walk, "write-and-validate-scenarios"));
     walk.dispatches(&agent_outputs()[2..]);
     assert!(reads_official_result(&walk, "publish-results"));
@@ -339,8 +490,127 @@ fn both_outcome_integrates_then_builds_the_double() {
         .into_iter()
         .map(|(from, ..)| from)
         .collect();
-    assert_eq!(visited[..2], ["select-scope", "integrate-before-double"]);
-    assert_eq!(visited[2..], DOUBLE_BUILD);
+    let mut expected = vec!["select-scope".to_owned()];
+    expected.extend(official_visits("integrate-before-double"));
+    expected.extend(DOUBLE_BUILD.map(str::to_owned));
+    assert_eq!(visited, expected);
+}
+
+/// A repair loop inside the called workflow stays within its step's attempt limit in the
+/// service build's run: when the client test keeps failing, the third return to
+/// expose-controls holds the whole run there, and the service build goes no further.
+#[test]
+fn called_repair_loop_stops_at_its_attempt_limit() {
+    let walk = Walk::new("service-build", "service-attempts", &[], SERVICE_INPUTS);
+    walk.dispatches(&[
+        ("select-scope", official_scope("both")),
+        (
+            "integrate-before-double/select-package",
+            json!({ "step": "select-package" }),
+        ),
+    ]);
+    for _ in 0..3 {
+        walk.dispatches(&[(
+            "integrate-before-double/expose-controls",
+            json!({ "step": "expose-controls" }),
+        )]);
+        let order = walk.next();
+        assert_eq!(order["step"], "integrate-before-double/test-client-view");
+        walk.submit(
+            "integrate-before-double/test-client-view",
+            &json!({ "broken": true }),
+            false,
+        );
+    }
+    let blocked = walk.next();
+    assert_eq!(
+        blocked["blocked"]["step"], "integrate-before-double/expose-controls",
+        "{blocked}"
+    );
+    assert_eq!(blocked["blocked"]["cause"], "attempts", "{blocked}");
+    let status = walk.status();
+    assert_eq!(status["status"], "blocked");
+    let tried = |step: &str| {
+        status["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| result["step"] == step)
+            .count()
+    };
+    assert_eq!(tried("integrate-before-double/expose-controls"), 3);
+    assert_eq!(tried("integrate-before-double/test-client-view"), 3);
+    assert_eq!(tried("integrate-before-double"), 0);
+    assert_eq!(tried("discover-behavior"), 0);
+    let repairs = status["repairs"].as_array().unwrap();
+    assert_eq!(repairs.len(), 3);
+    assert!(
+        repairs.iter().all(|repair| repair["role"] == "Rowan"
+            && repair["step"] == "integrate-before-double/test-client-view"),
+        "{repairs:?}"
+    );
+}
+
+/// A block in the called workflow holds the service build's run at the called step, with the
+/// block its checked output records. A new version of the decisions input it names resumes the
+/// run there: the service build's own steps are reused, and the called workflow's steps from
+/// the blocked one run again.
+#[test]
+fn called_block_holds_the_run_until_its_input_changes() {
+    let walk = Walk::new("service-build", "service-called-block", &[], SERVICE_INPUTS);
+    let block = json!({
+        "cause": "The installation terms need acceptance.",
+        "items": ["Example terms"],
+        "input": "package-decisions",
+        "clears": "An accept-terms decision for Example terms in package-decisions."
+    });
+    walk.dispatches(&[
+        ("select-scope", official_scope("both")),
+        (
+            "integrate-before-double/select-package",
+            json!({ "gap": true, "block": block }),
+        ),
+    ]);
+    let blocked = walk.next();
+    let held = &blocked["blocked"];
+    assert_eq!(
+        held["step"], "integrate-before-double/select-package",
+        "{blocked}"
+    );
+    assert_eq!(
+        (
+            &held["hold"]["cause"],
+            &held["hold"]["input"],
+            &held["hold"]["clears"]
+        ),
+        (&block["cause"], &block["input"], &block["clears"])
+    );
+    assert_eq!(held["resume_when"], "a new `package-decisions` input");
+    assert_eq!(walk.status()["status"], "blocked");
+
+    let decided = walk.root.join("package-decisions-accepted");
+    fs::write(&decided, "accepted\n").unwrap();
+    let supplied = walk.ok(
+        "supply",
+        &[
+            "--input",
+            &format!("package-decisions={}", decided.display()),
+        ],
+    );
+    assert_eq!(supplied.trim(), "input `package-decisions` changed");
+    walk.dispatches(&[(
+        "integrate-before-double/select-package",
+        json!({ "gap": false }),
+    )]);
+    let reused: Vec<String> = walk
+        .transitions()
+        .into_iter()
+        .filter(|(.., reused)| *reused)
+        .map(|(from, ..)| from)
+        .collect();
+    assert_eq!(reused, ["select-scope"]);
+    let order = walk.next();
+    assert_eq!(order["step"], "integrate-before-double/expose-controls");
 }
 
 /// The `double` outcome builds the double for a service with an official emulator and calls no
@@ -412,11 +682,9 @@ fn missing_outcome_holds_until_the_request_names_one() {
         &["--input", &format!("service={}", request.display())],
     );
     assert_eq!(supplied.trim(), "input `service` changed");
-    let order = walk.dispatches(&[
-        ("select-scope", official_scope("official")),
-        ("official-integration", json!({ "integrated": true })),
-    ]);
-    assert_eq!(order[1].1, "official-integration");
+    walk.dispatches(&[("select-scope", official_scope("official"))]);
+    let order = integrate(&walk, "official-integration", &json!({ "returned": true }));
+    assert_eq!(order, official_steps("official-integration"));
     assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
 }
 

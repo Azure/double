@@ -1,5 +1,6 @@
 //! Settling a step's work: the check on its retained output, the repair task a failure records,
 //! and the move to the next step, which reaches `complete` only when every required check passed.
+use super::calls::{beside, caller};
 use super::pins::Program;
 use super::reask::expected;
 use super::{CANNOT_START, Run};
@@ -45,8 +46,9 @@ impl Run {
                 Program::Unpinned => {}
             }
         }
-        let step = self.step(&pending.step)?;
+        let (workflow, step) = self.located(&pending.step)?;
         let validation = self.expand(
+            workflow,
             step,
             step.validation.as_deref().unwrap_or_default(),
             &pending.inputs,
@@ -137,7 +139,7 @@ impl Run {
             );
         }
         let (next, exhausted, route, branch) = self.next_step(step, id, failed, bytes);
-        let holds = branch.and_then(|branch| hold_of(step, &self.workflow.inputs, branch, bytes));
+        let holds = branch.and_then(|branch| self.held(id, Some(branch), bytes));
         (next, exhausted, route, holds)
     }
 
@@ -155,8 +157,8 @@ impl Run {
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<&'a Branch>) {
         if failed {
-            let next = step.transitions.failure.clone();
-            return (next.unwrap_or_else(|| BLOCKED.to_owned()), None, None, None);
+            let next = step.transitions.failure.as_deref().unwrap_or(BLOCKED);
+            return (beside(id, next), None, None, None);
         }
         if let Some(caller) = self.called_by(id) {
             let (next, route) = self.answered(id, caller);
@@ -189,11 +191,11 @@ impl Run {
                 (BLOCKED.to_owned(), Some(when), None, None)
             }
             Some((branch, Some(_))) => {
-                let first = self.targets(step, bytes).into_iter().next();
-                let first = first.unwrap_or_else(|| branch.to.clone());
+                let first = self.targets(id, bytes).into_iter().next();
+                let first = first.unwrap_or_else(|| beside(id, &branch.to));
                 (first, None, Some(Route::Back), None)
             }
-            _ => (destination(step, branch), None, None, branch),
+            _ => (beside(id, &destination(step, branch)), None, None, branch),
         }
     }
 
@@ -225,10 +227,8 @@ impl Run {
     /// asked in workflow order, or back to the caller after the last of them.
     pub(super) fn answered(&self, id: &str, caller: String) -> (String, Route) {
         let asked = self
-            .step(&caller)
-            .ok()
-            .zip(self.asking(&caller))
-            .map(|(step, bytes)| self.targets(step, &bytes))
+            .asking(&caller)
+            .map(|bytes| self.targets(&caller, &bytes))
             .unwrap_or_default();
         let later = asked.into_iter().skip_while(|target| target != id).nth(1);
         match later {
@@ -237,11 +237,15 @@ impl Run {
         }
     }
 
-    /// The steps `step`'s output asks through a chosen `route_back` branch, in workflow order.
-    fn targets(&self, step: &Step, bytes: &[u8]) -> Vec<String> {
+    /// The steps that the output of step `path` asks through a chosen `route_back` branch, in
+    /// the order of the workflow that defines the step, each as a path.
+    fn targets(&self, path: &str, bytes: &[u8]) -> Vec<String> {
+        let Ok((workflow, step)) = self.located(path) else {
+            return Vec::new();
+        };
         let checked: Option<Value> = serde_json::from_slice(bytes).ok();
         let asked = |when: &str| checked.as_ref().and_then(|value| value.pointer(when));
-        self.workflow
+        workflow
             .steps
             .iter()
             .filter(|target| {
@@ -251,7 +255,7 @@ impl Run {
                         && asked(&branch.when).is_some_and(chosen)
                 })
             })
-            .map(|target| target.id.clone())
+            .map(|target| beside(path, &target.id))
             .collect()
     }
 
@@ -285,15 +289,16 @@ impl Run {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    /// Why a passing move that took `branch` holds the run: why its checked output, `bytes`,
-    /// can't be read, as when the result was checked, or the block that `branch` names in it.
-    /// The caller passes the branch that chose the move's destination, so the hold comes from the
-    /// same selection.
-    pub(super) fn held(&self, step: &Step, branch: Option<&Branch>, bytes: &[u8]) -> Option<Why> {
+    /// Why a passing move of step `path` that took `branch` holds the run: why its checked
+    /// output, `bytes`, can't be read, as when the result was checked, or the block that `branch`
+    /// names in it, with the inputs of the workflow that defines the step. The caller passes the
+    /// branch that chose the move's destination, so the hold comes from the same selection.
+    pub(super) fn held(&self, path: &str, branch: Option<&Branch>, bytes: &[u8]) -> Option<Why> {
+        let (workflow, step) = self.located(path).ok()?;
         if let Err(problem) = read_checked(step, bytes) {
             return Some(Why::Held(Err(problem)));
         }
-        hold_of(step, &self.workflow.inputs, branch?, bytes)
+        hold_of(step, &workflow.inputs, branch?, bytes)
     }
 
     /// The role that receives a repair task: the agent of the step the failure leads to, the
@@ -371,10 +376,17 @@ impl Run {
             return self.save();
         }
         if next == COMPLETE {
-            let missing = self.missing_checks();
+            let missing = self.missing_checks(from)?;
             if !missing.is_empty() {
                 let when = format!("passing results for {}", missing.join(", "));
                 return self.block(from, Cause::MissingChecks, when, None);
+            }
+            // A step of a called workflow completes that workflow, and its call step checks the
+            // returned output. The record is saved first, so a run that stops here resumes by
+            // returning it (`unreturned`), not by running the step again.
+            if let Some(call) = caller(from) {
+                self.save()?;
+                return self.returned(call, from);
             }
             self.record.status = Status::Complete;
         }
@@ -382,27 +394,29 @@ impl Run {
         self.save()
     }
 
-    /// The required checks that no step with a passing result covers. A result that
-    /// `revalidate` turned into a failing one no longer covers its step's checks.
-    fn missing_checks(&self) -> Vec<String> {
-        let passed: BTreeSet<&String> = self
-            .workflow
+    /// The required checks of the workflow that defines step `from` that no step of it with a
+    /// passing result covers. A result that `revalidate` turned into a failing one no longer
+    /// covers its step's checks.
+    fn missing_checks(&self, from: &str) -> Result<Vec<String>, String> {
+        let (workflow, _) = self.located(from)?;
+        let passed: BTreeSet<&String> = workflow
             .steps
             .iter()
             .filter(|step| {
+                let path = beside(from, &step.id);
                 self.record
                     .results
                     .iter()
-                    .any(|result| result.step == step.id && result.passed)
+                    .any(|result| result.step == path && result.passed)
             })
             .flat_map(|step| &step.checks)
             .collect();
-        self.workflow
+        Ok(workflow
             .required_checks
             .iter()
             .filter(|check| !passed.contains(check))
             .map(|check| format!("`{check}`"))
-            .collect()
+            .collect())
     }
 }
 
@@ -490,9 +504,9 @@ fn taken<'a>(step: &'a Step, checked: Option<&Value>, route_backs: bool) -> Opti
 }
 
 /// The block at the branch's `hold` pointer in `checked`, the checked output, or why it can't
-/// be read or can't resume the run. A block that names an input names a workflow input `step`
-/// reads, because only a new version of such an input runs the step again. `None` when the
-/// branch names no block.
+/// be read or can't resume the run. A block that names an input names an input of the workflow
+/// that defines `step`, which `step` reads, because only a new version of such an input runs the
+/// step again. `None` when the branch names no block.
 fn hold_of(step: &Step, inputs: &[String], branch: &Branch, checked: &[u8]) -> Option<Why> {
     let pointer = branch.hold.as_deref()?;
     let reads = |input: &str| {

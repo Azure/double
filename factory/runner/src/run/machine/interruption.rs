@@ -50,11 +50,11 @@ impl Run {
             self.record.pending = None;
             return self.save();
         }
-        let step = self.step(&pending.step)?;
+        let (workflow, step) = self.located(&pending.step)?;
         let charge = recovered.charge(pending.reserved);
         let verified = match &step.after_interruption {
             Some(Interruption::Verify { command }) => {
-                let argv = self.expand(step, command, &pending.inputs, None);
+                let argv = self.expand(workflow, step, command, &pending.inputs, None);
                 Some(self.verify(&argv, limit(step)?))
             }
             _ => None,

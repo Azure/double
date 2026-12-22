@@ -1,5 +1,6 @@
 //! The step contract that every workflow definition declares.
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// Transition targets that end the workflow rather than naming a step.
 pub(crate) const COMPLETE: &str = "complete";
@@ -47,6 +48,10 @@ pub(crate) struct Step {
     /// counting the attempt. Only an agent step may opt in.
     #[serde(default)]
     pub(crate) ask_again_after_commit: bool,
+    /// On a call step, inputs of the called workflow that the runner derives from a value in one
+    /// of the step's inputs.
+    #[serde(default)]
+    pub(crate) derived_inputs: BTreeMap<String, Derived>,
     pub(crate) output_schema: Option<String>,
     pub(crate) validation: Option<Vec<String>>,
     #[serde(default)]
@@ -96,6 +101,15 @@ impl Kind {
             Self::Command | Self::Workflow => "a",
         }
     }
+}
+
+/// A called workflow's input that the runner derives: the value at JSON pointer `at` in the call
+/// step's input `from`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Derived {
+    pub(crate) from: String,
+    pub(crate) at: String,
 }
 
 /// The next target after a checked result.

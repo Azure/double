@@ -60,11 +60,15 @@ steps:
 
   # 4. Resolve a difference: the service build, with the affected scope and the candidate
   # versions, validates changed expectations against Azure evidence and returns its tested
-  # change or a gap. A gap holds the run.
+  # change or a gap. A gap holds the run. The runner derives the service build's use case and
+  # versions from the comparison's resolve section.
   - id: resolve-difference
     kind: workflow
     workflow: service-build
     inputs: [service, compare-versions, target-base, references]
+    derived_inputs:
+      use-case: { from: compare-versions, at: /resolve/use_case }
+      versions: { from: compare-versions, at: /resolve/versions }
     output_schema: schemas/service-result.schema.json
     validation: [prompts, --workflow, factory/workflows/version-update.yaml, --step, resolve-difference, --output, "{output}", --contract, "22", --input, compare-versions, "{input:compare-versions}"]
     transitions:
@@ -73,7 +77,7 @@ steps:
       branches:
         - when: /gap
           to: blocked
-    limits: { attempts: 1, minutes: 480, spending: 60 }
+    limits: { attempts: 1, minutes: 480, spending: 0 }
     after_interruption: { mode: rerun }
 
   # 5. Record coverage: support for the candidate only after every required released-client

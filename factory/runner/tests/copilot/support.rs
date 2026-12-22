@@ -190,7 +190,6 @@ impl Scratch {
             "run": "solo",
             "step": "plan",
             "agent": "Sage",
-            "workflow": null,
             "attempt": 1,
             "inputs": { "scope": self.work.join("scope.txt") },
             "prompt": prompt,
