@@ -53,6 +53,15 @@ pub const KEY_VAULT_WILDCARD: &str = concat!("*.vault.", default_suffix!());
 /// local addresses can't take the public cloud's name.
 pub const CLOUD_NAME: &str = "AzureDouble";
 
+/// The second name under which the cloud metadata list holds the cloud. It doesn't mean Azure
+/// Double emulates Azure Stack Hub, and it doesn't make sign-in from a pipeline task supported.
+///
+/// The `AzureCLI@2` Azure Pipelines task runs
+/// `az cloud set -n <environment of the service connection>`, and `AzureStack` is an environment
+/// that a service connection can have. A cloud named `AzureCloud` can't serve,
+/// since the Azure CLI replaces its sign-in authority, as [`CLOUD_NAME`] describes.
+pub const PIPELINE_CLOUD_NAME: &str = "AzureStack";
+
 /// The instance discovery host MSAL for Python 1.39.0 uses for an unknown authority.
 ///
 /// MSAL sends instance discovery to this host, and names it in the alias lookup's authorization

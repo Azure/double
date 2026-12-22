@@ -144,6 +144,24 @@ fn cloud_discovery_reports_the_running_listeners_and_records_the_request() {
     assert_eq!(server.send("graph", "GET", path, &[]).status, 501);
 }
 
+/// The list that `ARM_CLOUD_METADATA_URL` makes the Azure CLI read holds the cloud twice: as the
+/// single object names it, and as `AzureStack`.
+#[test]
+fn cloud_discovery_lists_the_cloud_under_its_name_and_as_azure_stack() {
+    let server = Instance::start(BIN, &[]);
+    let read = |version: &str| {
+        let path = format!("/metadata/endpoints?api-version={version}");
+        let answer = server.send("resourceManager", "GET", &path, &[]);
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        answer.json()
+    };
+    let single = read("2022-09-01");
+    assert_eq!(single["name"], "AzureDouble");
+    let mut stack = single.clone();
+    stack["name"] = json!("AzureStack");
+    assert_eq!(read("2019-05-01"), json!([single, stack]));
+}
+
 #[test]
 fn cloud_discovery_requires_a_supported_api_version() {
     let server = Instance::start(BIN, &[]);
@@ -154,6 +172,8 @@ fn cloud_discovery_requires_a_supported_api_version() {
         "/metadata/endpoints?other=api-version=2022-09-01",
         "/metadata/endpoints?api-version=2022-09-01&api-version=2022-09-01",
         "/metadata/endpoints?api-version=2022-09-01&api-version=1900-01-01",
+        "/metadata/endpoints?api-version=2019-05-01&api-version=2019-05-01",
+        "/metadata/endpoints?api-version=2022-09-01&api-version=2019-05-01",
     ] {
         let answer = server.send("resourceManager", "GET", path, &[]);
         assert_eq!(answer.status, 400, "{path}: {}", answer.text());
@@ -161,7 +181,7 @@ fn cloud_discovery_requires_a_supported_api_version() {
         assert_eq!(error["code"], "UnsupportedApiVersion");
         assert_eq!(
             error["message"],
-            "Azure Double requires api-version=2022-09-01 exactly once for GET /metadata/endpoints."
+            "Azure Double requires api-version=2022-09-01 or api-version=2019-05-01 exactly once for GET /metadata/endpoints."
         );
         let headers = answer.head.to_ascii_lowercase();
         assert!(!headers.contains("x-ms-failure-cause:"));

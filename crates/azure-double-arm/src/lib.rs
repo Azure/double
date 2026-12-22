@@ -10,6 +10,7 @@ use std::sync::Arc;
 use azure_double_ambient::ServiceClock;
 use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
+use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources};
@@ -115,27 +116,31 @@ impl Provider for ResourceManager {
                 .handle(call, &self.directory, &self.clock, &self.resources);
         }
         let query = call.request.uri().query().unwrap_or_default();
-        let versions = query
+        let versions: Vec<&str> = query
             .split('&')
-            .filter(|field| field.split('=').next() == Some("api-version"));
-        let (status, body) = if !versions.eq(["api-version=2022-09-01"]) {
-            (
+            .filter(|field| field.split('=').next() == Some("api-version"))
+            .collect();
+        let shape: Option<fn(Value) -> Value> = match versions.as_slice() {
+            ["api-version=2022-09-01"] => Some(std::convert::identity),
+            ["api-version=2019-05-01"] => Some(cloud_list),
+            _ => None,
+        };
+        let (status, body) = match shape.map(|shape| metadata(call.origins).map(shape)) {
+            None => (
                 StatusCode::BAD_REQUEST,
                 json!({"error": {
                     "code": "UnsupportedApiVersion",
-                    "message": "Azure Double requires api-version=2022-09-01 exactly once for GET /metadata/endpoints."
+                    "message": "Azure Double requires api-version=2022-09-01 or api-version=2019-05-01 exactly once for GET /metadata/endpoints."
                 }}),
-            )
-        } else if let Some(document) = metadata(call.origins) {
-            (StatusCode::OK, document)
-        } else {
-            (
+            ),
+            Some(Some(document)) => (StatusCode::OK, document),
+            Some(None) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 json!({"error": {
                     "code": "ServiceUnavailable",
                     "message": "Azure Double needs complete local service addresses for GET /metadata/endpoints."
                 }}),
-            )
+            ),
         };
         json_response(status, &body)
     }
@@ -162,6 +167,14 @@ fn metadata(origins: &Origins) -> Option<Value> {
         document["suffixes"]["keyVaultDns"] = Value::from(suffix);
     }
     Some(document)
+}
+
+/// The metadata as api-version 2019-05-01 gives it, the list that the Azure CLI reads from
+/// `ARM_CLOUD_METADATA_URL`: the cloud, then the same cloud under [`PIPELINE_CLOUD_NAME`].
+fn cloud_list(cloud: Value) -> Value {
+    let mut pipeline = cloud.clone();
+    pipeline["name"] = Value::from(PIPELINE_CLOUD_NAME);
+    Value::Array(vec![cloud, pipeline])
 }
 
 /// The api-versions the subscription reads and the tenant list accept, newest first, as a refusal
