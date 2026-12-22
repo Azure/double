@@ -148,13 +148,9 @@ cargo_checksums() {
     local -a files=()
     sums=$(mktemp)
     (
-        shopt -s globstar dotglob nullglob
+        shopt -s dotglob nullglob
         cd "$dir"
-        for path in **; do
-            if [[ -f $path && ! -L $path && $path != .cargo-checksum.json ]]; then
-                files+=("$path")
-            fi
-        done
+        crate_files ""
         if ((${#files[@]} > 0)); then
             sha256sum --zero -- "${files[@]}"
         fi
@@ -170,6 +166,21 @@ cargo_checksums() {
     done < "$sums"
     rm "$sums"
     printf '},"package":"%s"}' "$2"
+}
+
+# Adds the regular files under the folder $1, empty or ending in a slash, to the caller's `files`.
+# Recurses itself because macOS's Bash 3.2 has no globstar.
+crate_files() {
+    local path
+    for path in "$1"*; do
+        if [[ -L $path ]]; then
+            continue
+        elif [[ -d $path ]]; then
+            crate_files "$path/"
+        elif [[ -f $path && $path != .cargo-checksum.json ]]; then
+            files+=("$path")
+        fi
+    done
 }
 
 # Points each locked npm package that installs on this machine at its tarball in the cache, so
