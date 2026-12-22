@@ -1171,9 +1171,11 @@ fn the_instant_form_is_rfc_3339() {
 /// write, and a delete that succeeds never leaves a readable vault: the write that publishes
 /// after it is refused, and its vault isn't readable.
 mod publish {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
     use std::rc::Rc;
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc};
+    use std::thread;
     use std::time::SystemTime;
 
     use azure_double_ambient::ServiceClock;
@@ -1831,6 +1833,188 @@ mod publish {
             instance.vault("vault-get", Method::GET).status(),
             StatusCode::OK,
             "A's take-back left B's newer vault"
+        );
+    }
+
+    /// Where a write on a writer thread stops until the test lets it go on.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Stop {
+        /// The resource groups admitted the write, and it hasn't published.
+        Admitted,
+        /// The write marked its vault confirmed, and the resource groups haven't heard it.
+        Confirming,
+    }
+
+    /// The stops left for the write on this thread, in order, with the channel it reports each
+    /// stop on and the channel it waits on to go on.
+    struct Stops {
+        left: VecDeque<Stop>,
+        reached: mpsc::Sender<Stop>,
+        go: mpsc::Receiver<()>,
+    }
+
+    thread_local! {
+        /// The stops of the write on this thread. The test's own thread has none.
+        static STOPS: RefCell<Option<Stops>> = const { RefCell::new(None) };
+    }
+
+    /// Stops the write on this thread at `at` when that is its next stop, and waits until the
+    /// test lets it go on.
+    fn stop(at: Stop) {
+        STOPS.with_borrow_mut(|stops| {
+            let Some(stops) = stops.as_mut() else {
+                return;
+            };
+            if stops.left.front() == Some(&at) {
+                stops.left.pop_front();
+                stops.reached.send(at).expect("the test waits for the stop");
+                stops.go.recv().expect("the test lets the write go on");
+            }
+        });
+    }
+
+    /// A scope that stops each writer thread's write at its stop: [`Stop::Admitted`] when it
+    /// enters, registered after the resource groups, and [`Stop::Confirming`] when it asks with
+    /// its vault confirmed, registered before them.
+    struct Stopping(Stop);
+
+    impl Scopes for Stopping {
+        fn refuse_write(&self, _path: &str, _resources: &Resources) -> Option<Response> {
+            None
+        }
+
+        fn enter(&self, _path: &str, _resources: &Resources) -> Result<Option<u64>, Response> {
+            if self.0 == Stop::Admitted {
+                stop(Stop::Admitted);
+            }
+            Ok(None)
+        }
+
+        fn confirm(
+            &self,
+            _path: &str,
+            admission: &Admission,
+            _resources: &Resources,
+        ) -> Result<(), Response> {
+            if self.0 == Stop::Confirming && admission.confirmed {
+                stop(Stop::Confirming);
+            }
+            Ok(())
+        }
+    }
+
+    /// A vault `PUT` on a thread of its own, which stops at each of its stops until the test
+    /// lets it go on.
+    struct Writer {
+        reached: mpsc::Receiver<Stop>,
+        go: mpsc::Sender<()>,
+        thread: thread::JoinHandle<Response>,
+    }
+
+    impl Writer {
+        fn start(instance: &Arc<Instance>, stops: &[Stop]) -> Self {
+            let (reports, reached) = mpsc::channel();
+            let (go, waits) = mpsc::channel();
+            let left = stops.iter().copied().collect();
+            let instance = Arc::clone(instance);
+            let thread = thread::spawn(move || {
+                STOPS.set(Some(Stops {
+                    left,
+                    reached: reports,
+                    go: waits,
+                }));
+                instance.vault("vault-create-or-update", Method::PUT)
+            });
+            Self {
+                reached,
+                go,
+                thread,
+            }
+        }
+
+        /// Waits until the write stops at `at`.
+        fn reaches(&self, at: Stop) {
+            let stopped = self
+                .reached
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("the write stops");
+            assert_eq!(stopped, at);
+        }
+
+        /// Lets the write go on from its stop.
+        fn go_on(&self) {
+            self.go.send(()).expect("the write waits");
+        }
+
+        /// Lets the write go on from its last stop, and returns its answer once it finishes.
+        fn finish(self) -> Response {
+            self.go_on();
+            self.thread.join().expect("the write finishes")
+        }
+    }
+
+    /// Writers A and B both `PUT` the vault, and the group admits both before its delete starts.
+    /// A publishes the vault, the group notes A's write, and A marks the vault confirmed, then
+    /// stops before it tells the group so. B updates the vault meanwhile and returns `200`: the
+    /// vault is readable at once, and a delete that ends before A goes on keeps the group, so its
+    /// poll is the `501` of a group that holds resources. A then finishes with `201`, and the
+    /// vault stays readable.
+    #[test]
+    fn a_write_that_finishes_while_an_earlier_write_waits_to_tell_the_group_keeps_the_group() {
+        let instance = Instance::new();
+        assert_eq!(
+            instance.group("group-create", Method::PUT).status(),
+            StatusCode::CREATED
+        );
+        instance
+            .resources
+            .govern("aa-stop", Arc::new(Stopping(Stop::Confirming)));
+        instance
+            .resources
+            .govern("zz-stop", Arc::new(Stopping(Stop::Admitted)));
+        let a = Writer::start(&instance, &[Stop::Admitted, Stop::Confirming]);
+        a.reaches(Stop::Admitted);
+        let b = Writer::start(&instance, &[Stop::Admitted]);
+        b.reaches(Stop::Admitted);
+        let deleted = instance.group("group-delete", Method::DELETE);
+        assert_eq!(deleted.status(), StatusCode::ACCEPTED);
+        let link = location(&deleted);
+
+        a.go_on();
+        a.reaches(Stop::Confirming);
+        let b = b.finish();
+        assert_eq!(
+            b.status(),
+            StatusCode::OK,
+            "{:?}",
+            String::from_utf8_lossy(b.body())
+        );
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::OK,
+            "B's vault is readable once B returns"
+        );
+        instance.past_the_delete();
+        assert_eq!(
+            instance.poll(&link).status(),
+            StatusCode::NOT_IMPLEMENTED,
+            "B's write, which finished before the end, keeps the group"
+        );
+        assert_eq!(
+            instance.group("group-get", Method::GET).status(),
+            StatusCode::OK
+        );
+
+        let a = a.finish();
+        assert_eq!(
+            a.status(),
+            StatusCode::CREATED,
+            "{:?}",
+            String::from_utf8_lossy(a.body())
+        );
+        assert_eq!(
+            instance.vault("vault-get", Method::GET).status(),
+            StatusCode::OK
         );
     }
 }

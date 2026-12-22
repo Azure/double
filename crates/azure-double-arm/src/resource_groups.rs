@@ -42,9 +42,9 @@
 //! whether a poll, a read, or a write's check, settles the delete with one rule and one
 //! compare-and-swap on the record, and the operation copies the outcome from it. The rule: the
 //! delete keeps the group when a provider holds a resource of the group's incarnation under it
-//! whose write told the group before the end that it confirmed the resource, and deletes it
-//! otherwise. So the outcome is the same whichever request sees the end first, and a write that
-//! confirms after the end never keeps the group.
+//! that a write confirmed, when the group heard so before the end, from that write or from a later
+//! write that kept its admission, and deletes it otherwise. So the outcome is the same whichever
+//! request sees the end first, and a write that confirms after the end never keeps the group.
 //!
 //! A provider publishes a resource in a group through [`Resources::commit`]. Before the publish,
 //! a group whose delete has started refuses the write as the gate does, and a group a delete
@@ -192,7 +192,8 @@ struct Group {
     /// The writes, by [`Admission::write`], that have published a resource in the group and not
     /// yet told it that they confirmed it. A delete that ends while a write is here doesn't
     /// count its resource, even if the write has marked it confirmed, and nobody reads the
-    /// resource until the write is gone from here.
+    /// resource until the write is gone from here. A later write that keeps the resource's
+    /// confirmed admission tells the group for it, and removes it from here.
     writing: BTreeSet<u64>,
 }
 
@@ -265,7 +266,8 @@ impl Group {
     }
 
     /// Whether the resource published under `admission` counts as held: it belongs to this group,
-    /// its write confirmed it, and the group isn't still waiting for the write to say so.
+    /// a write confirmed it, and the group isn't still waiting to hear so, from that write or
+    /// from a later write that kept its admission.
     fn counts(&self, admission: &Admission) -> bool {
         self.admits(admission) && admission.confirmed && !self.writing.contains(&admission.write)
     }
@@ -296,11 +298,11 @@ impl Ledger<'_> {
     /// delete's end, as `at` reads it. Every request that reads a group applies this one rule,
     /// a poll of the delete or a write's check alike, so whichever sees the end first decides
     /// the same way: the delete keeps the group when a provider holds a resource under it that
-    /// [`Group::counts`], and deletes it otherwise. A resource counts only once its write has
-    /// told the group that it confirmed the resource, and a write can tell the group that only
-    /// before the end, so a confirmation that comes after the end never keeps the group. One
-    /// compare-and-swap on the group's record records the end, and the operation's outcome is
-    /// copied from it.
+    /// [`Group::counts`], and deletes it otherwise. A resource counts only once the group heard
+    /// that a write confirmed it, from that write or from a later write that kept its admission,
+    /// and a write can tell the group that only before the end, so a confirmation that comes
+    /// after the end never keeps the group. One compare-and-swap on the group's record records
+    /// the end, and the operation's outcome is copied from it.
     fn settled(&self, key: &str, at: &Progress, resources: &Resources) -> Option<Versioned<Group>> {
         loop {
             let current = self.store.get(key)?;
@@ -437,6 +439,11 @@ impl Scopes for Deleting {
     /// delete whose end comes between the two questions finds the write still noted and deletes
     /// the group without its resource, as a poll at that moment would, even if the write marked
     /// the resource confirmed before the end. The second question then refuses the write.
+    ///
+    /// A write that keeps the confirmed admission of the resource it updates asks with it
+    /// confirmed both times, so its first question removes the number of the write that
+    /// confirmed the resource, if the group still notes it: the resource counts from then on,
+    /// even while that write waits to tell the group.
     fn confirm(
         &self,
         path: &str,
@@ -478,8 +485,8 @@ impl Scopes for Deleting {
         }
     }
 
-    /// Whether the resource with ID `id`, published under `admission`, may be read: its write
-    /// confirmed it and told the group so, and the incarnation of its group that admitted it
+    /// Whether the resource with ID `id`, published under `admission`, may be read: a write
+    /// confirmed it and the group heard so, and the incarnation of its group that admitted it
     /// lives, after settling the group's delete if service time has reached its end. So a
     /// resource is readable exactly when a delete that ended now would count it. A resource
     /// outside a group Resource Manager keeps only needs its write to have confirmed it.

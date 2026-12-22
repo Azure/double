@@ -312,13 +312,13 @@ fn put(
     let published = parent.resources.commit(
         id,
         |admission| loop {
-            if let Some(written) = attempt(
+            if let Some((answer, version, stored)) = attempt(
                 parent,
                 &request,
                 parent.vaults.get(&request.key).as_ref(),
                 admission,
             ) {
-                return written;
+                return ((answer, version), stored);
             }
         },
         |(answer, version)| {
@@ -434,14 +434,16 @@ fn seal(parent: &KeyVault, key: &str, version: Version) -> Option<Version> {
 }
 
 /// Writes `request` over `current`, the registry entry it read, under `admission`, and returns
-/// the answer with the version it wrote, or no version when it wrote nothing. It returns `None`
-/// when another write changed the entry first, and the caller reads the entry again and retries.
+/// the answer, the version it wrote or no version when it wrote nothing, and the admission it
+/// stored the vault under, as [`Admission::replacing`] chooses it from `current`'s, or
+/// `admission` when it wrote nothing. It returns `None` when another write changed the entry
+/// first, and the caller reads the entry again and retries.
 fn attempt(
     parent: &KeyVault,
     request: &Request<'_>,
     current: Option<&Versioned<Vault>>,
     admission: Admission,
-) -> Option<(Answer, Option<Version>)> {
+) -> Option<(Answer, Option<Version>, Admission)> {
     if let Some(entry) = current
         && !same_id(&entry.value.resource, request.id)
     {
@@ -451,6 +453,7 @@ fn attempt(
                 request.name
             )),
             None,
+            admission,
         ));
     }
     let existing = current.map(|entry| &entry.value.resource["properties"]);
@@ -467,6 +470,7 @@ fn attempt(
             return Some((
                 Answer::error(StatusCode::BAD_REQUEST, "BadRequest", &message),
                 None,
+                admission,
             ));
         }
     };
@@ -484,17 +488,18 @@ fn attempt(
             StatusCode::CREATED,
         ),
     };
+    let stored = admission.replacing(current.map(|entry| &entry.value.admission));
     let vault = Vault {
         resource: resource.clone(),
         settings,
         child,
-        admission: admission.replacing(current.map(|entry| &entry.value.admission)),
+        admission: stored,
     };
     parent
         .vaults
         .put(&request.key, vault, precondition)
         .ok()
-        .map(|version| (Answer::json(status, resource), Some(version)))
+        .map(|version| (Answer::json(status, resource), Some(version), stored))
 }
 
 /// Returns vault `name` at resource ID `id`, or 404 when no reachable vault has both.
@@ -1077,7 +1082,7 @@ mod tests {
 
         // A retries over B, and its resource and settings land together.
         let read_again = vault.vaults.get("sample-vault");
-        let (retried, _) = attempt(&vault, &a, read_again.as_ref(), super::Admission::default())
+        let (retried, _, _) = attempt(&vault, &a, read_again.as_ref(), super::Admission::default())
             .expect("the retry lands");
         assert_eq!(retried.status, 200, "{retried:?}");
         assert_eq!(granted(&vault), (json!("a"), json!({"a": ["get"]})));

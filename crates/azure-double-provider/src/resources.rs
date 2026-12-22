@@ -17,8 +17,9 @@
 //! again after the publish, marks the resource confirmed, and asks once more. A scope whose
 //! incarnation is gone by then refuses the write, and the provider takes the resource back. Only
 //! a confirmed resource is readable, and only while the incarnation that admitted it lives; a
-//! scope may also hide it until the last question tells the scope that the write confirmed it. A
-//! scope's delete doesn't wait for writes in it.
+//! scope may also hide it until a question tells the scope that a write confirmed it: that write's
+//! last question, or the question of a later write under the admission it kept. A scope's delete
+//! doesn't wait for writes in it.
 //!
 //! [`group_of`] and [`is_under`] read a group's identity from a path or a resource ID in one way
 //! for every check: each segment percent-decoded, and compared without regard to ASCII case, as
@@ -48,9 +49,12 @@ pub struct Admission {
     /// reused: a scope deleted and created again with the same name is another incarnation.
     pub incarnation: Option<u64>,
     /// The number the index's [`Resources::commit`] gives the write, never reused, so a scope
-    /// can tell the writes in it apart. `0` is a resource that no commit wrote.
+    /// can tell the writes in it apart. `0` is a resource that no commit wrote. A write that
+    /// keeps the admission of the resource it updates, as [`Admission::replacing`] decides, keeps
+    /// the number of the write that confirmed the resource.
     pub write: u64,
-    /// Whether the write asked its scope again after it published, and the scope kept it.
+    /// Whether the write asked its scope again after it published, and the scope kept it, or the
+    /// write keeps the admission of a resource whose write did.
     pub confirmed: bool,
 }
 
@@ -58,8 +62,11 @@ impl Admission {
     /// This admission for a write that replaces `previous`, the admission of the resource it
     /// overwrites, if any. A write that updates a confirmed resource of the same incarnation
     /// keeps that resource's admission, confirmed and with the number of the write that confirmed
-    /// it: the resource already counted as held, and stays readable while the update publishes.
-    /// Any other write is unconfirmed.
+    /// it: a resource that was readable stays readable while the update publishes, and
+    /// [`Resources::commit`] asks the scopes under the kept admission, so the update tells them
+    /// the resource is confirmed even while the write that confirmed it waits to tell them. The
+    /// choice reads only `previous`, which the provider's compare-and-swap on the resource checks,
+    /// and nothing a scope keeps. Any other write is unconfirmed, under its own number.
     #[must_use]
     pub fn replacing(self, previous: Option<&Self>) -> Self {
         match previous {
@@ -107,8 +114,10 @@ pub trait Scopes: Send + Sync {
     /// The answer to a write that has published the resource at the request path `path` under
     /// `admission`, when the incarnation that admitted it is gone by now, so the write must take
     /// the resource back. [`Resources::commit`] asks this before and after it marks the resource
-    /// confirmed, with the same [`Admission::write`] both times, so a scope can note the write
-    /// at the first question and learn at the second that it confirmed the resource.
+    /// confirmed, with the admission the write stored the resource under both times, so a scope
+    /// can note the write at the first question and learn at the second that it confirmed the
+    /// resource. A write that keeps a confirmed admission, as [`Admission::replacing`] decides,
+    /// asks with it confirmed both times.
     ///
     /// # Errors
     ///
@@ -235,20 +244,23 @@ impl Resources {
     /// 1. Every registered [`Scopes`] is asked with [`Scopes::enter`]. A scope that is being
     ///    deleted or is gone refuses the write, and nothing is published. The incarnation it
     ///    returns, with a new [`Admission::write`] number, is the write's [`Admission`].
-    /// 2. `publish` writes the resource with that admission, unconfirmed unless
-    ///    [`Admission::replacing`] carries the confirmation of the resource it updates. Nobody
-    ///    reads an unconfirmed resource, and a scope's delete doesn't count it when it finishes.
-    /// 3. Every scope is asked with [`Scopes::confirm`]. A scope whose admitting incarnation is
-    ///    gone by now refuses the write: `retract` takes back what `publish` wrote, and the
-    ///    refusal is returned. A delete that reached its end before this ask finished without the
-    ///    resource, and this ask records that. A scope that keeps the write notes it as
-    ///    unconfirmed.
+    /// 2. `publish` writes the resource and returns what it wrote with the admission it stored
+    ///    the resource under: the write's own, unconfirmed, or the confirmed admission of the
+    ///    resource it updates, which [`Admission::replacing`] keeps. Nobody reads an unconfirmed
+    ///    resource, and a scope's delete doesn't count it when it finishes.
+    /// 3. Every scope is asked with [`Scopes::confirm`] about the stored admission. A scope whose
+    ///    admitting incarnation is gone by now refuses the write: `retract` takes back what
+    ///    `publish` wrote, and the refusal is returned. A delete that reached its end before this
+    ///    ask counted nothing this write did, and this ask settles it if no request has. A scope
+    ///    that keeps the write notes an unconfirmed admission's write as unconfirmed, and hears a
+    ///    kept confirmed admission as confirmed, so the resource counts from here even while the
+    ///    write that confirmed it waits to tell the scope.
     /// 4. `seal` marks the resource confirmed, on exactly the version `publish` wrote, and
     ///    returns what it wrote.
-    /// 5. Every scope is asked again, with the admission confirmed. A scope that noted the write
-    ///    counts the resource from here. A delete that reached its end before this ask finished
-    ///    without the resource, even if `seal` marked it before the end; the scope refuses it
-    ///    here, and `retract` takes back what `seal` wrote.
+    /// 5. Every scope is asked again, with the stored admission confirmed. A scope that noted the
+    ///    write counts the resource from here. A delete that reached its end while the scope
+    ///    still noted the write finished without the resource, even if `seal` marked it before
+    ///    the end; the scope refuses the write here, and `retract` takes back what `seal` wrote.
     ///
     /// # Errors
     ///
@@ -256,7 +268,7 @@ impl Resources {
     pub fn commit<T>(
         &self,
         path: &str,
-        publish: impl FnOnce(Admission) -> T,
+        publish: impl FnOnce(Admission) -> (T, Admission),
         seal: impl FnOnce(&T) -> T,
         retract: impl Fn(&T),
     ) -> Result<T, Response> {
@@ -275,14 +287,17 @@ impl Resources {
                 .iter()
                 .try_for_each(|(_, scope)| scope.value.confirm(path, admission, self))
         };
-        let published = publish(admission);
-        if let Err(refused) = ask(&admission) {
+        let (published, stored) = publish(admission);
+        if let Err(refused) = ask(&stored) {
             retract(&published);
             return Err(refused);
         }
         let sealed = seal(&published);
-        admission.confirmed = true;
-        if let Err(refused) = ask(&admission) {
+        let confirmed = Admission {
+            confirmed: true,
+            ..stored
+        };
+        if let Err(refused) = ask(&confirmed) {
             retract(&sealed);
             return Err(refused);
         }
