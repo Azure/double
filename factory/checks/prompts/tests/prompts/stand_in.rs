@@ -223,19 +223,53 @@ fn follow_list(order: &Value, output: &mut Value) {
     output["dependencies"] = Value::Array(dependencies);
 }
 
-/// The evaluating agent's part: writes, under the order's run, each file the scripted evaluation
-/// cites, and cites it there.
-fn retain_evidence(order: &Value, output: &mut Value) {
-    if order["step"] != "check-and-repair" || !output.is_object() {
-        return;
+/// Cites each client run output a fixture places under `runs/<name>/client-view/` under `run`
+/// instead, so the client test and every result that repeats its files cite the same ones.
+fn move_client_runs(value: &mut Value, run: &str) {
+    match value {
+        Value::String(path) => {
+            let parts: Vec<&str> = path.splitn(4, '/').collect();
+            if let ["runs", _, "client-view", rest] = parts[..] {
+                *path = format!("{run}client-view/{rest}");
+            }
+        }
+        Value::Array(entries) => entries
+            .iter_mut()
+            .for_each(|entry| move_client_runs(entry, run)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|entry| move_client_runs(entry, run)),
+        _ => {}
     }
-    let state = Path::new(order["output"].as_str().unwrap())
+}
+
+/// The evaluating agent's and the client test's part: writes, under the order's run, each file
+/// the scripted evaluation or client test cites, and cites it there.
+fn retain_evidence(order: &Value, output: &mut Value) {
+    let (Some(output_path), Some(run)) = (order["output"].as_str(), order["run"].as_str()) else {
+        return;
+    };
+    let Some(state) = Path::new(output_path)
         .ancestors()
         .find(|dir| dir.ends_with("runs"))
         .and_then(Path::parent)
-        .unwrap()
-        .to_path_buf();
-    let run = format!("runs/{}/", order["run"].as_str().unwrap());
+        .map(Path::to_path_buf)
+    else {
+        return;
+    };
+    let run = format!("runs/{run}/");
+    move_client_runs(output, &run);
+    let step = order["step"].as_str().unwrap_or_default();
+    if step == "test-client-view" || step.ends_with("/test-client-view") {
+        for entry in output["scenarios"].as_array().into_iter().flatten() {
+            let file = state.join(entry["artifact"].as_str().unwrap_or_default());
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "{}").unwrap();
+        }
+    }
+    if step != "check-and-repair" || !output.is_object() {
+        return;
+    }
     let write = |cited: &mut Value| {
         if let Some(path) = cited.as_str() {
             let path = path.replacen("runs/check/", &run, 1);

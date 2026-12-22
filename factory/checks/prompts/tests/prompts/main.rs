@@ -1392,6 +1392,22 @@ const TESTS: &[harness::Test] = &[
     ),
     ("client_fixtures_pass", official::client_fixtures_pass),
     (
+        "client_view_citing_no_run_is_named",
+        official::client_view_citing_no_run_is_named,
+    ),
+    (
+        "client_view_from_before_the_attempt_is_named",
+        official::client_view_from_before_the_attempt_is_named,
+    ),
+    (
+        "client_view_run_in_the_attempt_passes",
+        official::client_view_run_in_the_attempt_passes,
+    ),
+    (
+        "image_with_no_command_is_named",
+        official::image_with_no_command_is_named,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),
