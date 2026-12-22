@@ -19,6 +19,7 @@ mod cli;
 mod client;
 mod cloud_settings;
 mod devops_agents;
+mod devops_jobs;
 mod directory;
 mod entra;
 mod entra_alias;

@@ -10,7 +10,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 
 use super::{
-    Agent, Agents, CLOCK_SKEW_SECONDS, Grant, Organization, POOL_ID, TOKEN_LIFETIME, bad_request,
+    Agent, Agents, CLOCK_SKEW_SECONDS, Grant, Holder, Organization, POOL_ID, TOKEN_LIFETIME,
+    bad_request,
 };
 use crate::protocol::{
     decoded_query, error, json_response, oauth_error, organization_url, service_time,
@@ -35,6 +36,34 @@ const LOCATIONS: &[(&str, &str, &str, &str, u32)] = &[
         "distributedtask",
         "agents",
         "_apis/distributedtask/pools/{poolId}/agents/{agentId}",
+        1,
+    ),
+    (
+        "134e239e-2df3-4794-a6f6-24f1f19ec8dc",
+        "distributedtask",
+        "sessions",
+        "_apis/distributedtask/pools/{poolId}/sessions/{sessionId}",
+        1,
+    ),
+    (
+        "c3a054f6-7a8a-49c0-944e-3a8e5d7adfd7",
+        "distributedtask",
+        "messages",
+        "_apis/distributedtask/pools/{poolId}/messages/{messageId}",
+        1,
+    ),
+    (
+        "fc825784-c92a-4299-9221-998a02d1b54f",
+        "distributedtask",
+        "jobrequests",
+        "_apis/distributedtask/pools/{poolId}/jobrequests/{requestId}",
+        1,
+    ),
+    (
+        "60aac929-f0cd-4bc8-9ce4-6b30e8f1b1bd",
+        "distributedtask",
+        "tasks",
+        "_apis/distributedtask/tasks/{taskId}/{versionString}",
         1,
     ),
 ];
@@ -196,13 +225,15 @@ impl Agents {
             return oauth_error("invalid_request");
         };
         let audience = format!("{}_apis/oauth2/token", organization_url(call));
-        let signed = self.read(organization, |org| {
-            assertion_signed(org, field("client_assertion"), &audience, now)
-        });
-        if signed != Some(true) {
+        let Some(agent) = self
+            .read(organization, |org| {
+                assertion_agent(org, field("client_assertion"), &audience, now)
+            })
+            .flatten()
+        else {
             return oauth_error("invalid_client");
-        }
-        let Ok(token) = self.grant(organization, now) else {
+        };
+        let Ok(token) = self.grant(organization, Holder::Listener(agent), now) else {
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "RandomSourceUnavailable",
@@ -216,38 +247,43 @@ impl Agents {
     }
 
     /// Issues an access token for `organization` at `now`, and drops its expired ones.
-    pub(super) fn grant(&self, organization: &str, now: i64) -> Result<String, String> {
+    pub(super) fn grant(
+        &self,
+        organization: &str,
+        holder: Holder,
+        now: i64,
+    ) -> Result<String, String> {
         let token = opaque()?;
         self.update(|db| {
             let tokens = &mut db.organization(organization).tokens;
             tokens.retain(|_, grant| now < grant.expires);
-            tokens.insert(token.clone(), Grant::new(now));
+            tokens.insert(token.clone(), Grant::new(holder, now));
         });
         Ok(token)
     }
 }
 
-/// Whether a registered agent's key signed `assertion`, with `audience` and a lifetime that
+/// The agent whose registered key signed `assertion`, with `audience` and a lifetime that
 /// includes `now`.
-fn assertion_signed(org: &Organization, assertion: &str, audience: &str, now: i64) -> bool {
+fn assertion_agent(org: &Organization, assertion: &str, audience: &str, now: i64) -> Option<u64> {
     let mut parts = assertion.split('.');
     let (Some(header), Some(payload), Some(signature), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        return None;
     };
     let json_part = |part: &str| -> Option<Value> {
         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).ok()?).ok()
     };
     let (Some(head), Some(claims)) = (json_part(header), json_part(payload)) else {
-        return false;
+        return None;
     };
     let (Some(client), Some(not_before), Some(expires)) = (
         claims["iss"].as_str(),
         claims["nbf"].as_i64(),
         claims["exp"].as_i64(),
     ) else {
-        return false;
+        return None;
     };
     if head["alg"] != "RS256"
         || claims["sub"] != client
@@ -255,14 +291,13 @@ fn assertion_signed(org: &Organization, assertion: &str, audience: &str, now: i6
         || now + CLOCK_SKEW_SECONDS < not_before
         || now >= expires
     {
-        return false;
+        return None;
     }
-    let (Some(agent), Ok(signature)) = (
-        org.agents.values().find(|agent| agent.client_id == client),
-        URL_SAFE_NO_PAD.decode(signature),
-    ) else {
-        return false;
-    };
+    let (&id, agent) = org
+        .agents
+        .iter()
+        .find(|(_, agent)| agent.client_id == client)?;
+    let signature = URL_SAFE_NO_PAD.decode(signature).ok()?;
     let key = ring::signature::RsaPublicKeyComponents {
         n: agent.modulus.as_slice(),
         e: agent.exponent.as_slice(),
@@ -272,7 +307,8 @@ fn assertion_signed(org: &Organization, assertion: &str, audience: &str, now: i6
         format!("{header}.{payload}").as_bytes(),
         &signature,
     )
-    .is_ok()
+    .ok()?;
+    Some(id)
 }
 
 pub(super) fn locations() -> Response {

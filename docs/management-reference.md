@@ -17,6 +17,9 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
 | `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
 | `azure-double devops extension list` | `GET /api/management/devops/extensions/{organization}` | no |
+| `azure-double devops job queue` | `POST /api/management/devops/jobs/{organization}` | yes |
+| `azure-double devops job show` | `GET /api/management/devops/jobs/{organization}/{requestId}` | no |
+| `azure-double devops task install` | `POST /api/management/devops/tasks/{organization}` | yes |
 | `azure-double tenant import` | `POST /api/management/tenants` | yes |
 | `azure-double tenant list` | `GET /api/management/tenants` | no |
 | `azure-double tenant show` | `GET /api/management/tenants/{tenant}` | no |
@@ -142,6 +145,82 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `tabName` | string | The PR tab's label. |
 | `baseUri` | string | The local base URL for the original packaged assets. |
 | `uri` | string | The local tab URL. |
+
+## `azure-double devops job queue`
+
+Queue a job in the Default pool whose single step is a CmdLine@2 script.
+
+- Request: `POST /api/management/devops/jobs/{organization}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--script <text>` | `script` | body | string | yes | The script text the step runs. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `requestId` | integer | The job request id the agent receives. |
+| `jobId` | string | The job id. |
+| `planId` | string | The id of the job's plan. |
+| `timelineId` | string | The id of the job's timeline. |
+| `script` | string | The script text the step runs. |
+| `state` | string | queued, inProgress or completed. |
+| `result` | string | The result the agent reported when the job completed: succeeded or failed. |
+| `records` | array | The timeline records the agent reported. |
+| `feed` | array | The live console lines the agent posted while the step ran. |
+| `log` | string | The log lines the agent uploaded. |
+
+## `azure-double devops job show`
+
+Read a queued job's state, result, timeline records and log.
+
+- Request: `GET /api/management/devops/jobs/{organization}/{requestId}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--request-id <text>` | `requestId` | path | string | yes | The job request id 'devops job queue' returned. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `requestId` | integer | The job request id the agent receives. |
+| `jobId` | string | The job id. |
+| `planId` | string | The id of the job's plan. |
+| `timelineId` | string | The id of the job's timeline. |
+| `script` | string | The script text the step runs. |
+| `state` | string | queued, inProgress or completed. |
+| `result` | string | The result the agent reported when the job completed: succeeded or failed. |
+| `records` | array | The timeline records the agent reported. |
+| `feed` | array | The live console lines the agent posted while the step ran. |
+| `log` | string | The log lines the agent uploaded. |
+
+## `azure-double devops task install`
+
+Install a pipeline task's zip, which agents download, without contacting a feed.
+
+- Request: `POST /api/management/devops/tasks/{organization}`
+- Changes state: yes
+- Version check: none. A request that sends `If-Match` gets `400 InvalidInput`.
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--organization <text>` | `organization` | path | string | yes | The local Azure DevOps organization. |
+| `--package <file>` | `package` | body | object | yes | A JSON object with base64 holding the task's zip. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The task id from task.json. |
+| `name` | string | The task name. |
+| `version` | string | The task version. |
 
 ## `azure-double tenant import`
 
