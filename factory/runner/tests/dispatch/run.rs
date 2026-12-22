@@ -147,7 +147,13 @@ pub(crate) fn rendered_check_survives_a_shell() {
         draft.ends_with("target/factory-draft/only.json"),
         "{prompt}"
     );
-    assert!(draft.starts_with(&scratch.root), "{words:?}");
+    // The runner names the worktree by its real path, which differs from the temporary folder's
+    // path where that folder is reached through a link, as it is on macOS.
+    let real = |path: &Path| path.canonicalize().unwrap();
+    assert!(
+        real(draft.parent().unwrap()).starts_with(real(&scratch.root)),
+        "{words:?}"
+    );
     fs::write(draft, "widgets\n").unwrap();
     let ran = sh(command);
     assert!(ran.status.success(), "{}\n{}", text(&ran.stderr), prompt);

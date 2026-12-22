@@ -49,8 +49,8 @@ system_key() {
 }
 
 fill_system() {
-    local packages cache_dir
-    mapfile -t packages < <(cached_packages)
+    local packages=() package cache_dir
+    while IFS= read -r package; do packages+=("$package"); done < <(cached_packages)
     mkdir -p /out/packages
     # Downloads what `tdnf install` would install here, so the cache holds the same packages that
     # a run with a network installs.
@@ -97,7 +97,8 @@ restore_system() {
         tdnf install -y --disablerepo='*' "${rpms[@]}"
     fi
     rm -r "$downloads"
-    mapfile -t packages < <(system_packages)
+    packages=()
+    while IFS= read -r package; do packages+=("$package"); done < <(system_packages)
     for package in "${packages[@]}"; do
         rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
     done
@@ -373,8 +374,8 @@ provision_packages() {
 
 # With an input cache, the system step installed the client from it with every repository off.
 provision_engine_client() {
-    local packages package
-    mapfile -t packages < <(engine_client_packages)
+    local packages=() package
+    while IFS= read -r package; do packages+=("$package"); done < <(engine_client_packages)
     if [[ -d $cache ]]; then
         for package in "${packages[@]}"; do
             rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system

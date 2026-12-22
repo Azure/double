@@ -364,6 +364,26 @@ fn a_native_cc_replaces_leftover_zig_commands() {
     assert_eq!(scratch.lines("zig-calls"), Vec::<String>::new());
 }
 
+/// Bash 3.2, the system Bash on macOS, has no `inherit_errexit`; the script runs without it.
+#[test]
+fn a_shell_without_inherit_errexit_runs_the_script() {
+    let scratch = Scratch::new("old-bash");
+    let old = scratch.path("old-shopt");
+    fs::write(
+        &old,
+        "shopt() {\n  \
+           if [[ $* == *inherit_errexit* ]]; then\n    \
+             echo 'shopt: inherit_errexit: invalid shell option name' >&2\n    \
+             return 1\n  \
+           fi\n  \
+           builtin shopt \"$@\"\n\
+         }\n",
+    )
+    .expect("the stand-in shopt is written");
+    succeeded(&scratch.run_with(&scratch.search_path(), &[("BASH_ENV", old)]));
+    assert_eq!(scratch.lines("urls"), [RUSTUP_URL, ZIG_URL]);
+}
+
 /// The workflow is tested only on x86-64, so the script stops on any other machine before it
 /// downloads anything.
 #[test]

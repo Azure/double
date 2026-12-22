@@ -195,6 +195,8 @@ pub struct Build {
     resources: Vec<(&'static str, String)>,
     service: Option<Child>,
     scratch: Option<PathBuf>,
+    /// Holds the engine service's socket when its path in `scratch` is too long to bind.
+    socket_dir: Option<PathBuf>,
     /// How many cargo container names [`Image`] has reserved.
     cargo: Arc<AtomicUsize>,
 }
@@ -309,7 +311,10 @@ impl Drop for Build {
             };
             self.note(&line);
         }
-        if let Some(dir) = self.scratch.take() {
+        for dir in [self.socket_dir.take(), self.scratch.take()]
+            .into_iter()
+            .flatten()
+        {
             let line = match fs::remove_dir_all(&dir) {
                 Ok(()) => format!("cleanup: removed the scratch folder {}", dir.display()),
                 Err(e) => {
@@ -1067,7 +1072,7 @@ fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), S
     if !path.is_empty() && serving(Path::new(path)) {
         return Ok((path.to_owned(), "the local engine's socket"));
     }
-    let private = scratch.join("podman.sock");
+    let private = service_socket(scratch, build)?;
     let log = scratch.join("service.log");
     let errors = File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let child = Command::new("podman")
@@ -1100,6 +1105,21 @@ fn socket(scratch: &Path, build: &mut Build) -> Result<(String, &'static str), S
         "the engine service could not start: no socket at {} after 10 seconds",
         private.display()
     ))
+}
+
+/// Where the engine service the check starts listens: in `scratch`, or, when that path is too
+/// long for a Unix socket, in a private folder under `/tmp`.
+fn service_socket(scratch: &Path, build: &mut Build) -> Result<PathBuf, String> {
+    // macOS has the shortest limit: 104 bytes, including the closing NUL.
+    const LIMIT: usize = 104;
+    let path = scratch.join("podman.sock");
+    if !cfg!(unix) || path.as_os_str().len() < LIMIT {
+        return Ok(path);
+    }
+    let dir = Path::new("/tmp").join(format!("double-{}", build.id));
+    private_dir(&dir)?;
+    build.socket_dir = Some(dir.clone());
+    Ok(dir.join("podman.sock"))
 }
 
 /// Whether a service accepts connections on the socket at `path`.
