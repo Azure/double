@@ -91,7 +91,12 @@
     "source": {
       "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview",
       "retrieved_on": "2026-12-19"
-    }
+    },
+    "kind": "emulator"
   },
+  "outcome": "official",
+  "integrate_only": true,
+  "integrate_then_build": false,
+  "outcome_needed": false,
   "gaps": []
 }

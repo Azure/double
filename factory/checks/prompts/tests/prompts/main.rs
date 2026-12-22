@@ -151,6 +151,46 @@ const TESTS: &[harness::Test] = &[
         early::official_runtime_routes_to_integration,
     ),
     (
+        "emulator_takes_the_requested_outcome",
+        early::emulator_takes_the_requested_outcome,
+    ),
+    (
+        "missing_outcome_holds_the_run",
+        early::missing_outcome_holds_the_run,
+    ),
+    (
+        "both_outcome_takes_over_and_reports_the_official_side",
+        early::both_outcome_takes_over_and_reports_the_official_side,
+    ),
+    (
+        "both_outcome_takes_over_an_unsettled_case_unlocked",
+        early::both_outcome_takes_over_an_unsettled_case_unlocked,
+    ),
+    (
+        "both_outcome_settles_an_official_question_only_from_a_passing_reference",
+        early::both_outcome_settles_an_official_question_only_from_a_passing_reference,
+    ),
+    (
+        "a_passing_reference_without_an_answer_leaves_the_case_open",
+        early::a_passing_reference_without_an_answer_leaves_the_case_open,
+    ),
+    (
+        "reference_answers_keep_their_contract",
+        early::reference_answers_keep_their_contract,
+    ),
+    (
+        "azure_validation_locks_only_the_answer_the_reference_records",
+        early::azure_validation_locks_only_the_answer_the_reference_records,
+    ),
+    (
+        "every_reference_run_counts_in_any_order",
+        early::every_reference_run_counts_in_any_order,
+    ),
+    (
+        "both_outcome_keeps_the_official_source_of_a_copied_case",
+        early::both_outcome_keeps_the_official_source_of_a_copied_case,
+    ),
+    (
         "missing_ambient_condition_is_named",
         early::missing_ambient_condition_is_named,
     ),
@@ -352,6 +392,14 @@ const TESTS: &[harness::Test] = &[
     ),
     ("output_not_json_is_named", early::output_not_json_is_named),
     ("input_not_json_is_named", early::input_not_json_is_named),
+    (
+        "a_number_the_check_cant_read_exactly_is_refused",
+        early::a_number_the_check_cant_read_exactly_is_refused,
+    ),
+    (
+        "inexact_numbers_keep_their_contract",
+        early::inexact_numbers_keep_their_contract,
+    ),
     (
         "missing_field_is_missing_evidence",
         early::missing_field_is_missing_evidence,
@@ -1058,6 +1106,42 @@ const TESTS: &[harness::Test] = &[
         walk::pinned_run_gets_its_contract_instructions,
     ),
     (
+        "both_outcome_builds_the_double_after_the_emulator",
+        walk::both_outcome_builds_the_double_after_the_emulator,
+    ),
+    (
+        "both_outcome_blocks_without_the_takeover",
+        walk::both_outcome_blocks_without_the_takeover,
+    ),
+    (
+        "both_outcome_holds_for_a_pending_reference_and_resumes",
+        walk::both_outcome_holds_for_a_pending_reference_and_resumes,
+    ),
+    (
+        "both_outcome_settles_an_official_question_from_a_passing_reference",
+        walk::both_outcome_settles_an_official_question_from_a_passing_reference,
+    ),
+    (
+        "both_outcome_blocks_when_both_sides_leave_an_operation_out",
+        walk::both_outcome_blocks_when_both_sides_leave_an_operation_out,
+    ),
+    (
+        "both_outcome_keeps_a_partial_emulator",
+        walk::both_outcome_keeps_a_partial_emulator,
+    ),
+    (
+        "pinned_run_takes_only_the_outcome_its_route_honors",
+        walk::pinned_run_takes_only_the_outcome_its_route_honors,
+    ),
+    (
+        "pinned_run_gets_the_prompt_its_route_follows",
+        walk::pinned_run_gets_the_prompt_its_route_follows,
+    ),
+    (
+        "pinned_evidence_return_keeps_a_scope_saved_without_flags",
+        walk::pinned_evidence_return_keeps_a_scope_saved_without_flags,
+    ),
+    (
         "finished_run_gets_its_docs_from_its_record",
         walk::finished_run_gets_its_docs_from_its_record,
     ),
@@ -1239,6 +1323,26 @@ const TESTS: &[harness::Test] = &[
     (
         "call_step_flags_an_unserved_scope_operation",
         official::call_step_flags_an_unserved_scope_operation,
+    ),
+    (
+        "both_outcome_leaves_limitations_to_the_double",
+        official::both_outcome_leaves_limitations_to_the_double,
+    ),
+    (
+        "both_outcome_reports_each_unsupported_package_operation",
+        official::both_outcome_reports_each_unsupported_package_operation,
+    ),
+    (
+        "passing_scenario_is_no_limitation",
+        official::passing_scenario_is_no_limitation,
+    ),
+    (
+        "official_results_keep_their_contract",
+        official::official_results_keep_their_contract,
+    ),
+    (
+        "official_limitation_rules_keep_their_contract",
+        official::official_limitation_rules_keep_their_contract,
     ),
 ];
 

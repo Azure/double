@@ -22,8 +22,9 @@ const CASES: [&str; 9] = [
 ];
 
 /// The official-integration cases, by file name.
-const OFFICIAL_CASES: [&str; 6] = [
+const OFFICIAL_CASES: [&str; 7] = [
     "azure-gap",
+    "both-limitation",
     "limitation",
     "outside-scope",
     "repair",
@@ -445,7 +446,7 @@ fn official_integration_cases_pass() {
     }
     assert_eq!(
         (report["passed"].as_u64(), report["failed"].as_u64()),
-        (Some(6), Some(0))
+        (Some(7), Some(0))
     );
 
     // Clearing a block reuses each passed step whose inputs didn't change.

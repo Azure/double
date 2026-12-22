@@ -4,7 +4,10 @@ use crate::{
     external::scope_with_arm_operations,
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
-    support::{CONTRACT, Tree, WORKFLOW, authorized, checked, fixture, repo, scenario},
+    support::{
+        CONTRACT, Tree, WORKFLOW, authorized, both_scope, checked, fixture, official_scope, repo,
+        scenario,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -62,6 +65,16 @@ pub(crate) fn build_runner() -> PathBuf {
     PathBuf::from(message["executable"].as_str().unwrap())
 }
 
+/// The build request every walk sends unless it names an outcome.
+const SERVICE: &str = "Azure Resource Manager resource groups\n";
+
+/// A build request that asks for the official emulator and then the double.
+const BOTH: &str = "Azure Resource Manager resource groups\n\nOutcome: both\n";
+
+/// The service-build workflow from before outcomes, byte for byte, which a run started then
+/// stays pinned to.
+const PREDECESSOR: &str = "factory/fixtures/prompts/service-build/pinned/service-build.yaml";
+
 /// A run of the production workflow in a private tree.
 struct Walk {
     tree: Tree,
@@ -74,6 +87,17 @@ impl Walk {
     /// Agents answer with each step's fixture unless `answers` lists other outputs for it. The
     /// tree's copy is a Git repository, and each build starts from and returns its first commit.
     fn new(test: &str, references: &Value, answers: &[(&str, Vec<Value>)]) -> Self {
+        Self::requesting(test, SERVICE, references, answers)
+    }
+
+    /// A walk whose build request is `service`. A step outside the agent steps, such as a call
+    /// to another workflow, answers only with the outputs `answers` lists for it.
+    fn requesting(
+        test: &str,
+        service: &str,
+        references: &Value,
+        answers: &[(&str, Vec<Value>)],
+    ) -> Self {
         let tree = Tree::new(test);
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let base = commit_all(&tree.work(), "Base");
@@ -91,11 +115,16 @@ impl Walk {
             }
             script.insert((*step).to_owned(), Value::Array(outputs));
         }
+        for (step, outputs) in answers {
+            if !AGENT_STEPS.contains(step) {
+                script.insert((*step).to_owned(), Value::Array(outputs.clone()));
+            }
+        }
         let script_path = tree.write("answers", &Value::Object(script));
         let mut inputs = Vec::new();
         let use_case = fixture("use-case");
         for (name, text) in [
-            ("service", "Azure Resource Manager resource groups\n"),
+            ("service", service),
             ("use-case", use_case.as_str().unwrap()),
             ("target-base", "main\n"),
         ] {
@@ -145,6 +174,32 @@ impl Walk {
         self.tree.root.join("state").display().to_string()
     }
 
+    /// Starts `run` with the walk's inputs without taking a step: on the workflow from before
+    /// outcomes when `pinned`, which then finds the current workflow in the tree, as a run
+    /// started before outcomes does.
+    fn start(&self, run: &str, pinned: bool) {
+        let work = self.tree.work();
+        let workflow = work.join(WORKFLOW);
+        let current = fs::read_to_string(&workflow).unwrap();
+        if pinned {
+            fs::copy(repo().join(PREDECESSOR), &workflow).unwrap();
+        }
+        let dir = work.display().to_string();
+        let mut start = vec![
+            "--workflow",
+            WORKFLOW,
+            "--budget",
+            "1000",
+            "--workdir",
+            &dir,
+        ];
+        for input in &self.inputs {
+            start.extend(["--input", input]);
+        }
+        self.runner(run, "start", &start);
+        fs::write(&workflow, &current).unwrap();
+    }
+
     /// Runs the workflow to its end with the stand-in dispatch program.
     fn run(&self, run: &str) -> Output {
         self.run_as(run, "dispatch")
@@ -189,6 +244,17 @@ impl Walk {
             .arg("--copilot")
             .arg(env::current_exe().unwrap())
             .args(["--plugin-dir", "factory", "copilot"])
+            .arg(&self.script);
+        command.output().unwrap()
+    }
+
+    /// Runs the started run `run` to its end with the stand-in dispatch program.
+    fn resume(&self, run: &str) -> Output {
+        let mut command = self.runner_command();
+        command
+            .args(["run", "--state", &self.state(), "--run", run, "--"])
+            .arg(env::current_exe().unwrap())
+            .arg("dispatch")
             .arg(&self.script);
         command.output().unwrap()
     }
@@ -400,10 +466,12 @@ pub(crate) fn in_flight_run_takes_newer_files_but_keeps_its_contract() {
     let work = walk.tree.work();
     let workflow = work.join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
-    // The first workflow passed no contract and gave select-scope no use case to check against.
+    // The first workflow passed no contract and gave select-scope no use case or request to
+    // check against.
     let pinned = current
         .replace(&format!(", --contract, \"{CONTRACT}\""), "")
-        .replace(", --input, use-case, \"{input:use-case}\"", "");
+        .replace(", --input, use-case, \"{input:use-case}\"", "")
+        .replace(", --input, service, \"{input:service}\"", "");
     assert_ne!(pinned, current);
     let template = work.join("factory/prompts/service-build/discover-behavior.md");
     let newer = fs::read_to_string(&template).unwrap();
@@ -640,7 +708,7 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
             "--input, register-service, \"{input:register-service}\", ",
             "",
         )
-        .replace("--contract, \"21\"", "--contract, \"19\"");
+        .replace(&format!("--contract, \"{CONTRACT}\""), "--contract, \"19\"");
     assert!(!pinned.contains("build-protocol-crates"), "{pinned}");
     assert!(!pinned.contains("register-service"), "{pinned}");
     fs::write(&workflow, &pinned).unwrap();
@@ -662,6 +730,476 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
         "{prompt}"
     );
     assert!(prompt.contains(&format!("   - `{target}`.")), "{prompt}");
+}
+
+/// Under the `both` outcome the production workflow hands the official integration to the
+/// dispatch program, checks the returned result with the call step's validation, and builds
+/// the double in the same run. The scenarios and the published result receive the checked
+/// official result: the double takes over the required scenario the emulator failed, and the
+/// published result reports the emulator's coverage beside the double's.
+pub(crate) fn both_outcome_builds_the_double_after_the_emulator() {
+    let official = fixture("integrate-before-double");
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    let answers = [
+        ("select-scope", vec![both_scope()]),
+        ("integrate-before-double", vec![official]),
+        ("publish-results", vec![published]),
+    ];
+    let walk = Walk::requesting("walk-both", BOTH, &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-both"));
+    assert_eq!(out.code, Some(0), "{}", out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-both` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = vec!["select-scope", "integrate-before-double"];
+    expected.extend_from_slice(&AGENT_STEPS[1..]);
+    assert_eq!(walk.steps(), expected);
+    for order in walk.orders() {
+        let given = order["inputs"].get("integrate-before-double").is_some();
+        let reads = ["write-and-validate-scenarios", "publish-results"]
+            .contains(&order["step"].as_str().unwrap());
+        assert_eq!(given, reads, "{order}");
+    }
+}
+
+/// When the double's scenarios leave out a required scenario the official emulator failed,
+/// each attempt at the scenarios fails its check, and the run blocks before the double is
+/// built, so it can't complete.
+pub(crate) fn both_outcome_blocks_without_the_takeover() {
+    let mut official = fixture("integrate-before-double");
+    let text = official
+        .to_string()
+        .replace("rg-delete", "rg-created-vs-existing");
+    official = serde_json::from_str(&text).unwrap();
+    let answers = [
+        ("select-scope", vec![both_scope()]),
+        ("integrate-before-double", vec![official]),
+    ];
+    let walk = Walk::requesting("walk-both-short", BOTH, &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-short"));
+    assert_eq!(out.code, Some(3), "{}", out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], "write-and-validate-scenarios");
+    assert_eq!(
+        walk.steps(),
+        [
+            "select-scope",
+            "integrate-before-double",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "write-and-validate-scenarios",
+            "write-and-validate-scenarios"
+        ]
+    );
+    let status = walk.runner("rg-short", "status", &[]);
+    assert!(
+        status.contains("takeover-missing: rg-created-vs-existing"),
+        "the repair task doesn't name the scenario to take over: {status}"
+    );
+}
+
+/// Under the `both` outcome a required case the emulator failed, whose authorized reference run
+/// hasn't run, stays unchanged and unlocked, so the scenarios pass and the run holds before the
+/// build. Supplying the reference result runs the scenarios again, without redoing the steps
+/// before them; the case then locks from the reference run's answer, and the run completes.
+pub(crate) fn both_outcome_holds_for_a_pending_reference_and_resumes() {
+    let official = fixture("integrate-before-double");
+    let step = "write-and-validate-scenarios";
+    let mut waiting = fixture(step);
+    waiting["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut waiting, "rg-delete");
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    let result = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": ["rg-delete"],
+        "answers": [{
+            "case": "rg-delete",
+            "expected_result": official["cases"][0]["expected_result"]
+        }]
+    });
+    let mut locked = fixture(step);
+    let entry = scenario(&mut locked, "rg-delete");
+    entry["validation"] = json!({
+        "kind": "azure",
+        "authorization": "rg-reference-1",
+        "run_id": result["run_id"],
+        "executed_on": result["executed_on"],
+        "artifact": result["artifact"]
+    });
+    entry["azure_validated"] = json!(true);
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    for outcome in published["outcomes"].as_array_mut().unwrap() {
+        if outcome["id"] == "rg-delete" {
+            outcome["azure_validated"] = json!(true);
+        }
+    }
+    let open = published["azure_validated_open"].as_array_mut().unwrap();
+    open.retain(|id| id != "rg-delete");
+    let answers = [
+        ("select-scope", vec![both_scope()]),
+        ("integrate-before-double", vec![official]),
+        (step, vec![waiting, locked]),
+        ("publish-results", vec![published]),
+    ];
+    let references = authorized("rg-delete");
+    let walk = Walk::requesting("walk-both-reference", BOTH, &references, &answers);
+    let out = checked(&walk.run("rg-reference"));
+    assert_eq!(out.code, Some(3), "{}{}", out.stdout, out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], step);
+    let held = [
+        "select-scope",
+        "integrate-before-double",
+        "discover-behavior",
+        step,
+    ];
+    assert_eq!(walk.steps(), held);
+
+    let mut ran = references;
+    ran["authorizations"][0]["result"] = result;
+    let file = walk.tree.write("references-run", &ran);
+    let supplied = format!("references={}", file.display());
+    walk.runner("rg-reference", "supply", &["--input", &supplied]);
+    let out = checked(&walk.resume("rg-reference"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-reference` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = held.to_vec();
+    expected.extend_from_slice(&AGENT_STEPS[2..]);
+    assert_eq!(walk.steps(), expected);
+}
+
+/// Under the `both` outcome the official case for a required scenario the emulator failed can
+/// carry a question as its expected result. While its authorized reference run is pending the
+/// case stays unchanged and the run holds. When the supplied result passes the case and records
+/// its answer, the scenarios settle the expected result with that answer, as the only change,
+/// and lock it `azure`, and the run completes; or, when the result records no answer, they keep
+/// the question and leave the case `open`, and the run goes on to the build.
+pub(crate) fn both_outcome_settles_an_official_question_from_a_passing_reference() {
+    let step = "write-and-validate-scenarios";
+    let mut official = fixture("integrate-before-double");
+    let answer = official["cases"][0]["expected_result"].clone();
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    official["cases"][0]["expected_result"] = question.clone();
+    let mut waiting = fixture(step);
+    waiting["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut waiting, "rg-delete");
+    entry["case"]["expected_result"] = question.clone();
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    let result = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": ["rg-delete"]
+    });
+    let mut settled = fixture(step);
+    let entry = scenario(&mut settled, "rg-delete");
+    entry["validation"] = json!({
+        "kind": "azure",
+        "authorization": "rg-reference-1",
+        "run_id": result["run_id"],
+        "executed_on": result["executed_on"],
+        "artifact": result["artifact"]
+    });
+    entry["azure_validated"] = json!(true);
+    let mut open = waiting.clone();
+    open["awaiting_reference"] = json!(false);
+    scenario(&mut open, "rg-delete")["validation"] = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The passing reference run doesn't answer the question."
+    });
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    for outcome in published["outcomes"].as_array_mut().unwrap() {
+        if outcome["id"] == "rg-delete" {
+            outcome["azure_validated"] = json!(true);
+        }
+    }
+    let listed = published["azure_validated_open"].as_array_mut().unwrap();
+    listed.retain(|id| id != "rg-delete");
+    let held = [
+        "select-scope",
+        "integrate-before-double",
+        "discover-behavior",
+        step,
+    ];
+    for (run, answered) in [("rg-settled", settled), ("rg-open", open)] {
+        let answers = [
+            ("select-scope", vec![both_scope()]),
+            ("integrate-before-double", vec![official.clone()]),
+            (step, vec![waiting.clone(), answered]),
+            ("publish-results", vec![published.clone()]),
+        ];
+        let references = authorized("rg-delete");
+        let walk = Walk::requesting(&format!("walk-{run}"), BOTH, &references, &answers);
+        let out = checked(&walk.run(run));
+        assert_eq!(out.code, Some(3), "{run}: {}{}", out.stdout, out.stderr);
+        assert_eq!(walk.steps(), held, "{run}");
+
+        let mut ran = references;
+        ran["authorizations"][0]["result"] = result.clone();
+        if run == "rg-settled" {
+            ran["authorizations"][0]["result"]["answers"] =
+                json!([{ "case": "rg-delete", "expected_result": answer }]);
+        }
+        let file = walk.tree.write("references-run", &ran);
+        let supplied = format!("references={}", file.display());
+        walk.runner(run, "supply", &["--input", &supplied]);
+        let mut expected = held.to_vec();
+        expected.push(step);
+        if run == "rg-settled" {
+            let out = checked(&walk.resume(run));
+            assert_eq!(out.code, Some(0), "{run}: {}{}", out.stdout, out.stderr);
+            expected.extend_from_slice(&AGENT_STEPS[3..]);
+        } else {
+            let out = walk
+                .runner_command()
+                .args(["run", "--state", &walk.state(), "--run", run])
+                .args(["--stop-before", "build-the-fake", "--"])
+                .arg(env::current_exe().unwrap())
+                .arg("dispatch")
+                .arg(&walk.script)
+                .output()
+                .unwrap();
+            let out = checked(&out);
+            assert_eq!(out.code, Some(4), "{run}: {}{}", out.stdout, out.stderr);
+            assert!(
+                out.stdout
+                    .contains(r#"{"stopped":{"before":"build-the-fake"}}"#),
+                "{run}: {}",
+                out.stdout
+            );
+            expected.push("build-protocol-crates");
+        }
+        assert_eq!(walk.steps(), expected, "{run}");
+    }
+}
+
+/// A run pinned to the workflow from before outcomes passes select-scope no request and routes
+/// by `official_implementation` alone. Under the current prompts and checks, its scope can't
+/// take an outcome that route can't honor, or hold the run for one: the check names the outcome
+/// the route takes and tells the operator to start a new run for another. The route's own
+/// outcome passes and goes to official integration.
+pub(crate) fn pinned_run_takes_only_the_outcome_its_route_honors() {
+    let request = "Azure Resource Manager resource groups\n\nOutcome: double\n";
+    let walk = Walk::requesting("walk-pinned", request, &fixture("references"), &[]);
+    walk.start("old", true);
+    let next = || -> Value { serde_json::from_str(&walk.runner("old", "next", &[])).unwrap() };
+    let submit = |output: &Value| {
+        assert_eq!(next()["step"], "select-scope");
+        let file = walk.tree.write("select-scope-output", output);
+        let file = file.display().to_string();
+        let args = ["--step", "select-scope", "--output", &file, "--spent", "1"];
+        walk.runner("old", "submit", &args);
+        walk.runner("old", "status", &[])
+    };
+
+    let mut double = official_scope("emulator");
+    double["outcome"] = json!("double");
+    let status = submit(&double);
+    assert!(
+        status.contains(
+            "outcome-pinned: this run's workflow passes select-scope no request and routes this \
+             scope to official integration, so it can't take `double`: record no outcome or \
+             `official` with outcome_needed false, or start a new run of \
+             factory/workflows/service-build.yaml"
+        ),
+        "{status}"
+    );
+    let mut held = official_scope("emulator");
+    held["outcome_needed"] = json!(true);
+    held["block"] = json!({
+        "cause": "The request names no outcome for a service with an official emulator.",
+        "input": "service",
+        "clears": "Add `Outcome: official`, `Outcome: double`, or `Outcome: both` to the request."
+    });
+    let status = submit(&held);
+    assert!(status.contains("can't take a hold"), "{status}");
+
+    let mut official = official_scope("emulator");
+    official["experiences"][0]["choice"] = json!("official");
+    official["outcome"] = json!("official");
+    official["integrate_only"] = json!(true);
+    submit(&official);
+    assert_eq!(next()["step"], "official-integration");
+}
+
+/// A run pinned to the workflow from before outcomes gets the instructions its route follows.
+/// For a request with no `Outcome:` line and an official emulator, its select-scope prompt says
+/// to record `official` and not to hold the run, and the scope it describes passes that run's
+/// check and goes to official integration. A run of the current workflow gets the outcome table
+/// and the hold instead. On the route to the double, the pinned run's scenarios and publish
+/// prompts name no official result, which its steps don't read, and its scenarios prompt locks a
+/// case from the reference run that passed it, which its check accepts, rather than from the
+/// answer a passing run records, which the current workflow's check requires.
+pub(crate) fn pinned_run_gets_the_prompt_its_route_follows() {
+    let walk = Walk::requesting("walk-pinned-prompt", SERVICE, &fixture("references"), &[]);
+    walk.start("old", true);
+    walk.start("new", false);
+    let prompt = |run: &str| {
+        let order: Value = serde_json::from_str(&walk.runner(run, "next", &[])).unwrap();
+        assert_eq!(order["step"], "select-scope");
+        fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap()
+    };
+    let hold = "| An official emulator | No outcome | `outcome_needed` `true`, no `outcome`, and a \
+                `block`. |";
+    let route = "When `official_implementation` is `true`, record `outcome` `official` and \
+                 `integrate_only` `true`.";
+    let old = prompt("old");
+    assert!(old.contains(route) && !old.contains(hold), "{old}");
+    let new = prompt("new");
+    assert!(new.contains(hold) && !new.contains(route), "{new}");
+    for text in [&old, &new] {
+        assert!(
+            !text.contains("<!--") && !text.contains("{input:"),
+            "{text}"
+        );
+    }
+
+    let mut official = official_scope("emulator");
+    official["experiences"][0]["choice"] = json!("official");
+    official["outcome"] = json!("official");
+    official["integrate_only"] = json!(true);
+    let file = walk.tree.write("select-scope-output", &official);
+    let file = file.display().to_string();
+    let args = ["--step", "select-scope", "--output", &file, "--spent", "1"];
+    walk.runner("old", "submit", &args);
+    let order: Value = serde_json::from_str(&walk.runner("old", "next", &[])).unwrap();
+    assert_eq!(order["step"], "official-integration");
+
+    // A pinned run that builds the double reads no official result: its scenarios and publish
+    // prompts carry neither the input nor the instructions for it. A run of the current workflow
+    // on the same route keeps the instructions. It goes first: its crate step's check needs a
+    // service worktree with no untracked file, and the acceptance stand-in leaves its records
+    // beside the suite.
+    walk.start("old-double", true);
+    walk.start("new-double", false);
+    for run in ["new-double", "old-double"] {
+        let out = checked(&walk.resume(run));
+        assert_eq!(out.code, Some(0), "{run}: {}", out.stderr);
+    }
+    let orders = walk.orders();
+    for step in ["write-and-validate-scenarios", "publish-results"] {
+        let prompts: Vec<String> = orders
+            .iter()
+            .filter(|order| order["step"] == step)
+            .map(|order| fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap())
+            .collect();
+        let [new, old] = prompts.as_slice() else {
+            panic!("{step} wasn't dispatched once in each run: {orders:?}");
+        };
+        for text in [
+            "{input:",
+            "integrate-before-double",
+            "official implementation",
+        ] {
+            assert!(!old.contains(text), "{step}: `{text}` in {old}");
+        }
+        assert!(!new.contains("{input:"), "{step}: {new}");
+        assert!(new.contains("official implementation"), "{step}: {new}");
+        if step == "write-and-validate-scenarios" {
+            let passed = "covers the case and its result lists the case as passed. Record the \
+                          authorization ID";
+            let answered = "and its `answers` record an expected result for the case";
+            assert!(old.contains(passed) && !old.contains(answered), "{old}");
+            assert!(new.contains(answered) && !new.contains(passed), "{new}");
+        }
+    }
+}
+
+/// A run pinned to the workflow from before outcomes keeps a scope saved without the routing
+/// flags when the build routes back to select-scope: its prompt for the return says to keep
+/// every routing field as saved and limits the outcome rules to the first selection. A reply
+/// that adds the flags as `false` fails as a changed scope; the reply that keeps the saved scope
+/// and answers the question passes, and the run returns to the build and completes.
+pub(crate) fn pinned_evidence_return_keeps_a_scope_saved_without_flags() {
+    let saved = fixture("select-scope");
+    let flags = ["integrate_only", "integrate_then_build", "outcome_needed"];
+    assert!(
+        flags.iter().all(|flag| saved.get(flag).is_none()),
+        "{saved}"
+    );
+    let question = "Which API version lists resource groups?";
+    let mut asking = fixture("build-the-fake");
+    asking["needs_evidence"] = json!({ "select-scope": [{ "question": question }] });
+    let mut answered = saved.clone();
+    answered["evidence_answers"] = json!([{
+        "question": question,
+        "answer": "The selected API version, 2022-09-01.",
+        "sources": ["https://learn.microsoft.com/rest/api/resources/resource-groups/list"]
+    }]);
+    let mut flagged = answered.clone();
+    for flag in flags {
+        flagged[flag] = json!(false);
+    }
+    let answers = [
+        ("select-scope", vec![saved, flagged, answered]),
+        ("build-the-fake", vec![asking, fixture("build-the-fake")]),
+    ];
+    let walk = Walk::requesting(
+        "walk-pinned-evidence",
+        SERVICE,
+        &fixture("references"),
+        &answers,
+    );
+    walk.start("old", true);
+    let out = checked(&walk.resume("old"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `old` is complete"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        walk.steps(),
+        [
+            "select-scope",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "build-the-fake",
+            "select-scope",
+            "select-scope",
+            "build-the-fake",
+            "check-and-repair",
+            "write-service-docs",
+            "publish-results"
+        ]
+    );
+    let status = walk.runner("old", "status", &[]);
+    assert!(
+        status.contains("changed-on-route-back: `outcome_needed`"),
+        "{status}"
+    );
+
+    let orders = walk.orders();
+    let prompt = fs::read_to_string(orders[4]["prompt"].as_str().unwrap()).unwrap();
+    for rule in [
+        "Record the outcome when this step first selects the scope.",
+        "Every routing field keeps its presence and its value",
+    ] {
+        assert!(prompt.contains(rule), "`{rule}` isn't in {prompt}");
+    }
+    let given = orders[6]["inputs"]["select-scope"].as_str().unwrap();
+    let given: Value = serde_json::from_slice(&fs::read(given).unwrap()).unwrap();
+    assert_eq!(given["evidence_answers"][0]["question"], question);
+    assert!(
+        flags.iter().all(|flag| given.get(flag).is_none()),
+        "{given}"
+    );
 }
 
 /// The workflow that writes the docs for a run that finished without the docs step.
@@ -1431,5 +1969,105 @@ pub(crate) fn discovery_following_the_list_passes_on_attempt_one() {
         orders[0]["repairs"].as_array().is_none_or(Vec::is_empty),
         "{}",
         orders[0]
+    );
+}
+
+/// The emulator doesn't serve the selected `ResourceGroups_Delete` operation, so the double
+/// covers it. Scenarios that list the operation as unsupported on the double's side as well fail
+/// each attempt, and the run blocks before the double is built.
+pub(crate) fn both_outcome_blocks_when_both_sides_leave_an_operation_out() {
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let sources = scenarios["unsupported"][0]["sources"].clone();
+    scenarios["unsupported"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "item": "ResourceGroups_Delete",
+            "reason": "The double doesn't delete resource groups.",
+            "sources": sources
+        }));
+    let answers = [
+        ("select-scope", vec![both_scope()]),
+        (
+            "integrate-before-double",
+            vec![fixture("integrate-before-double")],
+        ),
+        ("write-and-validate-scenarios", vec![scenarios]),
+    ];
+    let walk = Walk::requesting("walk-both-unserved", BOTH, &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-unserved"));
+    assert_eq!(out.code, Some(3), "{}", out.stderr);
+    let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(blocked["blocked"]["step"], "write-and-validate-scenarios");
+    assert_eq!(
+        walk.steps(),
+        [
+            "select-scope",
+            "integrate-before-double",
+            "discover-behavior",
+            "write-and-validate-scenarios",
+            "write-and-validate-scenarios",
+            "write-and-validate-scenarios"
+        ]
+    );
+    let status = walk.runner("rg-unserved", "status", &[]);
+    assert!(
+        status.contains("takeover-missing: ResourceGroups_Delete"),
+        "the repair task doesn't name the operation to take over: {status}"
+    );
+}
+
+/// A Microsoft emulator that serves only some of the selected operations stays the scope's
+/// official implementation, so `both` keeps it and the double covers the rest. The select-scope
+/// prompt says so. A scope that drops the emulator for its partial coverage, and so holds the run
+/// for `Outcome: double`, fails its check, and the corrected scope goes on: official integration
+/// reports the selected `ResourceGroups_Delete` operation, which the emulator doesn't serve, as
+/// unsupported, the double's scenarios take it over, and the run completes.
+pub(crate) fn both_outcome_keeps_a_partial_emulator() {
+    let unserved = "ResourceGroups_Delete";
+    let mut dropped = official_scope("emulator");
+    dropped["official_implementation"] = json!(false);
+    dropped["outcome_needed"] = json!(true);
+    dropped["block"] = json!({
+        "cause": format!("The request names `both`, and the emulator doesn't serve {unserved}."),
+        "input": "service",
+        "clears": "Keep one `Outcome:` line in the request: `Outcome: double`."
+    });
+    let official = fixture("integrate-before-double");
+    let reported = official["unsupported"].as_array().unwrap();
+    assert!(reported.iter().any(|entry| entry["item"] == unserved));
+    let mut published = fixture("publish-results");
+    published["official"] = official.clone();
+    let answers = [
+        ("select-scope", vec![dropped, both_scope()]),
+        ("integrate-before-double", vec![official]),
+        ("publish-results", vec![published]),
+    ];
+    let walk = Walk::requesting("walk-both-partial", BOTH, &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-partial"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    let mut expected = vec!["select-scope", "select-scope", "integrate-before-double"];
+    expected.extend_from_slice(&AGENT_STEPS[1..]);
+    assert_eq!(walk.steps(), expected);
+    let status = walk.runner("rg-partial", "status", &[]);
+    assert!(status.contains("official-dropped"), "{status}");
+
+    let orders = walk.orders();
+    let prompt = fs::read_to_string(orders[0]["prompt"].as_str().unwrap()).unwrap();
+    let kept = "An emulator or local runtime that serves only some of the selected operations \
+                still sets it to `true`";
+    assert!(prompt.contains(kept), "{prompt}");
+    let scenarios = orders
+        .iter()
+        .find(|order| order["step"] == "write-and-validate-scenarios")
+        .unwrap();
+    let given = scenarios["inputs"]["integrate-before-double"]
+        .as_str()
+        .unwrap();
+    let given: Value = serde_json::from_slice(&fs::read(given).unwrap()).unwrap();
+    let handed = given["unsupported"].as_array().unwrap();
+    assert!(
+        handed.iter().any(|entry| entry["item"] == unserved),
+        "{given}"
     );
 }

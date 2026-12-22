@@ -1,0 +1,102 @@
+{
+  "service": "App Configuration",
+  "use_case": "A Python service keeps its settings in Azure App Configuration and uses azure-appconfiguration 1.7.1 to set a key-value, read it back, list the key-values, and delete one.",
+  "operations": [
+    {
+      "name": "PutKeyValue",
+      "plane": "data",
+      "api_version": "2023-11-01",
+      "method": "PUT",
+      "path": "/kv/{key}",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+        "license": "MIT",
+        "version": "2023-11-01"
+      }
+    },
+    {
+      "name": "GetKeyValue",
+      "plane": "data",
+      "api_version": "2023-11-01",
+      "method": "GET",
+      "path": "/kv/{key}",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+        "license": "MIT",
+        "version": "2023-11-01"
+      }
+    },
+    {
+      "name": "GetKeyValues",
+      "plane": "data",
+      "api_version": "2023-11-01",
+      "method": "GET",
+      "path": "/kv",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+        "license": "MIT",
+        "version": "2023-11-01"
+      }
+    },
+    {
+      "name": "DeleteKeyValue",
+      "plane": "data",
+      "api_version": "2023-11-01",
+      "method": "DELETE",
+      "path": "/kv/{key}",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+        "license": "MIT",
+        "version": "2023-11-01"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "language": "Python",
+      "package": "azure-appconfiguration",
+      "version": "1.7.1"
+    }
+  ],
+  "experiences": [
+    {
+      "experience": "Set, read, list, and delete key-values with the released Python client",
+      "surface": "The App Configuration key-value API at api-version 2023-11-01",
+      "choice": "emulate",
+      "tradeoffs": "The App Configuration emulator serves the key-value API, and the person running the factory picked the both outcome, so the double serves it too, with the Microsoft Entra ID authentication the emulator lacks.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "key-values",
+      "quote": "A Python service keeps its settings in Azure App Configuration and uses azure-appconfiguration 1.7.1 to set a key-value, read it back, list the key-values, and delete one.",
+      "names": [
+        "azure-appconfiguration"
+      ],
+      "context": []
+    }
+  ],
+  "set_aside": [],
+  "portal_pages": [],
+  "official_implementation": true,
+  "official_search": [
+    "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview"
+  ],
+  "official": {
+    "name": "Azure App Configuration emulator",
+    "version": "1.2.0",
+    "source": {
+      "location": "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview",
+      "retrieved_on": "2026-12-19"
+    },
+    "kind": "emulator"
+  },
+  "outcome": "both",
+  "integrate_only": false,
+  "integrate_then_build": true,
+  "outcome_needed": false,
+  "gaps": []
+}

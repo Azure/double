@@ -98,7 +98,7 @@
   },
   "$defs": {
     "azure": {
-      "description": "An authorized reference run against Azure passed this case.",
+      "description": "An authorized reference run against Azure passed this case and records the expected result it observed in `answers`; the case expects that result and cites the run as its result records it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "authorization", "run_id", "executed_on", "artifact"],

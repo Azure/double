@@ -1,9 +1,12 @@
 //! Scope, discovery, and scenario outputs: what the first three steps must show.
 use crate::{
     owned::{commit, git},
-    support::{Tree, WORKFLOW, authorized, fixture, scenario},
+    support::{
+        ROUTING, Tree, WORKFLOW, authorized, both_scope, fixture, inputs_of, official_scope,
+        scenario,
+    },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 
 const STEPS: &[&str] = &[
@@ -139,15 +142,804 @@ pub(crate) fn official_runtime_routes_to_integration() {
     tree.check("select-scope", &scope)
         .names("select-scope: official-unrouted: ");
 
-    let mut routed = fixture("select-scope");
-    routed["official_implementation"] = json!(true);
-    routed["official"] = json!({
-        "name": "Example local runtime",
-        "version": "1.0.0",
-        "source": { "location": "https://learn.microsoft.com/example", "retrieved_on": "2026-12-12" }
-    });
+    let mut routed = official_scope("local-runtime");
+    routed["outcome"] = json!("official");
+    routed["integrate_only"] = json!(true);
     tree.check("select-scope", &routed)
         .names("select-scope: official-unrecorded: ");
+}
+
+/// A build request naming `outcome` on its own line.
+fn request(outcome: &str) -> Value {
+    json!(format!(
+        "Azure Resource Manager resource groups\n\nOutcome: {outcome}\n"
+    ))
+}
+
+/// For an official emulator, the scope records the outcome the request names and sets the flag
+/// that routes the build: `official` to official integration alone, `both` to official
+/// integration and then the double, and `double` to the double. A double serves every
+/// experience, so under `both` and `double` no experience is left to the emulator alone.
+pub(crate) fn emulator_takes_the_requested_outcome() {
+    let tree = Tree::new("outcome-routes");
+    let check = |scope: &Value, outcome: &str| {
+        tree.check_with("select-scope", scope, &[("service", &request(outcome))])
+    };
+    let mut official = official_scope("emulator");
+    official["experiences"][0]["choice"] = json!("official");
+    official["outcome"] = json!("official");
+    official["integrate_only"] = json!(true);
+    check(&official, "official").passes("select-scope");
+    check(&official, "`both`").names("select-scope: outcome-mismatch: outcome must be `both`");
+
+    let mut both = official_scope("emulator");
+    both["outcome"] = json!("both");
+    both["integrate_then_build"] = json!(true);
+    both["integrate_only"] = json!(false);
+    check(&both, "both").passes("select-scope");
+    both["integrate_then_build"] = json!(false);
+    check(&both, "both").names("select-scope: outcome-flag: integrate_then_build must be true");
+    both["integrate_then_build"] = json!(true);
+    both["experiences"][0]["choice"] = json!("official");
+    check(&both, "both").names("select-scope: official-doubled: ");
+
+    let mut double = official_scope("emulator");
+    double["outcome"] = json!("double");
+    check(&double, "double").passes("select-scope");
+    let mut served = double.clone();
+    served["experiences"][0]["choice"] = json!("official");
+    check(&served, "double").names("select-scope: official-doubled: ");
+    double["official"].as_object_mut().unwrap().remove("kind");
+    check(&double, "double").names("select-scope: official-kind: ");
+}
+
+/// A request that names no outcome the service can take holds the run at scope selection with a
+/// block that names the `service` input and the `Outcome:` lines that clear it, each read
+/// whole as the request reads it, and no line for an outcome the service can't take, and only
+/// then:
+/// an official emulator without an outcome, a local runtime asked for a double, a service
+/// without an official implementation asked for an integration, or a request whose `Outcome:`
+/// lines name a value that isn't an outcome or two different outcomes.
+pub(crate) fn missing_outcome_holds_the_run() {
+    let tree = Tree::new("outcome-held");
+    let check = |scope: &Value, service: &Value| {
+        tree.check_with("select-scope", scope, &[("service", service)])
+    };
+    let plain = fixture("service");
+    let emulator = official_scope("emulator");
+    check(&emulator, &plain).names("select-scope: outcome-unheld: the request names no outcome");
+    check(&emulator, &json!("Resource groups\nOutcome: emulator\n")).names(
+        "select-scope: outcome-unheld: the request's `Outcome:` lines name `emulator`, which \
+         isn't an outcome",
+    );
+    check(
+        &emulator,
+        &json!("Resource groups\nOutcome: official\nOutcome: double\n"),
+    )
+    .names(
+        "select-scope: outcome-unheld: the request's `Outcome:` lines name both `official` and \
+         `double`",
+    );
+
+    let mut held = emulator.clone();
+    held["outcome_needed"] = json!(true);
+    check(&held, &plain).names("select-scope: evidence-missing: /: ");
+    held["block"] = json!({
+        "cause": "The request names no outcome for a service with an official emulator.",
+        "input": "service",
+        "clears": "Add `Outcome: official`, `Outcome: double`, or `Outcome: both` to the request."
+    });
+    check(&held, &plain).passes("select-scope");
+    check(&held, &request("double")).names("select-scope: outcome-unfounded: ");
+    held["block"]["clears"] = json!("Add an `Outcome:` line to the request.");
+    check(&held, &plain).names(
+        "select-scope: outcome-unnamed: the request names no outcome for a service with an \
+         official emulator, so block.clears must name the line a new request needs: \
+         `Outcome: official`, `Outcome: double`, or `Outcome: both`",
+    );
+    held["block"]["clears"] =
+        json!("Add `Outcome: official`, `Outcome: double-only`, or `Outcome: both`.");
+    check(&held, &plain).names("select-scope: outcome-unnamed: ");
+    held["block"]["clears"] =
+        json!("Add `Outcome: official`, `Outcome: double`, or `Outcome: both`.");
+    check(&held, &plain).passes("select-scope");
+    held["outcome"] = json!("double");
+    check(&held, &plain).names("select-scope: schema-invalid: /: ");
+
+    let mut runtime = official_scope("local-runtime");
+    runtime["experiences"][0]["choice"] = json!("official");
+    check(&runtime, &plain).names("select-scope: outcome-mismatch: outcome must be `official`");
+    check(&runtime, &request("both")).names("select-scope: outcome-unheld: ");
+    runtime["outcome_needed"] = json!(true);
+    runtime["block"] = json!({
+        "cause": "The request names `both` for a local runtime, which the factory integrates.",
+        "input": "service",
+        "clears": "Use `Outcome: official` or `Outcome: both`."
+    });
+    check(&runtime, &request("both")).names(
+        "select-scope: outcome-unusable: block.clears offers `Outcome: both`, which this \
+         service can't take: ",
+    );
+    runtime["block"]["clears"] = json!("Use `Outcome: official/both`.");
+    check(&runtime, &request("both")).names(
+        "select-scope: outcome-unusable: block.clears offers `Outcome: official/both`, which \
+         this service can't take: ",
+    );
+    runtime["block"]["clears"] = json!("Use `Outcome: official`.");
+    check(&runtime, &request("both")).passes("select-scope");
+
+    let unofficial = fixture("select-scope");
+    check(&unofficial, &request("double")).passes("select-scope");
+    check(&unofficial, &request("both")).names("select-scope: outcome-unheld: ");
+    let conflicting = json!("Resource groups\nOutcome: official\nOutcome: both\n");
+    check(&unofficial, &conflicting).names(
+        "select-scope: outcome-unheld: the request's `Outcome:` lines name both `official` and \
+         `both`, so outcome_needed must be true, with a block that names the `service` input \
+         and clears with `Outcome: double`",
+    );
+    let mut unclear = unofficial.clone();
+    unclear["outcome_needed"] = json!(true);
+    unclear["block"] = json!({
+        "cause": "The request's `Outcome:` lines name both `official` and `both`.",
+        "input": "service",
+        "clears": "Keep one `Outcome:` line in the request: `Outcome: double`."
+    });
+    check(&unclear, &conflicting).passes("select-scope");
+}
+
+/// Under the `both` outcome the double takes over each required scenario the official
+/// implementation didn't pass, as a required scenario that isn't listed as unsupported, whose
+/// case is the official result's case unchanged, so a scenario that reuses the ID with another
+/// starting state, conditions, API version, action, expected result, comparison rules, kind, or
+/// client takes nothing over. A taken-over case whose contract settles it locks like any other.
+/// The published result carries the official result unchanged beside the double's. A run that
+/// integrated nothing publishes no official result.
+pub(crate) fn both_outcome_takes_over_and_reports_the_official_side() {
+    let tree = Tree::new("outcome-takeover");
+    let scope = both_scope();
+    let official = fixture("integrate-before-double");
+    let step = "write-and-validate-scenarios";
+    let scenarios = fixture(step);
+    let check = |scenarios: &Value, official: &Value| {
+        tree.check_with(
+            step,
+            scenarios,
+            &[
+                ("select-scope", &scope),
+                ("integrate-before-double", official),
+            ],
+        )
+    };
+    check(&scenarios, &official).passes(step);
+    tree.check_with(step, &scenarios, &[("select-scope", &scope)])
+        .names("write-and-validate-scenarios: official-result-missing: ");
+    let mut optional = scenarios.clone();
+    scenario(&mut optional, "rg-delete")["required"] = json!(false);
+    check(&optional, &official)
+        .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    let mut unlocked = scenarios.clone();
+    scenario(&mut unlocked, "rg-delete")["locked"] = json!(false);
+    let refused = check(&unlocked, &official);
+    refused.names("write-and-validate-scenarios: lock-mismatch: rg-delete: ");
+    assert!(
+        !refused.stderr.contains("takeover-missing"),
+        "{}",
+        refused.stderr
+    );
+    let mut listed = scenarios.clone();
+    listed["unsupported"].as_array_mut().unwrap().push(json!({
+        "item": "rg-delete",
+        "reason": "The double doesn't delete resource groups.",
+        "sources": ["https://learn.microsoft.com/example"]
+    }));
+    check(&listed, &official).names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    let changes = [
+        (
+            "initial_state",
+            json!("No resource group with the test's name exists."),
+        ),
+        ("conditions", json!("The subscription is read-only.")),
+        ("api_version", json!("2021-04-01")),
+        ("action", json!("check_existence(resource_group_name).")),
+        (
+            "expected_result",
+            json!("The resource group stays, and check_existence returns True."),
+        ),
+        ("comparison_rules", json!("Compare only the DELETE status.")),
+        ("kind", json!("negative")),
+        (
+            "client",
+            json!({ "name": "azure-mgmt-resource", "version": "23.0.0" }),
+        ),
+    ];
+    for (key, value) in changes {
+        let mut other = official.clone();
+        assert_ne!(other["cases"][0][key], value, "{key}");
+        other["cases"][0][key] = value;
+        check(&scenarios, &other)
+            .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    }
+
+    let step = "publish-results";
+    let mut published = fixture(step);
+    let reported =
+        |result: &Value| tree.check_with(step, result, &[("integrate-before-double", &official)]);
+    reported(&published).names("publish-results: official-unreported: ");
+    published["official"] = official.clone();
+    reported(&published).passes(step);
+    tree.check(step, &published)
+        .names("publish-results: official-unfounded: ");
+    published["official"]["passed"] = json!(2);
+    reported(&published).names("publish-results: official-unreported: ");
+}
+
+/// The build can't implement case `rg-delete`, which `scenarios` keep open in `row`, and passes
+/// when it reports the case as not implemented, with its reason and the source at `location`.
+fn leaves_out_the_open_case(tree: &Tree, scenarios: &Value, row: &str, location: &Value) {
+    let mut build = fixture("build-the-fake");
+    let expected = scenarios["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["case"]["id"] == "rg-delete")
+        .unwrap()["case"]["expected_result"]
+        .clone();
+    scenario(&mut build, "rg-delete")["expected_result"] = expected;
+    let given = [("write-and-validate-scenarios", scenarios)];
+    tree.check_with("build-the-fake", &build, &given)
+        .names("build-the-fake: unlocked-implemented: rg-delete");
+    let entry = scenario(&mut build, "rg-delete");
+    entry["status"] = json!("not-implemented");
+    entry["tests"] = json!([]);
+    entry["reason"] = json!(format!("Open in the scenarios: {row}."));
+    entry["sources"] = json!([location]);
+    let checked = tree.check_with("build-the-fake", &build, &given);
+    assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+}
+
+/// Under the `both` outcome a taken-over case locks only when its expected result is settled.
+/// While its authorized reference run is pending it stays unchanged and unlocked, and the run
+/// holds. When that run didn't pass it, the sources disagree, or the official case's expected
+/// result is itself a question that no passing reference run answers, it stays open, with the
+/// question as its only change. Each still counts as taken over, and the build leaves each out
+/// and reports it with its reason. A question in place of the expected result takes nothing over
+/// under any validation but `open`.
+pub(crate) fn both_outcome_takes_over_an_unsettled_case_unlocked() {
+    let tree = Tree::new("outcome-unsettled");
+    let scope = both_scope();
+    let official = fixture("integrate-before-double");
+    let step = "write-and-validate-scenarios";
+    let location = official["cases"][0]["source"]["location"].clone();
+    let question = |status: &str| {
+        let mut question = json!({ "status": status, "investigation": "rg-delete-poller" });
+        if status == "disputed" {
+            let other = &fixture(step)["scenarios"][0]["case"]["source"];
+            question["conflicting_sources"] = json!([other]);
+        }
+        question
+    };
+    let open = |question: Value, reason: &str| {
+        let mut scenarios = fixture(step);
+        let entry = scenario(&mut scenarios, "rg-delete");
+        entry["case"]["expected_result"] = question;
+        entry["validation"] =
+            json!({ "kind": "open", "investigation": "rg-delete-poller", "reason": reason });
+        entry["locked"] = json!(false);
+        scenarios
+    };
+    let mut pending = fixture(step);
+    pending["awaiting_reference"] = json!(true);
+    let entry = scenario(&mut pending, "rg-delete");
+    entry["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    entry["locked"] = json!(false);
+    let mut ran = authorized("rg-delete");
+    ran["authorizations"][0]["result"] = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": []
+    });
+    let mut asked = official.clone();
+    asked["cases"][0]["expected_result"] = question("undetermined");
+    let failed = open(
+        question("undetermined"),
+        "The reference run didn't pass the case.",
+    );
+    let mut moved = failed.clone();
+    let action = json!("check_existence(resource_group_name).");
+    scenario(&mut moved, "rg-delete")["case"]["action"] = action;
+    let mut unopened = failed.clone();
+    unopened["awaiting_reference"] = json!(true);
+    scenario(&mut unopened, "rg-delete")["validation"] =
+        json!({ "kind": "awaiting-reference", "authorization": "rg-reference-1" });
+    let rows = [
+        ("pending", authorized("rg-delete"), &official, pending),
+        ("failed reference", ran.clone(), &official, failed),
+        (
+            "disputed",
+            fixture("references"),
+            &official,
+            open(question("disputed"), "The sources disagree."),
+        ),
+        (
+            "official question",
+            fixture("references"),
+            &asked,
+            open(question("undetermined"), "The official case is open."),
+        ),
+    ];
+    for (row, references, official, scenarios) in rows {
+        let checked = tree.check_with(
+            step,
+            &scenarios,
+            &[
+                ("references", &references),
+                ("select-scope", &scope),
+                ("integrate-before-double", official),
+            ],
+        );
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+        leaves_out_the_open_case(&tree, &scenarios, row, &location);
+    }
+    tree.check_with(
+        step,
+        &moved,
+        &[
+            ("references", &ran),
+            ("select-scope", &scope),
+            ("integrate-before-double", &official),
+        ],
+    )
+    .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+    tree.check_with(
+        step,
+        &unopened,
+        &[
+            ("references", &authorized("rg-delete")),
+            ("select-scope", &scope),
+            ("integrate-before-double", &official),
+        ],
+    )
+    .names("write-and-validate-scenarios: takeover-missing: rg-delete: ");
+}
+
+/// The references input whose authorized run `rg-reference-1` passed `rg-delete`, recording
+/// `answer` as the expected result it observed, or no answer.
+fn passing_reference(answer: Option<&Value>) -> Value {
+    let mut references = authorized("rg-delete");
+    references["authorizations"][0]["result"] = json!({
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json",
+        "passed": ["rg-delete"]
+    });
+    if let Some(answer) = answer {
+        references["authorizations"][0]["result"]["answers"] =
+            json!([{ "case": "rg-delete", "expected_result": answer }]);
+    }
+    references
+}
+
+/// An `azure` validation citing the run [`passing_reference`] records.
+fn azure_validation() -> Value {
+    json!({
+        "kind": "azure",
+        "authorization": "rg-reference-1",
+        "run_id": "rg-reference-run-1",
+        "executed_on": "2026-12-14",
+        "artifact": "runs/rg-reference/result.json"
+    })
+}
+
+/// The scenarios fixture with `rg-delete` expecting `expected` under `validation`, locked and
+/// Azure-validated exactly when the validation is `azure`.
+fn written_with(expected: &Value, validation: &Value) -> Value {
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    let entry = scenario(&mut scenarios, "rg-delete");
+    let locks = validation["kind"] == "azure";
+    entry["case"]["expected_result"] = expected.clone();
+    entry["validation"] = validation.clone();
+    entry["locked"] = json!(locks);
+    entry["azure_validated"] = json!(locks);
+    scenarios
+}
+
+/// Under the `both` outcome, when the official case's expected result is a question and an
+/// authorized reference run passed the case, the scenarios settle the question with the answer
+/// that run records for the case under `azure`, as the only change, or keep the question `open`
+/// when the run records no answer. The pass alone never locks the question, an answer changes
+/// nothing else, a settled official case doesn't open when the run's answer agrees with it, and a
+/// failed run settles nothing.
+pub(crate) fn both_outcome_settles_an_official_question_only_from_a_passing_reference() {
+    let tree = Tree::new("outcome-question-reference");
+    let scope = both_scope();
+    let step = "write-and-validate-scenarios";
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let settled = fixture("integrate-before-double");
+    let answer = settled["cases"][0]["expected_result"].clone();
+    let mut asked = settled.clone();
+    asked["cases"][0]["expected_result"] = question.clone();
+    let passed = passing_reference(None);
+    let answered = passing_reference(Some(&answer));
+    let mut failed = passed.clone();
+    failed["authorizations"][0]["result"]["passed"] = json!([]);
+    let azure = azure_validation();
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The passing reference run doesn't answer the question."
+    });
+    for (row, references, scenarios) in [
+        ("answered", &answered, written_with(&answer, &azure)),
+        ("unanswered", &passed, written_with(&question, &open)),
+    ] {
+        let inputs = [
+            ("references", references),
+            ("select-scope", &scope),
+            ("integrate-before-double", &asked),
+        ];
+        let checked = tree.check_with(step, &scenarios, &inputs);
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+    }
+    let mut more = written_with(&answer, &azure);
+    let action = json!("check_existence(resource_group_name).");
+    scenario(&mut more, "rg-delete")["case"]["action"] = action;
+    let other = json!("Status 204 once the deletion completes.");
+    let refused = [
+        (
+            "question-locked",
+            &asked,
+            &answered,
+            written_with(&question, &azure),
+        ),
+        ("takeover-missing", &asked, &answered, more),
+        (
+            "takeover-missing",
+            &settled,
+            &answered,
+            written_with(&other, &azure),
+        ),
+        (
+            "validation-mismatch",
+            &settled,
+            &answered,
+            written_with(&question, &open),
+        ),
+        (
+            "validation-mismatch",
+            &asked,
+            &failed,
+            written_with(&answer, &azure),
+        ),
+    ];
+    for (defect, official, references, scenarios) in refused {
+        let inputs = [
+            ("references", references),
+            ("select-scope", &scope),
+            ("integrate-before-double", official),
+        ];
+        tree.check_with(step, &scenarios, &inputs)
+            .names(&format!("{step}: {defect}: rg-delete: "));
+    }
+}
+
+/// A reference run that passed a case but records no answer for it doesn't say what the case
+/// expects. The case can't lock `azure` on the pass alone, whether the scenarios wrote it or took
+/// it over from an official question, so any expected result in its place fails; it stays `open`
+/// with its question.
+pub(crate) fn a_passing_reference_without_an_answer_leaves_the_case_open() {
+    let tree = Tree::new("reference-unanswered");
+    let step = "write-and-validate-scenarios";
+    let both = both_scope();
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let mut asked = fixture("integrate-before-double");
+    asked["cases"][0]["expected_result"] = question.clone();
+    let passed = passing_reference(None);
+    let invented = json!("Status 202, then 404 once the deletion completes.");
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The passing reference run records no answer for the case."
+    });
+    let own = [("references", &passed)];
+    let taken = [
+        ("references", &passed),
+        ("select-scope", &both),
+        ("integrate-before-double", &asked),
+    ];
+    let rows: [(&str, &[(&str, &Value)]); 2] = [("own case", &own), ("official question", &taken)];
+    for (row, inputs) in rows {
+        let locked = written_with(&invented, &azure_validation());
+        tree.check_with(step, &locked, inputs)
+            .names(&format!("{step}: validation-mismatch: rg-delete: "));
+        let kept = written_with(&question, &open);
+        let checked = tree.check_with(step, &kept, inputs);
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+    }
+}
+
+/// A run keeps the reference rule of the contract it started under. Before contract 22 a result
+/// recorded no answers, so an `azure` validation that cites the authorized run that passed the
+/// case passes, as it did when the run saved it; from contract 22 the case expects the answer
+/// the run records, and with none recorded the same scenarios fail.
+pub(crate) fn reference_answers_keep_their_contract() {
+    let tree = Tree::new("reference-answers-contract");
+    let step = "write-and-validate-scenarios";
+    let passed = passing_reference(None);
+    let mut recorded = fixture(step);
+    let expected = scenario(&mut recorded, "rg-delete")["case"]["expected_result"].clone();
+    let saved = written_with(&expected, &azure_validation());
+    let inputs = [("references", &passed)];
+    tree.check_under(Some("12"), step, &saved, &inputs)
+        .passes(step);
+    tree.check_under(Some(ROUTING), step, &saved, &inputs)
+        .names(&format!("{step}: validation-mismatch: rg-delete: "));
+}
+
+/// An `azure` validation locks only the expected result the passing reference run records for
+/// the case, and cites that run. Another result in its place fails, whether the scenarios wrote
+/// the case or took it over from an official question, and so does a validation citing another
+/// run. Under the `both` outcome, a settled official case the run's answer contradicts can't
+/// change, so it stays `open` with its question.
+pub(crate) fn azure_validation_locks_only_the_answer_the_reference_records() {
+    let tree = Tree::new("reference-contradicted");
+    let step = "write-and-validate-scenarios";
+    let both = both_scope();
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let settled = fixture("integrate-before-double");
+    let answer = settled["cases"][0]["expected_result"].clone();
+    let mut asked = settled.clone();
+    asked["cases"][0]["expected_result"] = question.clone();
+    let other = json!("Status 204 once the deletion completes.");
+    let mut contradicted = settled;
+    contradicted["cases"][0]["expected_result"] = other.clone();
+    let answered = passing_reference(Some(&answer));
+    let azure = azure_validation();
+    let mut elsewhere = azure.clone();
+    elsewhere["run_id"] = json!("rg-reference-run-2");
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "The reference run's answer contradicts the official case."
+    });
+    let own = [("references", &answered)];
+    let taken = |official| {
+        [
+            ("references", &answered),
+            ("select-scope", &both),
+            ("integrate-before-double", official),
+        ]
+    };
+    let (asking, contradicting) = (taken(&asked), taken(&contradicted));
+    let refused: [(&[(&str, &Value)], Value); 4] = [
+        (&own, written_with(&other, &azure)),
+        (&asking, written_with(&other, &azure)),
+        (&own, written_with(&answer, &elsewhere)),
+        (&contradicting, written_with(&other, &azure)),
+    ];
+    for (inputs, scenarios) in refused {
+        tree.check_with(step, &scenarios, inputs)
+            .names(&format!("{step}: validation-mismatch: rg-delete: "));
+    }
+    let accepts = |row: &str, inputs: &[(&str, &Value)], scenarios: &Value| {
+        let checked = tree.check_with(step, scenarios, inputs);
+        assert_eq!(checked.code, Some(0), "{row}: {}", checked.stderr);
+    };
+    accepts("own case", &own, &written_with(&answer, &azure));
+    accepts("official question", &asking, &written_with(&answer, &azure));
+    let kept = written_with(&question, &open);
+    accepts("contradicted official case", &contradicting, &kept);
+}
+
+/// The authorization `id` covering `rg-delete`: its run `run` passed the case and records
+/// `answer` for it, or no answer, or, without a run, it has no result yet.
+fn reference_run(id: &str, run: Option<&str>, answer: Option<&Value>) -> Value {
+    let mut entry = authorized("rg-delete")["authorizations"][0].clone();
+    entry["id"] = json!(id);
+    if let Some(run) = run {
+        entry["result"] = json!({
+            "run_id": run,
+            "executed_on": "2026-12-14",
+            "artifact": format!("runs/{run}/result.json"),
+            "passed": ["rg-delete"]
+        });
+        if let Some(answer) = answer {
+            entry["result"]["answers"] =
+                json!([{ "case": "rg-delete", "expected_result": answer }]);
+        }
+    }
+    entry
+}
+
+/// An `azure` validation citing the run of [`reference_run`] `id` with `run`.
+fn citing(id: &str, run: &str) -> Value {
+    json!({
+        "kind": "azure",
+        "authorization": id,
+        "run_id": run,
+        "executed_on": "2026-12-14",
+        "artifact": format!("runs/{run}/result.json")
+    })
+}
+
+/// A row of [`every_reference_run_counts_in_any_order`]: its name, the two authorizations, and
+/// the scenarios the check accepts and refuses with them.
+type Order<'a> = (&'a str, &'a Value, &'a Value, Vec<Value>, Vec<Value>);
+
+/// The reference run `run` with `answer` recorded once more for `rg-delete`.
+fn answered_again(mut run: Value, answer: &Value) -> Value {
+    run["result"]["answers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "case": "rg-delete", "expected_result": answer }));
+    run
+}
+
+/// Checks each row's scenarios with its two authorizations listed in order and reversed.
+fn check_in_both_orders(tree: &Tree, rows: Vec<Order<'_>>) {
+    let step = "write-and-validate-scenarios";
+    for (row, first, second, accepted, refused) in rows {
+        for (order, listed) in [("in order", [first, second]), ("reversed", [second, first])] {
+            let mut references = authorized("rg-delete");
+            references["authorizations"] = json!(listed);
+            let inputs = [("references", &references)];
+            for mut scenarios in accepted.clone() {
+                if scenarios["scenarios"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["validation"]["kind"] == "awaiting-reference")
+                {
+                    scenarios["awaiting_reference"] = json!(true);
+                }
+                let checked = tree.check_with(step, &scenarios, &inputs);
+                assert_eq!(checked.code, Some(0), "{row}, {order}: {}", checked.stderr);
+            }
+            for scenarios in &refused {
+                tree.check_with(step, scenarios, &inputs)
+                    .names(&format!("{step}: validation-mismatch: rg-delete: "));
+            }
+        }
+    }
+}
+
+/// Every authorized reference run counts, whatever order the references list them in. A
+/// passing run that records no answer doesn't hide one that does: the recorded answer locks the
+/// case `azure`, citing the run that records it. Every answer counts, also each of two that one
+/// run records for the case: answers that differ, in one run or across runs, settle nothing, so
+/// the case stays `open`, and the same answer twice is one answer. While no run settles the
+/// case, an authorized run without a result holds it `awaiting-reference`, and the case may cite
+/// any such run.
+pub(crate) fn every_reference_run_counts_in_any_order() {
+    let tree = Tree::new("reference-order");
+    let answer = fixture("integrate-before-double")["cases"][0]["expected_result"].clone();
+    let other = json!("Status 204 once the deletion completes.");
+    let question = json!({ "status": "undetermined", "investigation": "rg-delete-poller" });
+    let open = json!({
+        "kind": "open",
+        "investigation": "rg-delete-poller",
+        "reason": "No reference run settles the case."
+    });
+    let awaiting = |id: &str| json!({ "kind": "awaiting-reference", "authorization": id });
+    let silent = reference_run("rg-reference-1", Some("run-1"), None);
+    let answered = reference_run("rg-reference-2", Some("run-2"), Some(&answer));
+    let differing = reference_run("rg-reference-1", Some("run-1"), Some(&other));
+    let pending = reference_run("rg-reference-1", None, None);
+    let later = reference_run("rg-reference-2", None, None);
+    let torn = answered_again(
+        reference_run("rg-reference-1", Some("run-1"), Some(&answer)),
+        &other,
+    );
+    let repeated = answered_again(
+        reference_run("rg-reference-1", Some("run-1"), Some(&answer)),
+        &answer,
+    );
+    let rows: Vec<Order<'_>> = vec![
+        (
+            "pass-only and answered",
+            &silent,
+            &answered,
+            vec![written_with(&answer, &citing("rg-reference-2", "run-2"))],
+            vec![
+                written_with(&question, &open),
+                written_with(&answer, &citing("rg-reference-1", "run-1")),
+            ],
+        ),
+        (
+            "differing answers",
+            &differing,
+            &answered,
+            vec![written_with(&question, &open)],
+            vec![
+                written_with(&answer, &citing("rg-reference-2", "run-2")),
+                written_with(&other, &citing("rg-reference-1", "run-1")),
+            ],
+        ),
+        (
+            "pending and answered",
+            &pending,
+            &answered,
+            vec![written_with(&answer, &citing("rg-reference-2", "run-2"))],
+            vec![written_with(&answer, &awaiting("rg-reference-1"))],
+        ),
+        (
+            "pass-only and pending",
+            &silent,
+            &later,
+            vec![written_with(&answer, &awaiting("rg-reference-2"))],
+            vec![written_with(&question, &open)],
+        ),
+        (
+            "two pending",
+            &pending,
+            &later,
+            vec![
+                written_with(&answer, &awaiting("rg-reference-1")),
+                written_with(&answer, &awaiting("rg-reference-2")),
+            ],
+            vec![written_with(&question, &open)],
+        ),
+        (
+            "one run with two answers, and answered",
+            &torn,
+            &answered,
+            vec![written_with(&question, &open)],
+            vec![
+                written_with(&answer, &citing("rg-reference-2", "run-2")),
+                written_with(&answer, &citing("rg-reference-1", "run-1")),
+            ],
+        ),
+        (
+            "one run with two answers, and pending",
+            &torn,
+            &later,
+            vec![written_with(&question, &open)],
+            vec![written_with(&answer, &awaiting("rg-reference-2"))],
+        ),
+        (
+            "one run with the same answer twice, and pending",
+            &repeated,
+            &later,
+            vec![written_with(&answer, &citing("rg-reference-1", "run-1"))],
+            vec![
+                written_with(&answer, &awaiting("rg-reference-2")),
+                written_with(&question, &open),
+            ],
+        ),
+    ];
+    check_in_both_orders(&tree, rows);
+}
+
+/// Under the `both` outcome a case copied from the official result keeps the source that result
+/// records for the same case ID, though discovery didn't read it. A source in neither place, or
+/// the official source of another case, is still untraced.
+pub(crate) fn both_outcome_keeps_the_official_source_of_a_copied_case() {
+    let tree = Tree::new("outcome-official-source");
+    let scope = both_scope();
+    let step = "write-and-validate-scenarios";
+    let unread = |name: &str| json!(format!("https://example.org/specification/{name}.json"));
+    let mut official = fixture("integrate-before-double");
+    official["cases"][0]["source"]["location"] = unread("official");
+    let mut scenarios = fixture(step);
+    scenario(&mut scenarios, "rg-delete")["case"] = official["cases"][0].clone();
+    let check = |scenarios: &Value| {
+        tree.check_with(
+            step,
+            scenarios,
+            &[
+                ("select-scope", &scope),
+                ("integrate-before-double", &official),
+            ],
+        )
+    };
+    check(&scenarios).passes(step);
+    let mut neither = scenarios.clone();
+    scenario(&mut neither, "rg-delete")["case"]["source"]["location"] = unread("unread");
+    check(&neither).names("write-and-validate-scenarios: untraced-source: rg-delete: ");
+    let mut other = scenarios;
+    scenario(&mut other, "rg-create-or-update")["case"]["source"]["location"] = unread("official");
+    check(&other).names("write-and-validate-scenarios: untraced-source: rg-create-or-update: ");
 }
 
 pub(crate) fn missing_ambient_condition_is_named() {
@@ -247,7 +1039,7 @@ pub(crate) fn client_file_query_traces_to_discovery() {
     let tree = Tree::new("trace-query");
     let file = "v2022_09_01/operations/_operations.py";
     let discovery = fixture("discover-behavior").to_string();
-    let discovery: serde_json::Value =
+    let discovery: Value =
         serde_json::from_str(&discovery.replace(file, &format!("{file}?plain=1"))).unwrap();
     tree.check("discover-behavior", &discovery)
         .passes("discover-behavior");
@@ -604,6 +1396,110 @@ pub(crate) fn input_not_json_is_named() {
         input.to_str().unwrap(),
     ])
     .names("discover-behavior: input-not-json: select-scope: ");
+}
+
+/// Every number in an output reads exactly, because the rules that compare values would take
+/// two numbers that differ only past 64-bit precision for one. A published `official` whose
+/// count differs from the official result's only there is refused; counts the check reads
+/// exactly, up to the largest 64-bit integer, are compared as written. The default parse is
+/// approximate, so a long decimal can read one unit off in its last place; the value it reads
+/// as, or the number as a string, isn't refused as inexact.
+pub(crate) fn a_number_the_check_cant_read_exactly_is_refused() {
+    let tree = Tree::new("inexact-number");
+    let step = "publish-results";
+    let check = |official_count: &str, published_count: &str| {
+        let mut official = fixture("integrate-before-double");
+        official["passed"] = json!(424_242);
+        let mut published = fixture(step);
+        published["official"] = official.clone();
+        let input = tree
+            .root
+            .join("files")
+            .join("input-integrate-before-double.json");
+        fs::write(
+            &input,
+            official.to_string().replace("424242", official_count),
+        )
+        .unwrap();
+        let output = tree.root.join("files").join(format!("{step}.json"));
+        fs::write(
+            &output,
+            published.to_string().replace("424242", published_count),
+        )
+        .unwrap();
+        let mut paths = vec![("integrate-before-double", input)];
+        for &name in inputs_of(step) {
+            paths.push((name, tree.write(&format!("input-{name}"), &fixture(name))));
+        }
+        let mut args = vec![
+            "--workflow",
+            WORKFLOW,
+            "--step",
+            step,
+            "--output",
+            output.to_str().unwrap(),
+            "--contract",
+            ROUTING,
+        ];
+        for (name, path) in &paths {
+            args.extend(["--input", *name, path.to_str().unwrap()]);
+        }
+        tree.prompts(&args)
+    };
+    check("424242", "424242").passes(step);
+    check("18446744073709551615", "18446744073709551615").passes(step);
+    check("18446744073709551615", "18446744073709551614")
+        .names("publish-results: official-unreported: ");
+    check("123456789012345678901", "123456789012345678902").names(
+        "publish-results: output-inexact-number: `123456789012345678902` reads as \
+         `1.2345678901234567e20`",
+    );
+    check("424242", "378614.58032486675").names(
+        "publish-results: output-inexact-number: `378614.58032486675` reads as \
+         `3.786145803248667e5`",
+    );
+    for written in ["3.786145803248667e5", "\"378614.58032486675\""] {
+        let checked = check("424242", written);
+        assert!(!checked.stderr.contains("inexact"), "{}", checked.stderr);
+    }
+}
+
+/// A run keeps the number rule of the contract it started under. Before contract 22 the check
+/// reads an output's numbers as its JSON parser does, so a port written with a fraction past
+/// 64-bit precision passes, as it did when the run saved it; from contract 22 the same output is
+/// refused as inexact.
+pub(crate) fn inexact_numbers_keep_their_contract() {
+    let tree = Tree::new("inexact-number-contract");
+    let step = "discover-behavior";
+    let written = fixture(step)
+        .to_string()
+        .replace("\"ports\":[443]", "\"ports\":[443.0000000000000000001]");
+    assert!(written.contains("443.0000000000000000001"), "{written}");
+    let output = tree.root.join("files").join(format!("{step}.json"));
+    fs::write(&output, &written).unwrap();
+    let inputs: Vec<_> = inputs_of(step)
+        .iter()
+        .map(|&name| (name, tree.write(&format!("input-{name}"), &fixture(name))))
+        .collect();
+    let check = |contract: &str| {
+        let mut args = vec![
+            "--workflow",
+            WORKFLOW,
+            "--step",
+            step,
+            "--output",
+            output.to_str().unwrap(),
+            "--contract",
+            contract,
+        ];
+        for (name, path) in &inputs {
+            args.extend(["--input", *name, path.to_str().unwrap()]);
+        }
+        tree.prompts(&args)
+    };
+    check("12").passes(step);
+    check(ROUTING)
+        .names("discover-behavior: output-inexact-number: `443.0000000000000000001` reads as ");
 }
 
 /// A required field the output leaves out is missing evidence.

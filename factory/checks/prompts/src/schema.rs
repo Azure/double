@@ -1,8 +1,8 @@
 //! Validates a step's output against the JSON Schema the workflow names for it.
 use crate::{Defect, defect};
-use boon::{Compiler, ErrorKind, Schemas, ValidationError};
+use boon::{Compiler, ErrorKind, FileLoader, Schemas, UrlLoader, ValidationError};
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{error::Error, fs, path::Path};
 
 /// The schema path as boon loads it: absolute, so relative `$ref`s resolve beside the schema.
 fn location(schema: &Path) -> Result<String, String> {
@@ -38,6 +38,19 @@ fn relax(schema: &mut Value, contract: u8) {
     }
 }
 
+/// Loads each schema file a `$ref` names relaxed to the run's contract, as the step's own schema
+/// is, so a result another schema embeds, such as the service result's `official`, keeps the
+/// fields its contract required.
+struct Relaxed(u8);
+
+impl UrlLoader for Relaxed {
+    fn load(&self, url: &str) -> Result<Value, Box<dyn Error>> {
+        let mut document = FileLoader.load(url)?;
+        relax(&mut document, self.0);
+        Ok(document)
+    }
+}
+
 /// The output's schema defects under `contract`: missing evidence, then every other mismatch.
 pub(crate) fn validate(schema: &Path, output: &Value, contract: u8) -> Result<Vec<Defect>, String> {
     let url = location(schema)?;
@@ -49,6 +62,7 @@ pub(crate) fn validate(schema: &Path, output: &Value, contract: u8) -> Result<Ve
     let mut schemas = Schemas::new();
     let mut compiler = Compiler::new();
     compiler.enable_format_assertions();
+    compiler.use_loader(Box::new(Relaxed(contract)));
     compiler
         .add_resource(&url, document)
         .map_err(|error| format!("cannot load {}: {error}", schema.display()))?;

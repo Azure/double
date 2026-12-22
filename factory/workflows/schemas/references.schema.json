@@ -30,7 +30,20 @@
               "run_id": { "$ref": "common.schema.json#/$defs/text" },
               "executed_on": { "$ref": "common.schema.json#/$defs/date" },
               "artifact": { "$ref": "common.schema.json#/$defs/artifact" },
-              "passed": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } }
+              "passed": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/id" } },
+              "answers": {
+                "description": "The expected result the run observed for each passed case, as its artifact records it. A passed case locks as `azure` only when every answer recorded for it, here and in each other run that passed it, is the same one, and only with that answer as its expected result; without an answer it stays `open`, because a pass alone doesn't say what the case expects.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["case", "expected_result"],
+                  "properties": {
+                    "case": { "$ref": "common.schema.json#/$defs/id" },
+                    "expected_result": { "$ref": "common.schema.json#/$defs/text" }
+                  }
+                }
+              }
             }
           }
         }

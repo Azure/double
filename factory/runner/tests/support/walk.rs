@@ -48,9 +48,9 @@ impl Drop for Walk {
 }
 
 impl Walk {
-    /// Copies `name` and its schemas and starts a run with each of `inputs` as a file named
-    /// after itself. `failing` command steps exit 1; every other step passes when its output
-    /// equals `pass/<step>.json`.
+    /// Copies `name`, its schemas and the shared schemas they cite, and starts a run with each of
+    /// `inputs` as a file named after itself. `failing` command steps exit 1; every other step
+    /// passes when its output equals `pass/<step>.json`.
     pub(crate) fn new(name: &str, test: &str, failing: &[&str], inputs: &[&str]) -> Self {
         Self::budgeted(name, test, failing, inputs, Some("100000"))
     }
@@ -73,12 +73,27 @@ impl Walk {
             fs::remove_dir_all(&root).unwrap();
         }
         let (state, work) = (root.join("state"), root.join("work"));
-        for dir in [&state, &work.join("schemas"), &work.join("pass")] {
+        for dir in [
+            &state,
+            &work.join("schemas"),
+            &work.join("pass"),
+            &root.join("schemas"),
+        ] {
             fs::create_dir_all(dir).unwrap();
         }
-        for entry in fs::read_dir(workflows().join("schemas")).unwrap() {
-            let entry = entry.unwrap();
-            fs::copy(entry.path(), work.join("schemas").join(entry.file_name())).unwrap();
+        // The workflow schemas cite the shared schemas in `factory/schemas` as `../../schemas/`,
+        // which from `work/schemas` is the `schemas` folder beside `work`.
+        let copies = [
+            (workflows().join("schemas"), work.join("schemas")),
+            (workflows().join("../schemas"), root.join("schemas")),
+        ];
+        for (from, to) in copies {
+            for entry in fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+                }
+            }
         }
         fs::write(work.join("pass/differs.json"), "{}\n").unwrap();
         let source = fs::read_to_string(workflows().join(format!("{name}.yaml"))).unwrap();

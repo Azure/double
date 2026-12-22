@@ -58,7 +58,7 @@ pub(crate) fn validate_text(text: &str, dir: &Path) -> Result<String, Vec<String
 }
 
 /// Lowercase ASCII letters, digits, and hyphens, starting with a letter.
-fn identifier(name: &str) -> bool {
+pub(crate) fn identifier(name: &str) -> bool {
     name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && name
             .bytes()
@@ -313,7 +313,7 @@ fn property<'a>(schema: &'a Value, pointer: &str) -> Option<&'a Value> {
 
 /// The property names in a JSON pointer, each decoding `~1` to `/` and then `~0` to `~`, as JSON
 /// Pointer does. `None` when the pointer doesn't start with `/`.
-fn decoded(pointer: &str) -> Option<Vec<String>> {
+pub(crate) fn decoded(pointer: &str) -> Option<Vec<String>> {
     crate::pointer::tokens(pointer).filter(|_| pointer.starts_with('/'))
 }
 

@@ -1,0 +1,153 @@
+{
+  "service": "Azure Resource Manager resource groups",
+  "commit": "5d2f8a1c9e3b7046d1a8c2f5e9b3d7a0c4e8f2b6",
+  "base": "main",
+  "versions": {
+    "api": [
+      "2022-09-01"
+    ],
+    "clients": [
+      {
+        "language": "Python",
+        "package": "azure-mgmt-resource",
+        "version": "23.1.1"
+      }
+    ]
+  },
+  "required": 2,
+  "passed": 1,
+  "outcomes": [
+    {
+      "id": "rg-create-or-update",
+      "required": true,
+      "outcome": "passed",
+      "level": "implemented",
+      "azure_validated": false
+    },
+    {
+      "id": "rg-delete",
+      "required": true,
+      "outcome": "failed",
+      "level": "inventoried",
+      "azure_validated": false
+    }
+  ],
+  "cases": [
+    {
+      "id": "rg-delete",
+      "kind": "state-transition",
+      "initial_state": "The resource group with the test's name exists and holds no resources.",
+      "action": "begin_delete(resource_group_name).result() sends DELETE /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01 and polls; then check_existence(resource_group_name).",
+      "expected_result": "DELETE returns 200 or 202, and the poller reaches a terminal state. check_existence then returns False.",
+      "source": {
+        "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/resources.json#L628-L682",
+        "license": "MIT",
+        "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+      },
+      "comparison_rules": "Compare the DELETE status, the poller's completion, and the later check_existence result. Polling headers aren't compared, because the specification doesn't declare them.",
+      "api_version": "2022-09-01",
+      "conditions": "Default ambient conditions; no injected faults.",
+      "client": {
+        "name": "azure-mgmt-resource",
+        "version": "23.1.1"
+      }
+    }
+  ],
+  "azure_validated_open": [
+    "rg-create-or-update",
+    "rg-delete"
+  ],
+  "excluded": [],
+  "gaps": [
+    "rg-delete: The example emulator's feature table lists no resource group deletion, so the double takes the scenario over.",
+    "ResourceGroups_Delete: The example emulator doesn't serve this selected operation, so the double covers it."
+  ],
+  "gap": true,
+  "pull_request": {
+    "title": "Integrate the example resource groups emulator 1.0.0",
+    "body": "## Description\n\nResource groups run the example emulator 1.0.0, pinned by digest, behind the `resource-groups` command group. 1 of 2 required scenarios passed with azure-mgmt-resource 23.1.1; the double serves the other.\n"
+  },
+  "package": {
+    "name": "Example official implementation",
+    "version": "1.0.0",
+    "location": "example.com/resource-groups-emulator:1.0.0",
+    "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "source": {
+      "location": "https://learn.microsoft.com/example",
+      "retrieved_on": "2026-12-12"
+    }
+  },
+  "command_group": "resource-groups",
+  "commands": [
+    {
+      "command": "status",
+      "control": "GET http://localhost:8480/health"
+    }
+  ],
+  "omitted": [
+    {
+      "control": "docker run -d -p 8480:8480 example.com/resource-groups-emulator:1.0.0",
+      "reason": "`azure-double start` starts the emulator at the pinned digest, so no command of the group starts it again."
+    }
+  ],
+  "tests": [
+    "crates/azure-double-resources/tests/emulator.rs"
+  ],
+  "documentation": [
+    "docs/services/resource-groups/README.md"
+  ],
+  "matrix": [
+    {
+      "scenario": "rg-create-or-update",
+      "level": "implemented",
+      "investigation": null,
+      "azure_validated": false,
+      "complete": false,
+      "evidence": {
+        "case": {
+          "id": "rg-create-or-update",
+          "kind": "positive",
+          "initial_state": "The subscription has no resource group with the test's name.",
+          "action": "create_or_update(resource_group_name, {\"location\": \"eastus\"}) sends PUT /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}?api-version=2022-09-01.",
+          "expected_result": "Status 200 or 201 with a ResourceGroup body: id /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}, name {resourceGroupName}, location eastus, and properties.provisioningState Succeeded. The client accepts either status and returns the resource group.",
+          "source": {
+            "location": "https://github.com/Azure/azure-rest-api-specs/blob/2e5d83cb6120f521e833f7dfc56f6397592581dd/specification/resources/resource-manager/Microsoft.Resources/stable/2022-09-01/examples/CreateResourceGroup.json",
+            "license": "MIT",
+            "version": "2e5d83cb6120f521e833f7dfc56f6397592581dd"
+          },
+          "comparison_rules": "Compare id, name, location, and properties.provisioningState exactly after substituting the test's subscription and name. Either 200 or 201 passes.",
+          "api_version": "2022-09-01",
+          "conditions": "Default ambient conditions; no injected faults.",
+          "client": {
+            "name": "azure-mgmt-resource",
+            "version": "23.1.1"
+          }
+        },
+        "implementation": {
+          "result": "passed",
+          "artifact": "runs/resource-groups/client-view/rg-create-or-update.json"
+        },
+        "reference": null,
+        "comparison": null,
+        "released_client": null
+      }
+    }
+  ],
+  "unsupported": [
+    {
+      "item": "rg-delete",
+      "reason": "The example emulator's feature table lists no resource group deletion.",
+      "sources": [
+        "rg-delete",
+        "https://learn.microsoft.com/example"
+      ]
+    },
+    {
+      "item": "ResourceGroups_Delete",
+      "reason": "The example emulator's feature table lists no resource group deletion.",
+      "sources": [
+        "https://learn.microsoft.com/example"
+      ]
+    }
+  ]
+}

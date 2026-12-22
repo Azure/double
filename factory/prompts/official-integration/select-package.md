@@ -19,8 +19,8 @@ You are Linden. This step pins the official emulator or local runtime that scope
 8. Record the documented switch that turns its telemetry off in `telemetry.switch`, or `null` when its documentation names none, with the pages you read in `telemetry.sources`.
 9. Decide whether the run must hold. An item holds the run when no decision in `{input:package-decisions}` settles it:
    - terms whose acceptance is required, until an `accept-terms` decision names them by `terms.name`. Only the person running the factory accepts terms; never accept them yourself.
-   - an operation the implementation doesn't support, which needs Azure for this use case, until a `leave-unsupported` decision names it.
-   - an implementation that can't run offline, as the item `offline`. No decision settles it; the service needs a double instead.
+   - an operation the implementation doesn't support, which needs Azure for this use case, until a `leave-unsupported` decision names it. Under the `both` outcome in `{input:select-scope}` an unsupported operation holds nothing, because the double the service build builds next serves it; still record it as unsupported with the pages that show it.
+   - an implementation that can't run offline, as the item `offline`. No decision settles it; the person picks the `double` outcome for the service build instead.
 
    Set `gap` to `true` when any item holds the run, and add `block`: the cause, each holding item in `items` exactly as a decision would name it, and what clears it in `clears`. When a decision can settle every holding item, also set `input` to `package-decisions`. When `offline` holds the run, leave `input` out, because no new version of `package-decisions` clears it, and say in `clears` what has to change outside this run. Otherwise set `gap` to `false` and add no `block`.
 

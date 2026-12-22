@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-/// The steps this module checks: the workflow's own, and the service-build step that calls the
+/// The steps this module checks: the workflow's own, and the service-build steps that call the
 /// workflow, whose output is the returned result.
 pub(crate) const STEPS: &[&str] = &[
     "select-package",
@@ -19,6 +19,7 @@ pub(crate) const STEPS: &[&str] = &[
     "test-client-view",
     "return-result",
     "official-integration",
+    "integrate-before-double",
 ];
 
 /// A Microsoft page that states a limitation of an official implementation.
@@ -37,6 +38,7 @@ pub(crate) fn check<'v>(
     let scope = input("select-scope").unwrap_or(&none);
     let package = input("select-package").unwrap_or(&none);
     let controls = input("expose-controls").unwrap_or(&none);
+    let routing = contract >= crate::ROUTING;
     Ok(match step {
         "select-package" => {
             let decisions = input("package-decisions").unwrap_or(&none);
@@ -48,15 +50,18 @@ pub(crate) fn check<'v>(
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
             let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
-            defects.extend(client_view(output, scope, package, controls, decisions));
+            defects.extend(client_view(
+                output, scope, package, controls, decisions, routing,
+            ));
             defects
         }
-        "return-result" | "official-integration" => returned(
+        "return-result" | "official-integration" | "integrate-before-double" => returned(
             output,
             scope,
             package,
             controls,
             input("test-client-view").unwrap_or(&none),
+            routing,
         ),
         _ => Vec::new(),
     })
@@ -160,8 +165,16 @@ fn same_digest(output: &Value, package: &Value, defects: &mut Vec<Defect>) {
     }
 }
 
+/// Under the `both` outcome the service build builds a double that serves every required
+/// scenario, so a documented limitation of the official implementation holds nothing: it is a
+/// coverage gap of the official side, which the result still reports.
+fn double_owns(scope: &Value) -> bool {
+    scope["outcome"] == "both"
+}
+
 /// select-package pins the scope's official implementation, accounts for every scope
-/// operation, and holds the run for each item no decision settles.
+/// operation, and holds the run for each item no decision settles. Under the `both` outcome an
+/// unsupported operation holds nothing.
 fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
     let mut defects = Vec::new();
     if !scope.is_null() {
@@ -204,7 +217,7 @@ fn select(output: &Value, scope: &Value, decisions: &Value) -> Vec<Defect> {
     }
     for operation in items(output, "operations") {
         let name = text(operation, "name");
-        if operation["supported"] == false && !leave.contains(name) {
+        if operation["supported"] == false && !double_owns(scope) && !leave.contains(name) {
             holding.insert(name);
         }
     }
@@ -263,6 +276,18 @@ fn expose(output: &Value, package: &Value) -> Vec<Defect> {
     defects
 }
 
+/// The operations select-package marks unsupported. The official implementation doesn't serve
+/// them, whatever the outcome, so the client test lists each as a limitation and the returned
+/// result lists each in `unsupported`, where the service build's double takes it over under
+/// `both`.
+fn package_unsupported(package: &Value) -> BTreeSet<&str> {
+    items(package, "operations")
+        .iter()
+        .filter(|operation| operation["supported"] == false)
+        .map(|operation| text(operation, "name"))
+        .collect()
+}
+
 /// The scenario IDs and commands whose run failed. A skipped run never reached the official
 /// implementation, so it shows nothing about it.
 fn failed(view: &Value) -> BTreeSet<&str> {
@@ -300,13 +325,17 @@ fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
 /// test-client-view ran every command and every scope operation with a pinned released client,
 /// tells limitations from defects, and holds the run for each required limitation no decision
 /// settles. A released-client operation outside the scope is a limitation outside the required
-/// set: it is reported and never holds the run.
+/// set: it is reported and never holds the run. From [`crate::ROUTING`] (`routing`), each
+/// operation select-package marks unsupported is a cited limitation, and a scenario that passed
+/// is no limitation and covers none. Under the `both` outcome a limitation holds nothing, but it
+/// is still cited.
 fn client_view(
     output: &Value,
     scope: &Value,
     package: &Value,
     controls: &Value,
     decisions: &Value,
+    routing: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     same_digest(output, package, &mut defects);
@@ -341,6 +370,9 @@ fn client_view(
             defects.push(defect("scenario-failed", format!("{id}: {outcome}")));
         }
     }
+    if routing {
+        passed_unlimited(output, &limited, &mut defects);
+    }
     let operations = names(scope, "operations", "name");
     if !scope.is_null() {
         client_scope(output, scope, &operations, &limited, &mut defects);
@@ -368,20 +400,50 @@ fn client_view(
             ));
         }
     }
+    let unsupported = package_unsupported(package);
+    let unlisted = unsupported.iter().filter(|name| !limited.contains(*name));
+    for name in unlisted.filter(|_| routing) {
+        defects.push(defect(
+            "package-unsupported",
+            format!(
+                "{name}: select-package marks it unsupported, so list it as a limitation that \
+                 cites the failed scenario or command, or a {LEARN} page"
+            ),
+        ));
+    }
     let leave = decided(decisions, "leave-unsupported");
-    let unsupported: BTreeSet<&str> = items(package, "operations")
-        .iter()
-        .filter(|operation| operation["supported"] == false)
-        .map(|operation| text(operation, "name"))
-        .collect();
     let holding: BTreeSet<&str> = items(output, "limitations")
         .iter()
-        .filter(|limitation| limitation["required"] == true)
+        .filter(|limitation| limitation["required"] == true && !double_owns(scope))
         .map(|limitation| text(limitation, "item"))
         .filter(|item| !leave.contains(item) && !unsupported.contains(item))
         .collect();
     held(output, &holding, Some("test-decisions"), &mut defects);
     defects
+}
+
+/// A scenario that passed shows the official implementation serves what it tests, so it is
+/// never listed as a limitation, and it covers no item listed as one, whatever the reason.
+fn passed_unlimited(output: &Value, limited: &BTreeSet<&str>, defects: &mut Vec<Defect>) {
+    let passed = items(output, "scenarios")
+        .iter()
+        .filter(|scenario| text(scenario, "outcome") == "passed");
+    for scenario in passed {
+        let id = text(&scenario["case"], "id");
+        if limited.contains(id) {
+            defects.push(defect(
+                "limitation-passed",
+                format!("{id}: the scenario passed, so it isn't a limitation"),
+            ));
+        }
+        let covers = items(scenario, "covers").iter().filter_map(Value::as_str);
+        for item in covers.filter(|item| limited.contains(item)) {
+            defects.push(defect(
+                "limitation-covered",
+                format!("{id}: passed, but covers {item}, which is listed as a limitation"),
+            ));
+        }
+    }
 }
 
 /// Every scope operation is covered by a required scenario or is a limitation. Every scenario
@@ -438,7 +500,9 @@ fn client_scope(
 
 /// return-result reports exactly what the client test established, in the service-result
 /// format, and reports a missing required behavior as a gap: a required scenario that didn't
-/// pass, a required limitation, or a selected operation listed as unsupported. The service
+/// pass, a required limitation, or a selected operation listed as unsupported. From
+/// [`crate::ROUTING`] (`routing`), it holds the case of each required scenario that didn't pass,
+/// and lists each operation select-package marks unsupported in `unsupported`. The service
 /// build's call step passes only the scope, so the check compares the result with the scope and
 /// with itself.
 fn returned(
@@ -447,6 +511,7 @@ fn returned(
     package: &Value,
     controls: &Value,
     view: &Value,
+    routing: bool,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     if !package.is_null() && output["package"] != package["package"] {
@@ -509,12 +574,22 @@ fn returned(
     }
     returned_levels(output, outcomes, &mut defects);
     returned_matrix(output, outcomes, view, &mut defects);
+    if routing {
+        returned_cases(output, outcomes, view, &mut defects);
+    }
     let limitations = items(view, "limitations");
     let unsupported = names(output, "unsupported", "item");
     for item in limitations.iter().map(|l| text(l, "item")) {
         if !unsupported.contains(item) {
             defects.push(defect("limitation-unreported", item));
         }
+    }
+    let unlisted = package_unsupported(package);
+    for name in unlisted.difference(&unsupported).filter(|_| routing) {
+        defects.push(defect(
+            "package-unsupported",
+            format!("{name}: select-package marks it unsupported, so list it in unsupported"),
+        ));
     }
     if !view.is_null() {
         let failed = failed(view);
@@ -624,6 +699,41 @@ fn returned_levels(output: &Value, outcomes: &[Value], defects: &mut Vec<Defect>
         defects.push(defect(
             "azure-validation-unreported",
             format!("azure_validated_open must be {}", joined(open)),
+        ));
+    }
+}
+
+/// `cases` holds, once each, the case of every required scenario that didn't pass, as the client
+/// test ran it, so a double that takes the scenario over tests the same behavior.
+fn returned_cases(output: &Value, outcomes: &[Value], view: &Value, defects: &mut Vec<Defect>) {
+    let missed: BTreeSet<&str> = outcomes
+        .iter()
+        .filter(|o| o["required"] == true && text(o, "outcome") != "passed")
+        .map(|o| text(o, "id"))
+        .collect();
+    let runs: BTreeMap<&str, &Value> = items(view, "scenarios")
+        .iter()
+        .map(|s| (text(&s["case"], "id"), s))
+        .collect();
+    let mut carried = BTreeSet::new();
+    for case in items(output, "cases") {
+        let id = text(case, "id");
+        if !missed.contains(id) || !carried.insert(id) {
+            defects.push(defect(
+                "case-mismatch",
+                format!("{id}: one case for each required scenario that didn't pass"),
+            ));
+        } else if runs.get(id).is_some_and(|run| run["case"] != *case) {
+            defects.push(defect(
+                "case-mismatch",
+                format!("{id}: the case must be the one the client test ran"),
+            ));
+        }
+    }
+    for id in missed.difference(&carried) {
+        defects.push(defect(
+            "case-mismatch",
+            format!("{id}: didn't pass, so cases must hold its case"),
         ));
     }
 }

@@ -95,7 +95,7 @@ fn service_build_validates() {
     assert!(out.status.success(), "validate failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "workflow `service-build` is valid: 12 steps\n"
+        "workflow `service-build` is valid: 13 steps\n"
     );
 
     // The passing walk follows the numbered steps, replays the page's demonstrations after the
@@ -286,11 +286,147 @@ fn disputed_expectation_holds_for_scenario_review() {
     );
 }
 
+/// The `official` outcome calls official integration and completes with its result.
 #[test]
-fn official_implementation_calls_official_integration() {
+fn official_outcome_calls_official_integration() {
     let walk = Walk::new("service-build", "service-official", &[], SERVICE_INPUTS);
-    walk.dispatches(&[("select-scope", json!({ "official_implementation": true }))]);
+    walk.dispatches(&[("select-scope", official_scope("official"))]);
     let order = walk.dispatches(&[("official-integration", json!({ "integrated": true }))]);
     assert_eq!(order[0].1, "official-integration");
     assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    // No double is built, so no step registers the service.
+    let visited: Vec<String> = walk
+        .transitions()
+        .into_iter()
+        .map(|(from, ..)| from)
+        .collect();
+    assert_eq!(visited, ["select-scope", "official-integration"]);
+}
+
+/// The steps that build the double after scope selection, or after the official integration
+/// under `both`: the service is registered after its protocol crates and before its build.
+const DOUBLE_BUILD: [&str; 10] = [
+    "discover-behavior",
+    "write-and-validate-scenarios",
+    "build-protocol-crates",
+    "register-service",
+    "build-the-fake",
+    "check-and-repair",
+    "run-acceptance",
+    "write-service-docs",
+    "replay-demonstrations",
+    "publish-results",
+];
+
+/// The `both` outcome calls official integration, then builds the double in the same run. The
+/// scenarios and the published result read the official side's checked result.
+#[test]
+fn both_outcome_integrates_then_builds_the_double() {
+    let walk = Walk::new("service-build", "service-both", &[], SERVICE_INPUTS);
+    let order = walk.dispatches(&[
+        ("select-scope", official_scope("both")),
+        ("integrate-before-double", json!({ "integrated": true })),
+        ("discover-behavior", json!({ "step": "discover-behavior" })),
+    ]);
+    assert_eq!(order[1].1, "official-integration");
+    assert!(reads_official_result(&walk, "write-and-validate-scenarios"));
+    walk.dispatches(&agent_outputs()[2..]);
+    assert!(reads_official_result(&walk, "publish-results"));
+    walk.dispatches(&[("publish-results", json!({ "published": true }))]);
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let visited: Vec<String> = walk
+        .transitions()
+        .into_iter()
+        .map(|(from, ..)| from)
+        .collect();
+    assert_eq!(visited[..2], ["select-scope", "integrate-before-double"]);
+    assert_eq!(visited[2..], DOUBLE_BUILD);
+}
+
+/// The `double` outcome builds the double for a service with an official emulator and calls no
+/// official integration, so no later step reads an official result.
+#[test]
+fn double_outcome_builds_only_the_double() {
+    let walk = Walk::new("service-build", "service-double", &[], SERVICE_INPUTS);
+    walk.dispatches(&[
+        ("select-scope", official_scope("double")),
+        ("discover-behavior", json!({ "step": "discover-behavior" })),
+    ]);
+    assert!(!reads_official_result(
+        &walk,
+        "write-and-validate-scenarios"
+    ));
+    walk.dispatches(&agent_outputs()[2..]);
+    assert!(!reads_official_result(&walk, "publish-results"));
+    walk.dispatches(&[("publish-results", json!({ "published": true }))]);
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+    let visited: Vec<String> = walk
+        .transitions()
+        .into_iter()
+        .map(|(from, ..)| from)
+        .collect();
+    assert_eq!(visited[..1], ["select-scope"]);
+    assert_eq!(visited[1..], DOUBLE_BUILD);
+}
+
+/// Whether the next work order is `step`'s and lists the official side's checked result among
+/// its inputs.
+fn reads_official_result(walk: &Walk, step: &str) -> bool {
+    let order = walk.next();
+    assert_eq!(order["step"], step, "{order}");
+    order["inputs"].get("integrate-before-double").is_some()
+}
+
+/// A request that names no outcome for a service with an official emulator holds the run at
+/// scope selection, and `runner next` shows the checked block: its cause, the `service` input
+/// whose new version resumes the run, and the `Outcome:` lines that clear it. A new `service`
+/// input that names one resumes the same run there.
+#[test]
+fn missing_outcome_holds_until_the_request_names_one() {
+    let walk = Walk::new("service-build", "service-outcome", &[], SERVICE_INPUTS);
+    let block = json!({
+        "cause": "The request names no outcome for a service with an official emulator.",
+        "input": "service",
+        "clears": "Add `Outcome: official`, `Outcome: double`, or `Outcome: both`."
+    });
+    let held = json!({
+        "official_implementation": true,
+        "outcome_needed": true,
+        "block": block
+    });
+    walk.dispatches(&[("select-scope", held)]);
+    let blocked = walk.next();
+    assert_eq!(blocked["blocked"]["step"], "select-scope", "{blocked}");
+    assert_eq!(blocked["blocked"]["hold"], block, "{blocked}");
+    assert_eq!(blocked["blocked"]["resume_when"], "a new `service` input");
+    assert_eq!(
+        walk.transitions().last(),
+        Some(&edge("select-scope", "blocked", true, false))
+    );
+    assert_eq!(walk.status()["repairs"], json!([]));
+
+    let request = walk.root.join("service-with-outcome");
+    fs::write(&request, "service\nOutcome: official\n").unwrap();
+    let supplied = walk.ok(
+        "supply",
+        &["--input", &format!("service={}", request.display())],
+    );
+    assert_eq!(supplied.trim(), "input `service` changed");
+    let order = walk.dispatches(&[
+        ("select-scope", official_scope("official")),
+        ("official-integration", json!({ "integrated": true })),
+    ]);
+    assert_eq!(order[1].1, "official-integration");
+    assert_eq!(walk.next(), Value::String("run `walk` is complete".into()));
+}
+
+/// A scope for a service with an official emulator, with `outcome` and the flags that route it.
+fn official_scope(outcome: &str) -> Value {
+    json!({
+        "official_implementation": true,
+        "outcome": outcome,
+        "integrate_only": outcome == "official",
+        "integrate_then_build": outcome == "both",
+        "outcome_needed": false
+    })
 }

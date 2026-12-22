@@ -2,7 +2,7 @@
 //! Azure App Configuration emulator 1.2.0 serving the key-value API to azure-appconfiguration
 //! 1.7.1.
 use crate::{
-    support::{Checked, Tree, checked, repo},
+    support::{Checked, ROUTING, Tree, checked, repo},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -14,20 +14,14 @@ use std::{
 /// The workflow file, relative to the copy's root.
 const WORKFLOW: &str = "factory/workflows/official-integration.yaml";
 
-/// The coverage matrix schema the returned result's matrix follows.
-const MATRIX: &str = "factory/schemas/matrix.schema.json";
-
 /// The Microsoft page that states what the emulator serves.
 const LEARN: &str =
     "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview";
 
-/// A private copy with the official-integration workflow and the matrix schema beside the
-/// service build.
+/// A private copy with the official-integration workflow beside the service build.
 fn tree(test: &str) -> Tree {
     let tree = Tree::new(test);
-    for file in [WORKFLOW, MATRIX] {
-        fs::copy(repo().join(file), tree.work().join(file)).unwrap();
-    }
+    fs::copy(repo().join(WORKFLOW), tree.work().join(WORKFLOW)).unwrap();
     tree
 }
 
@@ -71,12 +65,24 @@ fn inputs_of(step: &str) -> &'static [&'static str] {
 
 /// Checks `output` as `step`'s output, with `inputs` replacing the step's fixture inputs.
 fn check(tree: &Tree, step: &str, output: &Value, inputs: &[(&str, &Value)]) -> Checked {
+    check_at(tree, ROUTING, step, output, inputs)
+}
+
+/// Checks `output` as `step`'s output under `contract`, with `inputs` replacing the step's
+/// fixture inputs.
+fn check_at(
+    tree: &Tree,
+    contract: &str,
+    step: &str,
+    output: &Value,
+    inputs: &[(&str, &Value)],
+) -> Checked {
     let output = tree.write(step, output).display().to_string();
     let mut args: Vec<String> = ["--workflow", WORKFLOW, "--step", step, "--output", &output]
         .into_iter()
         .map(str::to_owned)
         .collect();
-    args.extend(["--contract".to_owned(), "5".to_owned()]);
+    args.extend(["--contract".to_owned(), contract.to_owned()]);
     for name in inputs_of(step) {
         let value = inputs
             .iter()
@@ -92,6 +98,12 @@ fn check(tree: &Tree, step: &str, output: &Value, inputs: &[(&str, &Value)]) -> 
 
 /// Checks `output` as the service build's call step does, with the scope it passes.
 fn check_call(tree: &Tree, output: &Value, scope: &Value) -> Checked {
+    check_call_at(tree, ROUTING, output, scope)
+}
+
+/// Checks `output` as the service build's call step does under `contract`, with the scope it
+/// passes.
+fn check_call_at(tree: &Tree, contract: &str, output: &Value, scope: &Value) -> Checked {
     let output = tree.write("official-integration", output);
     let scope = tree.write("input-select-scope", scope);
     tree.prompts(&[
@@ -102,7 +114,7 @@ fn check_call(tree: &Tree, output: &Value, scope: &Value) -> Checked {
         "--output",
         output.to_str().unwrap(),
         "--contract",
-        "5",
+        contract,
         "--input",
         "select-scope",
         scope.to_str().unwrap(),
@@ -525,8 +537,9 @@ pub(crate) fn client_view_requires_the_selected_operations() {
     check_call(&tree, &reported, &fixture("select-scope")).passes(call);
 }
 
-/// The returned result reports exactly what the client test established, and a required
-/// behavior the official implementation lacks makes it a gap.
+/// The returned result reports exactly what the client test established, carries the case of
+/// each required scenario that didn't pass as the client test ran it and no other case, and a
+/// required behavior the official implementation lacks makes it a gap.
 pub(crate) fn returned_result_reports_the_client_view() {
     let tree = tree("official-result");
     let step = "return-result";
@@ -576,6 +589,20 @@ pub(crate) fn returned_result_reports_the_client_view() {
     check(&tree, step, &replaced, &given).names("return-result: gap-unflagged: ");
     let call = check_call(&tree, &replaced, &fixture("select-scope"));
     call.names("official-integration: gap-unflagged: ");
+    let mut dropped = fixture("files/return-result-entra");
+    dropped["cases"] = json!([]);
+    check(&tree, step, &dropped, &given)
+        .names("return-result: case-mismatch: appconfig-entra-read");
+    check_call(&tree, &dropped, &fixture("select-scope"))
+        .names("official-integration: case-mismatch: appconfig-entra-read");
+    let mut rewritten = fixture("files/return-result-entra");
+    rewritten["cases"][0]["expected_result"] = json!("The read fails with status 401.");
+    check(&tree, step, &rewritten, &given)
+        .names("return-result: case-mismatch: appconfig-entra-read");
+    let mut passed = fixture("files/return-result-entra");
+    let cases = passed["cases"].as_array_mut().unwrap();
+    cases.push(view["scenarios"][0]["case"].clone());
+    check(&tree, step, &passed, &given).names("return-result: case-mismatch: appconfig-set-get");
 }
 
 /// A limitation cites a run that failed. A required scenario that was skipped never ran, so it
@@ -637,4 +664,250 @@ pub(crate) fn call_step_flags_an_unserved_scope_operation() {
         .names("official-integration: gap-unflagged: ConfigurationStores_Create");
     let outside = fixture("files/return-result-outside-scope");
     check_call(&tree, &outside, &fixture("select-scope")).passes("official-integration");
+}
+
+/// Under the `both` outcome the double serves every required scenario, so a documented
+/// limitation of the official implementation holds nothing: package selection and the client
+/// test report it without a gap, and the result still reports it as the official side's gap.
+/// An uncited limitation and a failure that isn't a limitation stay defects.
+pub(crate) fn both_outcome_leaves_limitations_to_the_double() {
+    let tree = tree("official-both");
+    let both = fixture("files/select-scope-both");
+    let step = "test-client-view";
+    let view = fixture("files/test-client-view-entra-decided");
+    check(&tree, step, &view, &[]).names("test-client-view: gap-unreported: ");
+    check(&tree, step, &view, &[("select-scope", &both)]).passes(step);
+    let held = fixture("files/test-client-view-entra-limited");
+    check(&tree, step, &held, &[("select-scope", &both)])
+        .names("test-client-view: gap-unfounded: ");
+    let mut uncited = view.clone();
+    uncited["limitations"][0]["sources"] = json!(["https://example.com/emulator-limits"]);
+    check(&tree, step, &uncited, &[("select-scope", &both)])
+        .names("test-client-view: limitation-uncited: appconfig-entra-read");
+    let mut broken = view.clone();
+    broken["commands"][0]["outcome"] = json!("failed");
+    check(&tree, step, &broken, &[("select-scope", &both)])
+        .names("test-client-view: command-failed: status");
+
+    let result = fixture("files/return-result-entra");
+    let given = [("select-scope", &both), ("test-client-view", &view)];
+    check(&tree, "return-result", &result, &given).passes("return-result");
+    let mut hidden = result.clone();
+    hidden["gap"] = json!(false);
+    hidden["gaps"] = json!([]);
+    check(&tree, "return-result", &hidden, &given).names("return-result: gap-unflagged: ");
+
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let step = "select-package";
+    let mut package = fixture("files/select-package-control-plane");
+    check(&tree, step, &package, &[("select-scope", &scope)])
+        .names("select-package: gap-unfounded: ");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    check(&tree, step, &package, &[("select-scope", &scope)]).passes(step);
+    package["offline"]["runs"] = json!(false);
+    check(&tree, step, &package, &[("select-scope", &scope)])
+        .names("select-package: gap-unreported: ");
+}
+
+/// Under the `both` outcome an operation select-package marks unsupported holds nothing, so the
+/// client test and the returned result still report it: the client test as a cited limitation,
+/// and the result in `unsupported`, where the service build's double takes it over. A client
+/// test that claims a passing scenario covers the operation, instead of or beside the
+/// limitation, and a result that leaves it out of `unsupported`, fail their checks.
+pub(crate) fn both_outcome_reports_each_unsupported_package_operation() {
+    let tree = tree("official-both-unsupported");
+    let item = "ConfigurationStores_Create";
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let mut package = fixture("files/select-package-control-plane");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    check(
+        &tree,
+        "select-package",
+        &package,
+        &[("select-scope", &scope)],
+    )
+    .passes("select-package");
+
+    let step = "test-client-view";
+    let view = fixture("files/test-client-view-control-plane");
+    let mut claimed = view.clone();
+    claimed["limitations"] = json!([]);
+    let covers = claimed["scenarios"][0]["covers"].as_array_mut().unwrap();
+    covers.push(json!(item));
+    let given = [("select-scope", &scope), ("select-package", &package)];
+    check(&tree, step, &view, &given).passes(step);
+    check(&tree, step, &claimed, &given).names(&format!("{step}: package-unsupported: {item}"));
+    let mut both_claims = view.clone();
+    let covers = both_claims["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap();
+    covers.push(json!(item));
+    let refused = check(&tree, step, &both_claims, &given);
+    refused.names(&format!("{step}: limitation-covered: appconfig-set-get: "));
+    assert!(refused.stderr.contains(item), "{}", refused.stderr);
+
+    let step = "return-result";
+    let listed = fixture("files/return-result-control-plane");
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("test-client-view", &view),
+    ];
+    check(&tree, step, &listed, &given).passes(step);
+    let mut omitted = listed.clone();
+    omitted["unsupported"] = json!([]);
+    omitted["gap"] = json!(false);
+    omitted["gaps"] = json!([]);
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("test-client-view", &claimed),
+    ];
+    check(&tree, step, &omitted, &given).names(&format!("{step}: package-unsupported: {item}"));
+}
+
+/// A scenario that passed shows the official implementation serves what it tests. Under the
+/// `both` outcome, where a limitation holds nothing, a client test that also lists that scenario
+/// as a limitation, or lists an operation the scenario covers as one for any reason, such as a
+/// Microsoft Learn page, fails its check.
+pub(crate) fn passing_scenario_is_no_limitation() {
+    let tree = tree("official-passed-limited");
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let mut package = fixture("files/select-package-control-plane");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    let given = [("select-scope", &scope), ("select-package", &package)];
+    let step = "test-client-view";
+    let view = fixture("files/test-client-view-control-plane");
+    check(&tree, step, &view, &given).passes(step);
+    let limitation = |item: &str| {
+        json!({
+            "item": item,
+            "required": true,
+            "reason": "The emulator answers this differently from Azure.",
+            "sources": [LEARN]
+        })
+    };
+    let mut listed = view.clone();
+    let limitations = listed["limitations"].as_array_mut().unwrap();
+    limitations.push(limitation("appconfig-list"));
+    check(&tree, step, &listed, &given)
+        .names(&format!("{step}: limitation-passed: appconfig-list"));
+    let mut covered = view;
+    let limitations = covered["limitations"].as_array_mut().unwrap();
+    limitations.push(limitation("GetKeyValues"));
+    let refused = check(&tree, step, &covered, &given);
+    refused.names(&format!("{step}: limitation-covered: appconfig-list: "));
+    assert!(
+        refused.stderr.contains("GetKeyValues"),
+        "{}",
+        refused.stderr
+    );
+}
+
+/// A returned result saved under the contract its run started with still passes under that
+/// contract. Before contract 22 a result carries no `cases`, so a result whose required scenario
+/// didn't pass, saved without them, passes return-result, the service build's call step, and,
+/// embedded as `official`, its published result; from contract 22 the same result misses that
+/// evidence, and the result with its cases passes.
+pub(crate) fn official_results_keep_their_contract() {
+    let tree = tree("official-result-contract");
+    let step = "return-result";
+    let view = fixture("files/test-client-view-entra-decided");
+    let given = [("test-client-view", &view)];
+    let current = fixture("files/return-result-entra");
+    let mut saved = current.clone();
+    saved.as_object_mut().unwrap().remove("cases");
+    let scope = fixture("select-scope");
+    check_at(&tree, "5", step, &saved, &given).passes(step);
+    check_call_at(&tree, "12", &saved, &scope).passes("official-integration");
+    check_at(&tree, ROUTING, step, &saved, &given).names("return-result: evidence-missing: ");
+    check_call_at(&tree, ROUTING, &saved, &scope).names("official-integration: evidence-missing: ");
+    check_at(&tree, ROUTING, step, &current, &given).passes(step);
+
+    let step = "publish-results";
+    let mut official = crate::support::fixture("integrate-before-double");
+    assert!(official["cases"].is_array(), "{official}");
+    official.as_object_mut().unwrap().remove("cases");
+    let mut published = crate::support::fixture(step);
+    published["official"] = official.clone();
+    let given = [("integrate-before-double", &official)];
+    tree.check_under(Some("14"), step, &published, &given)
+        .passes(step);
+    tree.check_under(Some(ROUTING), step, &published, &given)
+        .names("publish-results: evidence-missing: /official");
+}
+
+/// A client test or returned result saved under the contract its run started with still passes
+/// under that contract. Before contract 22 a passing scenario may be listed as a limitation or
+/// cover one, and an operation select-package marks unsupported needn't be a limitation or in
+/// `unsupported`; from contract 22 each of the same outputs fails as
+/// [`both_outcome_reports_each_unsupported_package_operation`] and
+/// [`passing_scenario_is_no_limitation`] show.
+pub(crate) fn official_limitation_rules_keep_their_contract() {
+    let tree = tree("official-limitation-contract");
+    let item = "ConfigurationStores_Create";
+    let mut scope = fixture("files/select-scope-control-plane");
+    scope["outcome"] = json!("both");
+    let mut package = fixture("files/select-package-control-plane");
+    package["gap"] = json!(false);
+    package.as_object_mut().unwrap().remove("block");
+    let view = fixture("files/test-client-view-control-plane");
+    let limitation = |item: &str| {
+        json!({
+            "item": item,
+            "required": true,
+            "reason": "The emulator answers this differently from Azure.",
+            "sources": [LEARN]
+        })
+    };
+    let mut claimed = view.clone();
+    claimed["limitations"] = json!([]);
+    let covers = claimed["scenarios"][0]["covers"].as_array_mut().unwrap();
+    covers.push(json!(item));
+    let mut both_claims = view.clone();
+    let covers = both_claims["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap();
+    covers.push(json!(item));
+    let mut listed = view.clone();
+    let limitations = listed["limitations"].as_array_mut().unwrap();
+    limitations.push(limitation("appconfig-list"));
+    let mut covered = view;
+    let limitations = covered["limitations"].as_array_mut().unwrap();
+    limitations.push(limitation("GetKeyValues"));
+    let step = "test-client-view";
+    let given = [("select-scope", &scope), ("select-package", &package)];
+    let rows = [
+        (&claimed, format!("package-unsupported: {item}")),
+        (
+            &both_claims,
+            "limitation-covered: appconfig-set-get: ".to_owned(),
+        ),
+        (&listed, "limitation-passed: appconfig-list".to_owned()),
+        (&covered, "limitation-covered: appconfig-list: ".to_owned()),
+    ];
+    for (saved, defect) in rows {
+        check_at(&tree, "5", step, saved, &given).passes(step);
+        check_at(&tree, ROUTING, step, saved, &given).names(&format!("{step}: {defect}"));
+    }
+
+    let step = "return-result";
+    let mut omitted = fixture("files/return-result-control-plane");
+    omitted["unsupported"] = json!([]);
+    omitted["gap"] = json!(false);
+    omitted["gaps"] = json!([]);
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("test-client-view", &claimed),
+    ];
+    check_at(&tree, "5", step, &omitted, &given).passes(step);
+    check_at(&tree, ROUTING, step, &omitted, &given)
+        .names(&format!("{step}: package-unsupported: {item}"));
 }
