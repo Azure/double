@@ -90,6 +90,7 @@ impl Assembly {
         let admission = running.handles().get(&ADMISSION);
         let streams = running.stream_handlers().clone();
         let (started, roster) = running.into_parts();
+        let (service_names, started): (Vec<&'static str>, Vec<_>) = started.into_iter().unzip();
         let providers: Vec<Arc<dyn Provider>> = started
             .into_iter()
             .map(Arc::from)
@@ -110,6 +111,7 @@ impl Assembly {
             resources,
             admission,
             streams,
+            service_names,
         };
         Ok(Self {
             providers,

@@ -428,7 +428,7 @@ Each entry has these fields:
 | `durationMs` | Whole milliseconds from arrival to answer. |
 | `answeredBy` | `route:<id>` for a provider route, by the route's ID; `fault:<name>` for a [fault rule](#fault-rules), by its name; `interceptor` for another provider interceptor; `management` for the management API; `portal` for the portal's pages and `/api/status`; `identity-header` when the [managed identity listener](start-azure-double.md#run-the-managed-identity-listener) refuses an App Service token request without its secret; `metadata-header` when it refuses an IMDS request without `Metadata: true`; `unrouted` when nothing serves the path or the method; or `misdirected` when an HTTPS listener answers `421 Misdirected Request` ([RFC 9110, section 15.5.20](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20)) because no host on it has the name the request names, or the name differs from the TLS handshake's ([CLI guide](start-azure-double.md#share-a-port-among-https-services)). A `misdirected` entry's `host` is the host whose name the client sent in the handshake, or else the first host on that listener. |
 
-The log never records headers, bodies, tokens, or credentials.
+The log never records bodies, tokens, or credentials, and records no header whole: [Follow the log](#follow-the-log) lists the two values it takes from headers.
 
 A request appears when its answer is ready, so the list is in the order requests were answered, oldest first, and a slow request can follow one that arrived after it. A request whose client disconnects before the answer is ready isn't recorded. A `request list` call doesn't see itself; the next call does.
 
@@ -455,7 +455,16 @@ The same list over HTTP is `GET /api/management/requests?status=501&limit=1`. A 
 
 ### Follow the log
 
-A reader that follows the log, such as a view that draws each request as it's answered, reads it forward by sequence. Each request has a sequence: its number in the log, counting from 1, the same number an Activity Log event's `properties.requestSequence` gives. With `--after <sequence>`, the list holds the requests after that one, oldest first, and each entry adds its `sequence` and, when the answer carried a GUID in `x-ms-correlation-request-id`, its `correlationId`. Start with `--after 0`, then pass the sequence of the last entry you read. If a page is empty, poll again with the same cursor.
+A reader that follows the log, such as a view that draws each request as it's answered, reads it forward by sequence. Each request has a sequence: its number in the log, counting from 1, the same number an Activity Log event's `properties.requestSequence` gives. With `--after <sequence>`, the list holds the requests after that one, oldest first, and each entry adds these fields:
+
+| Field | What it holds |
+|---|---|
+| `sequence` | The request's number in the log. |
+| `service` | The running service whose route matches the request's listener, method and path, such as `key-vault` for a secret read on the Key Vault listener or a vault read on the Resource Manager listener. A request that a [fault rule](#fault-rules) answers in front of that route still names the service, so a fault on a Key Vault path ends at Key Vault. Absent when no running service's route matches, as for `unrouted`, `management`, and `portal` entries. |
+| `client` | The first product token of the request's `User-Agent` header ([RFC 9110, section 10.1.5](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.5)): the text before the first `/` or space, such as `curl` for `curl/8.5.0` or `azsdk-net-Security.KeyVault.Secrets` for an Azure SDK for .NET client. Absent when the request has no `User-Agent`, or when that token is longer than 64 characters or holds anything but letters, digits, `.`, `_`, and `-`, so a version, a comment, or other free text never reaches the log. |
+| `correlationId` | The GUID in the answer's `x-ms-correlation-request-id`, when it carried one. |
+
+The list without `--after` keeps the fields in the table above, so its columns don't change. Start with `--after 0`, then pass the sequence of the last entry you read. If a page is empty, poll again with the same cursor.
 
 A request takes its sequence when its answer is ready and enters the log a moment later. A page stops before an earlier request that can still enter the log. Filters can omit entries, and polling can't recover entries the ring has overwritten: once a request leaves the log, the next page starts at the oldest one the log still holds.
 
@@ -476,9 +485,9 @@ azure-double request list --after 2 --limit 2 --output json
 curl -s 'http://127.0.0.1:7400/api/management/requests?after=2&limit=2'
 ```
 
-The first page holds requests 1 and 2: the Graph read, which `route:me` answered with `401`, and the `fault set` call, a `PUT` on the `portal` host that `management` answered with `200`. The second page holds request 3 and request 4. Request 3 is the resource group `PUT`, with `status` `409`, `answeredBy` `fault:arm-busy`, and the rule's header value as its `correlationId`. Request 4 is the first `request list` call. The last `curl` reads the same second page over HTTP. Each entry also has the fields that every list shows, such as `time` and `durationMs`.
+The first page holds requests 1 and 2: the Graph read, which `route:me` answered with `401`, with `service` `graph` and `client` `curl`, and the `fault set` call, a `PUT` on the `portal` host that `management` answered with `200`, with neither field because the CLI sends no `User-Agent` and no service's route serves the management API. The second page holds request 3 and request 4. Request 3 is the resource group `PUT`, with `status` `409`, `answeredBy` `fault:arm-busy`, `service` `arm` because the rule answered in front of Resource Manager's route, `client` `curl`, and the rule's header value as its `correlationId`. Request 4 is the first `request list` call. The last `curl` reads the same second page over HTTP. Each entry also has the fields that every list shows, such as `time` and `durationMs`.
 
-`azure-double request show --sequence <n>`, or `GET /api/management/requests/<n>`, returns the one request with that sequence, with its `sequence` and `correlationId` as `--after` shows them. A sequence that isn't a whole number from 1 gets `400 InvalidInput`, and one the log no longer holds, or hasn't reached, gets `404 NotFound`.
+`azure-double request show --sequence <n>`, or `GET /api/management/requests/<n>`, returns the one request with that sequence, with its `sequence`, `service`, `client`, and `correlationId` as `--after` shows them. A sequence that isn't a whole number from 1 gets `400 InvalidInput`, and one the log no longer holds, or hasn't reached, gets `404 NotFound`.
 
 ### How much it keeps
 
@@ -495,7 +504,7 @@ azure-double start --request-log requests.jsonl
 When a client fails against Azure Double, start with the request log:
 
 1. Run `azure-double request list --status 501`. An `unrouted` entry there is a request for a path that Azure Double doesn't serve. Its host, method, and path show whether the client sent it to the wrong listener or used a route that Azure Double doesn't emulate. `--status 405` lists the requests whose method the route doesn't accept.
-2. Look for the client's requests at all. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS.
+2. Look for the client's requests at all. With `--after 0 --output json`, each entry names its `client` from the `User-Agent` and the `service` whose route it reached. If none arrived, the client never reached Azure Double: check its endpoint settings, the `az cloud` registration, host names, and certificates for HTTPS.
 3. Check `answeredBy` on the errors. A `fault:<name>` entry came from a fault rule that's still set; `azure-double fault list` shows it.
 4. Compare `api-version` with the versions the provider serves, and `time` with the client's own log, to match each failure to its request.
 5. For a long run, or one that ends before you look, start with `--request-log <path>` and read the file afterward.

@@ -130,6 +130,7 @@ impl ResourceManager for Dispatcher {
                 id,
                 template,
                 params,
+                ..
             } => self.call(
                 &*provider,
                 id,

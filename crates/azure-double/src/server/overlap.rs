@@ -90,6 +90,7 @@ fn start() -> SocketAddr {
                 resources: azure_double_provider::resources::Resources::default(),
                 admission: None,
                 streams: Vec::new(),
+                service_names: Vec::new(),
             },
             None,
             CloudProfile::public(),
