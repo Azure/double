@@ -635,9 +635,9 @@ pub(crate) fn build_the_fake_runs_the_package_build_in_the_build_image() {
 /// neither writes to the shared folder: each fixture build the stand-in engine runs builds in a
 /// target folder of its own, so neither overwrites the other's build output.
 pub(crate) fn same_named_package_builds_keep_their_own_target_folder() {
-    let compiles = Tree::new("package-shared-compiles");
-    let fails = Tree::new("package-shared-fails");
-    let shared = compiles.root.join("shared-target");
+    let passing = Tree::new("package-shared-compiles");
+    let failing = Tree::new("package-shared-fails");
+    let shared = passing.root.join("shared-target");
     let build = |tree: Tree, source: &'static str| {
         let shared = shared.clone();
         move || {
@@ -648,22 +648,22 @@ pub(crate) fn same_named_package_builds_keep_their_own_target_folder() {
             (tree, result)
         }
     };
-    let (compiled, failed) = std::thread::scope(|scope| {
-        let compiled = scope.spawn(build(compiles, COMPILES));
-        let failed = scope.spawn(build(fails, FAILS_TEST));
-        (compiled.join().unwrap(), failed.join().unwrap())
+    let ((_tree_one, pass_result), (_tree_two, fail_result)) = std::thread::scope(|scope| {
+        let passed = scope.spawn(build(passing, COMPILES));
+        let failed = scope.spawn(build(failing, FAILS_TEST));
+        (passed.join().unwrap(), failed.join().unwrap())
     });
     assert!(
         !shared.exists(),
         "a fixture build wrote to the shared CARGO_TARGET_DIR {}",
         shared.display()
     );
-    compiled.1.passes("build-the-fake");
-    assert_eq!(failed.1.code, Some(1), "{}", failed.1.stderr);
+    pass_result.passes("build-the-fake");
+    assert_eq!(fail_result.code, Some(1), "{}", fail_result.stderr);
     assert!(
-        failed.1.stderr.contains("left: 41"),
+        fail_result.stderr.contains("left: 41"),
         "the failing tree's build doesn't report its own test: {}",
-        failed.1.stderr
+        fail_result.stderr
     );
 }
 
