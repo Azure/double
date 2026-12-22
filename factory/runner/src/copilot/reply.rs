@@ -4,10 +4,14 @@
 //! ends in JSON that doesn't parse.
 use super::brief;
 use serde_json::{Map, Value, json};
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
 /// The reason this program gives when the agent's reply has no result it can keep.
 const NOT_JSON: &str = "reply-not-json";
+
+/// The reason this program gives when the file the agent wrote its result to doesn't hold a JSON
+/// object. The file decides the step's output, so the reply is not used in its place.
+const NOT_OBJECT: &str = "output-file-not-json";
 
 /// The reason this program gives when the agent's reply ends with a question and its step has no
 /// route back. A run is unattended, so no one answers, and a result the agent still asks about
@@ -35,11 +39,80 @@ pub(super) struct RouteBack {
     pub(super) when: String,
 }
 
-/// Writes the JSON object that ends the agent's reply to `output`, as the agent wrote it. A reply
-/// that ends with a question writes a question result instead when the step has `routes`: the
-/// question routes back to the step that owns its answer, and the step runs again once that
-/// step answers.
-pub(super) fn keep(reply: &str, output: &Path, routes: &[RouteBack]) -> Result<(), String> {
+/// The JSON object the agent wrote to `file`, as text, or `None` when there is no file. A missing
+/// file is no failure: the agent had no tool that writes one, or ended its reply with the result
+/// instead. A file that isn't a JSON object fails, naming the file and the position of the parse
+/// error. A leading byte order mark, which Windows PowerShell 5.1 writes, is skipped.
+pub(super) fn from_file(file: &Path) -> Result<Option<String>, String> {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "{NOT_OBJECT}: cannot read `{}`: {error}",
+                file.display()
+            ));
+        }
+    };
+    let text = String::from_utf8(bytes).map_err(|error| {
+        format!(
+            "{NOT_OBJECT}: `{}` isn't UTF-8: invalid byte at byte offset {}",
+            file.display(),
+            error.utf8_error().valid_up_to()
+        )
+    })?;
+    let (mark, json) = match text.strip_prefix('\u{feff}') {
+        Some(json) => ('\u{feff}'.len_utf8(), json),
+        None => (0, text.as_str()),
+    };
+    match serde_json::from_str::<Value>(json) {
+        Ok(Value::Object(_)) => Ok(Some(json.trim().to_owned())),
+        Ok(_) => Err(format!(
+            "{NOT_OBJECT}: `{}` holds JSON that isn't an object, so the step has no output",
+            file.display()
+        )),
+        Err(error) => Err(format!(
+            "{NOT_OBJECT}: `{}` doesn't parse: {} at line {}, column {}, byte offset {}, so the \
+             step has no output",
+            file.display(),
+            message(&error),
+            error.line(),
+            error.column(),
+            mark + offset(json, &error)
+        )),
+    }
+}
+
+/// The byte offset in `text` where `error` says parsing failed.
+fn offset(text: &str, error: &serde_json::Error) -> usize {
+    let line_start: usize = text
+        .split_inclusive('\n')
+        .take(error.line().saturating_sub(1))
+        .map(str::len)
+        .sum();
+    line_start + error.column().saturating_sub(1)
+}
+
+/// The parse error's message without its ` at line L column C` suffix.
+fn message(error: &serde_json::Error) -> String {
+    let message = error.to_string();
+    message
+        .rsplit_once(" at line ")
+        .map_or(&*message, |(message, _)| message)
+        .to_owned()
+}
+
+/// Writes the step's result to `output`: `written`, the object the agent wrote to its file, or
+/// else the JSON object that ends the agent's reply, as the agent wrote it. A reply that ends with
+/// a question writes a question result instead when the step has `routes`, even when a result
+/// comes with it: the question routes back to the step that owns its answer, and the step runs
+/// again once that step answers. Without `routes`, it fails as `reply-asks-question`.
+pub(super) fn keep(
+    reply: &str,
+    written: Option<&str>,
+    output: &Path,
+    routes: &[RouteBack],
+) -> Result<(), String> {
     let found = result(reply);
     if let Some(question) = asks(reply, found.as_ref().ok().map(|&(_, end)| end)) {
         let Some(route) = owner(&question, routes) else {
@@ -53,9 +126,14 @@ pub(super) fn keep(reply: &str, output: &Path, routes: &[RouteBack]) -> Result<(
         return fs::write(output, format!("{asked}\n"))
             .map_err(|error| format!("cannot write `{}`: {error}", output.display()));
     }
-    let (start, end) =
-        found.map_err(|why| format!("{NOT_JSON}: {why}, so the step has no output"))?;
-    fs::write(output, format!("{}\n", &reply[start..end]))
+    let json = if let Some(json) = written {
+        json
+    } else {
+        let (start, end) =
+            found.map_err(|why| format!("{NOT_JSON}: {why}, so the step has no output"))?;
+        &reply[start..end]
+    };
+    fs::write(output, format!("{json}\n"))
         .map_err(|error| format!("cannot write `{}`: {error}", output.display()))
 }
 
@@ -183,12 +261,7 @@ fn skip(text: &str, error: &serde_json::Error) -> usize {
             _ => {}
         }
     }
-    let line_start: usize = text
-        .split_inclusive('\n')
-        .take(error.line().saturating_sub(1))
-        .map(str::len)
-        .sum();
-    let mut failed = (line_start + error.column().saturating_sub(1)).clamp(1, text.len());
+    let mut failed = offset(text, error).clamp(1, text.len());
     while !text.is_char_boundary(failed) {
         failed += 1;
     }
@@ -203,10 +276,7 @@ fn unparsed(reply: &str, start: usize, error: &serde_json::Error) -> String {
         1 => (line, column + error.column() - 1),
         more => (line + more - 1, error.column()),
     };
-    let error = error.to_string();
-    let message = error
-        .rsplit_once(" at line ")
-        .map_or(&*error, |(message, _)| message);
+    let message = message(error);
     let quoted = reply.lines().nth(line - 1).map_or(String::new(), |text| {
         format!(
             ": `{}`",

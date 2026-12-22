@@ -13,6 +13,7 @@ mod dispatch;
 #[path = "../shared/harness.rs"]
 mod harness;
 mod models;
+mod outputs;
 mod replies;
 mod spending;
 mod stand_in;
@@ -23,6 +24,54 @@ use std::{env, path::Path, process::ExitCode};
 
 /// Each test, by name.
 const TESTS: &[harness::Test] = &[
+    (
+        "question_after_the_file_routes_back",
+        outputs::question_after_the_file_routes_back,
+    ),
+    (
+        "question_after_the_file_fails_without_a_route_back",
+        outputs::question_after_the_file_fails_without_a_route_back,
+    ),
+    (
+        "stale_output_file_is_not_the_output",
+        outputs::stale_output_file_is_not_the_output,
+    ),
+    (
+        "undeletable_earlier_result_refuses_the_call",
+        outputs::undeletable_earlier_result_refuses_the_call,
+    ),
+    (
+        "non_utf8_output_file_fails",
+        outputs::non_utf8_output_file_fails,
+    ),
+    (
+        "non_object_output_file_fails",
+        outputs::non_object_output_file_fails,
+    ),
+    (
+        "output_file_with_a_byte_order_mark_is_the_output",
+        outputs::output_file_with_a_byte_order_mark_is_the_output,
+    ),
+    (
+        "large_output_file_is_the_output",
+        outputs::large_output_file_is_the_output,
+    ),
+    (
+        "output_file_beats_a_cut_off_reply",
+        outputs::output_file_beats_a_cut_off_reply,
+    ),
+    (
+        "output_file_beats_a_reply_that_lost_events",
+        outputs::output_file_beats_a_reply_that_lost_events,
+    ),
+    (
+        "malformed_output_file_fails_at_its_position",
+        outputs::malformed_output_file_fails_at_its_position,
+    ),
+    (
+        "reply_result_is_used_without_an_output_file",
+        outputs::reply_result_is_used_without_an_output_file,
+    ),
     (
         "runs_the_step_agent_with_its_prompt",
         dispatch::runs_the_step_agent_with_its_prompt,
@@ -143,6 +192,14 @@ const TESTS: &[harness::Test] = &[
     (
         "reply_that_lost_events_keeps_its_record",
         streams::reply_that_lost_events_keeps_its_record,
+    ),
+    (
+        "question_only_in_the_record_routes_back_despite_the_file",
+        streams::question_only_in_the_record_routes_back_despite_the_file,
+    ),
+    (
+        "valid_file_stands_without_a_usable_record",
+        streams::valid_file_stands_without_a_usable_record,
     ),
     (
         "recorded_reply_without_a_result_keeps_no_output",

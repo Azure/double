@@ -108,7 +108,7 @@ The runner doesn't start [Microsoft Conductor](https://github.com/microsoft/cond
 
 Unattended runs are built. [`runner run`](../../factory/runner/README.md#run-to-completion) starts or resumes a run and takes its steps without a person between commands, and [`runner summary`](../../factory/runner/README.md#show-what-happened-in-a-pull-request) prints a run's commands, terminal state, and later actions for a pull request. The [dispatch tests](../../factory/runner/tests/dispatch/main.rs) drive `runner run` with a stand-in dispatch program that answers from a script.
 
-Dispatch through Copilot is built. [`copilot-dispatch`](copilot-dispatch.md) is a dispatch program for machines without Conductor. It carries out each agent step with one call to the Copilot command-line program, with the step's agent loaded from the factory's plugin, and its page says what it limits, reports, and refuses. The [Copilot dispatch tests](../../factory/runner/tests/copilot/main.rs) run it with a stand-in for Copilot.
+Dispatch through Copilot is built. [`copilot-dispatch`](copilot-dispatch.md) is a dispatch program for machines without Conductor. It carries out each agent step with one call to the Copilot command-line program, with the step's agent loaded from the factory's plugin. The agent writes its JSON result to a file beside the work order, so a result too large for the end of a reply still reaches the step, and the end of the reply serves only when the agent writes no file. Its page says what it limits, reports, and refuses. The [Copilot dispatch tests](../../factory/runner/tests/copilot/main.rs) run it with a stand-in for Copilot.
 
 ## Sources and expected behavior
 

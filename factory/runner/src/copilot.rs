@@ -2,8 +2,9 @@
 //!
 //! `runner run` starts this program with a work order as its last argument. The program gives
 //! the order's prompt to the plugin agent the step names, limits the call to the step's
-//! spending reservation, writes the JSON object that ends the agent's reply to the order's
-//! output file, keeps the whole reply in `reply.md` beside the order, and reports on standard
+//! spending reservation, writes the JSON object the agent wrote to `result/result.json` beside the
+//! order, or else the one that ends its reply, to the order's output file, keeps the whole
+//! reply in `reply.md` beside the order, and reports on standard
 //! output, which carries nothing else: `{"started": true}` once Copilot is running, before it
 //! can spend, then `{"spending": UNITS}` each time Copilot's record of the session shows more
 //! spent while it works, and then the AI credits the call used as the step's spending. The
@@ -43,7 +44,7 @@ mod tally;
 
 use azure_double_ambient::Randomness;
 use model::{model, without_model};
-use reply::{RouteBack, keep};
+use reply::{RouteBack, from_file, keep};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -62,9 +63,21 @@ const USAGE: &str = "usage: copilot-dispatch [--copilot <program>] [--plugin-dir
                      [--credits-per-unit <credits>] [--model-for <agent>=<model>]... \
                      [--repair-model <model>] [<Copilot argument>...] <work order>";
 
-/// The sentence after the prompt that says how the agent returns its result. Agents return
-/// results rather than write files, and some have no tool that writes one.
-const REPLY: &str = "When you finish, end your reply with the JSON object, with nothing after it.";
+/// Where the agent writes its result, in a directory of its own beside the work order, so the
+/// agent may write there without reaching the rest of the attempt's record.
+const RESULT: [&str; 2] = ["result", "result.json"];
+
+/// The sentences after the prompt that say how the agent returns its result. A large result can
+/// be lost from the end of a reply, so the agent writes it to `file`; the reply's own ending
+/// stays as a fallback for an agent with no tool that writes a file.
+fn reply(file: &Path) -> String {
+    format!(
+        "When you finish, write the JSON object to the file `{}`, and end your reply with a \
+         sentence that says you did. If you have no tool that writes a file, end your reply with \
+         the JSON object instead, with nothing after it.",
+        file.display()
+    )
+}
 
 /// The longest prompt, in characters, given to Copilot as an argument. Windows limits a whole
 /// command line to 32,767 UTF-16 units, quoting can double an argument's length, and the other
@@ -109,6 +122,8 @@ struct Call {
     logs: PathBuf,
     /// Where the agent's whole reply is kept.
     reply: PathBuf,
+    /// Where the agent writes its result, when it can write a file.
+    result: PathBuf,
     /// Where the agent's result goes.
     output: PathBuf,
     /// The step's spending reservation, in the runner's units.
@@ -137,6 +152,16 @@ fn main() -> ExitCode {
     // A usage file left from an earlier call would report someone else's spending, and a log
     // line left from one would describe someone else's stream.
     let _ = fs::remove_file(&call.usage);
+    // A result file left from an earlier call would pass for this call's result.
+    match fs::remove_file(&call.result) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return refuse(&format!(
+                "cannot remove the earlier result `{}`: {error}",
+                call.result.display()
+            ));
+        }
+        _ => {}
+    }
     let logs = stream::Logs::before(&call.logs);
     let started = Command::new(&options.copilot)
         .args(&call.args)
@@ -167,12 +192,29 @@ fn main() -> ExitCode {
     // whole, so it gives the step nothing unless Copilot's record of the session shows it whole
     // or holds the whole reply in its place.
     let mut failure = None;
+    // A result in the file the agent wrote doesn't depend on the rest of the reply, so a reply
+    // that lost events or ends in a cut-off result doesn't fail the attempt. A question that ends
+    // the reply still decides, as `keep` says, so a question that only Copilot's record of the
+    // session holds counts when the record is available. Without the record, the file stands.
+    let mut written = None;
     if status.success() {
+        match from_file(&call.result) {
+            Ok(found) => written = found,
+            Err(error) => failure = Some(error),
+        }
+    }
+    if status.success() && failure.is_none() {
         match logs.reply(&reply, home().as_deref()) {
             Ok(None) => {}
             Ok(Some(recorded)) => {
                 warn(&recorded.note);
                 reply = recorded.reply;
+            }
+            Err(incomplete) if written.is_some() => {
+                warn(&format!(
+                    "{incomplete}; the result file stands, but a question that ends the agent's \
+                     reply may be missing"
+                ));
             }
             Err(incomplete) => failure = Some(incomplete),
         }
@@ -185,7 +227,7 @@ fn main() -> ExitCode {
         ));
     }
     if status.success() && failure.is_none() {
-        failure = keep(&reply, &call.output, &call.routes).err();
+        failure = keep(&reply, written.as_deref(), &call.output, &call.routes).err();
     }
     let spent = spent(&call.usage, options.per_unit).unwrap_or_else(|| {
         warn(&format!(
@@ -327,7 +369,8 @@ fn call(options: &Options) -> Result<Call, String> {
     let dir = current.join(options.order.parent().unwrap_or(Path::new(".")));
     let usage = dir.join("usage.json");
     let logs = dir.join("copilot-logs");
-    let (prompt, file) = given(&format!("{}\n\n{REPLY}", prompt.trim_end()), &dir)?;
+    let result = result_file(&dir)?;
+    let (prompt, file) = given(prompt.trim_end(), &dir, &result)?;
 
     let mut args: Vec<OsString> = vec![
         "-p".into(),
@@ -346,11 +389,7 @@ fn call(options: &Options) -> Result<Call, String> {
         "--log-dir".into(),
         logs.clone().into(),
     ];
-    let file_dir = file
-        .as_deref()
-        .and_then(Path::parent)
-        .map(Path::to_path_buf);
-    for added in reachable(&order).into_iter().chain(file_dir) {
+    for added in readable(&order, file.as_deref(), &result) {
         args.extend(["--add-dir".into(), added.into()]);
     }
     let record = session(&options.extra, home().as_deref(), &mut args);
@@ -366,6 +405,7 @@ fn call(options: &Options) -> Result<Call, String> {
         args,
         usage,
         logs,
+        result,
         reply: dir.join("reply.md"),
         output,
         reserved,
@@ -391,9 +431,10 @@ fn home() -> Option<PathBuf> {
 /// The prompt to give Copilot as an argument: `prompt` itself, or, when it's longer than
 /// `INLINE`, a short prompt that points to `prompt/prompt.md` in `dir`, which holds it, with that
 /// file.
-fn given(prompt: &str, dir: &Path) -> Result<(String, Option<PathBuf>), String> {
+fn given(prompt: &str, dir: &Path, result: &Path) -> Result<(String, Option<PathBuf>), String> {
+    let prompt = format!("{prompt}\n\n{}", reply(result));
     if prompt.chars().count() <= INLINE {
-        return Ok((prompt.to_owned(), None));
+        return Ok((prompt, None));
     }
     let file = dir.join("prompt").join("prompt.md");
     file.parent()
@@ -402,8 +443,9 @@ fn given(prompt: &str, dir: &Path) -> Result<(String, Option<PathBuf>), String> 
         .map_err(|error| format!("cannot write the prompt to `{}`: {error}", file.display()))?;
     let pointer = format!(
         "Your instructions are too long for a command line, so they are in the file `{}`. \
-         Read that whole file first, and follow it as your prompt.\n\n{REPLY}",
-        file.display()
+         Read that whole file first, and follow it as your prompt.\n\n{}",
+        file.display(),
+        reply(result)
     );
     Ok((pointer, Some(file)))
 }
@@ -419,6 +461,27 @@ fn routes(order: &Value) -> Vec<RouteBack> {
             })
         })
         .collect()
+}
+
+/// The file the agent writes its result to for the attempt in `dir`, in a directory made for it.
+fn result_file(dir: &Path) -> Result<PathBuf, String> {
+    let made = dir.join(RESULT[0]);
+    fs::create_dir_all(&made).map_err(|error| {
+        format!(
+            "cannot make `{}` for the agent's result: {error}",
+            made.display()
+        )
+    })?;
+    Ok(made.join(RESULT[1]))
+}
+
+/// The directories the agent reaches beyond the working directory: those it reads, the one that
+/// holds the prompt file, when there is one, and the one it writes its result in.
+fn readable(order: &Value, prompt: Option<&Path>, result: &Path) -> BTreeSet<PathBuf> {
+    let mut dirs = reachable(order);
+    dirs.extend(prompt.and_then(Path::parent).map(Path::to_path_buf));
+    dirs.extend(result.parent().map(Path::to_path_buf));
+    dirs
 }
 
 /// The directories the agent reads beyond the working directory: each input directory, or the
