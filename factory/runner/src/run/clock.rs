@@ -103,8 +103,25 @@ fn seconds(text: &str) -> Option<u64> {
     Some(days * 86_400 + part(11, 13)? * 3_600 + part(14, 16)? * 60 + part(17, 19)?)
 }
 
+/// The whole seconds since the Unix epoch of a UTC time that other tools write, such as the
+/// guard ledger's `2026-12-21T04:26:39.4969224Z`: the form `stamp` writes, with or without a
+/// fraction of a second. `None` for any other text.
+pub(crate) fn instant(text: &str) -> Option<u64> {
+    let text = text.trim();
+    match text.split_once('.') {
+        Some((whole, fraction)) => {
+            let digits = fraction.strip_suffix('Z')?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            seconds(&format!("{whole}Z"))
+        }
+        None => seconds(text),
+    }
+}
+
 /// `seconds` after the Unix epoch, in RFC 3339 UTC form.
-fn stamp(seconds: u64) -> String {
+pub(crate) fn stamp(seconds: u64) -> String {
     let (days, time) = (seconds / 86_400, seconds % 86_400);
     let (year, month, day) = civil(days);
     let (hour, minute, second) = (time / 3_600, time % 3_600 / 60, time % 60);

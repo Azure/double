@@ -103,6 +103,74 @@ pub(crate) enum Change {
     },
     /// `pin`: each check program pinned to the file found now, with its earlier pin.
     Pin { checks: Vec<Repin> },
+    /// `restore`: the earlier record version the run was restored from, and the step it goes
+    /// back to. The runner has no command that writes it; another tool can. The record keeps
+    /// the operator's `reason`, which the report doesn't read.
+    Restore {
+        record: u64,
+        step: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
+    /// A change of a kind this runner doesn't know, such as one another tool recorded. It is kept
+    /// as written so the record reads, but a command that writes the record refuses it. Its one
+    /// key names the kind; this runner doesn't describe the rest.
+    #[serde(untagged)]
+    Other(Unknown),
+}
+
+/// The kinds of change this runner knows, as the record spells them. An object with one of
+/// these keys that fails to parse as that kind is malformed, not unknown.
+const KNOWN: [&str; 8] = [
+    "input",
+    "budget",
+    "settled",
+    "submitted",
+    "acted",
+    "revalidate",
+    "pin",
+    "restore",
+];
+
+/// A change with one key that isn't a known kind.
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub(crate) struct Unknown(Value);
+
+impl<'de> Deserialize<'de> for Unknown {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let one_unknown_key = value.as_object().is_some_and(|map| {
+            map.len() == 1 && map.keys().all(|key| !KNOWN.contains(&key.as_str()))
+        });
+        if one_unknown_key {
+            Ok(Self(value))
+        } else {
+            Err(serde::de::Error::custom(
+                "a change that is malformed or of no kind",
+            ))
+        }
+    }
+}
+
+impl Change {
+    /// The kind of change, as the record spells it. The key of a change this runner doesn't know
+    /// is limited to letters, digits, `-` and `_`, so a summary or a report can show it.
+    pub(crate) fn kind(&self) -> String {
+        let tagged = serde_json::to_value(self).unwrap_or_default();
+        let key = tagged.as_object().and_then(|map| map.keys().next());
+        let key: String = key
+            .into_iter()
+            .flat_map(|key| key.chars())
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .take(32)
+            .collect();
+        if key.is_empty() {
+            "unknown".to_owned()
+        } else {
+            key
+        }
+    }
 }
 
 /// A check program's pin before and after `runner pin`. `from` is absent for a program that
@@ -171,6 +239,8 @@ pub(crate) struct Followup {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Ending {
     Completed,
+    /// An operator ended the run for good; it takes no more steps.
+    Abandoned,
     /// A step's check failed with no way forward, or the step used all its attempts.
     Failed,
     StoppedOverBudget,
@@ -189,6 +259,8 @@ pub(crate) enum Status {
     Running,
     Blocked,
     Complete,
+    /// An operator ended the run for good; it takes no more steps.
+    Abandoned,
 }
 
 /// An attempt that started and has no checked result yet: dispatched agent work or a command.

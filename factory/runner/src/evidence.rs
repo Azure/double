@@ -33,8 +33,8 @@ pub struct Evidence {
     pub run: String,
     /// The record version the evidence comes from.
     pub version: u64,
-    /// The state the run is in, as the summary names it: `completed`, `failed`, `stopped over
-    /// budget`, `blocked`, `interrupted`, or `not finished`.
+    /// The state the run is in, as the summary names it: `completed`, `abandoned`, `failed`,
+    /// `stopped over budget`, `blocked`, `interrupted`, or `not finished`.
     pub state: &'static str,
     /// The step a run still marked running is at: the one it had started, or else its current
     /// step. `None` once the run completed or was blocked.
@@ -160,6 +160,7 @@ fn terminal(record: &Record, ended: Ending, running: Option<&str>) -> String {
 fn words(ending: Ending) -> (&'static str, &'static str) {
     match ending {
         Ending::Completed => ("completed", "completed"),
+        Ending::Abandoned => ("abandoned", "was abandoned"),
         Ending::Failed => ("failed", "failed"),
         Ending::StoppedOverBudget => ("stopped over budget", "stopped over budget"),
         Ending::Blocked => ("blocked", "was blocked"),
@@ -305,6 +306,15 @@ fn did(command: &[String], changed: Option<&Change>) -> String {
         }
         Some(Change::Revalidate { steps, .. }) => {
             format!("Checked {} passing steps again", steps.len())
+        }
+        Some(Change::Restore { record, step, .. }) => {
+            format!("Restored the run from record version {record}, back to step `{step}`")
+        }
+        Some(other @ Change::Other(_)) => {
+            format!(
+                "Recorded a change of kind `{}` that this runner doesn't describe",
+                other.kind()
+            )
         }
         Some(Change::Pin { checks }) if checks.is_empty() => {
             "Kept every check program's pin".to_owned()
