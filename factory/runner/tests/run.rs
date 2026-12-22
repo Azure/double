@@ -1094,6 +1094,76 @@ fn start_keeps_each_called_workflow_with_its_inputs_and_checks() {
     assert_eq!(said.trim(), "input `notes` changed");
 }
 
+/// `start` refuses a call step whose names would cite two files: one that derives a name its
+/// workflow doesn't take, and one that passes an input a workflow it calls takes from the run.
+/// Each refusal leaves no run behind.
+#[test]
+fn start_refuses_a_call_step_whose_inputs_do_not_match() {
+    let s = Scratch::new("unmatched");
+    let called = checking("git");
+    let inner = r#"
+name: inner
+inputs: [prepare]
+required_checks: [looked]
+start: look
+steps:
+  - id: look
+    kind: agent
+    agent: Sage
+    inputs: [prepare]
+    output_schema: result.schema.json
+    validation: [git, hash-object, "{output}"]
+    checks: [looked]
+    transitions: { success: complete, failure: blocked }
+    limits: { attempts: 1, minutes: 5, spending: 3 }
+    after_interruption: { mode: rerun }
+"#;
+    fs::write(s.work.join("inner.yaml"), inner).unwrap();
+    let cases = [
+        (
+            CALLER.replace(
+                "    inputs: [prepare]\n    output_schema",
+                "    inputs: [prepare]\n    derived_inputs: { extra: { from: prepare, at: /expectation } }\n    output_schema",
+            ),
+            called.clone(),
+            "step `call` derives `extra`, which is not an input of workflow `checking`\n",
+        ),
+        (
+            CALLER.to_owned(),
+            called.replace(
+                "kind: agent\n    agent: Sage\n    inputs: [prepare, notes]",
+                "kind: workflow\n    workflow: inner\n    inputs: [notes]",
+            ),
+            "step `call` passes `prepare`, and a workflow it calls takes `prepare` from the run; \
+             pass it on at each call step instead\n",
+        ),
+    ];
+    let state = s.state.to_str().unwrap();
+    for (caller, checking, refusal) in cases {
+        fs::write(s.work.join("caller.yaml"), caller).unwrap();
+        fs::write(s.work.join("checking.yaml"), checking).unwrap();
+        let out = s.runner(&[
+            "start",
+            "--state",
+            state,
+            "--run",
+            "r",
+            "--workflow",
+            "caller.yaml",
+            "--budget",
+            "9",
+            "--input",
+            "scope=scope.txt",
+            "--input",
+            "notes=scope.txt",
+        ]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert_eq!(stderr, refusal);
+        assert!(!s.state.join("runs/r").exists(), "{refusal}");
+    }
+}
+
 /// `start` refuses a call step whose workflow it can't run: one missing beside the definition,
 /// an invalid one, a file that defines another workflow, and a workflow that calls itself
 /// through another. Each refusal leaves no run behind.

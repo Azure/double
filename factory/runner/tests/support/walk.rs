@@ -124,15 +124,47 @@ impl Walk {
         self.root.join("work")
     }
 
-    /// Runs a runner command on this run and returns its standard output.
-    pub(crate) fn ok(&self, command: &str, rest: &[&str]) -> String {
+    /// Runs a runner command on this run.
+    pub(crate) fn invoke(&self, command: &str, rest: &[&str]) -> Output {
         let state = self.state.to_str().unwrap();
         let mut args = vec![command, "--state", state, "--run", self.run];
         args.extend_from_slice(rest);
-        let out = runner(&args, &self.work());
+        runner(&args, &self.work())
+    }
+
+    /// Runs a runner command on this run and returns its standard output.
+    pub(crate) fn ok(&self, command: &str, rest: &[&str]) -> String {
+        let out = self.invoke(command, rest);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "runner {args:?} failed: {stderr}");
+        assert!(
+            out.status.success(),
+            "runner {command} {rest:?} failed: {stderr}"
+        );
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Removes each saved version of the run record after the latest one that `stopped` picks,
+    /// as if the runner had stopped right after saving it.
+    pub(crate) fn stop_at(&self, stopped: impl Fn(&Value) -> bool) {
+        let records = self.state.join("runs").join(self.run).join("record");
+        let mut versions: Vec<(u64, PathBuf)> = fs::read_dir(&records)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let stem = path.file_stem().unwrap().to_str().unwrap();
+                (stem.parse().unwrap(), path)
+            })
+            .collect();
+        versions.sort();
+        let kept = versions
+            .iter()
+            .rposition(|(_, path)| {
+                stopped(&serde_json::from_slice(&fs::read(path).unwrap()).unwrap())
+            })
+            .expect("no saved record matches");
+        for (_, path) in &versions[kept + 1..] {
+            fs::remove_file(path).unwrap();
+        }
     }
 
     /// The next work order, or the blocked or complete message as a string.
