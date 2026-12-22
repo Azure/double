@@ -1,0 +1,109 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "configure-agent-pat",
+        "kind": "state-transition",
+        "initial_state": "Azure Double runs on the same machine as the agent and serves a local organization URL with one self-hosted agent pool named Default that has no agents. The fictional personal access token is accepted by the organization.",
+        "action": "Offline, with network egress denied, run the unmodified Azure Pipelines agent 5.282.0 command `config.sh --unattended --url <local organization URL> --auth pat --token azure-double-local --pool Default --agent agent-one` (personal access token authentication). The agent sends connectionData, Pools - Get Agent Pools with poolName=Default and poolType=automation, Agents - List with agentName=agent-one, and Agents - Add with its RSA public key, each with Authorization: Basic base64(VstsAgent:<token>).",
+        "expected_result": "connectionData answers with the deployment's connection data; Pools - Get Agent Pools returns a list holding the Default pool with its id; Agents - List returns no agent named agent-one; Agents - Add returns the TaskAgent with an id, name agent-one, version 5.282.0, and authorization.clientId and authorization.authorizationUrl. config.sh exits with code 0, so the agent registers in an agent pool, and no request leaves the machine (offline, network egress denied).",
+        "source": {
+          "location": "https://github.com/microsoft/azure-pipelines-agent/blob/2d408e314fdb7aed11ad36871d5c08b8c52c38b9/src/Agent.Listener/Configuration/ConfigurationManager.cs#L908-L928",
+          "license": "MIT",
+          "version": "v5.282.0"
+        },
+        "comparison_rules": "The pool id, agent id, authorization.clientId, and the host and port of authorization.authorizationUrl are generated: compare presence and type, not value. The agent's console text other than its exit code isn't compared.",
+        "api_version": "7.1",
+        "conditions": "Linux host, agent archive 5.282.0 unpacked; no proxy; Azure Double over https on a local port, which the agent trusts through SSL_CERT_DIR.",
+        "client": {
+          "name": "azure-pipelines-agent",
+          "version": "5.282.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "agent-oauth-token",
+        "kind": "positive",
+        "initial_state": "The agent is configured as in configure-agent-pat and holds the authorization.clientId and authorizationUrl Agents - Add returned, rewritten to the local organization's scheme, host, and port.",
+        "action": "Run `run.sh --once`. The listener posts an OAuth 2.0 client credentials grant to the token endpoint with a JWT client assertion signed by its RSA key, client id authorization.clientId, and audience authorizationUrl.",
+        "expected_result": "The token endpoint issues an access token, and the listener's next request, Sessions - Create, carries it as Authorization: Bearer <access token> and succeeds.",
+        "source": {
+          "location": "https://github.com/microsoft/azure-pipelines-agent/blob/2d408e314fdb7aed11ad36871d5c08b8c52c38b9/src/Agent.Listener/Configuration/OAuthCredential.cs#L42-L51",
+          "license": "MIT",
+          "version": "v5.282.0"
+        },
+        "comparison_rules": "The access token value and lifetime are generated: compare that the Bearer value on Sessions - Create equals the issued token, not its content.",
+        "api_version": "omitted",
+        "conditions": "Offline; agent clock is the host clock.",
+        "client": {
+          "name": "azure-pipelines-agent",
+          "version": "5.282.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "run-once-takes-queued-job",
+        "kind": "state-transition",
+        "initial_state": "The agent is configured as in configure-agent-pat and holds a listener access token as in agent-oauth-token.",
+        "action": "Offline, with network egress denied, queue one job through the documented Azure Double request that takes the script text `echo hello`, then run `run.sh --once`. The listener sends Sessions - Create, long-polls Messages - Get with sessionId, Messages - Delete for the job message, Job Requests - Update to renew and then finish the request, and Sessions - Delete, each with Authorization: Bearer <listener access token>.",
+        "expected_result": "Sessions - Create returns a session with a sessionId; Messages - Get returns one message whose messageType is PipelineAgentJobRequest with an AgentJobRequestMessage body holding one CmdLine@2 step (task id D9BAFED4-0B18-4F58-968D-86655B4D2CE9, input script `echo hello`); Messages - Delete accepts it; Job Requests - Update accepts the lock renewal and the finish with a result; Sessions - Delete accepts the session. The agent takes one queued job, run.sh exits when the job completes, and no request leaves the machine (offline, network egress denied).",
+        "source": {
+          "location": "https://github.com/microsoft/azure-pipelines-agent/blob/2d408e314fdb7aed11ad36871d5c08b8c52c38b9/src/Agent.Listener/MessageListener.cs#L149-L353",
+          "license": "MIT",
+          "version": "v5.282.0"
+        },
+        "comparison_rules": "Session, message, request, plan, timeline, and job ids and lockedUntil are generated: compare presence and that later requests echo them. Long-poll hold time and renewal count aren't compared.",
+        "api_version": "7.1",
+        "conditions": "Offline Linux host; the job is queued before run.sh starts.",
+        "client": {
+          "name": "azure-pipelines-agent",
+          "version": "5.282.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "script-step-succeeded",
+        "kind": "state-transition",
+        "initial_state": "The agent is configured as in configure-agent-pat, and one job whose single step is the CmdLine@2 task that a `script:` step stands for, with script `echo hello`, is queued through the Azure Double queue request.",
+        "action": "Run `run.sh --once` on the queued job whose single step is the CmdLine@2 task a `script:` step stands for. The worker gets the task from Azure Double with Tasks - Get Task Content Zip for task D9BAFED4-0B18-4F58-968D-86655B4D2CE9 version 2.283.0, runs the script on the machine that hosts the agent, and reports the result to Azure Double with Records - Update, Logs - Create, Logs - Append Log Content, and Events - Post Event, each with Authorization: Bearer <job SystemVssConnection access token>. After the job completes, read the job back through the Azure Double read-back request.",
+        "expected_result": "Tasks - Get Task Content Zip returns the CmdLine@2 2.283.0 task zip; Records - Update, Logs - Create, Logs - Append Log Content, and Events - Post Event are accepted; the Events - Post Event JobCompletedEvent carries result succeeded. The read-back returns the job result `succeeded`, the timeline records the agent reported with the step's record in state completed and result succeeded, and the log output containing the line `hello`.",
+        "source": {
+          "location": "https://github.com/microsoft/azure-pipelines-agent/blob/2d408e314fdb7aed11ad36871d5c08b8c52c38b9/src/Microsoft.VisualStudio.Services.Agent/JobServerQueue.cs#L697-L720",
+          "license": "MIT",
+          "version": "v5.282.0"
+        },
+        "comparison_rules": "Record ids, log ids, startTime, finishTime, and the order and batching of Records - Update calls are generated by the agent: compare the final state and result per record, not timestamps or call count. Log lines are compared by containment of `hello`, ignoring the agent's own prefix lines and timestamps.",
+        "api_version": "7.1",
+        "conditions": "Offline Linux host with bash; the task zip is served by Azure Double, not downloaded from the internet.",
+        "client": {
+          "name": "azure-pipelines-agent",
+          "version": "5.282.0"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "script-step-nonzero-exit-failed",
+        "kind": "negative",
+        "initial_state": "The agent is configured as in configure-agent-pat, and one job whose single CmdLine@2 step has script `echo before-exit; exit 3` is queued through the Azure Double queue request.",
+        "action": "Run `run.sh --once`; the script exits with a nonzero code (3) and the agent reports through Records - Update, Logs - Create, Logs - Append Log Content, and Events - Post Event. Then read the job back through the Azure Double read-back request.",
+        "expected_result": "The step's timeline record reports result failed, the Events - Post Event JobCompletedEvent carries result failed, and the read-back returns the job result `failed` with the log output containing `before-exit`.",
+        "source": {
+          "location": "https://github.com/microsoft/azure-pipelines-tasks/blob/cb06f28c1c42e5b8649e3d05393d72432f6ee737/Tasks/CmdLineV2/cmdline.ts#L23-L87",
+          "license": "MIT",
+          "version": "2.283.0"
+        },
+        "comparison_rules": "As in script-step-succeeded: ids, timestamps, and batching are generated; compare final results and log containment only.",
+        "api_version": "7.1",
+        "conditions": "Offline Linux host with bash; failOnStderr false.",
+        "client": {
+          "name": "azure-pipelines-agent",
+          "version": "5.282.0"
+        }
+      }
+    }
+  ]
+}
