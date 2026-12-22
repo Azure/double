@@ -391,10 +391,16 @@ fn submit_writes_only_plain_names_below_the_run() {
     assert!(out.status.success(), "{stderr}\n{report:#}");
     for (name, (out, report)) in refused {
         assert_eq!(out.status.code(), Some(1), "{name}: {report:#}");
-        assert_eq!(case(&report, "success")["passed"], false, "{name}: {report:#}");
+        assert_eq!(
+            case(&report, "success")["passed"],
+            false,
+            "{name}: {report:#}"
+        );
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains(&format!("cannot write `{name}`: name it below the run's folder")),
+            stderr.contains(&format!(
+                "cannot write `{name}`: name it below the run's folder"
+            )),
             "{name}: {stderr}"
         );
     }
