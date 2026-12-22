@@ -542,6 +542,15 @@ fn gaps(report: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The command `status` names to start an instance where it looked: `command` with
+/// `--portal-port` and the port of `portal`, which these tests never serve on the default port.
+fn start_at(command: &str, portal: &str) -> String {
+    let Some((_, port)) = portal.trim_end_matches('/').rsplit_once(':') else {
+        panic!("a portal address with a port: {portal}");
+    };
+    format!("{command} --portal-port {port}")
+}
+
 /// The vault names of the default, as `status` names them, and one vault's name under them.
 const DEFAULT_VAULTS: &str = "*.vault.azure-double.localhost";
 const DEFAULT_VAULT_SAMPLE: &str = "azure-double-status.vault.azure-double.localhost";
@@ -764,7 +773,7 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let (code, unresolved) = status(&claim, portal);
     assert_eq!(code, Some(1), "{unresolved}");
     assert_eq!(unresolved["addressing"], "named", "{unresolved}");
-    let fix = "azure-double start --addressing localhost".to_owned();
+    let fix = start_at("azure-double start --addressing localhost", portal);
     let concrete = [
         "management.azure-double.localhost",
         "login.azure-double.localhost",
@@ -819,7 +828,7 @@ fn status_checks_a_key_vault_origin_name_apart_from_the_vault_names() {
     assert_eq!(
         gaps(&report),
         [
-            (vault.to_owned(), "azure-double start".to_owned()),
+            (vault.to_owned(), start_at("azure-double start", portal)),
             (DEFAULT_VAULTS.to_owned(), RESOLVER_SETTING.to_owned()),
         ],
         "the default without the origin option serves no such name, and serves created vaults \
@@ -1133,12 +1142,16 @@ fn status_reports_root_trust_unknown_without_the_system_bundle() {
 #[test]
 fn status_names_start_when_no_instance_answers() {
     let claim = TrustStoreClaim::new("status-none");
-    let (code, report) = status(&claim, "http://127.0.0.1:1/");
+    let portal = "http://127.0.0.1:1/";
+    let (code, report) = status(&claim, portal);
     assert_eq!(code, Some(1), "{report}");
     assert_eq!(
         gaps(&report),
         [
-            ("instance".to_owned(), "azure-double start".to_owned()),
+            (
+                "instance".to_owned(),
+                start_at("azure-double start", portal)
+            ),
             (
                 "root trust".to_owned(),
                 "azure-double certificate trust".to_owned()
