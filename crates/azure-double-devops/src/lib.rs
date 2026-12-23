@@ -19,10 +19,12 @@ mod declaration;
 mod evidence;
 mod extensions;
 mod git;
+mod pipelines;
 mod projects;
 mod protocol;
 mod pull_requests;
 mod scenarios;
+mod shared;
 
 pub use declaration::declaration;
 use projects::Projects;
@@ -38,6 +40,7 @@ pub struct DevOps {
     git: git::Git,
     clock: ServiceClock,
     directory: Option<Arc<Directory>>,
+    pipelines: pipelines::Pipelines,
 }
 
 impl DevOps {
@@ -54,6 +57,7 @@ impl DevOps {
             agents: agent::Agents::new(randomness.clone(), clock.clone()),
             git: git::Git::new(&randomness, clock.clone()),
             projects: Projects::new(randomness),
+            pipelines: pipelines::Pipelines::new(),
             scenarios: scenarios::Scenarios::new(clock.clone()),
             extensions: extensions::Extensions::new(),
             clock,
@@ -154,6 +158,7 @@ impl DevOps {
                 let count = areas.len();
                 json_response(StatusCode::OK, &json!({ "count": count, "value": areas }))
             }
+            route if route.starts_with("devops.pipelines.") => self.pipelines.handle(call),
             "devops.projects.create" => self.projects.create(call),
             "devops.projects.list" => self.projects.list(call),
             "devops.projects.get" => self.projects.get(call),
@@ -365,7 +370,7 @@ impl Provider for DevOps {
             path: "/api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}",
             operation: None,
         }]);
-        routes.extend(agent::routes());
+        routes.extend(agent::routes().into_iter().chain(pipelines::routes()));
         routes
     }
 
@@ -402,6 +407,7 @@ impl Provider for DevOps {
         ]
         .into_iter()
         .chain(agent::operations())
+        .chain(pipelines::operations())
         .collect()
     }
 
@@ -412,11 +418,15 @@ impl Provider for DevOps {
             "devops.extension-feature.set",
             "devops.job.queue",
             "devops.task.install",
+            "devops.pipeline.create",
         ]
     }
 
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         if let Some(reply) = self.agents.manage(call) {
+            return reply;
+        }
+        if let Some(reply) = self.pipelines.manage(&self.projects, call) {
             return reply;
         }
         match call.operation {
