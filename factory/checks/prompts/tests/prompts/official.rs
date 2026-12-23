@@ -2183,7 +2183,9 @@ fn own_output_views() -> Vec<(&'static [&'static str], Value)> {
 /// From the client-repair contract, each finding about test-client-view's own output, which a
 /// new output corrects without another client run, fails alone with exit status 4, so its
 /// repair returns to test-client-view. A client the scope doesn't pin is also one the runner
-/// doesn't report at that version, so `client-unpinned` comes with `client-runner-mismatch`.
+/// doesn't report at that version, so `client-unpinned` comes with `client-runner-mismatch`. An
+/// operation select-package marks unsupported that the output doesn't list as a limitation
+/// fails `package-unsupported`, which a new output corrects by listing it.
 pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
     let tree = tree("client-view-own-each");
     let report = fixture("run-client-tests");
@@ -2224,6 +2226,21 @@ pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
         assert_eq!(view_codes(&checked), expected, "{}", checked.stderr);
         assert_eq!(checked.code, Some(4), "{codes:?}: {}", checked.stderr);
     }
+    let mut package = fixture("select-package");
+    package["operations"].as_array_mut().unwrap().push(json!({
+        "name": "status",
+        "supported": false,
+        "sources": [EMULATOR_PAGE],
+    }));
+    let given = [
+        ("run-client-tests", &report),
+        ("select-scope", &scope),
+        ("select-package", &package),
+    ];
+    let checked = check_view_given(&tree, CLIENT_REPAIR, &cites_report(), Some(&report), &given);
+    let expected = BTreeSet::from(["package-unsupported".to_owned()]);
+    assert_eq!(view_codes(&checked), expected, "{}", checked.stderr);
+    assert_eq!(checked.code, Some(4), "package-unsupported: {}", checked.stderr);
 }
 
 /// From the client-repair contract, a scenario whose runner reports no client the scope pins at
