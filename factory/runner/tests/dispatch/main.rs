@@ -4,7 +4,8 @@
 //! `<this binary> stand-in <script> <order>`, and it answers from the script instead of an agent.
 //! `<this binary> heartbeat <file>` is a grandchild process the stand-in can start.
 //! `<this binary> judge <expected> <actual>` is a check program that a test can replace.
-//! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list.
+//! `<this binary> listed <expected> <actual>` is a check program that exits 3 for an empty list
+//! and 4 for an output that is wrong only in itself.
 //! `<this binary> noisy <expected> <actual>` is a check program that prints a long log.
 //! `<this binary> needs <expected> <actual>` is a check program that exits 5 naming a run input.
 //! A plain test harness lets one binary play both parts.
@@ -346,6 +347,10 @@ const TESTS: &[harness::Test] = &[
         repair::committed_work_without_its_list_is_asked_again,
     ),
     (
+        "own_output_repair_stays_with_its_step",
+        repair::own_output_repair_stays_with_its_step,
+    ),
+    (
         "missing_list_without_new_commits_fails_the_attempt",
         repair::missing_list_without_new_commits_fails_the_attempt,
     ),
@@ -444,6 +449,10 @@ const TESTS: &[harness::Test] = &[
     (
         "revalidate_takes_the_output_failure_step",
         revalidate::revalidate_takes_the_output_failure_step,
+    ),
+    (
+        "revalidate_returns_an_own_output_failure_to_its_step",
+        revalidate::revalidate_returns_an_own_output_failure_to_its_step,
     ),
     (
         "revalidate_step_limits_the_scope",

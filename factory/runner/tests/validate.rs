@@ -1498,6 +1498,7 @@ const CHECKER_ONLY: &[&str] = &[
     "unknown success target",
     "unknown failure target",
     "output failure to an unknown step",
+    "output failure to another step",
     "branch on a list",
     "skipped check",
     "repair loop skips a check",
