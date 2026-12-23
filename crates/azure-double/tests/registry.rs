@@ -380,8 +380,8 @@ fn a_search_finds_a_service_that_isnt_running() {
 }
 
 /// `resource search` refuses a query that is empty once trimmed or longer than 100 characters, and a
-/// limit outside 1 to 50, with `400 InvalidInput` that names what to send. The CLI sends the same
-/// request and prints the same refusal.
+/// limit outside 1 to 50, with `400 InvalidInput` that names what to send, and accepts the bounds
+/// themselves. The CLI sends the same request and prints the same refusal.
 #[test]
 fn a_search_refuses_a_query_or_limit_out_of_range() {
     let server = Instance::start(BIN, &["--service", "mail"]);
@@ -401,13 +401,13 @@ fn a_search_refuses_a_query_or_limit_out_of_range() {
         (
             "query=vault&limit=0",
             vec!["--query", "vault", "--limit", "0"],
-            "The limit 0 is out of range. Send 1 to 50, or leave out limit for 5 matches of each kind."
+            "The limit 0 is out of range. Send 1 to 50, or leave out limit for 8 matches of each kind."
                 .to_owned(),
         ),
         (
             "query=vault&limit=51",
             vec!["--query", "vault", "--limit", "51"],
-            "The limit 51 is out of range. Send 1 to 50, or leave out limit for 5 matches of each kind."
+            "The limit 51 is out of range. Send 1 to 50, or leave out limit for 8 matches of each kind."
                 .to_owned(),
         ),
     ];
@@ -429,6 +429,24 @@ fn a_search_refuses_a_query_or_limit_out_of_range() {
         let printed = String::from_utf8_lossy(&output.stderr);
         assert!(printed.contains(&message), "{options:?}: {printed}");
     }
+    // The bounds themselves are accepted: a 100-character query and a limit of 50.
+    let longest = "a".repeat(100);
+    for query in [format!("query={longest}"), "query=vault&limit=50".to_owned()] {
+        let answer = server.call(
+            "GET",
+            &format!("/api/management/search?{query}"),
+            None,
+            None,
+        );
+        assert_eq!(answer.status, 200, "{query}: {}", answer.text());
+    }
+    let output = server.run(&["resource", "search", "--query", &longest, "--limit", "50"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
