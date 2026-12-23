@@ -108,6 +108,11 @@ struct Scenario {
     pull_request: Value,
     /// The imported fixture's evidence, or none for a pull request created through the API.
     evidence: Option<Evidence>,
+    /// The iterations of a pull request created through the API, one for its creation and one for
+    /// each later source head. An imported fixture's iterations are in its evidence.
+    iterations: Vec<Value>,
+    /// How many of the repository's [`moves`](GitRepository::moves) the iterations account for.
+    seen: usize,
     threads: Vec<Value>,
     notifications: Vec<Value>,
     /// A completion owns the pull request while it changes the branches, and other writes are
@@ -272,6 +277,8 @@ impl Scenarios {
             actor: actor.clone(),
             pull_request,
             evidence: Some(evidence),
+            iterations: Vec::new(),
+            seen: 0,
             threads: Vec::new(),
             notifications: Vec::new(),
             completing: false,
@@ -408,6 +415,9 @@ impl Scenarios {
             Ok(value) => value,
             Err(response) => return response,
         };
+        let created = value["creationDate"].as_str().expect("a creation date");
+        let first = pull_requests::iteration(repository, &value, 1, created)
+            .expect("a new pull request's source branch exists");
         loop {
             let snapshot = self.store.snapshot();
             let maximum = snapshot
@@ -434,6 +444,8 @@ impl Scenarios {
                 actor: pull_request["createdBy"].clone(),
                 pull_request: pull_request.clone(),
                 evidence: None,
+                iterations: vec![first.clone()],
+                seen: repository.moves.len(),
                 threads: Vec::new(),
                 notifications: Vec::new(),
                 completing: false,
@@ -552,6 +564,42 @@ impl Scenarios {
             }
         }
         repositories
+    }
+
+    /// Gives each active pull request created through the API in the repository at
+    /// `[organization, project ID, repository ID]` a new iteration when its source branch has moved
+    /// since its last one, one for each head that a write gave the branch. Git writes call it after
+    /// they store the repository, and pull request creation after it stores the pull request, so
+    /// neither misses the other. The repository keeps every head, so a write that lands before
+    /// an earlier write's call here still leaves both iterations, in order.
+    pub(crate) fn follow(&self, git: &Git, scope: [Option<&str>; 3]) {
+        let Ok((date, _seconds)) = service_time(&self.clock) else {
+            return;
+        };
+        for (key, item) in self.store.snapshot().iter() {
+            if !in_repository(&item.value, scope) {
+                continue;
+            }
+            while let Some(current) = self.store.get(key) {
+                // A claimed pull request records its own iteration when its completion ends.
+                if current.value.pull_request["status"] != "active" || current.value.completing {
+                    break;
+                }
+                let Some(next) = git
+                    .at(scope)
+                    .and_then(|repository| followed(&current.value, &repository, &date))
+                else {
+                    break;
+                };
+                if self
+                    .store
+                    .put(key, next, Precondition::Matches(current.version))
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+        }
     }
 
     /// The branches that active pull requests of the call's repository, other than the one stored
@@ -705,6 +753,12 @@ impl Scenarios {
                 Ok(result) => result,
                 Err(response) => return response,
             };
+            // A source branch that moved while the pull request was abandoned adds no iteration.
+            if current.value.pull_request["status"] != "active"
+                && let Ok(repository) = git.repository(call)
+            {
+                next.seen = repository.moves.len();
+            }
             if let Some(completion) = completion {
                 match self.complete(git, call, &current, next, completion) {
                     Some(response) => return response,
@@ -765,19 +819,30 @@ impl Scenarios {
                 let _released =
                     self.store
                         .put(&key, (*current.value).clone(), Precondition::Matches(claim));
+                // Writes to the source branch during the claim passed this pull request by.
+                self.follow(git, scope(call));
                 return Some(response);
             }
         };
+        // A rebase moves the source branch, which gives the pull request an iteration.
+        if let Ok(repository) = git.repository(call)
+            && let Some(followed) = followed(&next, &repository, &completion.now.date)
+        {
+            next = followed;
+        }
         for (field, value) in fields.as_object().expect("completion returns fields") {
             next.pull_request[field] = value.clone();
         }
         let body = next.pull_request.clone();
-        Some(
-            match self.store.put(&key, next, Precondition::Matches(claim)) {
-                Ok(_version) => json_response(StatusCode::OK, &body),
-                Err(_reset) => not_found(),
-            },
-        )
+        if self
+            .store
+            .put(&key, next, Precondition::Matches(claim))
+            .is_err()
+        {
+            return Some(not_found());
+        }
+        self.follow(git, scope(call));
+        Some(json_response(StatusCode::OK, &body))
     }
 
     fn change(
@@ -989,6 +1054,52 @@ impl Scenarios {
     }
 }
 
+impl Scenario {
+    /// The fixture's seeded iterations, or those of a pull request created through the API.
+    fn iterations(&self) -> &[Value] {
+        self.evidence
+            .as_ref()
+            .map_or(&self.iterations, |evidence| &evidence.iterations)
+    }
+}
+
+/// The pull request with an iteration for each new head that the writes it hasn't seen gave its
+/// source branch, or none when they add no iteration: an imported pull request, a source branch
+/// that didn't move, or one that no longer exists. Each iteration makes the pull request's last
+/// merge commits its source and target commits.
+fn followed(scenario: &Scenario, repository: &GitRepository, date: &str) -> Option<Scenario> {
+    let source = scenario.pull_request["sourceRefName"].as_str()?;
+    let target = scenario.pull_request["targetRefName"].as_str()?;
+    if !repository.refs.contains_key(source) {
+        return None;
+    }
+    let mut next = scenario.clone();
+    for (index, moved) in repository.moves.iter().enumerate().skip(scenario.seen) {
+        let Some(head) = moved.get(source) else {
+            continue;
+        };
+        let last = next.iterations.last()?;
+        if last["sourceRefCommit"]["commitId"] == head.as_str() {
+            continue;
+        }
+        let id = last["id"].as_u64()?.checked_add(1)?;
+        // The target's head as that write left it.
+        let target = repository.moves[..=index]
+            .iter()
+            .rev()
+            .find_map(|heads| heads.get(target));
+        let iteration = pull_requests::iteration_of(repository, id, date, head, target);
+        let pull_request = &mut next.pull_request;
+        pull_request["lastMergeSourceCommit"] = iteration["sourceRefCommit"].clone();
+        if let Some(target) = iteration.get("targetRefCommit") {
+            pull_request["lastMergeTargetCommit"] = target.clone();
+        }
+        next.iterations.push(iteration);
+    }
+    next.seen = repository.moves.len();
+    (next.iterations.len() > scenario.iterations.len()).then_some(next)
+}
+
 /// The response to a read of the pull request, or none when the call changes it.
 fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
     let reviewers = scenario.pull_request["reviewers"]
@@ -1002,17 +1113,26 @@ fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
         }
         "devops.labels.list" => collection(pull_requests::labels(&scenario.pull_request)),
         "devops.iterations.list" => {
-            let Some(evidence) = &scenario.evidence else {
-                return Some(unsupported(
-                    "Iterations are listed only for imported pull requests, and this one was created through the API.",
-                ));
-            };
+            let iterations = scenario.iterations();
             match decoded_query(call, "includeCommits") {
-                Ok(None) => collection(&evidence.iterations),
-                Ok(Some(include)) if include == "false" => collection(&evidence.iterations),
+                Ok(None) => collection(iterations),
+                Ok(Some(include)) if include == "false" => collection(iterations),
                 Ok(Some(_)) => unsupported(
                     "Iteration commits are outside this scenario. Send includeCommits=false.",
                 ),
+                Err(response) => response,
+            }
+        }
+        "devops.iteration.get" => {
+            let iterations = scenario.iterations();
+            match index_by_id(
+                iterations,
+                call.param("iterationId")
+                    .expect("the route captures an iteration"),
+                "IterationNotFound",
+                "This pull request has no iteration with this ID.",
+            ) {
+                Ok(index) => json_response(StatusCode::OK, &iterations[index]),
                 Err(response) => response,
             }
         }
@@ -1157,7 +1277,7 @@ fn in_scope(scenario: &Scenario, call: &Call<'_>) -> bool {
 }
 
 /// The call's `[organization, project ID, repository ID]`.
-fn scope<'a>(call: &'a Call<'_>) -> [Option<&'a str>; 3] {
+pub(crate) fn scope<'a>(call: &'a Call<'_>) -> [Option<&'a str>; 3] {
     ["organization", "projectId", "repositoryId"].map(|name| call.param(name))
 }
 

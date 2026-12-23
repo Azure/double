@@ -35,6 +35,24 @@ pub(crate) struct Repository {
     pub(crate) refs: BTreeMap<String, String>,
     pub(crate) commits: BTreeMap<String, Commit>,
     pub(crate) pushes: BTreeMap<String, Value>,
+    /// The branch heads that each write set, oldest first, so a pull request's iterations miss no
+    /// head that a later write has already replaced.
+    pub(crate) moves: Vec<BTreeMap<String, String>>,
+}
+
+impl Repository {
+    /// Adds the heads that a write set, given the refs before it, to [`Repository::moves`].
+    fn keep_moves(&mut self, before: &BTreeMap<String, String>) {
+        let moved: BTreeMap<_, _> = self
+            .refs
+            .iter()
+            .filter(|(name, head)| before.get(*name) != Some(*head))
+            .map(|(name, head)| (name.clone(), head.clone()))
+            .collect();
+        if !moved.is_empty() {
+            self.moves.push(moved);
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -70,6 +88,13 @@ impl Git {
             .get(&repository_key(call))
             .map(|item| item.value)
             .ok_or_else(|| not_found("RepositoryNotFound"))
+    }
+
+    /// The repository at `[organization, project ID, repository ID]`.
+    pub(crate) fn at(&self, scope: [Option<&str>; 3]) -> Option<Arc<Repository>> {
+        self.store
+            .get(&json!(scope).to_string())
+            .map(|item| item.value)
     }
 
     /// Whether the call's repository segment is the ID of a created repository.
@@ -198,11 +223,13 @@ impl Git {
                 Ok(value) => value,
                 Err(response) => return response,
             };
+            next.keep_moves(&current.value.refs);
             if self
                 .store
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
+                scenarios.follow(self, crate::scenarios::scope(call));
                 let status = if call.route == "devops.refs.update" {
                     StatusCode::OK
                 } else {
@@ -299,6 +326,7 @@ impl Git {
                 .ok_or_else(|| not_found("RepositoryNotFound"))?;
             let mut next = (*current.value).clone();
             let result = change(&mut next)?;
+            next.keep_moves(&current.value.refs);
             if self
                 .store
                 .put(key, next, Precondition::Matches(current.version))
@@ -356,6 +384,7 @@ fn create(project: &Value, call: &Call<'_>, id: &str) -> Result<Repository, Resp
         refs: BTreeMap::new(),
         commits: BTreeMap::new(),
         pushes: BTreeMap::new(),
+        moves: Vec::new(),
     })
 }
 

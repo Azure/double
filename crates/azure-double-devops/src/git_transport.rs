@@ -108,7 +108,9 @@ pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
             repository.metadata["id"].as_str(),
         ];
         let in_review = || scenarios.active_branches_in(scope, None);
-        return receive::receive(git, (&key, &repository), &in_review, call);
+        let response = receive::receive(git, (&key, &repository), &in_review, call);
+        scenarios.follow(git, scope);
+        return response;
     }
     // Before a request too large to buffer, which it sends chunked, Git posts a lone flush packet
     // without the Git-Protocol header, to check that the server accepts its credentials.
