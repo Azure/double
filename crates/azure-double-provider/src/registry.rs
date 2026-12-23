@@ -240,6 +240,7 @@ pub struct Declaration {
     core: bool,
     hosts: &'static [Host],
     management: &'static [&'static str],
+    resource_types: &'static [&'static str],
     needs: Vec<Key>,
     integrates: Vec<Key>,
     offers: Vec<Key>,
@@ -264,6 +265,7 @@ impl Declaration {
             core: false,
             hosts: &[],
             management: &[],
+            resource_types: &[],
             needs: Vec::new(),
             integrates: Vec::new(),
             offers: Vec::new(),
@@ -309,6 +311,15 @@ impl Declaration {
     #[must_use]
     pub fn management(mut self, roots: &'static [&'static str]) -> Self {
         self.management = roots;
+        self
+    }
+
+    /// The Resource Manager types the service serves in resource groups, such as
+    /// `Microsoft.KeyVault/vaults`. `resource list` of one of them while the service isn't
+    /// running gets the not-started error. A running service must serve each type it lists here.
+    #[must_use]
+    pub fn resource_types(mut self, types: &'static [&'static str]) -> Self {
+        self.resource_types = types;
         self
     }
 
@@ -492,6 +503,7 @@ pub struct NotStarted {
     pub name: &'static str,
     hosts: &'static [Host],
     management: &'static [&'static str],
+    resource_types: &'static [&'static str],
 }
 
 impl NotStarted {
@@ -576,6 +588,18 @@ impl Roster {
         self.not_started
             .iter()
             .find(|service| service.management.contains(&root))
+    }
+
+    /// The service that isn't running and declares that it serves `resource_type`, compared
+    /// without regard to ASCII case.
+    #[must_use]
+    pub fn not_started_serving(&self, resource_type: &str) -> Option<&NotStarted> {
+        self.not_started.iter().find(|service| {
+            service
+                .resource_types
+                .iter()
+                .any(|declared| declared.eq_ignore_ascii_case(resource_type))
+        })
     }
 
     /// The report: `running`, `integrations`, and `notStarted`, as JSON. Each running service
@@ -774,6 +798,20 @@ impl Registry {
         }
         check_routes(&routes)?;
         let resource_types = ResourceTypes::new(&routes)?;
+        for &index in &order {
+            let declaration = &self.declarations[index];
+            let served = resource_types.in_groups(declaration.name);
+            if let Some(missing) = declaration.resource_types.iter().find(|declared| {
+                !served
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(declared))
+            }) {
+                return Err(RegistryError::new(format!(
+                    "The service '{}' lists the resource type '{missing}' with .resource_types(), but serves no route for it in a resource group. List only the types its routes serve.",
+                    declaration.name
+                )));
+            }
+        }
         Ok(Running {
             providers,
             roster,
@@ -1009,6 +1047,7 @@ impl Registry {
                 name: declaration.name,
                 hosts: declaration.hosts,
                 management: declaration.management,
+                resource_types: declaration.resource_types,
             })
             .collect();
         let mut listings: Vec<Listing> = self

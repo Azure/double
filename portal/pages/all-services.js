@@ -1,6 +1,6 @@
-// Lists every service this build of Azure Double includes, grouped by category as the Azure portal's
-// All services page groups them, with the resource types each running service serves and how many
-// of each this instance holds. `?type=` opens one resource type's resources across subscriptions.
+// Lists every service this build of Azure Double includes, grouped under category names from the
+// Azure product categories, with the resource types each running service serves and how many of
+// each this instance holds. `?type=` opens one resource type's resources across subscriptions.
 // The lists come from `azure-double service list` and `azure-double resource list`, the commands
 // the management API answers at `/services` and `/resources`.
 
@@ -53,6 +53,20 @@ async function list(state) {
   state.after(...sections);
 }
 
+// What the page says about `type` when no running service serves it: the option that starts the
+// service that serves it, when `resource list` names one that isn't running.
+async function unserved(type) {
+  try {
+    await send("GET", `${PREFIX}/resources?type=${encodeURIComponent(type)}`);
+  } catch (error) {
+    if (error.code !== "ServiceNotStarted") throw error;
+    return h("div", { className: "empty" }, h("p", { className: "empty-title" }, "Service not running"),
+      h("p", {}, `No running service serves ${type}. `,
+        ...error.detail.split(/(--service [\w-]+)/).map((part, index) => (index % 2 ? h("code", {}, part) : part))));
+  }
+  return empty("Unknown resource type", `No running service serves ${type}. Open All services to see the types each running service serves.`);
+}
+
 // One resource type's resources, in every subscription and resource group this instance holds.
 async function resources(state, type) {
   const services = await send("GET", `${PREFIX}/services`);
@@ -62,7 +76,7 @@ async function resources(state, type) {
   const section = h("section", { "aria-labelledby": heading.id }, heading);
   let found = [];
   if (!owner) {
-    section.append(empty("Unknown resource type", `No running service serves ${type}. Open All services to see the types each running service serves.`));
+    section.append(await unserved(type));
   } else {
     found = await send("GET", `${PREFIX}/resources?type=${encodeURIComponent(type)}`);
     section.append(h("p", {}, `Served by ${owner.title}. Each ${type} resource this instance holds, in every subscription and resource group.`));

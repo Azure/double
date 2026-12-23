@@ -180,6 +180,25 @@ impl ResourceTypes {
         self.served.iter()
     }
 
+    /// The types `service` serves resources of in resource groups, each once in the ASCII case
+    /// of its first route, in the order its routes are declared.
+    #[must_use]
+    pub fn in_groups(&self, service: &str) -> Vec<&str> {
+        let mut kinds: Vec<&str> = Vec::new();
+        for entry in &self.served {
+            if entry.service == service
+                && entry.target == Target::Resource
+                && entry.scope == Scope::ResourceGroup
+                && !kinds
+                    .iter()
+                    .any(|kind| kind.eq_ignore_ascii_case(&entry.resource_type))
+            {
+                kinds.push(&entry.resource_type);
+            }
+        }
+        kinds
+    }
+
     /// Whether no running service serves a resource type.
     #[must_use]
     pub fn is_empty(&self) -> bool {

@@ -445,5 +445,9 @@ fn a_listed_resource_type_must_be_served_and_names_its_service_while_stopped() {
             .map(|service| service.name),
         Some("widgets")
     );
-    assert!(roster.not_started_serving("Contoso.Widgets/gadgets").is_none());
+    assert!(
+        roster
+            .not_started_serving("Contoso.Widgets/gadgets")
+            .is_none()
+    );
 }

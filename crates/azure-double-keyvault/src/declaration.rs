@@ -11,8 +11,10 @@ use crate::KeyVault;
 /// Key Vault's declaration: the service `key-vault`, which needs the tenant store and the service
 /// clock, serves the Key Vault listener, and serves the `/key-vault` management operations.
 ///
-/// It also serves the vault operations on the Resource Manager listener, and registers its vaults
-/// with the platform's [`RESOURCES`] index, so the Resource Manager sees a vault in a group.
+/// It also serves the vault operations on the Resource Manager listener, lists their type,
+/// `Microsoft.KeyVault/vaults`, so `resource list` of vaults names the option that starts Key Vault
+/// when it isn't running, and registers its vaults with the platform's [`RESOURCES`] index, so the
+/// Resource Manager sees a vault in a group.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new("key-vault", "Azure Key Vault secrets.", |handles| {
@@ -28,4 +30,5 @@ pub fn declaration() -> Declaration {
     .needs(&RESOURCES)
     .hosts(&[Host::KeyVault, Host::ResourceManager])
     .management(&["key-vault"])
+    .resource_types(&[crate::vaults::TYPE])
 }

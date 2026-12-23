@@ -31,7 +31,7 @@ use serde_json::{Map, Value, json};
 use crate::{KeyVault, authentication, vault_origin};
 
 /// The resource type of a vault.
-const TYPE: &str = "Microsoft.KeyVault/vaults";
+pub(crate) const TYPE: &str = "Microsoft.KeyVault/vaults";
 
 /// The one `Microsoft.KeyVault` api-version the vault routes serve, the version the released
 /// `Azure.ResourceManager.KeyVault` 1.5.0 client sends.

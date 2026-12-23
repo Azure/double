@@ -7,10 +7,8 @@
 //!
 //! Every instance reports its registry, so these operations are built in like the service clock's.
 
-use std::collections::BTreeSet;
-
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::registry::{ResourceTypes, Roster, Scope, Target};
+use azure_double_provider::registry::{ResourceTypes, Roster};
 use azure_double_provider::resources::{self, Resources};
 use azure_double_provider::{
     Bytes, Call, Field, Kind, Manage, ManagementError, Operation, Output, Provider, Record, Reply,
@@ -160,28 +158,14 @@ impl Services {
         }
     }
 
-    /// The types `service` serves in resource groups, in the order it declares them.
-    fn types_of(&self, service: &str) -> Vec<&str> {
-        let mut seen = BTreeSet::new();
-        self.resource_types
-            .served()
-            .filter(|served| {
-                served.service == service
-                    && served.target == Target::Resource
-                    && served.scope == Scope::ResourceGroup
-            })
-            .map(|served| served.resource_type.as_str())
-            .filter(|kind| seen.insert(kind.to_ascii_lowercase()))
-            .collect()
-    }
-
     fn list(&self) -> Vec<Record> {
         self.roster
             .listings()
             .iter()
             .map(|listing| {
                 let types: Vec<Value> = if listing.running {
-                    self.types_of(listing.name)
+                    self.resource_types
+                        .in_groups(listing.name)
                         .into_iter()
                         .map(|kind| json!({"type": kind, "count": self.resources.list(Some(kind)).len()}))
                         .collect()
@@ -201,8 +185,18 @@ impl Services {
             .collect()
     }
 
-    fn resources(&self, kind: Option<&str>) -> Vec<Record> {
-        self.resources
+    /// The resources of type `kind`, or of every type, or the not-started error when `kind` is a
+    /// type that only a service that isn't running serves.
+    fn resources(&self, kind: Option<&str>) -> Result<Vec<Record>, ManagementError> {
+        if let Some(service) = kind.and_then(|kind| self.roster.not_started_serving(kind)) {
+            return Err(ManagementError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ServiceNotStarted",
+                service.message(),
+            ));
+        }
+        Ok(self
+            .resources
             .list(kind)
             .into_iter()
             .map(|resource| {
@@ -217,7 +211,7 @@ impl Services {
                     "resourceGroup": group,
                 }))
             })
-            .collect()
+            .collect())
     }
 }
 
@@ -281,7 +275,7 @@ impl Provider for Services {
     fn manage(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
         match call.operation {
             LIST => return Ok(Reply::List(self.list())),
-            RESOURCES => return Ok(Reply::List(self.resources(call.text(TYPE.name)))),
+            RESOURCES => return self.resources(call.text(TYPE.name)).map(Reply::List),
             _ => {}
         }
         let report = self.roster.report();
