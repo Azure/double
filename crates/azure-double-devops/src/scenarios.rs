@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::commits::Stamp;
 use crate::evidence::{self, Evidence, Identity};
 use crate::git::{Git, Repository as GitRepository, repository_url};
+use crate::policies::Policies;
 use crate::projects::Projects;
 use crate::protocol::{
     decoded_query, error, identifier, json_response, organization_url, paging, refuse_links,
@@ -101,6 +102,14 @@ pub(crate) fn show_operation() -> Operation {
 pub(crate) struct Scenarios {
     store: Store<Scenario>,
     clock: ServiceClock,
+}
+
+/// The other stores a pull request write reads or changes: the repositories created through the
+/// API, which a completion merges, and the policy configurations that apply to the pull request.
+#[derive(Clone, Copy)]
+pub(crate) struct Services<'a> {
+    pub(crate) git: &'a Git,
+    pub(crate) policies: &'a Policies,
 }
 
 #[derive(Clone, Debug)]
@@ -737,7 +746,7 @@ impl Scenarios {
     /// the pull request are stored separately, so a completion first claims the pull request,
     /// which fails when another write got there first, and only then changes the branches. Until
     /// it stores the completed pull request, other writes return 409.
-    pub(crate) fn handle(&self, git: &Git, call: &Call<'_>) -> Response {
+    pub(crate) fn handle(&self, services: Services<'_>, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
             let Some(current) = self.store.get(&key) else {
@@ -764,18 +773,18 @@ impl Scenarios {
             }
             let mut next = (*current.value).clone();
             let mut completion = None;
-            let result = match self.change(&mut next, &mut completion, call) {
+            let result = match self.change(&mut next, (services, &mut completion), call) {
                 Ok(result) => result,
                 Err(response) => return response,
             };
             // A source branch that moved while the pull request was abandoned adds no iteration.
             if current.value.pull_request["status"] != "active"
-                && let Ok(repository) = git.repository(call)
+                && let Ok(repository) = services.git.repository(call)
             {
                 next.seen = repository.moves.len();
             }
             if let Some(completion) = completion {
-                match self.complete(git, call, &current, next, completion) {
+                match self.complete(services.git, call, &current, next, completion) {
                     Some(response) => return response,
                     None => continue,
                 }
@@ -863,7 +872,7 @@ impl Scenarios {
     fn change(
         &self,
         scenario: &mut Scenario,
-        completion: &mut Option<Completion>,
+        (services, completion): (Services<'_>, &mut Option<Completion>),
         call: &Call<'_>,
     ) -> Result<Value, Response> {
         if call.route == "devops.reviewer.delete" {
@@ -893,7 +902,7 @@ impl Scenarios {
                 return pull_requests::add_label(&mut scenario.pull_request, &input);
             }
             "devops.pullRequest.update" => {
-                return self.update(scenario, completion, &input);
+                return self.update(scenario, (services, completion), call, &input);
             }
             "devops.statuses.create" | "devops.statuses.update" => {
                 return self.statuses(scenario, call, input);
@@ -963,12 +972,23 @@ impl Scenarios {
     fn update(
         &self,
         scenario: &mut Scenario,
-        completion: &mut Option<Completion>,
+        (services, completion): (Services<'_>, &mut Option<Completion>),
+        call: &Call<'_>,
         input: &Value,
     ) -> Result<Value, Response> {
         let (date, seconds) = service_time(&self.clock)?;
         let commit = pull_requests::update(&mut scenario.pull_request, input, &date)?;
         if scenario.pull_request["status"] == "completed" {
+            if services
+                .policies
+                .applicable(call, &scenario.pull_request)
+                .iter()
+                .any(|configuration| configuration["isBlocking"] == true)
+            {
+                return Err(unsupported(
+                    "The double doesn't evaluate branch policies, so it doesn't complete a pull request that an enabled blocking policy configuration applies to.",
+                ));
+            }
             let now = Stamp { date, seconds };
             *completion = Some(Completion { commit, now });
         }
