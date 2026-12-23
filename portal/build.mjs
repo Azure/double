@@ -19,8 +19,11 @@ const status = '<div id="page-status" role="status" aria-live="polite" data-stat
 // built from pages/<name>.js.
 const pages = [
   ["index.html", "Overview", `<p>Use the navigation to explore this local portal.</p>\n      ${areas}`],
+  // The category names come from the Azure product categories,
+  // https://azure.microsoft.com/products/category. The page names the source without linking it,
+  // so nothing on it leads off the machine.
   ["all-services.html", "All services",
-    `<p>Every service this build of Azure Double includes, grouped by category as the Azure portal groups them, whether this instance runs it, and the option that starts it when it doesn't. Each running service lists the Resource Manager resource types it serves in resource groups, with how many this instance holds; open a type to see its resources across every subscription.</p>
+    `<p>Every service this build of Azure Double includes, grouped under category names from the Azure product categories, whether this instance runs it, and the option that starts it when it doesn't. Each running service lists the Resource Manager resource types it serves in resource groups, with how many this instance holds; open a type to see its resources across every subscription.</p>
       ${status}`, "all-services"],
   ["services.html", "Services",
     `<p>What this instance of Azure Double runs and why. Azure Double always starts the platform core, then the services you ask for with <code>--service</code>, and the services they need. This page lists each running service and why it started, the optional integrations between running services, and the services that aren't running, each with the option that starts it.</p>

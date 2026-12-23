@@ -84,7 +84,7 @@ The **All services** page, named for the Azure portal's [**All services**](https
 | **Status** | **Running**, or **Not running** with the option that starts it, such as `--service graph`. |
 | **Resource types** | For a running service, each Resource Manager type it serves in resource groups, with the number of resources of that type the instance holds, such as `Microsoft.KeyVault/vaults` with **2**. **None** marks a running service that serves no such type. |
 
-The status line counts the services, the categories, and the running services. Select a resource type to open `all-services.html?type=<type>`, which lists that type's resources in every subscription and resource group: each one's name, resource group, location, subscription, and resource ID. It reads `GET /api/management/resources?type=<type>`, the list `azure-double resource list --type <type>` prints, and names the service that serves the type. A type with no resources says so, and a type that no running service serves says that instead. **All services** at the end of the view returns to the list.
+The status line counts the services, the categories, and the running services. Select a resource type to open `all-services.html?type=<type>`, which lists that type's resources in every subscription a tenant holds, and every resource group: each one's name, resource group, location, subscription, and resource ID. It reads `GET /api/management/resources?type=<type>`, the list `azure-double resource list --type <type>` prints, and names the service that serves the type. A type with no resources says so. A type that no running service serves says that instead, and when a service that isn't running serves it, such as `Microsoft.KeyVault/vaults` without Key Vault, the view gives the option that starts that service, such as `--service key-vault`, from the `ServiceNotStarted` error `resource list` answers. **All services** at the end of the view returns to the list.
 
 ## See what runs and why
 
@@ -235,7 +235,7 @@ Each switch sends the version of the flag that the page read. The page reads eve
 
 ### Portal actions and their commands
 
-Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>`, and a resource `<type>` stand for the values the page fills in; the page shows the exact command.
+Each portal action sends the request in the **Request** column, which is the request the command in the **Command** column sends. `<tenant>`, `<id>`, `<name>`, `<version>`, a fault rule's `<header>` and `<value>`, and the request log's `<host>`, `<status>`, `<time>`, `<count>`, and `<sequence>`, and a resource `<type>` stand for the values the page fills in. Where a page shows a command, it shows the exact command. **All services** shows none: for its rows, the table gives the equivalent commands.
 
 | Page | Portal action | Request | Command |
 |---|---|---|---|
