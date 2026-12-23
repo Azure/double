@@ -9,7 +9,8 @@ pub(crate) use azure_double_provider::response::json as json_response;
 use azure_double_provider::{Call, Host, Response};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
+use time::format_description::well_known::{Rfc2822, Rfc3339};
 
 pub(crate) const LOCAL_MARKER: &str = "azure-double-local";
 
@@ -247,6 +248,13 @@ pub(crate) fn service_time(clock: &ServiceClock) -> Result<(String, i64), Respon
     Ok((date, now.unix_timestamp()))
 }
 
+/// Parses an RFC 3339 date, or the RFC 2822 date the released Node client sends for a `Date`.
+pub(crate) fn date(text: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(text, &Rfc3339)
+        .or_else(|_invalid| OffsetDateTime::parse(text, &Rfc2822))
+        .ok()
+}
+
 pub(crate) fn identifier(text: &str) -> bool {
     !text.is_empty()
         && text
@@ -254,8 +262,9 @@ pub(crate) fn identifier(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
 
-pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
-    let allowed: &[&str] = match call.route {
+/// The query parameters a route accepts.
+fn allowed_query(route: &str) -> &'static [&'static str] {
+    match route {
         "devops.projects.get" => &["api-version", "includeCapabilities", "includeHistory"],
         "devops.operations.get" => &["api-version", "pluginId"],
         "devops.refs.list" => &["api-version", "filter"],
@@ -268,6 +277,7 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
             "searchCriteria.reviewerId",
             "searchCriteria.includeLinks",
             "searchCriteria.minTime",
+            "searchCriteria.maxTime",
             "searchCriteria.queryTimeRangeType",
             "$skip",
             "$top",
@@ -282,6 +292,7 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
             "searchCriteria.reviewerId",
             "searchCriteria.includeLinks",
             "searchCriteria.minTime",
+            "searchCriteria.maxTime",
             "searchCriteria.queryTimeRangeType",
             "$skip",
             "$top",
@@ -306,7 +317,11 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
             "versionDescriptor.versionType",
         ],
         _ => &["api-version"],
-    };
+    }
+}
+
+pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
+    let allowed = allowed_query(call.route);
     let mut seen = Vec::new();
     for pair in call
         .request
