@@ -364,6 +364,73 @@ fn a_type_whose_service_isnt_running_names_the_option_that_starts_it() {
     assert_eq!(unknown.json(), json!([]));
 }
 
+/// `resource search` finds a service that isn't running, as All services lists it, but no resource
+/// type, since a service that isn't running serves none.
+#[test]
+fn a_search_finds_a_service_that_isnt_running() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let answer = server.call("GET", "/api/management/search?query=key", None, None);
+
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(
+        answer.json(),
+        json!([{"kind": "service", "name": "Azure Key Vault", "id": "key-vault", "detail": "Security", "total": 1}])
+    );
+}
+
+/// `resource search` refuses a query that is empty once trimmed or longer than 100 characters, and a
+/// limit outside 1 to 50, with `400 InvalidInput` that names what to send. The CLI sends the same
+/// request and prints the same refusal.
+#[test]
+fn a_search_refuses_a_query_or_limit_out_of_range() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+    let long = "a".repeat(101);
+    let long_query = format!("query={long}");
+    let cases = [
+        (
+            "query=%20%20",
+            vec!["--query", "  "],
+            "The query is empty. Send 1 to 100 characters to search for.".to_owned(),
+        ),
+        (
+            long_query.as_str(),
+            vec!["--query", long.as_str()],
+            "The query is 101 characters long. Send 1 to 100 characters to search for.".to_owned(),
+        ),
+        (
+            "query=vault&limit=0",
+            vec!["--query", "vault", "--limit", "0"],
+            "The limit 0 is out of range. Send 1 to 50, or leave out limit for 5 matches of each kind."
+                .to_owned(),
+        ),
+        (
+            "query=vault&limit=51",
+            vec!["--query", "vault", "--limit", "51"],
+            "The limit 51 is out of range. Send 1 to 50, or leave out limit for 5 matches of each kind."
+                .to_owned(),
+        ),
+    ];
+    for (query, options, message) in cases {
+        let answer = server.call(
+            "GET",
+            &format!("/api/management/search?{query}"),
+            None,
+            None,
+        );
+        assert_eq!(answer.status, 400, "{query}: {}", answer.text());
+        assert_eq!(
+            answer.json()["error"],
+            json!({"code": "InvalidInput", "message": message}),
+            "{query}"
+        );
+        let output = server.run(&[&["resource", "search"], options.as_slice()].concat());
+        assert_ne!(output.status.code(), Some(0), "{options:?}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        assert!(printed.contains(&message), "{options:?}: {printed}");
+    }
+}
+
 #[test]
 fn an_unknown_service_name_fails_before_any_listener_binds() {
     let held = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");

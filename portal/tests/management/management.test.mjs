@@ -42,6 +42,7 @@ test("same_change_both_ways", async (t) => {
     ["azure-double service show", {}],
     ["azure-double service list", {}],
     ["azure-double resource list", {}],
+    ["azure-double resource search", { query: "time" }],
     ["azure-double time show", {}],
     ["azure-double time stop", {}],
     ["azure-double time set", { instant: "2030-01-02T03:04:05Z" }],

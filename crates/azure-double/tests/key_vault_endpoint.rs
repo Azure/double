@@ -468,11 +468,69 @@ fn a_created_vault_is_listed_by_type_and_counted_until_deleted() {
     );
 }
 
-/// A vault whose subscription Directory removes is gone everywhere at once: the Resource Manager
-/// read of it is refused, and `resource list` and the Key Vault count in `service list` leave it
-/// out, while the vault in the subscription that remains is still listed and counted.
+/// `resource search` finds the services, the resource types and the resources whose name or ID holds
+/// the query, in any letter case, grouped in that order. Each group lists at most `limit` matches,
+/// and each match carries how many its group holds. The CLI prints what the API answers.
 #[test]
-fn a_vault_in_a_removed_subscription_is_neither_read_listed_nor_counted() {
+fn a_search_finds_services_types_and_resources_by_name_or_id_in_any_case() {
+    let server = Server::start();
+    for (group, name) in [
+        ("sample-group", "sample-vault"),
+        ("pinned-group", "other-vault"),
+    ] {
+        let (status, body) = server.arm("PUT", group, name, &properties(TENANT, &all_secrets()));
+        assert_eq!(status, 201, "{body}");
+    }
+    let service = json!({"kind": "service", "name": "Azure Key Vault", "id": "key-vault", "detail": "Security", "total": 1});
+    let vault_type = json!({"kind": "resourceType", "name": "Microsoft.KeyVault/vaults", "id": "Microsoft.KeyVault/vaults", "detail": "Azure Key Vault", "total": 1});
+    let vault = |group: &str, name: &str, total: u64| {
+        json!({
+            "kind": "resource",
+            "name": name,
+            "id": format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}"),
+            "detail": "Microsoft.KeyVault/vaults",
+            "total": total,
+        })
+    };
+
+    let found = server.management("/api/management/search?query=VAULT");
+
+    assert_eq!(
+        found,
+        json!([
+            service,
+            vault_type,
+            vault("pinned-group", "other-vault", 2),
+            vault("sample-group", "sample-vault", 2),
+        ])
+    );
+    assert_eq!(
+        server
+            .instance
+            .run_json(&["resource", "search", "--query", "VAULT"]),
+        found
+    );
+    // A resource group's name is part of each resource's ID, so it finds the resources in it.
+    assert_eq!(
+        server.management("/api/management/search?query=Pinned-Group"),
+        json!([vault("pinned-group", "other-vault", 1)])
+    );
+    assert_eq!(
+        server.management("/api/management/search?query=vault&limit=1"),
+        json!([service, vault_type, vault("pinned-group", "other-vault", 2)])
+    );
+    assert_eq!(
+        server.management("/api/management/search?query=no-such-thing"),
+        json!([])
+    );
+}
+
+/// A vault whose subscription Directory removes is gone everywhere at once: the Resource Manager
+/// read of it is refused, and `resource list`, the Key Vault count in `service list` and `cloud
+/// search` leave it out, while the vault in the subscription that remains is still listed, counted
+/// and found.
+#[test]
+fn a_vault_in_a_removed_subscription_is_neither_read_listed_counted_nor_found() {
     let server = Server::start();
     let (status, _, body) = exchange(
         &server.resource_manager,
@@ -542,6 +600,18 @@ fn a_vault_in_a_removed_subscription_is_neither_read_listed_nor_counted() {
     );
     assert_eq!(server.management("/api/management/resources"), kept);
     assert_eq!(server.vault_count(), 1);
+    assert_eq!(
+        server.management("/api/management/search?query=removed-vault"),
+        json!([])
+    );
+    let found = server.management("/api/management/search?query=kept-vault");
+    let ids: Vec<&Value> = found
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|result| &result["id"])
+        .collect();
+    assert_eq!(ids, [&kept[0]["id"]], "{found}");
 }
 
 // covers: key-vault Vaults_CreateOrUpdate

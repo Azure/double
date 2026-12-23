@@ -124,12 +124,13 @@ eachTheme("keyboard_reaches_every_control", async (t, theme) => {
     const navigation = page.getByRole("navigation", { name: "Portal" }).getByRole("link", { name: /.+/ });
     const labels = await navigation.allInnerTexts();
     assert.deepEqual(labels, ["Overview", "All services", "Services", "Management", "Directory", "Faults", "Feature flags", "Azure DevOps", "About"]);
-    const order = ["Skip to content", "Azure Double", ...labels];
+    // The search box has no text of its own; its accessible name stands for it.
+    const order = ["Skip to content", "Azure Double", "Search this local cloud", ...labels];
     for (const [key, sequence] of [["Tab", order], ["Shift+Tab", order.toReversed()]]) {
       for (const label of sequence) {
         await page.keyboard.press(key);
         const focused = page.locator(":focus-visible").last();
-        assert.equal((await focused.innerText()).trim(), label);
+        assert.equal((await focused.innerText()).trim() || await focused.getAttribute("aria-label"), label);
         const style = await focused.evaluate((el) => {
           const { outlineStyle, outlineWidth } = getComputedStyle(el);
           return { outlineStyle, outlineWidth };
