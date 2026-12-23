@@ -23,7 +23,7 @@
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
-//!   workflow `--contract 59`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 60`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -260,6 +260,11 @@
 //!   no scenario that client ran. An entry naming a client the scope doesn't pin, an operation
 //!   outside the scope, or one the package serves fails `unserved-invalid`, and its client
 //!   still needs a scenario it ran.
+//!
+//!   From contract 60, `run-client-tests` fails `case-error-missing` for a failed case whose
+//!   `detail` is empty or one word, such as an exception's type name, and test-client-view's
+//!   `scenario-failed` finding quotes the error the report's case recorded: on one line, with
+//!   words that look like credentials redacted, and cut at 400 characters.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -605,8 +610,9 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// [`official::SUITE_CHECKED`], checks the suite and pack those client tests run before the run
 /// step starts, and contract 59, [`official::UNSERVED`], exempts from the client-run rule a scope
 /// client that the controls list in `unserved` because the official package serves none of its
-/// operations.
-const CURRENT: u8 = official::UNSERVED;
+/// operations, and contract 60, [`official::CLIENT_ERROR`], has a failed client case record its
+/// error and brings that error to the repair.
+const CURRENT: u8 = official::CLIENT_ERROR;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
