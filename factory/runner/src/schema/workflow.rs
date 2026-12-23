@@ -119,8 +119,26 @@ pub(crate) struct Derived {
 pub(crate) struct Transitions {
     pub(crate) success: Option<String>,
     pub(crate) failure: Option<String>,
+    /// The target taken instead of `failure` when the check exits [`OWN_OUTPUT`].
+    pub(crate) output_failure: Option<String>,
     #[serde(default)]
     pub(crate) branches: Vec<Branch>,
+}
+
+/// The exit status with which a check says that every defect it found is about the step's own
+/// output, which the step can correct without an earlier step's work.
+pub(crate) const OWN_OUTPUT: i32 = 4;
+
+impl Transitions {
+    /// The target of a failure whose check exited `status`: `output_failure` when the check
+    /// exited [`OWN_OUTPUT`] and the step sets one, otherwise `failure`, or `blocked` without one.
+    pub(crate) fn failed(&self, status: Option<i32>) -> &str {
+        let own = self
+            .output_failure
+            .as_deref()
+            .filter(|_| status == Some(OWN_OUTPUT));
+        own.or(self.failure.as_deref()).unwrap_or(BLOCKED)
+    }
 }
 
 /// A success target taken instead of `success` when the value at `when` in the checked output is

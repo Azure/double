@@ -1007,6 +1007,20 @@ const CASES: &[(&str, &str, Edit)] = &[
             step(w, "run-acceptance")["transitions"]["failure"] = "complete".into();
         },
     ),
+    (
+        "output failure completes",
+        "an output failure transition cannot complete the workflow",
+        |w| {
+            step(w, "run-acceptance")["transitions"]["output_failure"] = "complete".into();
+        },
+    ),
+    (
+        "output failure to an unknown step",
+        "transition to unknown step `nowhere`",
+        |w| {
+            step(w, "run-acceptance")["transitions"]["output_failure"] = "nowhere".into();
+        },
+    ),
     ("extra transition field", "unknown field `retry`", |w| {
         step(w, "build-the-fake")["transitions"]["retry"] = "build-the-fake".into();
     }),
@@ -1465,6 +1479,7 @@ const CHECKER_ONLY: &[&str] = &[
     "undeclared check",
     "unknown success target",
     "unknown failure target",
+    "output failure to an unknown step",
     "branch on a list",
     "skipped check",
     "repair loop skips a check",

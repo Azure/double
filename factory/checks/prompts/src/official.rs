@@ -44,6 +44,30 @@ pub(crate) const UNSERVED: u8 = 33;
 /// recorded, so the repair task the next expose-controls attempt receives names it.
 pub(crate) const CLIENT_ERROR: u8 = 34;
 
+/// The step contract from which a test-client-view failure whose every finding is one of
+/// [`OWN_OUTPUT`] returns to test-client-view, and its prompt names the package select-scope pins
+/// as each case's client.
+pub(crate) const CLIENT_REPAIR: u8 = 35;
+
+/// The test-client-view findings about that step's own output alone: a cited file other than the
+/// kept report, a client the runner doesn't report or the scope doesn't pin, and a gap no
+/// limitation holds. Test-client-view can correct each without a new integration.
+pub(crate) const OWN_OUTPUT: &[&str] = &[
+    "client-report-uncited",
+    "client-runner-mismatch",
+    "client-unpinned",
+    "gap-unfounded",
+];
+
+/// Whether a failure of `step` under `contract` returns to that step: from [`CLIENT_REPAIR`], a
+/// test-client-view failure whose every finding is one of [`OWN_OUTPUT`].
+pub(crate) fn own_output(step: &str, contract: u8, defects: &[Defect]) -> bool {
+    step == "test-client-view"
+        && contract >= CLIENT_REPAIR
+        && !defects.is_empty()
+        && defects.iter().all(|found| OWN_OUTPUT.contains(&found.code))
+}
+
 /// The most characters of a case's recorded error a finding quotes.
 const ERROR_CHARS: usize = 400;
 
@@ -947,19 +971,21 @@ fn reported(
         let (name, version) = (text(client, "name"), text(client, "version"));
         let observed = runners.get(id).and_then(|versions| versions[name].as_str());
         if !pins.contains(&(name, version)) || observed != Some(version) {
-            let ran_it = observed.map_or_else(
-                || "another client".to_owned(),
-                |observed| format!("{name} {observed}"),
-            );
             let pinned: Vec<String> = pins
                 .iter()
                 .map(|(package, version)| format!("{package} {version}"))
                 .collect();
+            let ran = match observed {
+                Some(observed) => format!("the client tests report {name} {observed} ran it"),
+                None => format!(
+                    "the runner that ran it reports {}, not {name}",
+                    reported_packages(runners.get(id).copied())
+                ),
+            };
             defects.push(defect(
                 "client-runner-mismatch",
                 format!(
-                    "{id}: {name} {version}, but the client tests report {ran_it} ran it, \
-                     and the scope pins {}",
+                    "{id}: {name} {version}, but {ran}, and the scope pins {}",
                     pinned.join(", ")
                 ),
             ));
@@ -976,6 +1002,21 @@ fn reported(
         defects.extend(same_report(attempt, kept, report));
     }
     defects
+}
+
+/// The packages and versions a scenario's `runner.versions` reports, or "no released client".
+fn reported_packages(versions: Option<&Value>) -> String {
+    let reported: Vec<String> = versions
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(package, version)| format!("{package} {}", version.as_str().unwrap_or("?")))
+        .collect();
+    if reported.is_empty() {
+        "no released client".to_owned()
+    } else {
+        reported.join(", ")
+    }
 }
 
 /// Whether `path` names a run's client test report, `runs/<run>/client-view/client-tests.json`.

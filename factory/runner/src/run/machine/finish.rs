@@ -2,7 +2,7 @@
 //! and the move to the next step, which reaches `complete` only when every required check passed.
 use super::calls::{beside, caller};
 use super::pins::Program;
-use super::reask::expected;
+use super::reask::{UNLISTED, expected};
 use super::{CANNOT_START, Run};
 use crate::run::record::{
     Block, Cause, Checking, Hold, Pending, Repair, Route, Status, StepResult, Transition,
@@ -59,20 +59,22 @@ impl Run {
             None => Vec::new(),
         };
         // When the step's own command failed, its validation doesn't run.
-        let (failure, unlisted) = match (failure, &output) {
-            (Some(failure), _) => (Some(failure), false),
+        let (failure, status) = match (failure, &output) {
+            (Some(failure), _) => (Some(failure), None),
             (None, None) => (
                 Some((validation.clone(), "no output was retained".to_owned())),
-                false,
+                None,
             ),
             (None, Some(_)) => self.validate(step, &validation, &bytes, held)?,
         };
         let asked = failure
             .as_ref()
-            .and_then(|_| self.ask_again(pending, unlisted));
-        let (next, exhausted, route, holds) = match &asked {
-            Some(_) => (pending.step.clone(), None, None, None),
-            None => self.settled_move(step, &pending.step, failure.is_some(), &bytes),
+            .and_then(|_| self.ask_again(pending, status == Some(UNLISTED)));
+        let (next, exhausted, route, holds) = if asked.is_some() {
+            (pending.step.clone(), None, None, None)
+        } else {
+            let failed = failure.as_ref().map(|_| step.transitions.failed(status));
+            self.settled_move(step, &pending.step, failed, &bytes)
         };
         if let Some((program, actual)) = &failure {
             let role = self.role(step, &next);
@@ -122,17 +124,20 @@ impl Run {
     }
 
     /// The step a settled result moves to, as `next_step` decides it, and why the run waits when
-    /// it moves to `blocked`. A checked output that isn't JSON blocks the run on a corrected
-    /// output, and the branch that `next_step` chose for a passing output holds the run with the
-    /// block it names, so the move and its hold come from one selection.
+    /// it moves to `blocked`. `failed` is the failure target when the check failed. A checked
+    /// output that isn't JSON blocks the run on a corrected output, and the branch that
+    /// `next_step` chose for a passing output holds the run with the block it names, so the move
+    /// and its hold come from one selection.
     fn settled_move(
         &self,
         step: &Step,
         id: &str,
-        failed: bool,
+        failed: Option<&str>,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<Why>) {
-        if !failed && let Err(problem) = read_checked(step, bytes) {
+        if failed.is_none()
+            && let Err(problem) = read_checked(step, bytes)
+        {
             return (
                 BLOCKED.to_owned(),
                 None,
@@ -147,7 +152,7 @@ impl Run {
 
     /// The step a settled result moves to, what the blocked run waits for when a route back is
     /// over its limit, how the move takes part in a route back, and the branch it took when it
-    /// took one that isn't a route back. A failure takes the failure transition, a step answering
+    /// took one that isn't a route back. A failure moves to `failed`, the failure target, a step answering
     /// an active route back goes on to the next step asked or returns to the step that asked, and
     /// otherwise the first chosen branch or success applies. A chosen route back goes first to the
     /// earliest step asked in workflow order.
@@ -155,11 +160,10 @@ impl Run {
         &self,
         step: &'a Step,
         id: &str,
-        failed: bool,
+        failed: Option<&str>,
         bytes: &[u8],
     ) -> (String, Option<String>, Option<Route>, Option<&'a Branch>) {
-        if failed {
-            let next = step.transitions.failure.as_deref().unwrap_or(BLOCKED);
+        if let Some(next) = failed {
             return (beside(id, next), None, None, None);
         }
         if let Some(caller) = self.called_by(id) {

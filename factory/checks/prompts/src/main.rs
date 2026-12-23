@@ -10,7 +10,9 @@
 //!   status 0 prints ``step `ID` output passed its checks``. Exit status 1 prints one
 //!   `ID: CODE: DETAIL` line per defect on standard error. Exit status 3 prints the same lines
 //!   when a build's only defects come from an empty scenario list for committed work, as
-//!   described under contract 10. Exit status 2 is a usage or file error.
+//!   described under contract 10, and exit status 4 when a test-client-view output's only
+//!   defects are about its own output, as described under contract 35. Exit status 2 is a usage
+//!   or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 38` to every step, and the version-update
@@ -222,6 +224,11 @@
 //!   `scenario-failed` finding quotes the error the report's case recorded: on one line, with
 //!   words that look like credentials redacted, and cut at 400 characters.
 //!
+//!   From contract 35, a test-client-view output whose every defect is `client-report-uncited`,
+//!   `client-runner-mismatch`, `client-unpinned` or `gap-unfounded` exits 4, so the workflow
+//!   returns it to test-client-view rather than to expose-controls. `client-runner-mismatch`
+//!   names the packages a scenario's runner reports when none is the case's client.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -420,8 +427,9 @@ pub(crate) const ROUTING: u8 = 22;
 /// suite and pack those client tests run before the run step starts, contract 33 exempts from the
 /// client-run rule a scope client that the controls list in `unserved` because the official package
 /// serves none of its operations, contract 34 has a failed client case record its error and brings
-/// that error to the repair, and contract 38 fails a build that reads the process environment or
-/// holds a credential constant.
+/// that error to the repair, contract 35 returns a client test that fails only on its own output to
+/// the client test, and contract 38 fails a build that reads the process environment or holds a
+/// credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
@@ -1240,7 +1248,7 @@ fn coverage_matrix(
         contract >= 16,
     );
     if !unregistered.is_empty() {
-        return Ok(report("write-service-docs", unregistered, ""));
+        return Ok(report("write-service-docs", unregistered, "", false));
     }
     io::stdout()
         .lock()
@@ -1312,14 +1320,14 @@ fn register_service(scope: &Path, crates: &Path) -> Result<ExitCode, String> {
                 .map_err(|error| format!("cannot write the output: {error}"))?;
             Ok(ExitCode::SUCCESS)
         }
-        Err(refused) => Ok(report("register-service", refused, "")),
+        Err(refused) => Ok(report("register-service", refused, "", false)),
     }
 }
 
 /// Prints each distinct defect as `step: code: detail`, or `passed`, and returns the exit status:
 /// 3 when a `scenarios-unlisted` defect says that only the list describing committed work is
-/// missing, otherwise 1.
-fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
+/// missing, 4 when `own` says every defect is about the step's own output, otherwise 1.
+fn report(step: &str, defects: Vec<Defect>, passed: &str, own: bool) -> ExitCode {
     if defects.is_empty() {
         let _ = writeln!(io::stdout().lock(), "{passed}");
         return ExitCode::SUCCESS;
@@ -1336,6 +1344,8 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
     }
     if unlisted {
         ExitCode::from(3)
+    } else if own {
+        ExitCode::from(4)
     } else {
         ExitCode::FAILURE
     }
@@ -1357,10 +1367,12 @@ fn main() -> ExitCode {
                     skipped(&step, contract);
                 }
                 let kind = if draft { "draft" } else { "output" };
+                let own = official::own_output(&step, contract, &defects);
                 report(
                     &step,
                     defects,
                     &format!("step `{step}` {kind} passed its checks"),
+                    own,
                 )
             },
         ),
@@ -1389,7 +1401,7 @@ fn main() -> ExitCode {
         Mode::XtaskCoverage { flag } => operations::coverage(flag.as_deref()),
         Mode::ServiceLinks { dir } => docs::service_links(&dir).map(|defects| {
             let passed = format!("every link in {} resolves", dir.display());
-            report("service-links", defects, &passed)
+            report("service-links", defects, &passed, false)
         }),
     });
     result.unwrap_or_else(|error| {
