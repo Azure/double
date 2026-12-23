@@ -8,7 +8,8 @@
 //! - As `podman`, it keeps each container's record in a state folder, as Podman 5.8 shows it:
 //!   a path the image declares as a volume gets an anonymous volume, which the state folder
 //!   keeps until it's removed, unless the run gives that path a mount of its own; a
-//!   `--mount type=tmpfs` mount appears in the record's `HostConfig.Tmpfs` and not in `Mounts`;
+//!   `--mount type=tmpfs` mount appears in the record's `HostConfig.Tmpfs` and not in `Mounts`,
+//!   at its destination cleaned as Podman cleans it, and a second mount there is refused;
 //!   and `-v` or `--volume` mounts appear in `Mounts`. `STAND_IN_ADD` adds one more mount to the
 //!   product's record, as an engine configured to add it would. Each runner reports
 //!   `product-answers` passed, or failed against the control product.
@@ -38,6 +39,8 @@ use serde_json::{Value, json};
 const IMAGE: &str = "mcr.microsoft.com/azurelinux/base/python@sha256:8c6133f05d3247d5a6ae893737dc5a442c56c8315d5e6bdc2a05882696ef7545";
 /// A product image that declares `VOLUME /data`, as the pinned Azurite image does.
 const VOLUME_IMAGE: &str = "localhost/acceptance-volume-fixture";
+/// A product image that declares the same volume spelled `/data/`, as a Containerfile may.
+const TRAILING_IMAGE: &str = "localhost/acceptance-trailing-volume-fixture";
 /// The tools program, as the tools image holds it.
 const TOOLS: &str = "/usr/local/bin/acceptance-tools";
 /// The capabilities Podman's defaults give a container.
@@ -59,6 +62,10 @@ const TESTS: &[harness::Test] = &[
     (
         "a_declared_volume_gets_scratch_space_and_leaves_no_volume",
         a_declared_volume_gets_scratch_space_and_leaves_no_volume,
+    ),
+    (
+        "a_declared_path_gets_scratch_space_at_its_clean_form",
+        a_declared_path_gets_scratch_space_at_its_clean_form,
     ),
     (
         "a_host_path_mount_is_still_refused",
@@ -124,11 +131,28 @@ fn reference(id: &str) -> String {
 
 /// The volumes an image declares, as `.Config.Volumes` shows them.
 fn declared(reference: &str) -> Value {
-    if reference == VOLUME_IMAGE {
-        json!({"/data": {}})
-    } else {
-        Value::Null
+    match reference {
+        VOLUME_IMAGE => json!({"/data": {}}),
+        TRAILING_IMAGE => json!({"/data/": {}}),
+        _ => Value::Null,
     }
+}
+
+/// `path` as Podman cleans a mount's destination and an image's volume path, with Go's
+/// `path.Clean`: repeated slashes collapse, `.` goes, `..` removes the name before it, and no
+/// trailing slash remains.
+fn clean(path: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                names.pop();
+            }
+            name => names.push(name),
+        }
+    }
+    format!("/{}", names.join("/"))
 }
 
 /// The stand-in `podman`.
@@ -213,10 +237,11 @@ fn run(args: &[&str]) -> ExitCode {
                 else {
                     return refuse(&format!("no mount {options}"));
                 };
-                tmpfs.insert(
-                    destination.to_owned(),
-                    json!("rprivate,nosuid,nodev,tmpcopyup"),
-                );
+                let destination = clean(destination);
+                if tmpfs.contains_key(&destination) {
+                    return refuse(&format!("duplicate mount destination {destination}"));
+                }
+                tmpfs.insert(destination, json!("rprivate,nosuid,nodev,tmpcopyup"));
             }
             "-v" | "--volume" => {
                 let spec = rest.next().unwrap_or_default();
@@ -239,7 +264,7 @@ fn run(args: &[&str]) -> ExitCode {
     let paths: Vec<String> = declared
         .as_object()
         .into_iter()
-        .flat_map(|paths| paths.keys().cloned())
+        .flat_map(|paths| paths.keys().map(|path| clean(path)))
         .filter(|path| !covered(path))
         .collect();
     for path in paths {
@@ -498,6 +523,19 @@ fn a_declared_volume_gets_scratch_space_and_leaves_no_volume() {
         "the control ran: {:#}",
         checked.report
     );
+    assert_eq!(folder.volumes(), Vec::<String>::new(), "no volume remains");
+}
+
+fn a_declared_path_gets_scratch_space_at_its_clean_form() {
+    // The product image declares /data/. Podman cleans the mount's destination and lists the
+    // mount at /data, so the check gives the path one mount there, accepts it, and leaves no
+    // volume behind.
+    let folder = Folder::new("clean");
+    let checked = folder.check(TRAILING_IMAGE, None);
+    assert_eq!(checked.status, Some(0), "{}", checked.stderr);
+    assert_eq!(checked.report["accepted"], true, "{:#}", checked.report);
+    assert_eq!(checked.report["reasons"], json!([]));
+    assert_eq!(product(&checked)["mounts"], json!(["/data"]));
     assert_eq!(folder.volumes(), Vec::<String>::new(), "no volume remains");
 }
 
