@@ -47,7 +47,7 @@ The plan is a JSON object with two arrays: `setup`, the variables a reader sets 
 
 What a demonstration does itself shows on the page, and the replay doesn't stop it: a command that prints text of its own, such as `echo`, or one that reads the replay's marker from the script's command line and prints lines that look like a later command's result.
 
-The report records `setup` as `{"commands", "status", "output"}`, with status 0 when the replay gave the demonstrations the setup's variables and `demonstrations` as one `{"command", "status", "output"}` for each plan command, with a `null` status for a command the container never reached. It records `product`, `images`, `run`, `engine`, `environment`, `inventory`, `destinations`, and `reasons` as an acceptance run does, and `replayed` in place of `accepted`. The check exits 0 when the replay ran inside the boundary with no reasons, whatever each command's status, 1 when it has reasons, and 2 when it couldn't run. The factory's `prompts` check, not this one, compares the page with the transcript.
+The report records `setup` as `{"commands", "status", "output"}`, with status 0 when the replay gave the demonstrations the setup's variables and `demonstrations` as one `{"command", "status", "output"}` for each plan command, with a `null` status for a command the container never reached. It records `product`, `images`, `run`, `engine`, `environment`, `inventory`, `destinations`, and `reasons` as an acceptance run does, and `replayed` in place of `accepted`. The check exits 0 when the replay ran inside the boundary with no reasons, whatever each command's status, 1 when the replay fails its checks, and 2 when the command cannot complete, including if it cannot release the engine slot. The factory's `prompts` check, not this one, compares the page with the transcript.
 
 ### Build image
 
@@ -154,7 +154,9 @@ accepted
 |---|---|
 | 0 | Every required scenario traced to its specification and passed, and the environment showed no problem. |
 | 1 | Not accepted. The report's `reasons` list each scenario that doesn't trace, each failed, skipped, missing, or errored scenario, each environment problem, and each required scenario without a recorded failure under control. |
-| 2 | The check couldn't run. The arguments, the suite file, or the specification pack are invalid, the harness couldn't start a run, or the report couldn't be written. Standard error names the problem. |
+| 2 | The command couldn't complete. For example, the inputs are invalid, the harness couldn't start a run, the report couldn't be written, or the engine slot couldn't be released. Standard error names the problem. |
+
+If releasing an engine slot fails after the check has a verdict, the report sets `accepted` (or `replayed`) to `false` and adds the release error to `reasons` without dropping any earlier reasons. The command exits 2 even if the check itself ran.
 
 When a required scenario doesn't trace, the check writes the report and stops before it starts a run, so there's no `Run ID` line:
 
