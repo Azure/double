@@ -1427,6 +1427,7 @@ pub(crate) fn controls_suite_must_be_a_repository_path_with_a_pack() {
     }
     let controls = fixture("expose-controls");
     fs::remove_file(tree.work().join(PACK)).unwrap();
-    check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[])
-        .names(&format!("expose-controls: pack-invalid: {PACK}: cannot read it: "));
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[]).names(&format!(
+        "expose-controls: pack-invalid: {PACK}: cannot read it: "
+    ));
 }
