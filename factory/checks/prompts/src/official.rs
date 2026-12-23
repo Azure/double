@@ -465,22 +465,44 @@ fn unserved<'v>(
     (listed, defects)
 }
 
-/// The plane a released client's operations are on: `control` for an Azure SDK management
-/// package, named `azure-mgmt-*` in Python, `@azure/arm-*` in JavaScript,
-/// `Azure.ResourceManager*` in .NET, `azure-resourcemanager-*` in Java and
-/// `.../sdk/resourcemanager/...` in Go, and `data` for every other package.
+/// The plane a released client's operations are on: `control` for a package the Azure SDK
+/// guidelines name as a management (Azure Resource Manager) library, and `data` for every other
+/// package. Select-scope records a client as its language, package and version only, so the
+/// package name is the record of its plane. Management packages are `azure-mgmt-*` in Python,
+/// `@azure/arm-*` in JavaScript, `Azure.ResourceManager` and `Azure.ResourceManager.*` in .NET,
+/// the `com.azure.resourcemanager` group or an `azure-resourcemanager` or
+/// `azure-resourcemanager-*` artifact, with or without its group, in Java, and a module under
+/// `/sdk/resourcemanager/` or a bare `arm*` module name in Go.
 fn client_plane(package: &str) -> &'static str {
-    let package = package.to_ascii_lowercase();
-    let management = [
-        "azure-mgmt-",
-        "@azure/arm-",
-        "azure.resourcemanager",
-        "azure-resourcemanager-",
-    ]
-    .iter()
-    .any(|prefix| package.starts_with(prefix))
-        || package.contains("/sdk/resourcemanager/");
+    let package = package.trim().to_ascii_lowercase();
+    let java = match package.split_once(':') {
+        Some((group, artifact)) => group == "com.azure.resourcemanager" || java_management(artifact),
+        None => package == "com.azure.resourcemanager" || java_management(&package),
+    };
+    let management = package.starts_with("azure-mgmt-")
+        || package.starts_with("@azure/arm-")
+        || package == "azure.resourcemanager"
+        || package.starts_with("azure.resourcemanager.")
+        || java
+        || package.contains("/sdk/resourcemanager/")
+        || go_management(&package);
     if management { "control" } else { "data" }
+}
+
+/// Whether a bare Go module name is a management library: `arm` and the service, such as
+/// `armcosmos`.
+fn go_management(module: &str) -> bool {
+    module
+        .strip_prefix("arm")
+        .is_some_and(|service| {
+            !service.is_empty() && service.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+/// Whether a Maven artifact is a Java management library: `azure-resourcemanager`, the umbrella
+/// artifact, or `azure-resourcemanager-*` for one service.
+fn java_management(artifact: &str) -> bool {
+    artifact == "azure-resourcemanager" || artifact.starts_with("azure-resourcemanager-")
 }
 
 /// The operations select-package marks unsupported. The official implementation doesn't serve
