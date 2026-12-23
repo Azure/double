@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces, in registry order followed by the platform management operations.
-const DECLARED: [(&str, &str, &str); 41] = [
+const DECLARED: [(&str, &str, &str); 42] = [
     ("POST", "/api/management/tenants", "tenant import"),
     ("GET", "/api/management/tenants", "tenant list"),
     ("GET", "/api/management/tenants/{tenant}", "tenant show"),
@@ -78,6 +78,11 @@ const DECLARED: [(&str, &str, &str); 41] = [
         "POST",
         "/api/management/devops/tasks/{organization}",
         "devops task install",
+    ),
+    (
+        "POST",
+        "/api/management/devops/pipelines/{organization}/{projectId}",
+        "devops pipeline create",
     ),
     (
         "PUT",
