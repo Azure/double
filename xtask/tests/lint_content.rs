@@ -484,6 +484,45 @@ fn the_full_check_reports_a_listed_script_that_git_does_not_track() {
 }
 
 #[test]
+fn the_full_check_reports_a_generated_page_that_differs_from_its_sources() {
+    let scratch = Scratch::new("generated-page");
+    let cases = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/acceptance/client-endpoints/cases.json"),
+    )
+    .expect("cases.json is readable");
+    scratch.stage("tests/acceptance/client-endpoints/cases.json", &cases);
+    scratch.stage("docs/client-endpoints.md", "# Client endpoint probes\n");
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("error: docs/client-endpoints.md:1: The page differs from what its sources give. Run `cargo xtask pages` and commit the result."),
+        "{out}"
+    );
+    // The staged check doesn't see every source, so it leaves the page out.
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+    assert!(staged.status.success(), "{}", text(&staged));
+
+    // A page whose sources are gone can't be generated, which the check reports with the reason.
+    scratch.git([
+        "rm",
+        "-f",
+        "--quiet",
+        "tests/acceptance/client-endpoints/cases.json",
+    ]);
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains(
+            "error: docs/client-endpoints.md:1: The page can't be generated from its sources: "
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn documentation_fails_on_an_avoided_word_or_an_em_dash() {
     let scratch = Scratch::new("avoided");
     scratch.stage(

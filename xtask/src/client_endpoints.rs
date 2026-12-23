@@ -8,6 +8,7 @@
 //! compares what the suites report with `cases.json`.
 
 mod guard;
+mod page;
 mod report;
 
 use std::collections::hash_map::RandomState;
@@ -23,6 +24,7 @@ use std::thread;
 use std::time::Duration;
 
 use guard::Guard;
+pub(crate) use page::PAGE;
 use report::{Cases, Fixtures, Reports};
 
 use crate::moment::Moment;

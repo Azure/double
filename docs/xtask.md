@@ -504,6 +504,8 @@ The layout rules keep the workspace quick to build and test as crates and tests 
 
 The cloud name rule keeps the public cloud's hosts out of product code. Each of a cloud's names comes from the cloud profile that Azure Double runs under, which [azure-double-cloud](../crates/azure-double-cloud/src/lib.rs) defines, so a host written into the code would stay the public cloud's under [Azure Double's own cloud](start-azure-double.md#choose-the-addressing). The rule reads every tracked Rust file under a crate's `src` folder, except that crate's files. It reads the file as Rust tokens and reports each literal, such as a string, that holds a public cloud host or a name under one, in any letter case. The hosts come from the public profile: the host of each Resource Manager audience, Microsoft Graph's host, Key Vault's host, the v1.0 issuer host, and the instance discovery host, `management.core.windows.net`, `management.azure.com`, `graph.microsoft.com`, `vault.azure.net`, `sts.windows.net`, and `login.microsoftonline.com`. A name with more labels after the host, such as `management.azure.com.example`, or a longer label before it, such as `my-graph.microsoft.com`, doesn't name it. The rule skips doc comments, each item under `#[cfg(test)]`, and each module file that a `#[cfg(test)] mod <name>;` declaration names, with the files under that module's folder. Test code may name public hosts to check how Azure Double handles them. The rule finds a test module's file from the file that declares it, which the staged check may not see, so only the full check runs this rule. It doesn't check names under `.localhost`. The rule is in [xtask/src/content/cloud_names.rs](../xtask/src/content/cloud_names.rs).
 
+The generated page rule reports each page that [cargo xtask pages](#cargo-xtask-pages) writes when the page differs from what its sources give. Only the full check runs it, because a page's sources lie across the repository.
+
 The test owner rule checks that each file under `crates/azure-double/tests/` has exactly one owner, and only the full check runs it. A service build may change only its service's `paths` in the [service registry](services/services.yaml) and the registry's top-level `shared` list, so a test file that no entry matches fails the build that must change it with `path-not-owned`. The rule reads the registry, and reports each tracked file under that folder that neither a service's `paths` nor `shared` matches, or that more than one of them matches. The finding names the file and, for a file with several owners, each owner, with `shared` for the list. A repository without the registry has no owners to check. The rule is in [xtask/src/content/owners.rs](../xtask/src/content/owners.rs).
 
 In this run, a staged page doesn't end with a newline, so the staged check fails:
@@ -619,6 +621,28 @@ exit 1
 ```
 
 `--merge <directory> --merge <directory>` doesn't rebuild Azure Double or run Podman. It combines the files that the release workflow's two build jobs built and checked, one directory for each static target that `release.rs` lists, `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and takes no `--target`. Each directory holds one static build: its installer, its archive, `SHA256SUMS`, and optionally its container image, and nothing else. `SHA256SUMS` lists every other file in the directory, as [cargo xtask artifact-check](#cargo-xtask-artifact-check) reads it, and the files must have the checksums it lists, so the release holds the bytes that each build's own check passed. No file may be in both directories. The files together must be this version's release, with the installer and archive of each static target, and may hold each target's container image. They must pass the file checks that [cargo xtask artifact-check](#cargo-xtask-artifact-check) runs before it starts a container. `SHA256SUMS` and every file must be regular files, so the task refuses symbolic links and other special files. The output directory must be new or empty, and outside the input directories, so the merge never changes the files it reads, even when an output file would be a hard link to an input. The task refuses an output directory whose missing part holds `..`. Pass `--out-dir` when an input is `target/package`. The task writes the files unchanged into the output directory, with one `SHA256SUMS` that lists them in the order the build jobs write them: each target's installer, archive, and image. Each line is the line of that file in its directory's `SHA256SUMS`.
+
+## cargo xtask pages
+
+This task writes each documentation page that Azure Double generates from its sources, so the page shows what its sources hold. The pages are in `PAGES` in [xtask/src/pages.rs](../xtask/src/pages.rs). [Client endpoint probes](client-endpoints.md) comes from [cases.json](../tests/acceptance/client-endpoints/cases.json), which gives each results row its client package and outcomes and the text its client versions, and from [xtask/src/client_endpoints/page.rs](../xtask/src/client_endpoints/page.rs), which holds the rest of the page's text and rows. To change a generated page, change its sources, run the task, and commit the page with them. The task takes the workspace root as an optional argument, which the [pages tests](../xtask/tests/pages.rs) use to run it on a small workspace. It prints one line for each page, `Wrote <page>.` when it changed the page and `<page> is current.` otherwise:
+
+```console
+$ cargo xtask pages
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.81s
+     Running `target/debug/xtask pages`
+docs/client-endpoints.md is current.
+```
+
+`--check` writes nothing and fails on a page that differs from what its sources give, or whose sources it can't render, such as a probe in `cases.json` that no results row shows, naming each such page; otherwise it prints `The generated pages are current.` [cargo xtask lint-content](#cargo-xtask-lint-content) runs the same check. It is a content rule, so the `content` step of [cargo xtask ci](#cargo-xtask-ci) and [cargo xtask lint](#cargo-xtask-lint) run it without a step of their own. The finding names the page and the command:
+
+```console
+$ cargo xtask lint-content
+...
+error: docs/client-endpoints.md:1: The page differs from what its sources give. Run `cargo xtask pages` and commit the result.
+The tracked files break the content rules in 1 place.
+$ echo "exit $?"
+exit 1
+```
 
 ## cargo xtask portal-assets
 
