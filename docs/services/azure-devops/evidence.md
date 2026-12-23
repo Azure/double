@@ -44,6 +44,8 @@ The [portal suite][portal-suite] runs a fictional package through the released [
 | Scope navigation and project or repository lookup to the active view | Tested: SDK 5.0.0 gets local route IDs, query parameters, and context. Matching live Azure route IDs is out of scope. | [`IPageRoute`][page-route], [SDK 5.0.0][extension-sdk] |
 | Serve nested addressable assets | Tested with SDK 5.0.0 and HTTP: bundled script and CSS load; CSS, SVG, and WOFF2 responses preserve MIME type and bytes; undeclared or cross-organization files return `404`. The suite does not render packaged fonts. | [VSIX manifest files][manifest-files] |
 | Issue separate read and write markers | Tested: SDK 5.0.0 receives the read marker, and HTTP accepts a PR read and refuses a thread write with it. Request Review 0.1.1 exercises the existing write marker. Real authorization is out of scope. | [Azure DevOps scopes][scopes], [local marker contract](extensions.md#supported-local-packages) |
+| Toggle a declared project feature and apply its constraint | Tested: the local CLI updates the feature, the portal reads the result in a PR, and gated controls remain absent in another project. An unsupported override returns `400` without installing the package. | [Feature constraint and override examples][feature-sample], [local feature operation](operations.md#local-extension-hosting) |
+| Call a registered PR action and display a message | Tested: SDK 5.0.0 invokes `execute`, displays a title and message, restores focus on Escape even while the action is pending, and removes the iframe when it finishes. Confirmations, callbacks, and the sample's browser `alert` are unsupported. | [Registered PR action][action-sample], [message dialog options][dialog-options] |
 
 [portal-suite]: ../../../portal/tests/management/devops.test.mjs
 [extension-sdk]: https://www.npmjs.com/package/azure-devops-extension-sdk/v/5.0.0
@@ -53,6 +55,9 @@ The [portal suite][portal-suite] runs a fictional package through the released [
 [page-route]: https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/ipageroute
 [manifest-files]: https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops#files
 [scopes]: https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/oauth?view=azure-devops#scopes
+[feature-sample]: https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Examples/Feature/Feature.json
+[action-sample]: https://github.com/microsoft/azure-devops-extension-sample/blob/a2dc4806055e3ea08fab8402da64b48a4e8a8a60/src/Samples/pull-request-action-menu/pull-request-action-menu.json
+[dialog-options]: https://learn.microsoft.com/en-us/javascript/api/azure-devops-extension-api/imessagedialogoptions
 
 ## What the dependencies do
 

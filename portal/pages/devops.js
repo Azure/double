@@ -48,20 +48,20 @@ function contextForm() {
   h("button", { type: "submit", className: "primary" }, "Open pull request"));
 }
 
-function extensionFrame(extension) {
+function extensionFrame(extension, hidden = false) {
   return h("iframe", {
-    title: extension.displayName, className: "devops-extension",
+    hidden, title: extension.displayName, className: "devops-extension",
     sandbox: "allow-scripts allow-same-origin", referrerpolicy: "no-referrer",
     allow: "camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'",
   });
 }
 
-function host(frame, extension, contribution, data, { loaded, failed }) {
+function host(frame, extension, contribution, data, { loaded, failed, showMessage }) {
   const frameOrigin = new URL(contribution.uri).origin;
   if (frameOrigin === location.origin) throw new Error("Extension assets must use the separate DevOps listener, not the management portal's origin.");
   const channel = channelManager.addChannel(frame.contentWindow, frameOrigin);
   const registry = channel.getObjectRegistry();
-  const hasPullRequest = contribution.kind === "tab";
+  const hasPullRequest = contribution.kind === "tab" || contribution.kind === "action";
   const repository = contribution.kind === "settings" ? null : data.pullRequest.repository;
   const route = hasPullRequest ? "pull-request" : repository ? "repos" : "project-settings";
   const initialConfig = {
@@ -118,6 +118,14 @@ function host(frame, extension, contribution, data, { loaded, failed }) {
       };
       if (id === "ms.vss-tfs-web.tfs-page-data-service") return { getProject: () => data.project };
       if (id === "ms.vss-code-web.vc-repository-service") return { getCurrentGitRepository: () => repository };
+      if (id === "ms.vss-features.host-page-layout-service") return {
+        openMessageDialog(text, options) {
+          if (options && Object.keys(options).some((key) => key !== "title")) {
+            throw new Error("Only a title is supported for local message dialogs.");
+          }
+          showMessage(String(text), String(options?.title ?? extension.displayName));
+        },
+      };
       throw new Error(`Unsupported local extension host service: ${id}`);
     },
   });
@@ -130,8 +138,29 @@ function pullRequest(data, status, contextPath) {
   const content = h("div", { className: "devops-tab-content", id: "devops-tab-panel", role: "tabpanel", "aria-labelledby": "devops-overview" });
   const tabs = h("div", { className: "actions", role: "tablist", "aria-label": "Pull request tabs" });
   const hubs = h("div", { className: "actions", role: "group", "aria-label": "Local hubs", hidden: true });
+  const actions = h("div", { className: "actions", role: "group", "aria-label": "Pull request actions", hidden: true });
+  const features = h("fieldset", { hidden: true }, h("legend", {}, "Project extension features"));
+  const dialogTitle = h("h2", { id: "devops-message-title" });
+  const dialogText = h("p");
+  const dialog = h("dialog", { "aria-labelledby": dialogTitle.id },
+    dialogTitle, dialogText, h("form", { method: "dialog" }, h("button", {}, "Close")));
   let active;
   let viewChannel;
+  let running;
+  let messageTrigger;
+  dialog.addEventListener("close", () => {
+    messageTrigger?.focus();
+    messageTrigger = undefined;
+  });
+
+  function showMessage(text, title, trigger = document.activeElement) {
+    dialogTitle.textContent = title;
+    dialogText.textContent = text;
+    if (!dialog.open) {
+      messageTrigger = trigger;
+      dialog.showModal();
+    }
+  }
 
   function select(button) {
     if (viewChannel) channelManager.removeChannel(viewChannel);
@@ -164,13 +193,73 @@ function pullRequest(data, status, contextPath) {
   }
   tabs.append(overview);
   active = overview;
+  async function runAction(button, extension, contribution) {
+    if (running) return;
+    const frame = extensionFrame(extension, true);
+    const ready = Promise.withResolvers();
+    const deadline = Promise.withResolvers();
+    running = { button, cancel: () => deadline.reject(new Error("The project feature was disabled.")) };
+    button.setAttribute("aria-disabled", "true");
+    const timer = setTimeout(() => deadline.reject(new Error("The local extension action timed out.")), 15000);
+    let channel;
+    content.after(frame);
+    try {
+      channel = host(frame, extension, contribution, data, {
+        loaded: () => ready.resolve(), failed: ready.reject,
+        showMessage: (text, title) => showMessage(text, title, button),
+      });
+      await Promise.race([deadline.promise, (async () => {
+        await ready.promise;
+        const action = await channel.getRemoteObjectProxy(contribution.objectId);
+        await action.execute({ pullRequestId: pr.pullRequestId, repositoryId: pr.repository.id });
+      })()]);
+      message(status, `${contribution.name} finished locally.`);
+    } catch (error) {
+      message(status, error.message ?? String(error), true);
+    } finally {
+      clearTimeout(timer);
+      if (channel) channelManager.removeChannel(channel);
+      frame.remove();
+      running = undefined;
+      button.removeAttribute("aria-disabled");
+    }
+  }
+
   function addExtension(extension) {
+    const enabled = new Map(extension.contributions.filter((item) => item.kind === "feature")
+      .map((item) => [item.id, item.enabled ?? false]));
+    const controls = [];
     for (const item of extension.contributions) {
+      if (item.kind === "feature") {
+        const checkbox = h("input", { type: "checkbox", checked: enabled.get(item.id), onchange: async () => {
+          checkbox.disabled = true;
+          const [organization, publisher, id, project, feature] = [data.organization, extension.publisherId, extension.extensionId,
+            data.project.id, item.id].map(encodeURIComponent);
+          try {
+            const result = await send("PUT", `${PREFIX}/devops/extensions/${organization}/${publisher}/${id}/projects/${project}/features/${feature}`,
+              { enabled: checkbox.checked });
+            enabled.set(item.id, result.enabled);
+            refresh();
+            message(status, `${item.name} ${result.enabled ? "enabled" : "disabled"} for this project.`);
+          } catch (error) {
+            checkbox.checked = enabled.get(item.id);
+            message(status, error.message, true);
+          } finally {
+            checkbox.disabled = false;
+          }
+        } });
+        features.append(h("div", {}, h("label", {}, checkbox, ` ${item.name}`)));
+        features.hidden = false;
+        continue;
+      }
       const isTab = item.kind === "tab";
+      const isAction = item.kind === "action";
       const button = h("button", { type: "button", id: uid("devops-contribution"),
-        ...(isTab ? { role: "tab", tabIndex: -1, "aria-selected": "false" } : { "aria-pressed": "false" }),
-        "aria-controls": content.id,
+        ...(isTab ? { role: "tab", tabIndex: -1, "aria-selected": "false" }
+          : !isAction ? { "aria-pressed": "false" } : {}),
+        "aria-controls": isAction ? undefined : content.id,
         onclick() {
+          if (isAction) return runAction(button, extension, item);
           select(button);
           message(status, `Loading ${item.name}...`);
           const frame = extensionFrame(extension);
@@ -178,19 +267,29 @@ function pullRequest(data, status, contextPath) {
           try {
             viewChannel = host(frame, extension, item, data, {
               loaded: () => message(status, `${extension.displayName} is running locally. No email is sent.`),
-              failed: (error) => message(status, error.message, true),
+              failed: (error) => message(status, error.message, true), showMessage,
             });
           } catch (error) {
             message(status, error.message, true);
           }
         },
       }, item.name);
-      (isTab ? tabs : hubs).append(button);
-      if (!isTab) hubs.hidden = false;
+      (isTab ? tabs : isAction ? actions : hubs).append(button);
+      controls.push([item, button]);
     }
+    function refresh() {
+      for (const [item, button] of controls) {
+        button.hidden = Boolean(item.featureId && !enabled.get(item.featureId));
+        if (!button.hidden) continue;
+        if (active === button) overview.click();
+        if (running?.button === button) running.cancel();
+      }
+      for (const group of [hubs, actions]) group.hidden = [...group.children].every((button) => button.hidden);
+    }
+    refresh();
   }
   tabs.addEventListener("keydown", (event) => {
-    const list = [...tabs.children];
+    const list = [...tabs.children].filter((tab) => !tab.hidden);
     const index = list.indexOf(document.activeElement);
     if (index < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
@@ -206,7 +305,7 @@ function pullRequest(data, status, contextPath) {
       h("p", { className: "hint" }, `${data.organization} / ${data.project.name} / ${pr.repository.name}`),
       h("h2", { id: "devops-pr-title" }, `${pr.title} - #${pr.pullRequestId}`),
       h("p", { className: "hint" }, `${pr.status} - ${pr.sourceRefName.replace("refs/heads/", "")} -> ${pr.targetRefName.replace("refs/heads/", "")}`),
-      hubs, tabs, content),
+      features, hubs, actions, tabs, content, dialog),
     addExtension,
   };
 }
