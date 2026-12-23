@@ -62,7 +62,7 @@ pub(crate) const CLIENT_RUN: &str = "57";
 
 /// The contract from which expose-controls parses the acceptance suite it names and checks the
 /// specification pack that suite cites.
-pub(crate) const SUITE_CHECKED: &str = "32";
+pub(crate) const SUITE_CHECKED: &str = "58";
 
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
