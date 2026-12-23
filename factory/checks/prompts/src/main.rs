@@ -230,7 +230,8 @@
 //!   A scenario whose runner reports no client the scope pins at its version fails
 //!   `client-run-unpinned`, which only another client run corrects. At every contract,
 //!   `client-runner-mismatch` names the packages a scenario's runner reports when none is the
-//!   case's client.
+//!   case's client, and a `client-report-uncited` citation built from the report's own `run`,
+//!   the acceptance run's ID, says so.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names

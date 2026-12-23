@@ -944,12 +944,13 @@ fn uncited(id: &str, path: &str, kept: Option<&str>, acceptance: &str) -> Defect
     } else {
         String::new()
     };
+    let kept = kept.map_or_else(
+        || format!("runs/<run>/{}", crate::run::CLIENT_REPORT),
+        str::to_owned,
+    );
     defect(
         "client-report-uncited",
-        format!(
-            "{id}: {path} isn't the report run-client-tests kept, {}{hint}",
-            kept.unwrap_or("runs/<run>/client-view/client-tests.json")
-        ),
+        format!("{id}: {path} isn't the report run-client-tests kept, {kept}{hint}"),
     )
 }
 
