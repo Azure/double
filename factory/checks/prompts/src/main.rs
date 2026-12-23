@@ -129,8 +129,9 @@
 //!
 //!   From contract 17, build-the-fake lists a listener for each protocol other than HTTP that an
 //!   implemented scenario speaks, and names the runner for each scenario over a mounted file
-//!   system or a block device. A run that started under contract 16 or earlier is not asked for
-//!   them.
+//!   system or a block device. A protocol whose every operation the service answers sets
+//!   `served_in` needs no listener. A run that started under contract 16 or earlier is not asked
+//!   for them.
 //!
 //!   From contract 18, build-the-fake fails `commit-trailers-split` for each non-merge commit
 //!   from `base` to `commit` whose message names a co-author in a `Co-authored-by` line that

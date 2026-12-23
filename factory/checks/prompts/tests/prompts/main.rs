@@ -697,6 +697,14 @@ const TESTS: &[harness::Test] = &[
         protocols::protocol_crate_follows_every_scope_contract,
     ),
     (
+        "protocol_served_outside_the_server_needs_no_crate",
+        protocols::protocol_served_outside_the_server_needs_no_crate,
+    ),
+    (
+        "protocol_served_outside_the_server_needs_no_listener",
+        protocols::protocol_served_outside_the_server_needs_no_listener,
+    ),
+    (
         "protocol_crate_report_matches_the_commit",
         protocols::protocol_crate_report_matches_the_commit,
     ),
