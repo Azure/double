@@ -411,11 +411,11 @@ pub(crate) const ROUTING: u8 = 22;
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28 routes a scope client that
 /// sends no requests from discovery back to scope, contract 31 runs the official integration's
-/// client tests in a runner step whose report the client test classifies, and contract 32 checks
-/// the suite and pack those client tests run before the run step starts, contract 33 lets a scope
-/// client the official package serves none of the operations of go without a scenario, listed in
-/// the controls' `unserved`, and contract 38 fails a build that reads the process environment or
-/// holds a credential constant.
+/// client tests in a runner step whose report the client test classifies, contract 32 checks the
+/// suite and pack those client tests run before the run step starts, contract 33 exempts from the
+/// client-run rule a scope client that the controls list in `unserved` because the official package
+/// serves none of its operations, and contract 38 fails a build that reads the process environment
+/// or holds a credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.

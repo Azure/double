@@ -20,7 +20,7 @@
       "$ref": "common.schema.json#/$defs/text"
     },
     "unserved": {
-      "description": "From contract 33, each released client of the scope whose every operation select-package marks unsupported, exactly as select-scope lists it, with the scope operations it sends. The run-client-tests check needs no scenario such a client ran; the double serves those operations.",
+      "description": "From contract 33, each released client of the scope whose every operation select-package marks unsupported, exactly as select-scope lists it, with the scope operations it sends: every scope operation on the client's plane, which is `control` for an Azure SDK management package and `data` for any other. The run-client-tests check needs no scenario such a client ran. Under `both`, the double serves those operations; under `official`, no double is built and the client stays a gap.",
       "type": "array",
       "items": {
         "type": "object",

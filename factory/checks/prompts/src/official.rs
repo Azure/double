@@ -35,8 +35,8 @@ pub(crate) const CLIENT_RUN: u8 = 31;
 pub(crate) const SUITE_CHECKED: u8 = 32;
 
 /// The step contract from which expose-controls lists in `unserved` each scope client whose
-/// operations select-package marks all unsupported, and run-client-tests needs no scenario that
-/// client ran.
+/// plane's scope operations select-package marks all unsupported, and run-client-tests needs no
+/// scenario that client ran.
 pub(crate) const UNSERVED: u8 = 33;
 
 /// A Microsoft page that states a limitation of an official implementation.
@@ -392,11 +392,12 @@ fn suite_checked(suite: &str) -> Result<(), Defect> {
         .map_err(|why| defect("pack-invalid", format!("{shown}: {why}")))
 }
 
-/// The scope clients `controls` lists in `unserved`, by package and version, whose operations are
-/// all scope operations select-package marks unsupported, and a defect for each entry that isn't:
-/// a client the scope doesn't pin, or an operation that isn't the scope's or that the package
-/// serves. The scope maps no client to the operations it sends, so the entry names them, and only
-/// a client the package serves none of them for is left without a scenario it ran.
+/// The scope clients `controls` lists in `unserved`, by package and version, that select-package
+/// serves none of their plane's operations for, and a defect for each entry that isn't: a client
+/// the scope doesn't pin, an operation that isn't one of the scope's on the client's plane, or one
+/// of those operations that the entry leaves out or that the package serves. The scope maps no
+/// client to the operations it sends, so a client is held to every scope operation on its plane,
+/// which its package name gives under the Azure SDK naming rules.
 fn unserved<'v>(
     controls: &'v Value,
     scope: &Value,
@@ -417,12 +418,35 @@ fn unserved<'v>(
                 format!("{shown}: isn't a released client of the scope"),
             ));
         }
-        for operation in entry["operations"].as_array().into_iter().flatten() {
-            let name = operation.as_str().unwrap_or_default();
+        let plane = client_plane(pinned.0);
+        let sent: BTreeSet<&str> = items(scope, "operations")
+            .iter()
+            .filter(|operation| operation["plane"] == plane)
+            .map(|operation| text(operation, "name"))
+            .collect();
+        let named: BTreeSet<&str> = entry["operations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if sent.is_empty() {
+            valid = false;
+            defects.push(defect(
+                "unserved-invalid",
+                format!("{shown}: the scope has no {plane}-plane operation for the client to send"),
+            ));
+        }
+        for name in named.union(&sent) {
             let why = if !operations.contains(name) {
-                "isn't an operation of the scope"
+                "isn't an operation of the scope".to_owned()
+            } else if !sent.contains(name) {
+                format!("isn't one of the scope's {plane}-plane operations, the ones the client sends")
             } else if !unsupported.contains(name) {
                 "select-package marks it supported, so the client needs a scenario it ran"
+                    .to_owned()
+            } else if !named.contains(name) {
+                format!("is one of the scope's {plane}-plane operations, so the entry lists it")
             } else {
                 continue;
             };
@@ -437,6 +461,19 @@ fn unserved<'v>(
         }
     }
     (listed, defects)
+}
+
+/// The plane a released client's operations are on: `control` for an Azure SDK management
+/// package, named `azure-mgmt-*` in Python, `@azure/arm-*` in JavaScript,
+/// `Azure.ResourceManager*` in .NET, `azure-resourcemanager-*` in Java and
+/// `.../sdk/resourcemanager/...` in Go, and `data` for every other package.
+fn client_plane(package: &str) -> &'static str {
+    let package = package.to_ascii_lowercase();
+    let management = ["azure-mgmt-", "@azure/arm-", "azure.resourcemanager", "azure-resourcemanager-"]
+        .iter()
+        .any(|prefix| package.starts_with(prefix))
+        || package.contains("/sdk/resourcemanager/");
+    if management { "control" } else { "data" }
 }
 
 /// The operations select-package marks unsupported. The official implementation doesn't serve
@@ -615,8 +652,8 @@ fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
 /// scenario at its version, as the scenario's `runner` observed it, and, in a run, it is the
 /// report the command kept in the run's `client-view` folder, which test-client-view cites.
 /// The suite's declared `clients` aren't evidence that a scenario ran with them. A client in
-/// `unserved`, whose operations the package serves none of, needs no scenario: the double
-/// serves it.
+/// `unserved`, whose operations the package serves none of, needs no scenario: under `both` the
+/// double serves those operations, and under `official` the client stays a gap.
 fn client_tests(
     output: &Value,
     scope: &Value,
