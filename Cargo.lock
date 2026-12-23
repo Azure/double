@@ -793,6 +793,7 @@ dependencies = [
  "factory-build-image",
  "factory-schemas",
  "pulldown-cmark",
+ "serde",
  "serde_json",
  "toml",
  "yaml-rust2",

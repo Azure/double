@@ -17,6 +17,8 @@ You are Rowan. This step gives the service's `azure-double` command group a docu
 6. Add tests for each command, and list every repository-relative file you added or changed in `files`.
 7. Add the acceptance suite the client tests run, as the [suite file](../../checks/acceptance/README.md#suite-file) describes: each released client `{input:select-scope}` lists, at its exact version, and the [specification pack](../../schemas/pack.schema.json) of scenarios that cover each operation the package supports, with each credential form the clients send. Record its path, relative to the repository and with no `..` part, in `suite`. The next step, `run-client-tests`, runs it against the image pinned by digest with no agent, and its check fails a report whose clients leave out a released client of the scope at its version.
 
+   {contract:32}This step's check reads `suite` and the specification pack it cites with the parsers the client tests run, so a suite or pack they would refuse fails here, before any client starts: `suite-invalid` names the suite and what it needs, such as a `version_command` for a client that declares `versions`, and `pack-invalid` names the pack and the position or case the pack validator refuses. Fix the file the finding names.
+
 When this step runs again after the client tests couldn't run or the client test failed, read that failure in the repair task and fix the integration or the suite it names. An official implementation's own limitation isn't a defect of the integration; leave it for the client test to report.
 
 ## Credentials
