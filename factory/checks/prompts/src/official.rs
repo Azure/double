@@ -763,7 +763,11 @@ fn case_errors(report: &Value) -> Vec<Defect> {
             continue;
         }
         let detail = text(scenario, "detail");
-        let words = detail.trim().trim_end_matches(':').split_whitespace().count();
+        let words = detail
+            .trim()
+            .trim_end_matches(':')
+            .split_whitespace()
+            .count();
         if words > 1 {
             continue;
         }
