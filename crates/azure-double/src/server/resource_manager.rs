@@ -3,7 +3,7 @@
 //! checks first, and its handler receives the admitted caller; any other route's handler receives
 //! the call as before.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use azure_double_provider::http::header::IF_MATCH;
@@ -36,6 +36,9 @@ pub(super) struct Dispatcher {
     pub(super) resources: Resources,
     /// Resource Manager's checks, when the Resource Manager service runs.
     pub(super) admission: Option<Arc<dyn Admission>>,
+    /// The dispatcher itself, which the Resource Manager of each call reaches without keeping it
+    /// alive.
+    pub(super) this: Weak<Dispatcher>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -58,7 +61,12 @@ impl Dispatcher {
         dispatched: Option<Principal>,
     ) -> Response {
         let gate = Gate::new(Arc::clone(&self.authorizer)).with_resources(self.resources.clone());
-        let call = Call::new(id, params, request, &self.origins, &gate).with_resource_manager(self);
+        let reach = Reach {
+            dispatcher: Weak::clone(&self.this),
+            thread: std::thread::current().id(),
+        };
+        let call = Call::new(id, params, request, &self.origins, &gate)
+            .with_resource_manager(Arc::new(reach));
         let Some(access) = provider.access(id) else {
             return provider.handle(&call);
         };
@@ -110,7 +118,9 @@ impl Dispatcher {
     }
 }
 
-impl ResourceManager for Dispatcher {
+impl Dispatcher {
+    /// Sends `dispatch` through the interceptors to the route on the Resource Manager host that
+    /// serves it, on the calling thread.
     fn dispatch(&self, dispatch: Dispatch<'_>) -> Response {
         let mut request = Request::builder()
             .method(dispatch.method.clone())
@@ -155,6 +165,31 @@ impl ResourceManager for Dispatcher {
             } => self.call(&*provider, id, &params, &request, Some(dispatch.principal)),
             Found::OtherMethods(methods) => respond::method_not_allowed(&methods),
             Found::Nothing => self.unrouted(Host::ResourceManager, request.method(), path),
+        }
+    }
+}
+
+/// Resource Manager as one provider call reaches it, from the thread its handler runs on.
+#[derive(Debug)]
+struct Reach {
+    dispatcher: Weak<Dispatcher>,
+    /// The thread the call's handler runs on.
+    thread: std::thread::ThreadId,
+}
+
+impl ResourceManager for Reach {
+    fn dispatch(&self, dispatch: Dispatch<'_>) -> Response {
+        match self.dispatcher.upgrade() {
+            Some(dispatcher) if std::thread::current().id() == self.thread => {
+                dispatcher.dispatch(dispatch)
+            }
+            _ => json(
+                StatusCode::NOT_IMPLEMENTED,
+                &value!({"error": {"code": "NotImplemented", "message": format!(
+                    "Azure Double dispatches {} {} only on the thread of the handler that asks.",
+                    dispatch.method, dispatch.path_and_query
+                )}}),
+            ),
         }
     }
 }

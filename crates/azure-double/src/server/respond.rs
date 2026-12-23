@@ -5,7 +5,7 @@
 //! answers it before any route does. A managed identity request missing its required header is
 //! refused before routing. Each answered request is recorded in the request log.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
@@ -54,7 +54,7 @@ impl Served {
         identity_header: Option<String>,
     ) -> Self {
         Self {
-            dispatcher: Arc::new(Dispatcher {
+            dispatcher: Arc::new_cyclic(|this| Dispatcher {
                 routes,
                 providers,
                 catalog,
@@ -62,6 +62,7 @@ impl Served {
                 authorizer: services.authorizer,
                 resources: services.resources,
                 admission: services.admission,
+                this: Weak::clone(this),
             }),
             requests: services.requests,
             clock: SystemClock::new(),

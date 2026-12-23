@@ -7,6 +7,7 @@ use std::convert::Infallible;
 use std::future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
@@ -175,6 +176,34 @@ pub(crate) fn run(
     cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
 ) -> Result<(), Failure> {
+    run_until(
+        listeners,
+        providers,
+        catalog,
+        services,
+        identity_header,
+        cloud,
+        ready,
+        future::pending(),
+    )
+}
+
+/// Runs the server as [`run`] does, and also stops it once `until` completes, as a test that runs
+/// a server in its own process stops it without a signal.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "run's arguments, and the stop request that replaces a signal"
+)]
+pub(crate) fn run_until(
+    listeners: Vec<Listener>,
+    providers: &[Arc<dyn Provider>],
+    catalog: Catalog,
+    services: Services,
+    identity_header: Option<String>,
+    cloud: CloudProfile,
+    ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
+    until: impl Future<Output = ()>,
+) -> Result<(), Failure> {
     let runtime = runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -187,6 +216,7 @@ pub(crate) fn run(
         identity_header,
         cloud,
         ready,
+        until,
     ));
     // Provider calls run on the blocking pool, and dropping the runtime would wait for each one
     // still running, however long it takes.
@@ -233,14 +263,16 @@ struct Bound {
     tls: Option<TlsAcceptor>,
 }
 
-/// Waits for the next connection, checking listeners from `first` until a stop request arrives.
+/// Waits for the next connection, checking listeners from `first` until a stop request arrives or
+/// `until` completes.
 async fn accept(
     bound: &[Bound],
     stop: &mut Stop,
+    mut until: Pin<&mut impl Future<Output = ()>>,
     first: usize,
 ) -> Option<(usize, io::Result<(TcpStream, SocketAddr)>)> {
     future::poll_fn(|context| {
-        if stop.poll(context).is_ready() {
+        if stop.poll(context).is_ready() || until.as_mut().poll(context).is_ready() {
             return Poll::Ready(None);
         }
         for offset in 0..bound.len() {
@@ -254,6 +286,10 @@ async fn accept(
     .await
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "run's arguments, and the stop request that replaces a signal"
+)]
 async fn serve(
     listeners: Vec<Listener>,
     providers: &[Arc<dyn Provider>],
@@ -262,7 +298,9 @@ async fn serve(
     identity_header: Option<String>,
     cloud: CloudProfile,
     ready: impl FnOnce(&Origins, &[Vec<SocketAddr>]) -> io::Result<()>,
+    until: impl Future<Output = ()>,
 ) -> Result<(), Failure> {
+    let mut until = pin!(until);
     let roots = roots(&listeners);
     let certificates = certificates(&listeners);
     let mut bound = Vec::with_capacity(listeners.len());
@@ -328,7 +366,7 @@ async fn serve(
     // Each accept starts with a different listener, so a busy one can't starve the others.
     let mut first = 0;
     loop {
-        let Some((index, accepted)) = accept(&bound, &mut stop, first).await else {
+        let Some((index, accepted)) = accept(&bound, &mut stop, until.as_mut(), first).await else {
             break;
         };
         first = (first + 1) % bound.len();
