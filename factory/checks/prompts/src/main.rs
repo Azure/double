@@ -629,7 +629,7 @@ fn judge_routed<'v>(
     for asker in askers(contract) {
         judged.extend(scope::answered(output, input(asker), step, contract >= 7));
     }
-    judged.extend(scope::kept(output, input(step)));
+    judged.extend(answer_clients(step, output, workflow, contract, input));
     Ok(judged)
 }
 
@@ -706,10 +706,6 @@ fn check_step(
             defects.extend(judge_routed(
                 step, &schema, &output, workflow, contract, &input,
             )?);
-            for asker in askers(contract) {
-                defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
-            }
-            defects.extend(answer_clients(step, &output, workflow, contract, &input));
         }
         "write-and-validate-scenarios" => {
             defects.extend(write_scenarios(
