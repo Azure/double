@@ -1,13 +1,15 @@
-// The search box at the top of every page. It finds the services, resource types and resources
-// whose name or ID holds what a person types, with `azure-double resource search`, the command the
-// management API answers at `/search`, and shows them in groups, in the order the API ranks them.
+// The search box at the top of every page. It finds the services, resource types, resources,
+// resource groups, subscriptions, users, groups and applications whose name or ID holds what a
+// person types, with `azure-double resource search`, the command the management API answers at
+// `/search`, and shows them in groups, in the order the API ranks them. A directory object opens
+// in its tenant on the Directory page, and a resource group opens the subscription that holds it.
 // When search providers are installed, it then shows one group for each scope they answer, from
 // the extension registry's `runSearch`, which ranks and limits them the same way. The arrow keys
 // move through the results, Enter opens one, and Escape closes them, then clears the box.
 
 import { runSearch } from "../extensions/registry.js";
 import { PREFIX, count, h, send, uid } from "./api.js";
-import { serviceLink, typeLink } from "./links.js";
+import { directoryLink, serviceLink, typeLink } from "./links.js";
 
 // The most results each group shows, for the API's groups and the providers' alike.
 const LIMIT = 8;
@@ -16,6 +18,11 @@ const GROUPS = [
   ["service", "Services", (match) => serviceLink(match.id)],
   ["resourceType", "Resource types", (match) => typeLink(match.id)],
   ["resource", "Resources", (match) => typeLink(match.detail)],
+  ["resourceGroup", "Resource groups", (match) => directoryLink(match.tenant, "subscriptions", match.id.split("/")[2])],
+  ["subscription", "Subscriptions", (match) => directoryLink(match.tenant, "subscriptions", match.id.split("/")[2])],
+  ["user", "Users", (match) => directoryLink(match.tenant, "users", match.id)],
+  ["group", "Groups", (match) => directoryLink(match.tenant, "groups", match.id)],
+  ["application", "Applications", (match) => directoryLink(match.tenant, "applications", match.id)],
 ];
 
 const input = document.querySelector("#cloud-search");
@@ -79,7 +86,7 @@ function show({ query, found, failed, extra }, keep = false) {
   results.dataset.query = query;
   if (failed) message.textContent = `Couldn't search. ${failed.message}`;
   else message.textContent = groups.length ? "" : `No results for "${query}". `
-    + "Search matches the names and IDs of services, resource types, and resources.";
+    + "Search matches the names and IDs of services, resource types, resources, resource groups, subscriptions, users, groups, and applications.";
   message.hidden = !message.textContent;
   // Results a person closed stay closed when the providers' groups arrive.
   if (!keep) results.hidden = false;

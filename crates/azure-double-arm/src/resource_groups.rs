@@ -72,7 +72,7 @@ use azure_double_provider::resources::{Admission, Resources, Scopes, decode, gro
 use azure_double_provider::{
     Bytes, Call, Host, Principal, Refusal, Response, Route, Stage, Verdict,
 };
-use azure_double_state::{Precondition, Store, Versioned};
+use azure_double_state::{Precondition, Snapshot, Store, Versioned};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -574,6 +574,40 @@ impl Groups {
         }
     }
 
+    /// The groups whose key starts with `prefix`, after recording how each delete among them
+    /// that service time has finished at `at` ended, so the snapshot shows how it finished.
+    fn settled_under(&self, prefix: &str, at: &Progress, resources: &Resources) -> Snapshot<Group> {
+        for (key, _) in self
+            .store
+            .snapshot()
+            .iter()
+            .filter(|(key, stored)| key.starts_with(prefix) && stored.value.being_deleted())
+        {
+            let _ = self.ledger().settled(key, at, resources);
+        }
+        self.store.snapshot()
+    }
+
+    /// Every group that exists at `at`, as `ResourceGroups_Get` answers it, with what `held`
+    /// answers for its subscription, in subscription and name order. A group a delete deleted is
+    /// left out, and so is a group whose subscription `held` answers `None` for; a group whose
+    /// delete is in progress is in.
+    pub(crate) fn existing<T>(
+        &self,
+        at: &Progress,
+        resources: &Resources,
+        held: impl Fn(&str) -> Option<T>,
+    ) -> Vec<(T, Map<String, Value>)> {
+        self.settled_under("", at, resources)
+            .iter()
+            .filter(|(_, stored)| !stored.value.gone())
+            .filter_map(|(key, stored)| {
+                let (subscription, _) = key.split_once('/')?;
+                Some((held(subscription)?, Map::clone(&stored.value.document)))
+            })
+            .collect()
+    }
+
     pub(crate) fn handle(
         &self,
         call: &Call<'_>,
@@ -856,17 +890,7 @@ impl Groups {
             _ => return not_emulated(call, "with more than one $filter"),
         };
         let prefix = key(subscription, "");
-        // Each delete in the subscription that service time has finished is recorded first, so
-        // the snapshot shows how it finished.
-        for (key, _) in self
-            .store
-            .snapshot()
-            .iter()
-            .filter(|(key, stored)| key.starts_with(&prefix) && stored.value.being_deleted())
-        {
-            let _ = self.ledger().settled(key, at, resources);
-        }
-        let snapshot = self.store.snapshot();
+        let snapshot = self.settled_under(&prefix, at, resources);
         if snapshot
             .iter()
             .any(|(key, stored)| key.starts_with(&prefix) && stored.value.being_deleted())
