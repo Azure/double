@@ -1539,6 +1539,68 @@ pub(crate) fn unserved_clients_are_reported_not_failed() {
     );
 }
 
+/// From the unserved-client contract, a client's plane comes from each language's Azure SDK
+/// management naming: every management spelling below is exempt when it sends only the
+/// unsupported Resource Manager operation, and each language's data-plane package with a
+/// served operation and no scenario it ran still fails `client-untested`.
+pub(crate) fn unserved_client_plane_follows_sdk_naming() {
+    let tree = tree("unserved-naming");
+    let management = [
+        ("Python", "azure-mgmt-appconfiguration"),
+        ("JavaScript", "@azure/arm-appconfiguration"),
+        (".NET", "Azure.ResourceManager"),
+        (".NET", "Azure.ResourceManager.AppConfiguration"),
+        ("Java", "com.azure.resourcemanager"),
+        ("Java", "com.azure.resourcemanager:azure-resourcemanager-appconfiguration"),
+        ("Java", "com.azure.resourcemanager:azure-resourcemanager"),
+        ("Java", "azure-resourcemanager"),
+        ("Java", "azure-resourcemanager-appconfiguration"),
+        (
+            "Go",
+            "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appconfiguration/armappconfiguration/v2",
+        ),
+        ("Go", "armappconfiguration"),
+    ];
+    let data = [
+        ("Python", "azure-appconfiguration"),
+        ("JavaScript", "@azure/app-configuration"),
+        (".NET", "Azure.Data.AppConfiguration"),
+        ("Java", "com.azure:azure-data-appconfiguration"),
+        ("Java", "azure-data-appconfiguration"),
+        ("Go", "github.com/Azure/azure-sdk-for-go/sdk/data/azappconfig"),
+        ("Go", "azappconfig"),
+    ];
+    let report = fixture("run-client-tests");
+    for (language, name) in management.into_iter().chain(data) {
+        let (mut scope, package) = unserved_scope();
+        let client = json!({ "language": language, "package": name, "version": "1.0.0" });
+        scope["clients"][1] = client.clone();
+        let mut controls = fixture("expose-controls");
+        let exempt = management.contains(&(language, name));
+        controls["unserved"] = json!([{
+            "client": client,
+            "operations": [if exempt { "ConfigurationStores_Get" } else { "PutKeyValue" }]
+        }]);
+        let given = [
+            ("select-scope", &scope),
+            ("select-package", &package),
+            ("expose-controls", &controls),
+        ];
+        let checked = check_at(&tree, UNSERVED, "expose-controls", &controls, &given);
+        let tested = check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given);
+        if exempt {
+            checked.passes("expose-controls");
+            tested.passes("run-client-tests");
+        } else {
+            checked.names(&format!(
+                "expose-controls: unserved-invalid: {name} 1.0.0: PutKeyValue: select-package \
+                 marks it supported, so the client needs a scenario it ran"
+            ));
+            tested.names(&format!("run-client-tests: client-untested: {name} 1.0.0"));
+        }
+    }
+}
+
 /// From the unserved-client contract, a client is exempt only when select-package marks every
 /// scope operation of the client's plane unsupported: a data-plane client listed with a
 /// Resource Manager operation alone is refused, and still needs a scenario it ran.

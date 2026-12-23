@@ -1563,6 +1563,10 @@ const TESTS: &[harness::Test] = &[
         official::unserved_client_sends_its_planes_operations,
     ),
     (
+        "unserved_client_plane_follows_sdk_naming",
+        official::unserved_client_plane_follows_sdk_naming,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),
