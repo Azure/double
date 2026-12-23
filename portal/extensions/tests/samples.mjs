@@ -62,6 +62,19 @@ export const TRAIL = {
   search: [],
 };
 
+/** Two search scopes: one whose provider answers with more matches than a group shows, one whose provider fails. */
+export const FINDER = {
+  provider: "finder",
+  title: "Finder",
+  summary: "A provider that answers the portal's search box.",
+  blades: [],
+  pages: [],
+  search: [
+    { id: "notes", scope: "Notes", label: "Note names", module: "./extensions/finder/notes.js" },
+    { id: "broken", scope: "Broken", label: "A search that fails", module: "./extensions/finder/broken.js" },
+  ],
+};
+
 /** The address of a provider's page, as the portal's navigation links to it. */
 export const pageAddress = (provider, id, params = {}) => `#page?${new URLSearchParams({ provider, id, ...params })}`;
 

@@ -1,7 +1,7 @@
 // Checks the search box at the top of every portal page against a real azure-double: what it finds
-// is what `azure-double resource search` answers, grouped into services, resource types and resources;
-// the arrow keys move through the results, Enter opens one and Escape closes them, as the Azure
-// portal's global search does. Set AZURE_DOUBLE to the azure-double executable.
+// is what `azure-double resource search` answers, in the order it answers, grouped into services,
+// resource types and resources; the arrow keys move through the results, Enter opens one and Escape
+// closes them. Set AZURE_DOUBLE to the azure-double executable.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -73,7 +73,10 @@ test("typing_shows_the_services_types_and_resources_it_finds_in_groups", async (
   assert.equal(await page.locator("#cloud-search-status").innerText(), "4 results.");
   // The box reads the same operation the command line runs.
   const requests = (await sent()).map((request) => `${request.method} ${request.path}`);
-  assert.ok(requests.includes(`GET ${PREFIX}/search?query=vault&limit=5`), requests.join("\n"));
+  assert.ok(requests.includes(`GET ${PREFIX}/search?query=vault&limit=8`), requests.join("\n"));
+  // The box names the list of results it controls.
+  const controls = await box(page).getAttribute("aria-controls");
+  assert.equal(await page.locator(`[id="${controls}"]`).getAttribute("role"), "listbox");
 });
 
 test("a_group_with_more_matches_than_it_shows_says_how_many_it_holds", async (t) => {
@@ -85,9 +88,9 @@ test("a_group_with_more_matches_than_it_shows_says_how_many_it_holds", async (t)
   await search(page, "a");
 
   const shown = await groups(page);
-  assert.ok(shown.every((group) => group.options.length <= 5), JSON.stringify(shown));
+  assert.ok(shown.every((group) => group.options.length <= 8), JSON.stringify(shown));
   const services = shown.find((group) => group.name.startsWith("Services"));
-  assert.match(services.name, /^Services \(5 of \d+\)$/);
+  assert.match(services.name, /^Services \(8 of \d+\)$/);
 });
 
 test("the_arrow_keys_move_through_the_results_and_enter_opens_one", async (t) => {
@@ -200,4 +203,101 @@ test("keyboard_and_axe_pass_with_the_results_open_in_every_theme_and_width", asy
       assert.deepEqual(problems, []);
     });
   }
+});
+
+// Answers the box's searches in the browser with `reply(route, query)`, so a test decides what the
+// management API says and when it says it. Returns the queries asked, in order.
+async function answer(page, reply) {
+  const asked = [];
+  await page.route((url) => url.pathname.endsWith(`${PREFIX}/search`), async (route) => {
+    const query = new URL(route.request().url()).searchParams.get("query");
+    asked.push(query);
+    await reply(route, query);
+  });
+  return asked;
+}
+
+const vault = (name, total) => ({
+  kind: "resource", name, total, detail: VAULTS,
+  id: `/subscriptions/${SUBSCRIPTIONS[0]}/resourceGroups/sample-group/providers/${VAULTS}/${name}`,
+});
+
+test("the_box_asks_once_150_ms_after_the_last_keystroke", async (t) => {
+  const { portal } = await startInstance(t, ["--service", "mail"], executable);
+  const { page } = await openPage(t, portal, "all-services.html");
+  const asked = await answer(page, (route) => route.fulfill({ json: [] }));
+  await page.evaluate(() => {
+    window.searchesSent = [];
+    const real = window.fetch;
+    window.fetch = (input, init) => {
+      if (String(input).includes("/search?")) window.searchesSent.push(performance.now());
+      return real(input, init);
+    };
+  });
+
+  // Each keystroke comes 40 ms after the one before, sooner than the box waits.
+  const typed = await page.evaluate(async () => {
+    const input = document.querySelector("#cloud-search");
+    let last = 0;
+    for (const value of ["v", "va", "vau", "vaul", "vault"]) {
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+      last = performance.now();
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    return last;
+  });
+  await page.waitForFunction(() => document.querySelector("#cloud-search-results").dataset.query === "vault");
+
+  assert.deepEqual(asked, ["vault"]);
+  const sentAt = await page.evaluate(() => window.searchesSent);
+  assert.equal(sentAt.length, 1);
+  assert.ok(sentAt[0] - typed >= 150, `asked ${sentAt[0] - typed} ms after the last keystroke`);
+});
+
+test("a_reply_to_a_query_a_newer_one_replaced_is_ignored", async (t) => {
+  const { portal } = await startInstance(t, ["--service", "mail"], executable);
+  const { page } = await openPage(t, portal, "all-services.html");
+  let release;
+  const held = new Promise((done) => { release = done; });
+  await answer(page, async (route, query) => {
+    if (query === "first") await held;
+    await route.fulfill({ json: [vault(`${query}-vault`, 1)] });
+  });
+
+  const first = page.waitForRequest((request) => request.url().includes("query=first"));
+  await box(page).fill("first");
+  await first;
+  await search(page, "second");
+  const late = page.waitForEvent("requestfinished", (request) => request.url().includes("query=first"));
+  release();
+  await late;
+  // Lets the page handle the late reply before the check.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+
+  assert.equal(await page.locator("#cloud-search-results").getAttribute("data-query"), "second");
+  assert.deepEqual(await groups(page), [{ name: "Resources", options: [`second-vault ${VAULTS}`] }]);
+});
+
+test("a_search_the_api_refuses_says_it_couldnt_search", async (t) => {
+  const { portal } = await startInstance(t, ["--service", "mail"], executable);
+  const { page } = await openPage(t, portal, "all-services.html");
+  await answer(page, (route) => route.fulfill({ status: 500, json: { error: { code: "InternalError", message: "The search failed." } } }));
+
+  await search(page, "vault");
+
+  assert.equal(await page.getByRole("listbox").count(), 0);
+  assert.equal((await page.locator("#cloud-search-results").innerText()).trim(), "Couldn't search. InternalError: The search failed.");
+  assert.equal(await page.locator("#cloud-search-status").innerText(), "Couldn't search.");
+  assert.equal(await box(page).getAttribute("aria-expanded"), "false");
+});
+
+test("the_box_shows_the_results_in_the_order_the_api_ranks_them", async (t) => {
+  const { portal } = await startInstance(t, ["--service", "mail"], executable);
+  const { page } = await openPage(t, portal, "all-services.html");
+  await answer(page, (route) => route.fulfill({ json: [vault("vault", 3), vault("vault-z", 3), vault("a-vault", 3)] }));
+
+  await search(page, "vault");
+
+  assert.deepEqual(await groups(page), [{ name: "Resources", options: [`vault ${VAULTS}`, `vault-z ${VAULTS}`, `a-vault ${VAULTS}`] }]);
 });

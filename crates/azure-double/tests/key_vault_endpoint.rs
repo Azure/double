@@ -530,6 +530,46 @@ fn a_search_finds_services_types_and_resources_by_name_or_id_in_any_case() {
     );
 }
 
+/// `resource search` ranks each group the way the portal ranks a search provider's results: a name
+/// equal to the query first, then a name that starts with it, a name with a word that starts with
+/// it, a name that holds it, and last a match only in the ID. Matches that rank the same keep
+/// the order `resource list` gives them, and the CLI prints the same order.
+#[test]
+fn a_search_ranks_exact_names_first_then_prefixes_words_and_ids() {
+    let server = Server::start();
+    for name in ["a-vault", "b-myvault", "c-vault", "other", "vault", "vault-z"] {
+        let (status, body) =
+            server.arm("PUT", "sample-group", name, &properties(TENANT, &all_secrets()));
+        assert_eq!(status, 201, "{name}: {body}");
+    }
+    let names = |found: &Value| -> Vec<String> {
+        found
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter(|found| found["kind"] == "resource")
+            .map(|found| found["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    let found = server.management("/api/management/search?query=vault&limit=8");
+
+    assert_eq!(
+        names(&found),
+        ["vault", "vault-z", "a-vault", "c-vault", "b-myvault", "other"]
+    );
+    assert_eq!(
+        server
+            .instance
+            .run_json(&["resource", "search", "--query", "vault", "--limit", "8"]),
+        found
+    );
+    assert_eq!(
+        names(&server.management("/api/management/search?query=vault&limit=2")),
+        ["vault", "vault-z"]
+    );
+}
+
 /// Creates `removed-vault` in a resource group of the second subscription, with a secret, and
 /// `kept-vault` in the first subscription, and returns the Resource Manager path of the first.
 fn vaults_in_two_subscriptions(server: &Server) -> String {
