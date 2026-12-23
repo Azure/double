@@ -28,6 +28,7 @@ portal/*
 !portal/tests
 !portal/tests/*.mjs
 !portal/pages
+!portal/protocols
 !portal/tests/management
 !portal/tests/management/*.mjs
 !portal/tests/management/fixtures

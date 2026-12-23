@@ -1,5 +1,4 @@
-// The published SDK ships XDM separately but exports only its client entry point.
-import { channelManager } from "../node_modules/azure-devops-extension-sdk/esm/XDM.js";
+import { connect, disconnect } from "../protocols/xdm.js";
 import { h, PREFIX, send, uid } from "./api.js";
 
 const root = document.querySelector("#devops-app");
@@ -57,10 +56,6 @@ function extensionFrame(extension, hidden = false) {
 }
 
 function host(frame, extension, contribution, data, { loaded, failed, showMessage }) {
-  const frameOrigin = new URL(contribution.uri).origin;
-  if (frameOrigin === location.origin) throw new Error("Extension assets must use the separate DevOps listener, not the management portal's origin.");
-  const channel = channelManager.addChannel(frame.contentWindow, frameOrigin);
-  const registry = channel.getObjectRegistry();
   const hasPullRequest = contribution.kind === "tab" || contribution.kind === "action";
   const repository = contribution.kind === "settings" ? null : data.pullRequest.repository;
   const route = hasPullRequest ? "pull-request" : repository ? "repos" : "project-settings";
@@ -71,9 +66,9 @@ function host(frame, extension, contribution, data, { loaded, failed, showMessag
   const query = new URLSearchParams(parameters);
   if (!repository) query.delete("repositoryId");
   if (!hasPullRequest) query.delete("pullRequestId");
-  registry.register("DevOps.HostControl", {
-    initialHandshake(options) {
-      if (options?.loaded !== false) loaded();
+  return connect(frame, contribution.uri, {
+    loaded, failed,
+    handshake() {
       return {
         contributionId: contribution.id,
         context: {
@@ -89,16 +84,10 @@ function host(frame, extension, contribution, data, { loaded, failed, showMessag
         initialConfig,
       };
     },
-    getAccessToken() {
-      return { token: extension.scopes.includes("vso.code_write") ? "azure-double-local" : "azure-double-local-read" };
+    accessToken() {
+      return extension.scopes.includes("vso.code_write") ? "azure-double-local" : "azure-double-local-read";
     },
-    getAppToken() { throw new Error("Azure Double doesn't issue extension app tokens."); },
-    notifyLoadSucceeded: loaded,
-    notifyLoadFailed(why) { failed(new Error(`The extension could not load: ${String(why)}`)); },
-    resize() {},
-  });
-  registry.register("DevOps.ServiceManager", {
-    getService(id) {
+    service(id) {
       if (id === "ms.vss-features.location-service") return {
         getResourceAreaLocation(resourceArea) {
           const area = data.resourceAreas.find(({ id }) => id === String(resourceArea).toLowerCase());
@@ -132,11 +121,9 @@ function host(frame, extension, contribution, data, { loaded, failed, showMessag
           showMessage(String(text), String(options?.title ?? extension.displayName));
         },
       };
-      throw new Error(`Unsupported local extension host service: ${id}`);
+      return undefined;
     },
   });
-  frame.src = contribution.uri;
-  return channel;
 }
 
 function pullRequest(data, status, contextPath) {
@@ -169,7 +156,7 @@ function pullRequest(data, status, contextPath) {
   }
 
   function select(button) {
-    if (viewChannel) channelManager.removeChannel(viewChannel);
+    if (viewChannel) disconnect(viewChannel);
     viewChannel = undefined;
     active = button;
     for (const tab of tabs.children) {
@@ -224,7 +211,7 @@ function pullRequest(data, status, contextPath) {
       message(status, error.message ?? String(error), true);
     } finally {
       clearTimeout(timer);
-      if (channel) channelManager.removeChannel(channel);
+      if (channel) disconnect(channel);
       frame.remove();
       running = undefined;
       button.removeAttribute("aria-disabled");
