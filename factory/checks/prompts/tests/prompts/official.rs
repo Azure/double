@@ -5,8 +5,8 @@ use crate::{
     late::{BEFORE, DURING, STARTED, retain},
     stand_in,
     support::{
-        CLIENT_ERROR, CLIENT_REPAIR, CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, UNSERVED,
-        checked, repo,
+        CLIENT_ERROR, CLIENT_REPAIR, CLIENT_RUN, Checked, REPORT_PATH, ROUTING, SUITE_CHECKED,
+        Tree, UNSERVED, checked, repo,
     },
     walk::build_runner,
 };
@@ -1875,7 +1875,7 @@ pub(crate) fn scenario_failed_before_the_client_error_contract_quotes_nothing() 
 /// never the suite's runner label, and the check refuses the runner label and passes the package.
 pub(crate) fn client_view_names_the_pinned_package() {
     let tree = tree("client-view-package");
-    let (_, prompt) = client_view_prompt(&tree);
+    let (_, _, prompt) = client_view_prompt(&tree);
     for rule in [
         "`case.client.name` is the `package` of the released client",
         "never the report's `runner.name`, which labels the suite's runner",
@@ -1985,8 +1985,9 @@ pub(crate) fn client_runner_mismatch_names_the_reported_packages() {
 }
 
 /// Runs the official integration workflow as run `app-configuration` with the passing fixtures,
-/// and returns how the runner ended and the prompt of its first test-client-view dispatch.
-fn client_view_prompt(tree: &Tree) -> (Checked, String) {
+/// the client tests reporting acceptance run `stand-in`, and returns how the runner ended and the
+/// prompt of its first test-client-view dispatch.
+fn client_view_prompt(tree: &Tree) -> (Checked, Vec<Value>, String) {
     stand_in::install_acceptance(tree);
     let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
     let passing = json!({ "exit": 0, "report": fixture("run-client-tests") });
@@ -2006,7 +2007,7 @@ fn client_view_prompt(tree: &Tree) -> (Checked, String) {
         .find(|order| order["step"] == "test-client-view")
         .unwrap_or_else(|| panic!("no test-client-view order in {orders:?}"));
     let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
-    (run, prompt)
+    (run, orders, prompt)
 }
 
 /// A run pinned to the client-error contract keeps that contract's test-client-view prompt: it
@@ -2021,7 +2022,7 @@ pub(crate) fn client_view_before_the_client_repair_contract_keeps_its_prompt() {
     );
     assert_ne!(pinned, current);
     fs::write(&workflow, pinned).unwrap();
-    let (run, prompt) = client_view_prompt(&tree);
+    let (run, _, prompt) = client_view_prompt(&tree);
     let old = "a client that isn't the released client the report's `runner` names for the \
                scenario at its version";
     assert!(prompt.contains(old), "no `{old}` in:\n{prompt}");
@@ -2264,4 +2265,68 @@ pub(crate) fn client_view_run_of_an_unpinned_client_repairs_the_suite() {
     );
     check_view_kept(&tree, CLIENT_ERROR, &view, Some(&report), &report)
         .names("test-client-view: client-runner-mismatch: appconfig-set-get: ");
+}
+
+/// From the report-path contract, the runner writes the exact path of the report
+/// run-client-tests kept into test-client-view's prompt, `runs/app-configuration/...` for run
+/// `app-configuration`, though the report's own `run` is `stand-in`; a client test whose every
+/// scenario cites that path passes, and the run completes.
+pub(crate) fn client_view_prompt_gives_the_kept_report_path() {
+    let tree = tree("client-view-report-path");
+    let (run, orders, prompt) = client_view_prompt(&tree);
+    let path = "runs/app-configuration/client-view/client-tests.json";
+    assert!(
+        prompt.contains(&format!("`{path}`")),
+        "no `{path}` in:\n{prompt}"
+    );
+    for derived in ["runs/<run>", "{run-folder}"] {
+        assert!(!prompt.contains(derived), "`{derived}` in:\n{prompt}");
+    }
+    assert_eq!(fixture("run-client-tests")["run"], "stand-in");
+    for scenario in fixture("test-client-view")["scenarios"].as_array().unwrap() {
+        assert_eq!(scenario["artifact"], path);
+    }
+    let views = orders
+        .iter()
+        .filter(|order| order["step"] == "test-client-view")
+        .count();
+    assert_eq!(views, 1, "{orders:?}");
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// A run pinned to the client-repair contract keeps that contract's test-client-view prompt,
+/// which has the agent derive the report's path from `runs/<run>`.
+pub(crate) fn client_view_before_the_report_path_contract_derives_it() {
+    let tree = tree("client-view-report-path-before");
+    let workflow = tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let pinned = current.replace(
+        &format!("--contract, \"{REPORT_PATH}\""),
+        &format!("--contract, \"{CLIENT_REPAIR}\""),
+    );
+    fs::write(&workflow, pinned).unwrap();
+    let (run, _, prompt) = client_view_prompt(&tree);
+    let derived = "kept its report at `runs/<run>/client-view/client-tests.json`";
+    assert!(prompt.contains(derived), "no `{derived}` in:\n{prompt}");
+    let path = "`runs/app-configuration/client-view/client-tests.json`";
+    assert!(!prompt.contains(path), "`{path}` in:\n{prompt}");
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// A client test that cites `runs/<report run>/...`, the report's own `run` in place of the run's
+/// folder, is refused with the path of the report run-client-tests kept, and the finding says the
+/// report's `run` is the acceptance run's ID; the repair returns to test-client-view.
+pub(crate) fn client_view_citing_the_acceptance_run_is_refused() {
+    let tree = tree("client-view-acceptance-run");
+    let report = fixture("run-client-tests");
+    let mut view = cites_report();
+    for scenario in view["scenarios"].as_array_mut().unwrap() {
+        scenario["artifact"] = json!("runs/stand-in/client-view/client-tests.json");
+    }
+    check_view_kept(&tree, REPORT_PATH, &view, Some(&report), &report).repairs_itself(
+        "test-client-view: client-report-uncited: appconfig-set-get: \
+         runs/stand-in/client-view/client-tests.json isn't the report run-client-tests kept, \
+         runs/oi/client-view/client-tests.json; stand-in is the report's `run`, the acceptance \
+         run's ID, not the run's folder",
+    );
 }

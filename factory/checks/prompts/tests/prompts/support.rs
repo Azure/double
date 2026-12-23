@@ -69,6 +69,10 @@ pub(crate) const CLIENT_ERROR: &str = "34";
 /// client.
 pub(crate) const CLIENT_REPAIR: &str = "35";
 
+/// The contract from which the runner gives test-client-view's prompt the exact path of the
+/// report run-client-tests kept.
+pub(crate) const REPORT_PATH: &str = "36";
+
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
 pub(crate) const CLIENT_ROUTE: &str = "28";
