@@ -801,39 +801,72 @@ fn case_errors_of(report: Option<&Value>) -> BTreeMap<&str, String> {
         .collect()
 }
 
+/// The names a quoted error treats as a credential's: an identifier that ends in one of them,
+/// whatever its case, such as `AccountKey`, `sig`, `client_secret`, `api-key`, or `api_key`,
+/// names a credential.
+const CREDENTIALS: [&str; 6] = ["key", "sig", "signature", "token", "password", "secret"];
+
 /// A case's recorded error as a finding quotes it: on one line, with each word that looks like
 /// a credential replaced by `[redacted]`, and cut at [`ERROR_CHARS`] characters. A word looks
-/// like a credential when it follows an authorization scheme such as `Bearer`, assigns a key,
-/// signature, token, password, or secret, or holds a run of 32 or more letters, digits, and
-/// `+=_-`, as an encoded token or key does.
+/// like a credential when it follows an authorization scheme such as `Bearer`, holds or follows
+/// the value of a name [`CREDENTIALS`] lists, in the `name=value`, `name: value`,
+/// `name = value`, or JSON `"name": "value"` form, or holds a run of 32 or more letters,
+/// digits, and `+=_-`, as an encoded token or key does.
 fn error_text(detail: &str) -> String {
-    const ASSIGNED: [&str; 6] = [
-        "key=",
-        "sig=",
-        "signature=",
-        "token=",
-        "password=",
-        "secret=",
-    ];
     let mut words = Vec::new();
-    let mut scheme = false;
+    let mut next = false;
+    let mut named = false;
     for word in detail.split_whitespace() {
         let lower = word.to_ascii_lowercase();
         let encoded = word
             .split(|c: char| !(c.is_ascii_alphanumeric() || "+=_-".contains(c)))
             .any(|run| run.len() >= 32);
-        let secret = scheme || encoded || ASSIGNED.iter().any(|name| lower.contains(name));
+        let (assigned, pending) = credential_value(&lower, named);
+        let secret = next || encoded || assigned;
         words.push(if secret { "[redacted]" } else { word });
-        scheme = matches!(
-            lower.trim_end_matches(':'),
-            "bearer" | "basic" | "sharedkey" | "sharedkeylite" | "pop"
-        );
+        next = pending
+            || matches!(
+                lower.trim_end_matches(':'),
+                "bearer" | "basic" | "sharedkey" | "sharedkeylite" | "pop"
+            );
+        named = credential(lower.trim_matches(|c: char| c == '"' || c == '\''));
     }
     let text = words.join(" ");
     match text.char_indices().nth(ERROR_CHARS) {
         Some((cut, _)) => format!("{}...", &text[..cut]),
         None => text,
     }
+}
+
+/// Whether the lowercase `word` holds a credential's value, and whether the word after it does:
+/// the word assigns a name [`CREDENTIALS`] lists with `=` or `:`, or, when the word before it
+/// was such a `named` name, starts with `=` or `:`. A word that ends at the separator leaves the
+/// value to the next word.
+fn credential_value(word: &str, named: bool) -> (bool, bool) {
+    let value = word
+        .strip_prefix(['=', ':'])
+        .filter(|_| named)
+        .or_else(|| {
+            word.match_indices(['=', ':'])
+                .find(|(at, _)| {
+                    let name = word[..*at].trim_end_matches(['"', '\'']);
+                    let start = name
+                        .rfind(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+                        .map_or(0, |index| index + 1);
+                    credential(&name[start..])
+                })
+                .map(|(at, _)| &word[at + 1..])
+        });
+    match value.map(|value| value.trim_matches(|c: char| "\"',;{}[]".contains(c))) {
+        Some("") => (false, true),
+        Some(_) => (true, false),
+        None => (false, false),
+    }
+}
+
+/// Whether `name`, in lowercase, names a credential: it ends in a name [`CREDENTIALS`] lists.
+fn credential(name: &str) -> bool {
+    CREDENTIALS.iter().any(|credential| name.ends_with(credential))
 }
 
 /// A defect when the report kept at `kept`, relative to the state directory, is missing or
