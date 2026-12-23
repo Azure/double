@@ -136,25 +136,6 @@ impl DevOps {
     }
 
     fn handle_projects(&self, call: &Call<'_>) -> Response {
-        match call.route {
-            "devops.extension.asset" | "devops.extension.rootAsset" => {
-                return self.extensions.asset(call);
-            }
-            "devops.local.context" => {
-                return match self.scenarios.context(call) {
-                    Some(mut context) => {
-                        context["extensions"] = self.extensions.list(call);
-                        json_response(StatusCode::OK, &context)
-                    }
-                    None => error(
-                        StatusCode::NOT_FOUND,
-                        "LocalScenarioNotFound",
-                        "Create a local PR through the Git API, or import a fixture with 'azure-double devops scenario import'.",
-                    ),
-                };
-            }
-            _ => {}
-        }
         if let Err(response) = protocol::authorize(call, self.directory.as_deref(), &self.clock) {
             return response;
         }
@@ -248,6 +229,27 @@ const PULL_REQUEST_ROUTES: [&str; 16] = [
     "devops.reviewer.delete",
 ];
 
+/// The routes that serve the files of an installed extension.
+fn extension_asset_routes() -> [(&'static str, Method, &'static str); 3] {
+    [
+        (
+            "devops.extension.asset",
+            Method::GET,
+            "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}",
+        ),
+        (
+            "devops.extension.nestedAsset",
+            Method::GET,
+            "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{subfolder}/{asset}",
+        ),
+        (
+            "devops.extension.rootAsset",
+            Method::GET,
+            "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}",
+        ),
+    ]
+}
+
 impl Provider for DevOps {
     fn routes(&self) -> Vec<Route> {
         let mut routes: Vec<_> = [
@@ -326,12 +328,9 @@ impl Provider for DevOps {
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers"),
             ("devops.reviewer.flag", Method::PATCH,
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/reviewers/{reviewerId}"),
-            ("devops.extension.asset", Method::GET,
-                "/{organization}/_extensions/{publisher}/{extension}/{version}/{folder}/{asset}"),
-            ("devops.extension.rootAsset", Method::GET,
-                "/{organization}/_extensions/{publisher}/{extension}/{version}/{asset}"),
         ]
         .into_iter()
+        .chain(extension_asset_routes())
         .map(|(id, method, path)| Route {
             id,
             method,
@@ -352,9 +351,26 @@ impl Provider for DevOps {
     }
 
     fn handle(&self, call: &Call<'_>) -> Response {
-        self.agents
-            .handle(call)
-            .unwrap_or_else(|| self.handle_projects(call))
+        if let Some(response) = self.agents.handle(call) {
+            return response;
+        }
+        match call.route {
+            "devops.extension.asset"
+            | "devops.extension.rootAsset"
+            | "devops.extension.nestedAsset" => self.extensions.asset(call),
+            "devops.local.context" => match self.scenarios.context(call) {
+                Some(mut context) => {
+                    context["extensions"] = self.extensions.list(call);
+                    json_response(StatusCode::OK, &context)
+                }
+                None => error(
+                    StatusCode::NOT_FOUND,
+                    "LocalScenarioNotFound",
+                    "Create a local PR through the Git API, or import a fixture with 'azure-double devops scenario import'.",
+                ),
+            },
+            _ => self.handle_projects(call),
+        }
     }
 
     fn management(&self) -> Vec<Operation> {

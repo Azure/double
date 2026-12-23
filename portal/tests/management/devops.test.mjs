@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { getJson, PREFIX, startInstance } from "./harness.mjs";
 import { browserIn } from "./pages.mjs";
+import { readonlyVsix } from "./devops-vsix.mjs";
 
 const fixtures = new URL("../../../tests/clients/azure-devops/", import.meta.url);
 const binary = process.env.AZURE_DOUBLE ?? fileURLToPath(new URL(
@@ -145,4 +146,92 @@ test("the DevOps portal opens a local PR and runs the uploaded synthetic tab", {
   await frame.getByText("The fixture script ran.", { exact: true }).waitFor();
   assert.deepEqual(outbound, []);
   assert.deepEqual(errors, []);
+});
+
+test("the DevOps installer rejects an unsupported contribution constraint without installing the VSIX", async (t) => {
+  const { portal } = await startDevOps(t);
+  const path = `${PREFIX}/devops/extensions/${organization}`;
+  const { status, body } = await getJson(portal, path);
+  assert.equal(status, 200);
+  assert.deepEqual(body, []);
+  const rejected = await fetch(new URL(path, portal), {
+    method: "POST", headers: json,
+    body: JSON.stringify({ package: {
+      base64: (await readonlyVsix({
+        constraints: [{ name: "Feature", properties: { featureId: "fabrikam.offline-review.preview" } }],
+      })).toString("base64"),
+    } }),
+  });
+  assert.equal(rejected.status, 400, await rejected.text());
+  assert.deepEqual(await getJson(portal, path), { status: 200, body: [] });
+});
+
+test("the DevOps portal hosts a read-only VSIX with nested assets, a PR tab and hubs", { timeout: 60000 }, async (t) => {
+  const { portal, endpoints: { devOps } } = await startDevOps(t);
+  const scenario = await reviewScenario();
+  const projectId = await createProject(devOps);
+  const seed = await fetch(new URL(`${PREFIX}/devops/scenarios/${organization}/${projectId}`, portal), {
+    method: "POST", headers: json, body: JSON.stringify({ scenario }),
+  });
+  assert.equal(seed.status, 200);
+  const install = await fetch(new URL(`${PREFIX}/devops/extensions/${organization}`, portal), {
+    method: "POST", headers: json,
+    body: JSON.stringify({ package: { base64: (await readonlyVsix()).toString("base64") } }),
+  });
+  const installed = await install.json();
+  assert.equal(install.status, 200, JSON.stringify(installed));
+  assert.deepEqual(installed.scopes, ["vso.code"]);
+  const hidden = await fetch(new URL("dist/assets/internal.txt", installed.baseUri));
+  assert.equal(hidden.status, 404);
+  const style = await fetch(new URL("dist/assets/theme.css", installed.baseUri));
+  assert.match(style.headers.get("content-type"), /^text\/css/);
+  assert.equal(await style.text(), "output { color: rgb(10, 20, 30) }");
+  const icon = await fetch(new URL("dist/assets/icon.svg", installed.baseUri));
+  assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+  assert.equal(await icon.text(), '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+  const font = await fetch(new URL("dist/assets/font.woff2", installed.baseUri));
+  assert.equal(font.headers.get("content-type"), "font/woff2");
+  assert.deepEqual([...new Uint8Array(await font.arrayBuffer())], [0x77, 0x4f, 0x46, 0x32, 0xff]);
+  const foreign = new URL("/other/_extensions/fabrikam/offline-review/1.0.0/dist/assets/client.js", installed.baseUri);
+  assert.equal((await fetch(foreign)).status, 404);
+
+  const context = await browserIn(t);
+  const origins = new Set([new URL(portal).origin, new URL(devOps).origin]);
+  const outbound = [];
+  await context.route("**/*", (route) => {
+    const origin = new URL(route.request().url()).origin;
+    if (origins.has(origin)) return route.continue();
+    outbound.push(origin);
+    return route.abort();
+  });
+  const page = await context.newPage();
+  const url = new URL("devops.html", portal);
+  url.search = new URLSearchParams({
+    organization, projectId, repositoryId: scenario.repository.id, pullRequestId: "42", mode: "offline",
+  });
+  const frame = page.frameLocator('iframe[title="Offline review"]:visible');
+  const output = frame.locator("output");
+  const waitFor = async (tail) => {
+    await frame.getByText(`fabrikam.offline-review.${tail}`, { exact: true }).waitFor();
+    assert.equal(await output.evaluate((node) => getComputedStyle(node).color), "rgb(10, 20, 30)");
+  };
+  await page.goto(url.href);
+  await page.getByRole("tab", { name: "Offline tab" }).click();
+  await waitFor(`tab|Portal Reviews|${scenario.repository.id}|42|offline`);
+  const marker = await output.getAttribute("data-token");
+  const api = new URL(`${organization}/${projectId}/_apis/git/repositories/${scenario.repository.id}/pullRequests/42`, devOps);
+  api.search = "api-version=7.1";
+  const headers = { ...json, authorization: `Bearer ${marker}` };
+  assert.equal((await fetch(api, { headers })).status, 200);
+  api.pathname += "/threads";
+  assert.equal((await fetch(api, { method: "POST", headers, body: "{}" })).status, 403);
+
+  await page.getByRole("button", { name: "Offline hub" }).click();
+  await waitFor(`hub|Portal Reviews|${scenario.repository.id}||offline`);
+  await page.getByRole("button", { name: "Offline settings" }).click();
+  await waitFor("settings|Portal Reviews|||offline");
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await page.getByRole("tab", { name: "Overview", selected: true }).waitFor();
+  assert.equal(await frame.locator("output").count(), 0);
+  assert.deepEqual(outbound, []);
 });

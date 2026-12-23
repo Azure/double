@@ -117,3 +117,14 @@ Paths are relative to `/{organization}/{project}/_apis/policy`. Policy configura
 | Route | Behavior and source | Status | Evidence |
 |---|---|---|---|
 | `GET /evaluations` | Return the [seeded evaluation records](fixtures.md#seed-pull-request-evidence), with the `configuration` and `context` each one seeds, on the `artifactId` `vstfs:///CodeReview/CodeReviewId/{projectId}/{pullRequestId}`, leaving out `notApplicable` records unless `includeNotApplicable=true`; an `artifactId` that names no local pull request returns an empty list, and one whose ID two local pull requests share returns `501`; `$top` and `$skip` return `501`; [Evaluations - List](https://learn.microsoft.com/en-us/rest/api/azure/devops/policy/evaluations/list?view=azure-devops-rest-7.1) | Client-tested at `7.1-preview.1`; live-service comparison unresolved | [Evidence suite](../../../tests/clients/azure-devops/evidence.test.js) |
+
+## Local Extension Hosting
+
+These are Azure Double routes, not Azure DevOps REST APIs. They do not use `api-version` or a bearer marker. See [supported local packages](extensions.md#supported-local-packages) for the manifest and host subset and the [extension behavior matrix](evidence.md#extension-behavior-matrix) for the scope of the tests.
+
+| Listener and Route | Local Behavior |
+|---|---|
+| Portal: `POST /api/management/devops/extensions/{organization}` | Validate and install a trusted VSIX in memory. |
+| Portal: `GET /api/management/devops/extensions/{organization}` | List installed package metadata and asset URLs in that organization. |
+| Portal: `GET /api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | Read local PR context, notifications, and extension metadata. |
+| DevOps: `GET /{organization}/_extensions/{publisher}/{extension}/{version}/{asset-path}` | Serve original addressable asset bytes by version and path, with up to three path segments after the version. |
