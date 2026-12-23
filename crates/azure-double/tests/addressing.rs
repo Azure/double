@@ -12,6 +12,7 @@
 
 use crate::support::child;
 use crate::support::graph::{self, Graph};
+use crate::support::instance;
 use crate::support::tls_client;
 use crate::support::unseeded;
 use std::net::TcpStream;
@@ -168,6 +169,7 @@ fn a_created_vault_accepts_tokens_from_the_default_named_authority() {
     );
     let trusts_root = client(&export_root(BIN, &state));
     import_signing_client(&server);
+    the_vault_configuration_accepts_only_the_authority_the_instance_serves(&server);
     let authority = ("login.team.localhost", 7402);
     let credential = (TENANT, CLIENT, SECRET);
     let arm = token_at(
@@ -202,6 +204,41 @@ fn a_created_vault_accepts_tokens_from_the_default_named_authority() {
             .is_some_and(|id| id.starts_with(&format!("{uri}secrets/sample-secret/"))),
         "{secret}"
     );
+}
+
+/// Configures the vault through `server`'s portal with the sign-in authority the instance
+/// reports, which the configuration accepts, then with another name under the name suffix at the
+/// authority's port and with the authority's name on another port, which it refuses.
+fn the_vault_configuration_accepts_only_the_authority_the_instance_serves(server: &Server) {
+    let own = server.ready["endpoints"]["authority"]
+        .as_str()
+        .expect("an authority origin");
+    let port = port_of(server, "authority");
+    let other_name = format!("https://login.other.localhost:{port}/");
+    let other_port = format!("https://login.team.localhost:{}/", port + 1);
+    for (authority, expected) in [
+        (own, 200),
+        (other_name.as_str(), 400),
+        (other_port.as_str(), 400),
+    ] {
+        let document = json!({
+            "document": {
+                "tenant": TENANT,
+                "authority": authority,
+                "vaultName": "configured-vault",
+                "grants": {},
+            }
+        })
+        .to_string();
+        let answer = instance::send(
+            port_of(server, "portal"),
+            "PUT",
+            "/api/management/key-vault/configuration",
+            &[("Content-Type", "application/json")],
+            document.as_bytes(),
+        );
+        assert_eq!(answer.status, expected, "{authority}: {}", answer.text());
+    }
 }
 
 /// An origin under the name suffix gets its certificate from the installation root, as each
