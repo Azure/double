@@ -4,7 +4,7 @@
 use crate::{
     late::{BEFORE, DURING, STARTED, retain},
     stand_in,
-    support::{CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, checked, repo},
+    support::{CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, UNSERVED, checked, repo},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -1178,6 +1178,18 @@ fn check_tests_kept(
     kept: Option<&Value>,
     inputs: &[(&str, &Value)],
 ) -> Checked {
+    check_tests_kept_at(tree, CLIENT_RUN, report, kept, inputs)
+}
+
+/// Checks `report` as run `oi`'s `run-client-tests` output under `contract`, with `kept` the
+/// report the command kept, when given, and `inputs` replacing the fixture inputs.
+fn check_tests_kept_at(
+    tree: &Tree,
+    contract: &str,
+    report: &Value,
+    kept: Option<&Value>,
+    inputs: &[(&str, &Value)],
+) -> Checked {
     retain(tree, "runs/oi/record/1.json", r#"{"results":[]}"#, STARTED);
     let path = tree.root.join("state").join(KEPT);
     match kept {
@@ -1187,7 +1199,7 @@ fn check_tests_kept(
     }
     retain(tree, TESTS_OUTPUT, &report.to_string(), DURING);
     let output = tree.root.join("state").join(TESTS_OUTPUT);
-    check_file(tree, CLIENT_RUN, "run-client-tests", &output, inputs)
+    check_file(tree, contract, "run-client-tests", &output, inputs)
 }
 
 /// The report the client tests returned passes `run-client-tests`' check when it names the
@@ -1430,4 +1442,94 @@ pub(crate) fn controls_suite_must_be_a_repository_path_with_a_pack() {
     check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[]).names(&format!(
         "expose-controls: pack-invalid: {PACK}: cannot read it: "
     ));
+}
+
+/// A scope with a Resource Manager client whose one operation select-package marks unsupported,
+/// beside the data-plane client the emulator serves, and that package.
+fn unserved_scope() -> (Value, Value) {
+    let mut scope = fixture("select-scope");
+    scope["clients"].as_array_mut().unwrap().push(json!({
+        "language": "Python",
+        "package": "azure-mgmt-appconfiguration",
+        "version": "5.0.0"
+    }));
+    let mut operation = scope["operations"][0].clone();
+    operation["name"] = json!("ConfigurationStores_Get");
+    operation["plane"] = json!("control");
+    operation["method"] = json!("GET");
+    operation["path"] = json!(
+        "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/\
+         Microsoft.AppConfiguration/configurationStores/{configStoreName}"
+    );
+    scope["operations"].as_array_mut().unwrap().push(operation);
+    let mut package = fixture("select-package");
+    package["operations"].as_array_mut().unwrap().push(json!({
+        "name": "ConfigurationStores_Get",
+        "supported": false,
+        "sources": [LEARN]
+    }));
+    (scope, package)
+}
+
+/// From the unserved-client contract, a scope client whose every operation select-package marks
+/// unsupported needs no scenario it ran: expose-controls lists it in `unserved` with those
+/// operations, and run-client-tests reports it there rather than failing it. A client with a
+/// served operation still needs a scenario it ran, and a run on the suite-checked contract keeps
+/// its verdict.
+pub(crate) fn unserved_clients_are_reported_not_failed() {
+    let tree = tree("unserved-clients");
+    let (scope, package) = unserved_scope();
+    let mut controls = fixture("expose-controls");
+    controls["unserved"] = json!([{
+        "client": scope["clients"][1],
+        "operations": ["ConfigurationStores_Get"]
+    }]);
+    let given = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("expose-controls", &controls),
+    ];
+    check_at(&tree, UNSERVED, "expose-controls", &controls, &given).passes("expose-controls");
+    let report = fixture("run-client-tests");
+    check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given)
+        .passes("run-client-tests");
+    check_tests_kept_at(&tree, SUITE_CHECKED, &report, Some(&report), &given)
+        .names("run-client-tests: client-untested: azure-mgmt-appconfiguration 5.0.0");
+
+    let mut other = report.clone();
+    for scenario in other["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"]["versions"]["azure-appconfiguration"] = json!("1.6.0");
+    }
+    check_tests_kept_at(&tree, UNSERVED, &other, Some(&other), &given)
+        .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
+
+    let mut served = controls.clone();
+    served["unserved"] = json!([{
+        "client": scope["clients"][0],
+        "operations": ["PutKeyValue"]
+    }]);
+    let given_served = [
+        ("select-scope", &scope),
+        ("select-package", &package),
+        ("expose-controls", &served),
+    ];
+    check_at(&tree, UNSERVED, "expose-controls", &served, &given_served).names(
+        "expose-controls: unserved-invalid: azure-appconfiguration 1.7.1: PutKeyValue: \
+         select-package marks it supported, so the client needs a scenario it ran",
+    );
+    check_tests_kept_at(&tree, UNSERVED, &other, Some(&other), &given_served)
+        .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
+
+    let mut unknown = controls.clone();
+    unknown["unserved"] = json!([{
+        "client": { "language": "Python", "package": "azure-mgmt-other", "version": "1.0.0" },
+        "operations": ["Absent_Get"]
+    }]);
+    check_at(&tree, UNSERVED, "expose-controls", &unknown, &given).names(
+        "expose-controls: unserved-invalid: azure-mgmt-other 1.0.0: isn't a released client of \
+         the scope",
+    );
+    check_at(&tree, UNSERVED, "expose-controls", &unknown, &given)
+        .names("expose-controls: unserved-invalid: azure-mgmt-other 1.0.0: Absent_Get: isn't an \
+                operation of the scope");
 }

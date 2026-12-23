@@ -56,6 +56,10 @@ pub(crate) const CLIENT_RUN: &str = "31";
 /// specification pack that suite cites.
 pub(crate) const SUITE_CHECKED: &str = "32";
 
+/// The contract from which expose-controls lists each scope client whose operations the package
+/// serves none of in `unserved`, and run-client-tests needs no scenario that client ran.
+pub(crate) const UNSERVED: &str = "33";
+
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
 pub(crate) const CLIENT_ROUTE: &str = "28";
