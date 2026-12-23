@@ -7,11 +7,11 @@ use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
 };
-use azure_double_state::{Precondition, PutRefused, Store, Version};
+use azure_double_state::{Precondition, PutRefused, Store, Version, Versioned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::commits::RefUpdate;
+use crate::commits::Stamp;
 use crate::evidence::{self, Evidence, Identity};
 use crate::git::{Git, Repository as GitRepository, repository_url};
 use crate::projects::Projects;
@@ -110,6 +110,16 @@ struct Scenario {
     evidence: Option<Evidence>,
     threads: Vec<Value>,
     notifications: Vec<Value>,
+    /// A completion owns the pull request while it changes the branches, and other writes are
+    /// refused until it stores its outcome.
+    completing: bool,
+}
+
+/// A completion that an update asks for.
+struct Completion {
+    /// The update's `lastMergeSourceCommit`.
+    commit: Option<String>,
+    now: Stamp,
 }
 
 #[derive(Deserialize)]
@@ -264,6 +274,7 @@ impl Scenarios {
             evidence: Some(evidence),
             threads: Vec::new(),
             notifications: Vec::new(),
+            completing: false,
         };
         let unchanged = self.store.get(&key).filter(|item| {
             item.value.actor == scenario.actor
@@ -425,6 +436,7 @@ impl Scenarios {
                 evidence: None,
                 threads: Vec::new(),
                 notifications: Vec::new(),
+                completing: false,
             };
             let key = key(
                 &scenario.organization,
@@ -647,7 +659,10 @@ impl Scenarios {
     }
 
     /// Serves the routes of one stored pull request. `git` holds the repositories created through
-    /// the API, which a completion checks and whose source branch it may delete.
+    /// the API, which a completion merges and whose source branch it may delete. The branches and
+    /// the pull request are stored separately, so a completion first claims the pull request,
+    /// which fails when another write got there first, and only then changes the branches. Until
+    /// it stores the completed pull request, other writes return 409.
     pub(crate) fn handle(&self, git: &Git, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
@@ -656,6 +671,13 @@ impl Scenarios {
             };
             if let Some(response) = read(&current.value, call) {
                 return response;
+            }
+            if current.value.completing {
+                return error(
+                    StatusCode::CONFLICT,
+                    "PullRequestBeingCompleted",
+                    "This local PR is being completed. Retry the request.",
+                );
             }
             if current.value.pull_request["status"] != "active"
                 && !reactivates(&current.value, call)
@@ -667,21 +689,22 @@ impl Scenarios {
                 );
             }
             let mut next = (*current.value).clone();
-            let mut deletion = None;
-            let result = match self.change(&mut next, (git, &mut deletion), call) {
+            let mut completion = None;
+            let result = match self.change(&mut next, &mut completion, call) {
                 Ok(result) => result,
                 Err(response) => return response,
             };
+            if let Some(completion) = completion {
+                match self.complete(git, call, &current, next, completion) {
+                    Some(response) => return response,
+                    None => continue,
+                }
+            }
             if self
                 .store
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                if let Some(update) = deletion
-                    && let Err(response) = self.delete_source(git, call, &key, &update)
-                {
-                    return response;
-                }
                 return match call.route {
                     "devops.reviewers.reset" | "devops.reviewer.delete" | "devops.label.delete" => {
                         Response::new(azure_double_provider::Bytes::new())
@@ -697,45 +720,59 @@ impl Scenarios {
         }
     }
 
-    /// Updates the pull request. When the update completes it and the source branch is to be
-    /// deleted, `deletion` takes the deletion, for the caller to apply once the update is stored.
-    fn update(
-        &self,
-        scenario: &mut Scenario,
-        (git, deletion): (&Git, &mut Option<RefUpdate>),
-        call: &Call<'_>,
-        input: &Value,
-    ) -> Result<Value, Response> {
-        let (now, _seconds) = service_time(&self.clock)?;
-        let commit = pull_requests::update(&mut scenario.pull_request, input, &now)?;
-        if scenario.pull_request["status"] == "completed" {
-            let others = self.active_branches(call, Some(&call_key(call)));
-            *deletion =
-                pull_requests::complete(git, call, &scenario.pull_request, commit, &others)?;
-        }
-        Ok(scenario.pull_request.clone())
-    }
-
-    /// Deletes the source branch of the completed pull request stored at `key`, unless a pull
-    /// request created since the completion checked it names the branch, which then stays.
-    fn delete_source(
+    /// Claims the pull request read as `current`, completes it in its Git repository and stores
+    /// `next`, the completed pull request. A refused completion releases the claim, which leaves
+    /// the pull request and the branches as they were. Returns none, having changed nothing, when
+    /// another write reached the pull request before the claim.
+    fn complete(
         &self,
         git: &Git,
         call: &Call<'_>,
-        key: &str,
-        update: &RefUpdate,
-    ) -> Result<(), Response> {
-        let others = self.active_branches(call, Some(key));
-        if others.contains(&update.name) {
-            return Ok(());
+        current: &Versioned<Scenario>,
+        mut next: Scenario,
+        completion: Completion,
+    ) -> Option<Response> {
+        let key = call_key(call);
+        let mut claimed = (*current.value).clone();
+        claimed.completing = true;
+        let claim = self
+            .store
+            .put(&key, claimed, Precondition::Matches(current.version))
+            .ok()?;
+        let others = self.active_branches(call, Some(&key));
+        let fields = match pull_requests::complete(
+            git,
+            call,
+            &next.pull_request,
+            completion.commit,
+            &others,
+            &completion.now,
+        ) {
+            Ok(fields) => fields,
+            Err(response) => {
+                // Only a reset removes a claimed pull request, and then nothing is left to release.
+                let _released =
+                    self.store
+                        .put(&key, (*current.value).clone(), Precondition::Matches(claim));
+                return Some(response);
+            }
+        };
+        for (field, value) in fields.as_object().expect("completion returns fields") {
+            next.pull_request[field] = value.clone();
         }
-        git.delete_branch(call, update, &others)
+        let body = next.pull_request.clone();
+        Some(
+            match self.store.put(&key, next, Precondition::Matches(claim)) {
+                Ok(_version) => json_response(StatusCode::OK, &body),
+                Err(_reset) => not_found(),
+            },
+        )
     }
 
     fn change(
         &self,
         scenario: &mut Scenario,
-        (git, deletion): (&Git, &mut Option<RefUpdate>),
+        completion: &mut Option<Completion>,
         call: &Call<'_>,
     ) -> Result<Value, Response> {
         if call.route == "devops.reviewer.delete" {
@@ -765,7 +802,7 @@ impl Scenarios {
                 return pull_requests::add_label(&mut scenario.pull_request, &input);
             }
             "devops.pullRequest.update" => {
-                return self.update(scenario, (git, deletion), call, &input);
+                return self.update(scenario, completion, &input);
             }
             "devops.statuses.create" | "devops.statuses.update" => {
                 return self.statuses(scenario, call, input);
@@ -828,6 +865,23 @@ impl Scenarios {
         )?;
         reviewers[index]["isFlagged"] = input["isFlagged"].clone();
         Ok(reviewers[index].clone())
+    }
+
+    /// Updates the pull request. When the update completes it, `completion` takes what the
+    /// completion needs, for the caller to run once it has claimed the pull request.
+    fn update(
+        &self,
+        scenario: &mut Scenario,
+        completion: &mut Option<Completion>,
+        input: &Value,
+    ) -> Result<Value, Response> {
+        let (date, seconds) = service_time(&self.clock)?;
+        let commit = pull_requests::update(&mut scenario.pull_request, input, &date)?;
+        if scenario.pull_request["status"] == "completed" {
+            let now = Stamp { date, seconds };
+            *completion = Some(Completion { commit, now });
+        }
+        Ok(scenario.pull_request.clone())
     }
 
     /// Posts a status to, or removes statuses from, an imported pull request's evidence.
