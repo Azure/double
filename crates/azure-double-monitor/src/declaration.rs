@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use azure_double_provider::registry::{Built, Declaration, Handle};
+use azure_double_provider::registry::{Built, Category, Declaration, Handle};
 
 use crate::{Capture, Monitor};
 
@@ -22,6 +22,7 @@ pub fn declaration() -> Declaration {
             Ok(Built::new().provider(Box::new(Monitor::new(capture))))
         },
     )
+    .listed("Azure Monitor", Category::ManagementAndGovernance)
     .needs(&CAPTURE)
     .management(&["monitor"])
 }

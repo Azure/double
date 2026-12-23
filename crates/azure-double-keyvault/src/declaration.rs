@@ -3,7 +3,7 @@
 
 use azure_double_directory::DIRECTORY;
 use azure_double_provider::Host;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
 use azure_double_provider::resources::RESOURCES;
 
 use crate::KeyVault;
@@ -22,6 +22,7 @@ pub fn declaration() -> Declaration {
         let vault = KeyVault::with_clock(directory, clock).with_resources(resources);
         Ok(Built::new().provider(Box::new(vault)))
     })
+    .listed("Azure Key Vault", Category::Security)
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)

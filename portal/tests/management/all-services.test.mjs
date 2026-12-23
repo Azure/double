@@ -52,7 +52,7 @@ async function seedVaults(endpoints) {
         startDateTime: "2020-01-01T00:00:00Z", endDateTime: "2099-01-01T00:00:00Z" }] }],
       servicePrincipals: [{ id: PRINCIPAL, appId: CLIENT },
         { id: "77777777-7777-4777-8777-777777777777", appId: RESOURCE_MANAGER_APPLICATION,
-          servicePrincipalNames: [RESOURCE_MANAGER_APPLICATION, RESOURCE_MANAGER_AUDIENCE] }],
+          servicePrincipalNames: [RESOURCE_MANAGER_APPLICATION, RESOURCE_MANAGER_AUDIENCE, RESOURCE_MANAGER_AUDIENCE.slice(0, -1)] }],
     } }),
   });
   assert.equal(imported.status, 200, await imported.text());
@@ -87,10 +87,11 @@ async function seedVaults(endpoints) {
   return ids;
 }
 
-// The page's category sections in order, each with its heading and its table's rows.
+// The page's category sections in order, each with its heading and its table's rows. The shell's
+// Local runtime section has no table.
 async function categories(page) {
   const sections = [];
-  for (const region of await page.locator("main section").all()) {
+  for (const region of await page.locator("main section:has(table)").all()) {
     const heading = (await region.getByRole("heading", { level: 2 }).innerText()).trim();
     sections.push({ heading, rows: await readTable(region.locator("table")) });
   }

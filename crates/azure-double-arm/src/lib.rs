@@ -18,7 +18,7 @@ use azure_double_bearer::{self as bearer, Checked};
 use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, Method, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route};
 use serde_json::{Map, Value, json};
@@ -46,6 +46,7 @@ pub fn declaration() -> Declaration {
                 .provider(Box::new(manager)))
         },
     )
+    .listed("Azure Resource Manager", Category::ManagementAndGovernance)
     .needs(&DIRECTORY)
     .needs(&CLOCK)
     .needs(&RESOURCES)

@@ -6,7 +6,7 @@
 //! authentication for those accounts.
 
 use azure_double_provider::Access;
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
 use azure_double_provider::resources::RESOURCES;
 use azure_double_provider::{Call, Host, Provider, Response, Route};
 
@@ -33,6 +33,7 @@ pub fn declaration() -> Declaration {
             })))
         },
     )
+    .listed("Azure Storage", Category::Storage)
     .hosts(&[Host::Blob, Host::Queue, Host::ResourceManager])
     .needs(&CLOCK)
     .needs(&RESOURCES)

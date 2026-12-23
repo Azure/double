@@ -28,6 +28,7 @@ pub fn declaration() -> Declaration {
 - `.hosts(&[Host::Graph])` lists the hosts whose routes the service serves, so a request for them gets the not-started error when the service isn't running. A service that has no routes lists none.
 - `.management(&["mail"])` lists the management roots the service owns, the first path segment after `/api/management/`.
 - `.core()` marks a service of the platform, which starts whatever you select. `--service` can't name it.
+- `.listed("Azure Key Vault", Category::Security)` gives the name a person knows the service by and the category the portal's [All services](portal.md#browse-all-services) page lists it under. The categories follow the Azure product categories: `DeveloperTools`, `DevOps`, `Identity`, `ManagementAndGovernance`, `Security`, and `Storage`, with `Other` for what Azure Double adds that no Azure category names, such as its clock. A service without it is listed by its name under **Other**.
 
 A `Handle<T>` is a name and a type, defined once in a crate that both sides depend on, such as `MAILBOX` in the mail crate. The platform holds no mail type. A need whose type differs from what the offerer built is refused at startup.
 
@@ -65,6 +66,8 @@ A request for a service that isn't running gets `503` with an error that names t
 ## See what is running
 
 `azure-double service show` and `GET /api/management/service` list the running services and why each runs, the integrations and whether each is present or absent, and the services that aren't running. `GET /api/status` on the portal carries the same report in its `providers` field, so a portal extension can read it and show nothing for a service that isn't running.
+
+`azure-double service list` and `GET /api/management/services` list every service the build declares, running or not, ordered by category and then by title, so each category's services are together. Each entry has the service's `name`, `title`, `category`, and `summary`, whether it is `running`, the `start` option for a service that isn't running, and, for a running service, its `resourceTypes`: each Resource Manager type it serves in resource groups, with the `count` of resources of that type the instance holds. `azure-double resource list` and `GET /api/management/resources` list those resources across subscriptions, ordered by ID, and `--type`, or `?type=` on the request, keeps one type, compared without regard to case. Each has its `id`, `name`, `type`, `location`, `subscriptionId`, and `resourceGroup`. A provider adds its resources to both lists by registering them with the resource index, as [Write a provider](providers.md) describes. The portal's [All services](portal.md#browse-all-services) page shows both lists.
 
 ## What this slice leaves out
 

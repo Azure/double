@@ -10,7 +10,7 @@
 //! [Run the managed identity listener](https://github.com/Azure/double/blob/main/docs/start-azure-double.md#run-the-managed-identity-listener)
 //! describes the listener.
 
-use azure_double_provider::registry::{Built, Declaration};
+use azure_double_provider::registry::{Built, Category, Declaration};
 
 /// The service `managed-identity`. It serves no route.
 #[must_use]
@@ -20,4 +20,5 @@ pub fn declaration() -> Declaration {
         "Managed identities for Azure resources.",
         |_| Ok(Built::new()),
     )
+    .listed("Managed Identities", Category::Identity)
 }

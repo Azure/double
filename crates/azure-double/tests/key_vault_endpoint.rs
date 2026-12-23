@@ -445,7 +445,9 @@ fn a_created_vault_is_listed_by_type_and_counted_until_deleted() {
     );
     assert_eq!(server.management("/api/management/resources"), listed);
     assert_eq!(
-        server.instance.run_json(&["resource", "list", "--type", "Microsoft.KeyVault/vaults"]),
+        server
+            .instance
+            .run_json(&["resource", "list", "--type", "Microsoft.KeyVault/vaults"]),
         listed
     );
     assert_eq!(server.vault_count(), 2);

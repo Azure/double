@@ -8,7 +8,9 @@ use azure_double_ambient::ServiceClock;
 use azure_double_directory::{DIRECTORY, Directory};
 use azure_double_flags::{FEATURE_FLAGS, Flags};
 use azure_double_monitor::{CAPTURE, Capture};
-use azure_double_provider::registry::{Built, CLOCK, Declaration, Handle, Handles, Registry};
+use azure_double_provider::registry::{
+    Built, CLOCK, Category, Declaration, Handle, Handles, Registry,
+};
 use azure_double_provider::resources::{RESOURCES, Resources};
 use azure_double_provider::{ADMISSION, Provider, Standard};
 
@@ -44,6 +46,7 @@ pub(crate) fn clock() -> Declaration {
     Declaration::new("clock", "The instance's one service clock.", |_| {
         Ok(Built::new().offer(&CLOCK, ServiceClock::new()))
     })
+    .listed("Service clock", Category::Other)
     .core()
     .offers(&CLOCK)
 }
@@ -85,6 +88,7 @@ impl Assembly {
             .ok_or("Azure Double's service clock didn't start.")?;
         let directory = running.handles().get(&DIRECTORY);
         let admission = running.handles().get(&ADMISSION);
+        let resource_types = running.resource_types().clone();
         let (started, roster) = running.into_parts();
         let providers: Vec<Arc<dyn Provider>> = started
             .into_iter()
@@ -93,7 +97,11 @@ impl Assembly {
                 Arc::new(Time::new(clock.clone())) as Arc<dyn Provider>,
                 Arc::new(FeatureFlags::new(flags)) as Arc<dyn Provider>,
                 Arc::clone(&requests) as Arc<dyn Provider>,
-                Arc::new(Services::new(roster.clone())) as Arc<dyn Provider>,
+                Arc::new(Services::new(
+                    roster.clone(),
+                    resource_types,
+                    resources.clone(),
+                )) as Arc<dyn Provider>,
             ])
             .collect();
         let catalog = Catalog::new(&providers)?.with_roster(roster);

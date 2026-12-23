@@ -34,7 +34,7 @@ use azure_double_provider::http::header::{
     AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER,
 };
 use azure_double_provider::http::{Method, StatusCode};
-use azure_double_provider::registry::{Built, CLOCK, Declaration};
+use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
 use azure_double_provider::{
     Bytes, Call, Field, Host, Kind, MANAGEMENT_PREFIX, Manage, ManagementError, Operation, Output,
     Provider, Record, Reply, Response, Route,
@@ -245,6 +245,7 @@ impl Faults {
             let clock = handles.require(&CLOCK)?;
             Ok(Built::new().provider(Box::new(Self::with_service_clock(clock, Randomness::new()))))
         })
+        .listed("Fault rules", Category::Other)
         .needs(&CLOCK)
         .management(&["faults"])
         .core()

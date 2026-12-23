@@ -235,6 +235,8 @@ type Build = Box<dyn FnOnce(&Handles) -> Result<Built, String> + Send>;
 pub struct Declaration {
     name: &'static str,
     summary: &'static str,
+    title: Option<&'static str>,
+    category: Category,
     core: bool,
     hosts: &'static [Host],
     management: &'static [&'static str],
@@ -257,6 +259,8 @@ impl Declaration {
         Self {
             name,
             summary,
+            title: None,
+            category: Category::Other,
             core: false,
             hosts: &[],
             management: &[],
@@ -271,6 +275,16 @@ impl Declaration {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// How the portal's All services page lists the service: by `title`, the name a person
+    /// knows it by, such as `Azure Key Vault`, under `category`. Without it the service is listed
+    /// by its name under [`Category::Other`].
+    #[must_use]
+    pub fn listed(mut self, title: &'static str, category: Category) -> Self {
+        self.title = Some(title);
+        self.category = category;
+        self
     }
 
     /// Marks the service as part of the platform: it starts whatever is selected.
@@ -378,6 +392,65 @@ impl Reason {
     }
 }
 
+/// The group the portal's All services page lists a service under. The groups and their order
+/// follow the Azure product categories, with [`Category::Other`] last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Category {
+    /// Tools for building applications, such as App Configuration.
+    DeveloperTools,
+    /// Planning, source control, and pipelines, such as Azure DevOps.
+    DevOps,
+    /// Directories, sign-in, and identities, such as Microsoft Entra ID.
+    Identity,
+    /// Managing and monitoring resources, such as Azure Resource Manager.
+    ManagementAndGovernance,
+    /// Protecting secrets and keys, such as Azure Key Vault.
+    Security,
+    /// Storing data, such as Azure Storage.
+    Storage,
+    /// Anything Azure Double adds that no Azure category names, such as its clock.
+    Other,
+}
+
+impl Category {
+    /// The category's heading, as the portal shows it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::DeveloperTools => "Developer tools",
+            Self::DevOps => "DevOps",
+            Self::Identity => "Identity",
+            Self::ManagementAndGovernance => "Management and governance",
+            Self::Security => "Security",
+            Self::Storage => "Storage",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// One declared service as the All services page lists it, running or not.
+#[derive(Debug, Clone)]
+pub struct Listing {
+    /// The service's name, the word a person gives `--service`.
+    pub name: &'static str,
+    /// The name a person knows the service by.
+    pub title: &'static str,
+    /// The group it's listed under.
+    pub category: Category,
+    /// What it does, in one sentence.
+    pub summary: &'static str,
+    /// Whether it's running.
+    pub running: bool,
+}
+
+impl Listing {
+    /// The option that starts the service, or `None` when it's running.
+    #[must_use]
+    pub fn start(&self) -> Option<String> {
+        (!self.running).then(|| format!("--service {}", self.name))
+    }
+}
+
 /// A service that is running.
 #[derive(Debug, Clone)]
 pub struct RunningService {
@@ -437,9 +510,17 @@ pub struct Roster {
     running: Vec<RunningService>,
     integrations: Vec<Integration>,
     not_started: Vec<NotStarted>,
+    listings: Vec<Listing>,
 }
 
 impl Roster {
+    /// Every declared service, running or not, ordered by category and then by title, so each
+    /// category's services are together.
+    #[must_use]
+    pub fn listings(&self) -> &[Listing] {
+        &self.listings
+    }
+
     /// The running services, in the order they were built.
     #[must_use]
     pub fn running(&self) -> &[RunningService] {
@@ -922,10 +1003,24 @@ impl Registry {
                 management: declaration.management,
             })
             .collect();
+        let mut listings: Vec<Listing> = self
+            .declarations
+            .iter()
+            .enumerate()
+            .map(|(index, declaration)| Listing {
+                name: declaration.name,
+                title: declaration.title.unwrap_or(declaration.name),
+                category: declaration.category,
+                summary: declaration.summary,
+                running: order.contains(&index),
+            })
+            .collect();
+        listings.sort_by_cached_key(|listing| (listing.category, listing.title.to_lowercase()));
         Roster {
             running,
             integrations,
             not_started,
+            listings,
         }
     }
 }

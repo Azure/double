@@ -206,17 +206,19 @@ fn the_service_list_names_every_service_by_category_whether_it_runs_or_not() {
         shown("key-vault"),
         json!(["Azure Key Vault", "Security", false, "--service key-vault"])
     );
-    assert_eq!(
-        shown("mail"),
-        json!(["Mail", "Other", true, null])
-    );
+    assert_eq!(shown("mail"), json!(["Mail", "Other", true, null]));
     assert_eq!(
         shown("clock"),
         json!(["Service clock", "Other", true, null])
     );
     assert_eq!(
         shown("authority"),
-        json!(["Microsoft Entra ID", "Identity", false, "--service authority"])
+        json!([
+            "Microsoft Entra ID",
+            "Identity",
+            false,
+            "--service authority"
+        ])
     );
     assert_eq!(entry("key-vault")["summary"], "Azure Key Vault secrets.");
     // A service that isn't running serves nothing, so it lists no resource types.
