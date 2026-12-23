@@ -48,6 +48,7 @@
       {
         "id": "appconfig-entra-read",
         "outcome": "failed",
+        "detail": "ClientAuthenticationError: Status: 401. Message: the emulator doesn't accept Microsoft Entra tokens.",
         "runner": {
           "name": "python",
           "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
@@ -84,7 +85,7 @@
     },
     "accepted": false,
     "reasons": [
-      "required scenario appconfig-entra-read failed"
+      "required scenario appconfig-entra-read failed: ClientAuthenticationError: Status: 401. Message: the emulator doesn't accept Microsoft Entra tokens."
     ]
   }
 }

@@ -25,6 +25,7 @@
     {
       "id": "rg-delete",
       "outcome": "failed",
+      "detail": "HttpResponseError: (MethodNotAllowed) Status: 405. Code: MethodNotAllowed. Message: the emulator doesn't serve resource group deletion.",
       "runner": {
         "name": "python",
         "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
@@ -51,6 +52,6 @@
   },
   "accepted": false,
   "reasons": [
-    "required scenario rg-delete failed"
+    "required scenario rg-delete failed: HttpResponseError: (MethodNotAllowed) Status: 405. Code: MethodNotAllowed. Message: the emulator doesn't serve resource group deletion."
   ]
 }
