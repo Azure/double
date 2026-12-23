@@ -161,7 +161,7 @@ impl DevOps {
             "devops.gitLocations" => protocol::git_locations(),
             "devops.policyLocations" => protocol::policy_locations(),
             "devops.pullRequest.byId" => self.scenarios.by_id(call),
-            "devops.evaluations.list" => self.scenarios.evaluations(call),
+            "devops.evaluations.list" => self.scenarios.evaluations(&self.policies, call),
             "devops.resourceAreas" => {
                 let areas = protocol::resource_areas(call);
                 let count = areas.len();
