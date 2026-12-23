@@ -808,6 +808,33 @@ mod tests {
         assert_eq!(after[0]["objectId"], body["lastMergeCommit"]["commitId"]);
     }
 
+    /// An auto-completion claims the pull request too: an abandon that overtakes the update that
+    /// sets auto-complete refuses it, and no branch moves.
+    #[test]
+    fn an_auto_completion_that_an_abandon_overtakes_moves_no_branch() {
+        let provider = interleaved();
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        push_to_topic(&provider, &params);
+        let before = branches(&provider, &params);
+        let (_status, pull_request) = send(
+            &provider,
+            "devops.pullRequest.get",
+            Method::GET,
+            &params,
+            &Value::Null,
+        );
+        let completion = json!({"autoCompleteSetBy": {"id": pull_request["createdBy"]["id"]}});
+        let [(completed, body), (abandoned, _)] =
+            complete_as_an_abandon_arrives(&provider, &params, &completion, 0);
+        assert_eq!(abandoned, StatusCode::OK);
+        assert_eq!(completed, StatusCode::CONFLICT, "{body}");
+        assert_eq!(branches(&provider, &params), before);
+    }
+
     /// A completion that the merge refuses releases the pull request for later writes.
     #[test]
     fn a_refused_completion_releases_the_pull_request() {
