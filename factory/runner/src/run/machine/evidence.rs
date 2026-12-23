@@ -53,6 +53,7 @@ impl Run {
 
     /// Adds an action taken after the run ended, and records `command` with the action's number.
     /// `commit` names a commit in the run's working directory, and the record keeps its full ID.
+    /// Each of `supersedes` names the commit of an earlier action that `commit` replaces.
     /// Recorded actions never change.
     pub(crate) fn act(
         &mut self,
@@ -60,6 +61,7 @@ impl Run {
         action: &str,
         reason: &str,
         commit: &str,
+        supersedes: &[&str],
         command: Vec<String>,
     ) -> Result<Followup, String> {
         let parts = [
@@ -71,11 +73,14 @@ impl Run {
         if let Some((flag, _)) = parts.iter().find(|(_, value)| value.trim().is_empty()) {
             return Err(format!("`{flag}` needs a value that isn't blank"));
         }
+        let commit = resolve(&self.record.workdir, commit)?;
+        let supersedes = self.replaced(&commit, supersedes)?;
         let action = Followup {
             by: by.to_owned(),
             action: action.to_owned(),
             reason: reason.to_owned(),
-            commit: resolve(&self.record.workdir, commit)?,
+            commit,
+            supersedes,
             after: ending(&self.record),
         };
         self.record.actions.push(action.clone());
@@ -86,6 +91,47 @@ impl Run {
             .push(invocation(command, Some(changed))?);
         self.save()?;
         Ok(action)
+    }
+
+    /// The full ID of each commit `supersedes` names, which `commit` replaces. Each must be the
+    /// commit of an earlier action, and must not be `commit` or one of its replacements.
+    fn replaced(&self, commit: &str, supersedes: &[&str]) -> Result<Vec<String>, String> {
+        let actions = &self.record.actions;
+        let mut later = vec![commit];
+        let mut next = 0;
+        while let Some(&from) = later.get(next) {
+            next += 1;
+            for action in actions {
+                if action.supersedes.iter().any(|id| id == from)
+                    && !later.contains(&action.commit.as_str())
+                {
+                    later.push(&action.commit);
+                }
+            }
+        }
+        let mut replaced = Vec::new();
+        for name in supersedes {
+            // A commit an earlier action recorded needs no lookup, so Git may have pruned it.
+            let id = if actions.iter().any(|action| action.commit == *name) {
+                (*name).to_owned()
+            } else {
+                resolve(&self.record.workdir, name)?
+            };
+            if !actions.iter().any(|action| action.commit == id) {
+                return Err(format!(
+                    "no earlier action recorded commit `{id}`, so `--supersedes` can't name it"
+                ));
+            }
+            if later.contains(&id.as_str()) {
+                return Err(format!(
+                    "commit `{commit}` can't supersede `{id}`, which would lead back to it"
+                ));
+            }
+            if !replaced.contains(&id) {
+                replaced.push(id);
+            }
+        }
+        Ok(replaced)
     }
 
     /// The commands, the state the run ended in, and the actions after it ended, in Markdown

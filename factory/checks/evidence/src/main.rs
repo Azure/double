@@ -1,6 +1,7 @@
 //! Checks that a pull request description shows a factory run's evidence: each runner command
 //! the run's record keeps, the state the run ended in, and each action taken after it ended,
-//! with a commit the pull request adds.
+//! with a commit the pull request adds. For a layer of a stack, a commit that another layer
+//! adds passes too, and so does a commit that a later action replaced with a passing one.
 //!
 //! The check prints one JSON report and exits nonzero when it finds a problem.
 
@@ -17,9 +18,9 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: evidence --body <file> --state <directory> --run <run-id> --base <revision> --head <revision>";
+const USAGE: &str = "usage: evidence --body <file> --state <directory> --run <run-id> --base <revision> --head <revision> [--stack-head <revision> --trunk <revision>]";
 
-/// The options, each given once.
+/// The options, each given once. `stack` holds the stack head and the trunk, given together.
 #[derive(Debug)]
 struct Options {
     body: PathBuf,
@@ -27,12 +28,21 @@ struct Options {
     run: String,
     base: String,
     head: String,
+    stack: Option<(String, String)>,
 }
 
 /// Reads the options, or explains what's wrong with them.
 fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    const FLAGS: [&str; 5] = ["--body", "--state", "--run", "--base", "--head"];
-    let mut values: [Option<OsString>; 5] = Default::default();
+    const FLAGS: [&str; 7] = [
+        "--body",
+        "--state",
+        "--run",
+        "--base",
+        "--head",
+        "--stack-head",
+        "--trunk",
+    ];
+    let mut values: [Option<OsString>; 7] = Default::default();
     let mut args = args;
     while let Some(flag) = args.next() {
         let Some(slot) = FLAGS.iter().position(|known| flag.to_str() == Some(known)) else {
@@ -45,7 +55,16 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
             return Err(format!("{} is given more than once", FLAGS[slot]));
         }
     }
-    let [Some(body), Some(state), Some(run), Some(base), Some(head)] = values else {
+    let [
+        Some(body),
+        Some(state),
+        Some(run),
+        Some(base),
+        Some(head),
+        stack_head,
+        trunk,
+    ] = values
+    else {
         let missing = FLAGS
             .iter()
             .zip(&values)
@@ -58,12 +77,21 @@ fn options(args: impl Iterator<Item = OsString>) -> Result<Options, String> {
             .into_string()
             .map_err(|value| format!("{flag} {} isn't UTF-8", value.display()))
     };
+    let stack = match (stack_head, trunk) {
+        (Some(stack_head), Some(trunk)) => {
+            Some((text("--stack-head", stack_head)?, text("--trunk", trunk)?))
+        }
+        (None, None) => None,
+        (Some(_), None) => return Err("--trunk is missing".to_owned()),
+        (None, Some(_)) => return Err("--stack-head is missing".to_owned()),
+    };
     Ok(Options {
         body: body.into(),
         state: state.into(),
         run: text("--run", run)?,
         base: text("--base", base)?,
         head: text("--head", head)?,
+        stack,
     })
 }
 
@@ -83,8 +111,43 @@ fn evidence(options: &Options) -> Result<(serde_json::Value, bool), String> {
         base: (options.base.clone(), git::commit(&options.base)?),
         head: (options.head.clone(), git::commit(&options.head)?),
     };
-    let problems = check::problems(&evidence, &body, &range)?;
-    let report = json!({
+    let stack = options
+        .stack
+        .as_ref()
+        .map(|(head, trunk)| {
+            let stack = check::Stack {
+                head: (head.clone(), git::commit(head)?),
+                trunk: (trunk.clone(), git::commit(trunk)?),
+            };
+            if !git::contains(&stack.head.1, &range.head.1)? {
+                Err(format!(
+                    "stack head `{head}` doesn't contain head `{}`",
+                    range.head.0
+                ))
+            } else if git::contains(&stack.trunk.1, &range.head.1)? {
+                Err(format!(
+                    "trunk `{trunk}` already contains head `{}`",
+                    range.head.0
+                ))
+            } else {
+                Ok(stack)
+            }
+        })
+        .transpose()?;
+    let findings = check::problems(&evidence, &body, &range, stack.as_ref())?;
+    let listed = |found: &[check::Problem]| {
+        found
+            .iter()
+            .map(|problem| {
+                json!({
+                    "kind": problem.kind,
+                    "subject": problem.subject,
+                    "message": problem.message,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut report = json!({
         "run": evidence.run,
         "version": evidence.version,
         "state": evidence.state,
@@ -92,13 +155,17 @@ fn evidence(options: &Options) -> Result<(serde_json::Value, bool), String> {
         "head": range.head.1,
         "commands": evidence.commands.len(),
         "actions": evidence.actions.len(),
-        "problems": problems.iter().map(|problem| json!({
-            "kind": problem.kind,
-            "subject": problem.subject,
-            "message": problem.message,
-        })).collect::<Vec<_>>(),
+        "problems": listed(&findings.problems),
     });
-    Ok((report, problems.is_empty()))
+    if let Some(stack) = stack {
+        report["stack_head"] = json!(stack.head.1);
+        report["trunk"] = json!(stack.trunk.1);
+        report["other_layers"] = json!(listed(&findings.other_layers));
+    }
+    if !findings.replaced.is_empty() {
+        report["replaced"] = json!(listed(&findings.replaced));
+    }
+    Ok((report, findings.problems.is_empty()))
 }
 
 #[expect(

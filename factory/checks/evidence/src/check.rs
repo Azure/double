@@ -1,8 +1,8 @@
 //! Looks for each piece of a run's evidence in a pull request description, and checks that each
-//! action's commit is one the pull request adds.
+//! action's commit is one the pull request or its stack adds, or was replaced by one that is.
 
 use crate::git;
-use factory_runner::evidence::{Evidence, NO_ACTIONS};
+use factory_runner::evidence::{Action, Evidence, NO_ACTIONS};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag};
 
 /// Something the description is missing, or a reason the run's evidence can't pass.
@@ -23,12 +23,42 @@ pub(crate) struct Range {
     pub(crate) head: (String, String),
 }
 
+/// The stack the pull request is a layer of: the commits `head` contains and `trunk`, the branch
+/// its bottom layer targets, doesn't. Named as in [`Range`].
+#[derive(Debug)]
+pub(crate) struct Stack {
+    pub(crate) head: (String, String),
+    pub(crate) trunk: (String, String),
+}
+
+/// What the check found: what's missing, and each action whose commit is in another layer of
+/// the stack.
+#[derive(Debug, Default)]
+pub(crate) struct Findings {
+    pub(crate) problems: Vec<Problem>,
+    pub(crate) other_layers: Vec<Problem>,
+    /// Commits outside the pull request and its stack that pass because later actions replaced
+    /// them.
+    pub(crate) replaced: Vec<Problem>,
+}
+
+/// Where an action's commit is.
+#[derive(Debug)]
+enum Place {
+    PullRequest,
+    /// In the stack and not in the pull request, with why.
+    OtherLayer(String),
+    /// Where the check can't accept it, with why.
+    Outside(String),
+}
+
 /// What's missing from `body` for the run's `evidence`, in the order the summary shows it.
 pub(crate) fn problems(
     evidence: &Evidence,
     body: &str,
     range: &Range,
-) -> Result<Vec<Problem>, String> {
+    stack: Option<&Stack>,
+) -> Result<Findings, String> {
     let mut problems = Vec::new();
     let mut problem = |kind, subject: &str, message| {
         problems.push(Problem {
@@ -96,38 +126,97 @@ pub(crate) fn problems(
             );
         }
     }
-    let actions: Vec<String> = evidence
+    let mut findings = actions(evidence, section, range, stack)?;
+    problems.append(&mut findings.problems);
+    findings.problems = problems;
+    Ok(findings)
+}
+
+/// What's missing from `section` for the run's actions, and where each action's commit is.
+fn actions(
+    evidence: &Evidence,
+    section: &str,
+    range: &Range,
+    stack: Option<&Stack>,
+) -> Result<Findings, String> {
+    let mut findings = Findings::default();
+    let run = &evidence.run;
+    let items: Vec<String> = evidence
         .actions
         .iter()
         .map(|action| action.item.clone())
         .collect();
-    if actions.is_empty() && !shows(section, NO_ACTIONS) {
-        problem(
-            "action",
-            "actions",
-            format!(
+    if items.is_empty() && !shows(section, NO_ACTIONS) {
+        findings.problems.push(Problem {
+            kind: "action",
+            subject: "actions".to_owned(),
+            message: format!(
                 "the description doesn't say that run `{run}` keeps no actions after it ended. Under the run's heading, it needs:\n{NO_ACTIONS}"
             ),
-        );
+        });
     }
-    for (number, message) in misplaced(section, &actions, "action", "was taken", run)
+    let places = evidence
+        .actions
+        .iter()
+        .map(|action| place(&action.commit, range, stack))
+        .collect::<Result<Vec<_>, _>>()?;
+    let passing = passing(&evidence.actions, &places);
+    for (number, message) in misplaced(section, &items, "action", "was taken", run)
         .into_iter()
         .enumerate()
     {
         let subject = format!("action {}", number + 1);
         if let Some(message) = message {
-            problem("action", &subject, message);
+            findings.problems.push(Problem {
+                kind: "action",
+                subject: subject.clone(),
+                message,
+            });
         }
         let commit = &evidence.actions[number].commit;
-        if let Some(why) = outside(commit, range)? {
-            problem(
-                "commit",
-                &subject,
-                format!("the commit of {subject}, `{commit}`, {why}"),
-            );
+        let found = |message| Problem {
+            kind: "commit",
+            subject: subject.clone(),
+            message: format!("the commit of {subject}, `{commit}`, {message}"),
+        };
+        match &places[number] {
+            Place::OtherLayer(why) => findings
+                .other_layers
+                .push(found(format!("is in another layer of the stack: {why}"))),
+            Place::Outside(why) if passing[number] => findings.replaced.push(found(format!(
+                "{why}. Replaced by {}.",
+                named(&evidence.actions[number].replacements)
+            ))),
+            Place::Outside(why) => findings.problems.push(found(why.clone())),
+            Place::PullRequest => {}
         }
     }
-    Ok(problems)
+    Ok(findings)
+}
+
+/// The actions at `indexes`, as a message names them: `action 2`, or `actions 2 and 3`.
+fn named(indexes: &[usize]) -> String {
+    let numbers: Vec<String> = indexes
+        .iter()
+        .map(|index| (index + 1).to_string())
+        .collect();
+    match numbers.as_slice() {
+        [one] => format!("action {one}"),
+        [rest @ .., last] => format!("actions {} and {last}", rest.join(", ")),
+        [] => String::new(),
+    }
+}
+
+/// Whether each action leads to a commit a reviewer can open: its own, or when later actions
+/// replaced it, the commits of all of those.
+fn passing(actions: &[Action], places: &[Place]) -> Vec<bool> {
+    let mut passing = vec![false; actions.len()];
+    for (number, action) in actions.iter().enumerate().rev() {
+        let replacements = &action.replacements;
+        passing[number] = !matches!(places[number], Place::Outside(_))
+            || (!replacements.is_empty() && replacements.iter().all(|&later| passing[later]));
+    }
+    passing
 }
 
 /// For each of `items`, the run's `noun`s in the order they `happened`, why `section` doesn't
@@ -160,22 +249,37 @@ fn misplaced(
         .collect()
 }
 
-/// Why `commit` isn't one the pull request adds, or `None` when it is.
-fn outside(commit: &str, range: &Range) -> Result<Option<String>, String> {
+/// Where `commit` is, in the pull request's `range` or else in its `stack`.
+fn place(commit: &str, range: &Range, stack: Option<&Stack>) -> Result<Place, String> {
     let ((base, base_id), (head, head_id)) = (&range.base, &range.head);
-    Ok(if !git::exists(commit)? {
-        Some("isn't a commit in this repository".to_owned())
-    } else if !git::contains(head_id, commit)? {
-        Some(format!(
-            "isn't in the pull request: head `{head}` doesn't contain it"
-        ))
+    if !git::exists(commit)? {
+        return Ok(Place::Outside(
+            "isn't a commit in this repository".to_owned(),
+        ));
+    }
+    let why = if !git::contains(head_id, commit)? {
+        format!("head `{head}` doesn't contain it")
     } else if git::contains(base_id, commit)? {
-        Some(format!(
-            "isn't in the pull request: base `{base}` already contains it"
-        ))
+        format!("base `{base}` already contains it")
     } else {
-        None
-    })
+        return Ok(Place::PullRequest);
+    };
+    let Some(Stack {
+        head: (stack_head, stack_head_id),
+        trunk: (trunk, trunk_id),
+    }) = stack
+    else {
+        return Ok(Place::Outside(format!("isn't in the pull request: {why}")));
+    };
+    Ok(
+        if git::contains(stack_head_id, commit)? && !git::contains(trunk_id, commit)? {
+            Place::OtherLayer(why)
+        } else {
+            Place::Outside(format!(
+                "isn't in the pull request: {why}. It isn't in the rest of the stack either, between trunk `{trunk}` and stack head `{stack_head}`"
+            ))
+        },
+    )
 }
 
 /// The part of `body` under the heading `heading`, or `None` when no heading is that line.

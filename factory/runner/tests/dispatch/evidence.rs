@@ -357,6 +357,130 @@ pub(crate) fn action_needs_a_commit_from_the_workdir() {
     assert_eq!(scratch.versions("acted"), versions);
 }
 
+/// `act --supersedes` keeps the full ID of each earlier recorded commit the new one replaces,
+/// and the summary lists them. It refuses a commit no earlier action recorded, and one that
+/// would make a replacement lead back to what it replaces. A refusal changes nothing.
+pub(crate) fn action_supersedes_recorded_commits() {
+    let scratch = Scratch::new("supersedes");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    let first = commit_all(&scratch.work, "Add the flow");
+    let out = scratch.start("replaced", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let commit = |name: &str| {
+        fs::write(scratch.work.join(name), "text\n").unwrap();
+        commit_all(&scratch.work, name)
+    };
+    let (second, third, fourth) = (commit("one.md"), commit("two.md"), commit("three.md"));
+    let action = |commit: &str, supersedes: &[&str]| {
+        let mut args = flags(&[
+            ("--by", "Operator"),
+            ("--action", "Committed"),
+            ("--reason", "Review"),
+            ("--commit", commit),
+        ]);
+        for replaced in supersedes {
+            args.extend(["--supersedes", *replaced]);
+        }
+        scratch.invoke("replaced", "act", &args)
+    };
+    let refused = |commit: &str, supersedes: &str, why: &str| {
+        let before = scratch.status("replaced");
+        let out = action(commit, &[supersedes]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+        assert!(text(&out.stderr).contains(why), "{}", text(&out.stderr));
+        assert_eq!(scratch.status("replaced"), before);
+    };
+    let unrecorded = "no earlier action recorded";
+    refused(&second, &first, unrecorded);
+    for (commit, supersedes) in [(&first, vec![]), (&second, vec![&first[..12]])] {
+        let out = action(commit, &supersedes);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    refused(&third, &fourth, unrecorded);
+    let cycle = "would lead back to it";
+    refused(&second, &second, cycle);
+    refused(&first, &second, cycle);
+    let out = action(&third, &[&first, &second]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    refused(&first, &third, cycle);
+
+    let actions = &scratch.status("replaced")["actions"];
+    assert_eq!(actions[0].get("supersedes"), None);
+    assert_eq!(actions[1]["supersedes"], json!([first]));
+    assert_eq!(actions[2]["supersedes"], json!([first, second]));
+    let summary = scratch.ok("replaced", "summary", &[]);
+    let listed = format!("   - Supersedes: {first}, {second}\n   - Commit: {third}");
+    assert!(summary.contains(&listed), "{summary}");
+    let unchanged = format!("   - Why: Review\n   - Commit: {first}\n");
+    assert!(summary.contains(&unchanged), "{summary}");
+}
+
+/// A replacement of a replacement can't lead back to the first commit, a commit named twice is
+/// recorded once, and a commit an earlier action recorded can be named by its full ID after Git
+/// has pruned it.
+pub(crate) fn action_supersedes_chains_and_pruned_commits() {
+    let scratch = Scratch::new("supersedes-chain");
+    scratch.answers(&json!({
+        "plan": [{ "output": PLAN, "spent": 2 }],
+        "build": [{ "output": BUILD, "spent": 4 }],
+    }));
+    commit_all(&scratch.work, "Add the flow");
+    let out = scratch.start("chain", "20");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let commit = |name: &str| {
+        fs::write(scratch.work.join(name), "text\n").unwrap();
+        commit_all(&scratch.work, name)
+    };
+    let action = |commit: &str, supersedes: &[&str]| {
+        let mut args = flags(&[
+            ("--by", "Operator"),
+            ("--action", "Committed"),
+            ("--reason", "Review"),
+            ("--commit", commit),
+        ]);
+        for replaced in supersedes {
+            args.extend(["--supersedes", *replaced]);
+        }
+        scratch.invoke("chain", "act", &args)
+    };
+    let recorded = |commit: &str, supersedes: &[&str]| {
+        let out = action(commit, supersedes);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    let (first, second, third) = (commit("one.md"), commit("two.md"), commit("three.md"));
+    recorded(&first, &[]);
+    recorded(&second, &[&first, &first]);
+    recorded(&third, &[&second]);
+    let out = action(&first, &[&third]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("would lead back to it"), "{stderr}");
+
+    let pruned = commit("four.md");
+    recorded(&pruned, &[]);
+    let git = |args: &[&str]| git_command(&scratch.work).args(args).output().unwrap();
+    for args in [
+        &["reset", "--quiet", "--hard", "HEAD~1"][..],
+        &["update-ref", "-d", "ORIG_HEAD"],
+        &["reflog", "expire", "--expire=now", "--all"],
+        &["gc", "--quiet", "--prune=now"],
+    ] {
+        let out = git(args);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    assert!(!git(&["cat-file", "-e", &pruned]).status.success());
+    recorded(&commit("five.md"), &[&pruned]);
+
+    let actions = &scratch.status("chain")["actions"];
+    assert_eq!(actions.as_array().unwrap().len(), 5);
+    assert_eq!(actions[1]["supersedes"], json!([first]));
+    assert_eq!(actions[2]["supersedes"], json!([second]));
+    assert_eq!(actions[4]["supersedes"], json!([pruned]));
+}
+
 /// `supply` and `authorize` change a run from outside it, so the record keeps each one with the
 /// exact command, what it changed, and when it ran, in order with the commands that started and
 /// resumed the run. The summary lists them all. A rejected command changes nothing and isn't
