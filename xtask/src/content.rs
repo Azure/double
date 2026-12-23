@@ -15,6 +15,7 @@ mod owners;
 mod pins;
 mod registries;
 mod scripts;
+mod tables;
 mod wording;
 
 use std::collections::{BTreeMap, HashSet};
@@ -158,7 +159,16 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         // declares it, which the staged check may not see.
         let product = scope == Scope::Tree && cloud_names::applies(path);
         let registry = registries::applies(path);
-        if !newline && !documentation && !shebang && !linked && !pinned && !product && !registry {
+        let tabled = tables::applies(path);
+        if !newline
+            && !documentation
+            && !shebang
+            && !linked
+            && !pinned
+            && !product
+            && !registry
+            && !tabled
+        {
             continue;
         }
         let Some(bytes) = read(root, scope, path)? else {
@@ -170,7 +180,7 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         if newline {
             findings.extend(final_newline::check(path, &bytes));
         }
-        if !documentation && !linked && !pinned && !product && !registry {
+        if !documentation && !linked && !pinned && !product && !registry && !tabled {
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
@@ -180,6 +190,9 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
         }
         if pinned {
             findings.extend(pins::check(path, &text));
+        }
+        if tabled {
+            findings.extend(tables::check(path, &text));
         }
         if product {
             sources.insert(path.clone(), text.to_string());
