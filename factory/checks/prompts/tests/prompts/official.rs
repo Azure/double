@@ -4,7 +4,7 @@
 use crate::{
     late::{BEFORE, DURING, STARTED, retain},
     stand_in,
-    support::{CLIENT_RUN, Checked, ROUTING, Tree, checked, repo},
+    support::{CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, checked, repo},
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -21,10 +21,22 @@ const WORKFLOW: &str = "factory/workflows/official-integration.yaml";
 const LEARN: &str =
     "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview";
 
-/// A private copy with the official-integration workflow beside the service build.
+/// The acceptance suites the official-integration cases' controls name, with the specification
+/// pack they cite, in the cases' working directory.
+const SUITES: &str =
+    "factory/fixtures/workflows/official-integration/workdir/tests/acceptance/app-configuration";
+
+/// A private copy with the official-integration workflow beside the service build, and the
+/// suites and pack the controls fixtures name at the paths they name.
 fn tree(test: &str) -> Tree {
     let tree = Tree::new(test);
     fs::copy(repo().join(WORKFLOW), tree.work().join(WORKFLOW)).unwrap();
+    let suites = tree.work().join("tests/acceptance/app-configuration");
+    fs::create_dir_all(&suites).unwrap();
+    for entry in fs::read_dir(repo().join(SUITES)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), suites.join(entry.file_name())).unwrap();
+    }
     tree
 }
 
@@ -1367,4 +1379,37 @@ pub(crate) fn client_runs_count_only_the_clients_that_ran() {
     unpinned["scenarios"][0]["case"]["client"]["version"] = json!("1.6.0");
     check_view_kept(&tree, CLIENT_RUN, &unpinned, Some(&older), &older)
         .names("test-client-view: client-runner-mismatch: appconfig-set-get");
+}
+
+/// The specification pack the controls fixture's suite cites, relative to the copy's root.
+const PACK: &str = "tests/acceptance/app-configuration/pack.json";
+
+/// From the suite-checked contract, expose-controls reads the suite it names and the
+/// specification pack that suite cites with the parsers the client tests run, so a suite or pack
+/// they would refuse fails here, naming the file and what it needs. A run on the client-run
+/// contract keeps its verdict.
+pub(crate) fn controls_suite_and_pack_are_checked() {
+    let tree = tree("controls-suite-checked");
+    let controls = fixture("expose-controls");
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[]).passes("expose-controls");
+
+    tree.edit(SUITE, "version_command = ", "# version_command = ");
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[]).names(&format!(
+        "expose-controls: suite-invalid: {SUITE}: client python declares versions, so it needs \
+         a version_command"
+    ));
+    check_at(&tree, CLIENT_RUN, "expose-controls", &controls, &[]).passes("expose-controls");
+    tree.edit(SUITE, "# version_command = ", "version_command = ");
+
+    tree.edit(PACK, "\"scenarios\":", "scenarios:");
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[]).names(&format!(
+        "expose-controls: pack-invalid: {PACK}: key must be a string at line 2 column 3"
+    ));
+    check_at(&tree, CLIENT_RUN, "expose-controls", &controls, &[]).passes("expose-controls");
+
+    let mut absent = controls.clone();
+    absent["suite"] = json!("tests/acceptance/app-configuration/absent.toml");
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &absent, &[]).names(
+        "expose-controls: suite-invalid: tests/acceptance/app-configuration/absent.toml: ",
+    );
 }

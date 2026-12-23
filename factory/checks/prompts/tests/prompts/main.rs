@@ -1547,6 +1547,10 @@ const TESTS: &[harness::Test] = &[
         official::client_runs_count_only_the_clients_that_ran,
     ),
     (
+        "controls_suite_and_pack_are_checked",
+        official::controls_suite_and_pack_are_checked,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),

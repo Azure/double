@@ -106,6 +106,9 @@ impl Walk {
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let official = tree.work().join(OFFICIAL_SUITE);
         fs::write(official.with_file_name(".gitignore"), "/official.toml.*\n").unwrap();
+        let suites = repo().join(OFFICIAL_SUITES);
+        fs::copy(suites.join("suite.toml"), &official).unwrap();
+        fs::copy(suites.join("pack.json"), official.with_file_name("pack.json")).unwrap();
         package_stand_in(&tree.work());
         let base = commit_all(&tree.work(), "Base");
         let runner = build_runner();
@@ -786,6 +789,11 @@ pub(crate) fn pinned_build_starts_from_the_target_base() {
 
 /// The suite the official integration's controls name, which its client tests run.
 const OFFICIAL_SUITE: &str = "tests/acceptance/resource-groups/official.toml";
+
+/// A valid suite and the specification pack it cites, which the official suite copies, so the
+/// controls' suite passes expose-controls' check.
+const OFFICIAL_SUITES: &str =
+    "factory/fixtures/workflows/official-integration/workdir/tests/acceptance/app-configuration";
 
 /// The official integration's steps, in order.
 const OFFICIAL_STEPS: &[&str] = &[

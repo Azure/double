@@ -1,0 +1,88 @@
+{
+  "scenarios": [
+    {
+      "case": {
+        "id": "appconfig-set-get",
+        "kind": "state-transition",
+        "initial_state": "The store holds no key-values.",
+        "action": "AzureAppConfigurationClient.set_configuration_setting writes key app:color with value blue, then get_configuration_setting reads app:color.",
+        "expected_result": "The read returns key app:color with value blue and the etag the write returned.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+          "license": "MIT",
+          "version": "2023-11-01"
+        },
+        "comparison_rules": "Compare the key, value, and etag; ignore last_modified.",
+        "api_version": "2023-11-01",
+        "conditions": "One emulator started with anonymous access and no external network.",
+        "client": {
+          "name": "azure-appconfiguration",
+          "version": "1.7.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-list",
+        "kind": "positive",
+        "initial_state": "The store holds app:color and app:size.",
+        "action": "AzureAppConfigurationClient.list_configuration_settings lists every key-value.",
+        "expected_result": "The list holds exactly app:color and app:size with their values.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+          "license": "MIT",
+          "version": "2023-11-01"
+        },
+        "comparison_rules": "Compare the keys and values; ignore order, etags, and last_modified.",
+        "api_version": "2023-11-01",
+        "conditions": "One emulator started with anonymous access and no external network.",
+        "client": {
+          "name": "azure-appconfiguration",
+          "version": "1.7.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-delete",
+        "kind": "state-transition",
+        "initial_state": "The store holds app:color.",
+        "action": "AzureAppConfigurationClient.delete_configuration_setting deletes app:color, then get_configuration_setting reads it.",
+        "expected_result": "The delete returns the deleted key-value, and the read raises ResourceNotFoundError.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+          "license": "MIT",
+          "version": "2023-11-01"
+        },
+        "comparison_rules": "Compare the deleted key and value and the error type.",
+        "api_version": "2023-11-01",
+        "conditions": "One emulator started with anonymous access and no external network.",
+        "client": {
+          "name": "azure-appconfiguration",
+          "version": "1.7.1"
+        }
+      }
+    },
+    {
+      "case": {
+        "id": "appconfig-entra-read",
+        "kind": "positive",
+        "initial_state": "The store holds app:color.",
+        "action": "AzureAppConfigurationClient, built with a Microsoft Entra token credential, reads app:color.",
+        "expected_result": "The read returns key app:color with value blue.",
+        "source": {
+          "location": "https://github.com/Azure/azure-rest-api-specs/blob/main/specification/appconfiguration/data-plane/Microsoft.AppConfiguration/stable/2023-11-01/appconfiguration.json",
+          "license": "MIT",
+          "version": "2023-11-01"
+        },
+        "comparison_rules": "Compare the key and value.",
+        "api_version": "2023-11-01",
+        "conditions": "One emulator started with anonymous access and no external network.",
+        "client": {
+          "name": "azure-appconfiguration",
+          "version": "1.7.1"
+        }
+      }
+    }
+  ]
+}

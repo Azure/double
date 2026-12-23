@@ -1,0 +1,15 @@
+name = "app-configuration-unavailable"
+version = "1"
+pack = "pack.json"
+tools = "localhost/acceptance-check-tools"
+required = ["appconfig-set-get", "appconfig-list", "appconfig-delete"]
+
+[product]
+ready = 8483
+
+[[client]]
+name = "python"
+image = "client-python:azure-appconfiguration-1.7.1"
+results = "/tmp/results.json"
+versions = { "azure-appconfiguration" = "1.7.1" }
+version_command = ["python", "-c", "from importlib.metadata import version; print(version('azure-appconfiguration'))"]
