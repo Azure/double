@@ -2127,7 +2127,12 @@ fn own_output_views() -> Vec<(&'static [&'static str], Value)> {
         ),
         (
             &["limitation-mismatch"],
-            limited("Elsewhere", true, EMULATOR_PAGE, Some(("Elsewhere", DECISIONS))),
+            limited(
+                "Elsewhere",
+                true,
+                EMULATOR_PAGE,
+                Some(("Elsewhere", DECISIONS)),
+            ),
         ),
         (
             &["limitation-uncited"],
@@ -2194,7 +2199,12 @@ pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
     failed["scenarios"][0]["detail"] =
         json!("HttpResponseError: (BadRequest) Status: 400. Code: SC1001. Message: Syntax error.");
     let mut cases: Vec<(&[&str], Value, &Value, &Value)> = vec![
-        (&["client-outcome-mismatch"], cites_report(), &failed, &scope),
+        (
+            &["client-outcome-mismatch"],
+            cites_report(),
+            &failed,
+            &scope,
+        ),
         (
             &["client-runner-mismatch"],
             changed_view(|view| {

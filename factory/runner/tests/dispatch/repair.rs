@@ -986,7 +986,10 @@ pub(crate) fn own_output_repair_stays_with_its_step() {
     let own = &orders[2]["repairs"];
     assert_eq!(own.as_array().unwrap().len(), 1, "{own}");
     assert!(
-        own[0]["actual"].as_str().unwrap().contains("exited with status 4"),
+        own[0]["actual"]
+            .as_str()
+            .unwrap()
+            .contains("exited with status 4"),
         "{own}"
     );
     let plan = &orders[3]["repairs"];
