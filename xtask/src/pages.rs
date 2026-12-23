@@ -24,7 +24,7 @@ pub(crate) struct Page {
 }
 
 /// Every generated page.
-pub(crate) const PAGES: &[Page] = &[crate::client_endpoints::PAGE];
+pub(crate) const PAGES: &[Page] = &[crate::client_endpoints::PAGE, crate::cli_guide::PAGE];
 
 /// Writes each generated page whose text differs from what its sources give,
 /// and prints its path, or with `--check` fails naming each such page instead.

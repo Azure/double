@@ -624,13 +624,14 @@ exit 1
 
 ## cargo xtask pages
 
-This task writes each documentation page that Azure Double generates from its sources, so the page shows what its sources hold. The pages are in `PAGES` in [xtask/src/pages.rs](../xtask/src/pages.rs). [Client endpoint probes](client-endpoints.md) comes from [cases.json](../tests/acceptance/client-endpoints/cases.json), which gives each results row its client package and outcomes and the text its client versions, and from [xtask/src/client_endpoints/page.rs](../xtask/src/client_endpoints/page.rs), which holds the rest of the page's text and rows. To change a generated page, change its sources, run the task, and commit the page with them. The task takes the workspace root as an optional argument, which the [pages tests](../xtask/tests/pages.rs) use to run it on a small workspace. It prints one line for each page, `Wrote <page>.` when it changed the page and `<page> is current.` otherwise:
+This task writes each documentation page that Azure Double generates from its sources, so the page shows what its sources hold. The pages are in `PAGES` in [xtask/src/pages.rs](../xtask/src/pages.rs). [Client endpoint probes](client-endpoints.md) comes from [cases.json](../tests/acceptance/client-endpoints/cases.json), which gives each results row its client package and outcomes and the text its client versions, and from [xtask/src/client_endpoints/page.rs](../xtask/src/client_endpoints/page.rs), which holds the rest of the page's text and rows. The [CLI guide](cli.md) comes from [xtask/src/cli_guide.rs](../xtask/src/cli_guide.rs), which holds its text and rows, and from [options.json](../crates/azure-double/src/cli/cloud/options.json), which declares the options of `azure-double cloud` for its option table and for `azure-double cloud --help`. To change a generated page, change its sources, run the task, and commit the page with them. The task takes the workspace root as an optional argument, which the [pages tests](../xtask/tests/pages.rs) use to run it on a small workspace. It prints one line for each page, `Wrote <page>.` when it changed the page and `<page> is current.` otherwise:
 
 ```console
 $ cargo xtask pages
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.81s
      Running `target/debug/xtask pages`
 docs/client-endpoints.md is current.
+docs/cli.md is current.
 ```
 
 `--check` writes nothing and fails on a page that differs from what its sources give, or whose sources it can't render, such as a probe in `cases.json` that no results row shows, naming each such page; otherwise it prints `The generated pages are current.` [cargo xtask lint-content](#cargo-xtask-lint-content) runs the same check. It is a content rule, so the `content` step of [cargo xtask ci](#cargo-xtask-ci) and [cargo xtask lint](#cargo-xtask-lint) run it without a step of their own. The finding names the page and the command:

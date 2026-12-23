@@ -4,6 +4,7 @@ mod ai_scan;
 mod artifact_check;
 mod bench;
 mod ci;
+mod cli_guide;
 mod client_endpoints;
 mod content;
 mod contoso_sample;
