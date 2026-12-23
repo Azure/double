@@ -1350,8 +1350,14 @@ pub(crate) fn client_runs_count_only_the_clients_that_ran() {
     assert_eq!(declared, "1.7.1", "the suite declares the scope's client");
     check_tests_kept(&tree, &elsewhere, Some(&elsewhere), &[])
         .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
-    check_view_kept(&tree, CLIENT_RUN, &cites_report(), Some(&elsewhere), &elsewhere)
-        .names("test-client-view: client-runner-mismatch: appconfig-set-get");
+    check_view_kept(
+        &tree,
+        CLIENT_RUN,
+        &cites_report(),
+        Some(&elsewhere),
+        &elsewhere,
+    )
+    .names("test-client-view: client-runner-mismatch: appconfig-set-get");
 
     let mut older = fixture("run-client-tests");
     for scenario in older["scenarios"].as_array_mut().unwrap() {

@@ -3991,10 +3991,18 @@ fn pinned_client_view_gets_its_contract_instructions() {
         let pinned = contract == "22";
         assert_eq!(prompt.contains(ran), !pinned, "{contract}: {prompt}");
         for line in per_file {
-            assert_eq!(prompt.contains(line), pinned, "{contract}: {line}: {prompt}");
+            assert_eq!(
+                prompt.contains(line),
+                pinned,
+                "{contract}: {line}: {prompt}"
+            );
         }
         for line in cites_report {
-            assert_eq!(prompt.contains(line), !pinned, "{contract}: {line}: {prompt}");
+            assert_eq!(
+                prompt.contains(line),
+                !pinned,
+                "{contract}: {line}: {prompt}"
+            );
         }
     }
 }
