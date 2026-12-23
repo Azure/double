@@ -392,8 +392,11 @@ impl Reason {
     }
 }
 
-/// The group the portal's All services page lists a service under. The groups and their order
-/// follow the Azure product categories, with [`Category::Other`] last.
+/// The group the portal's All services page lists a service under.
+///
+/// The category names and their order follow the Azure product categories page,
+/// <https://azure.microsoft.com/products/category>, as read in December 2026, with
+/// [`Category::Other`] last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Category {
     /// Tools for building applications, such as App Configuration.

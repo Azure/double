@@ -75,7 +75,7 @@ Select **About** to open the About page. The navigation marks **About** as the c
 
 ## Browse all services
 
-The **All services** page lists every service this build of Azure Double includes, the way the Azure portal's All services page does: one section for each category, such as **Identity**, **Security**, and **Storage**, in the order of the Azure product categories, with **Other** last for what Azure Double adds, such as its service clock and fault rules. It reads `GET /api/management/services`, the list `azure-double service list` prints, and each section's table has these columns:
+The **All services** page, named for the Azure portal's [**All services**](https://learn.microsoft.com/azure/azure-portal/azure-portal-overview#get-started) list, lists every service this build of Azure Double includes, with one section for each category, such as **Identity**, **Security**, and **Storage**. The category names and their alphabetical order follow the [Azure product categories](https://azure.microsoft.com/products/category) page, as read in December 2026. Azure Double chooses the category for each service, and lists **Other** last for what it adds, such as its service clock and fault rules. It reads `GET /api/management/services`, the list `azure-double service list` prints, and each section's table has these columns:
 
 | Column | What it shows |
 |---|---|

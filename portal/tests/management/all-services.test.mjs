@@ -1,5 +1,5 @@
 // Checks the All services page against a real azure-double: every service the build declares,
-// grouped by its Azure portal category as `azure-double service list` lists it, each linking to its
+// grouped by its category as `azure-double service list` lists it, each linking to its
 // own portal page where it has one, and each resource type it serves with the number of resources
 // the instance holds, opening a view of that type's resources across subscriptions. Set
 // AZURE_DOUBLE to the azure-double executable.
