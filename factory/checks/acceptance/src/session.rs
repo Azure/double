@@ -330,7 +330,9 @@ fn start_product(
 /// Podman gives each such path an anonymous volume, which outlives the run, unless the run
 /// mounts something there itself. The product gets a memory-backed mount at each path instead,
 /// which Podman removes with the container. A path that isn't absolute, or that holds a comma,
-/// which would end the mount's destination, is refused.
+/// which would end the mount's destination, is refused. Podman cleans a mount's destination and
+/// lists the clean path, and refuses two mounts at one, so each path is returned in its clean
+/// form, as [`clean`] gives it, once.
 fn scratch_paths(declared: &str) -> Result<Vec<String>, String> {
     let listed: Value = serde_json::from_str(declared.trim())
         .map_err(|e| format!("the product image's volume list: {e}"))?;
@@ -343,16 +345,38 @@ fn scratch_paths(declared: &str) -> Result<Vec<String>, String> {
             ));
         }
     };
-    match paths
+    if let Some(path) = paths
         .iter()
         .find(|p| !p.starts_with('/') || p.contains(','))
     {
-        Some(path) => Err(format!(
+        return Err(format!(
             "the product image declares the volume {path:?}, which isn't an absolute path the \
              check can mount scratch space at"
-        )),
-        None => Ok(paths),
+        ));
     }
+    let mut clean_paths: Vec<String> = Vec::new();
+    for path in paths.iter().map(|path| clean(path)) {
+        if !clean_paths.contains(&path) {
+            clean_paths.push(path);
+        }
+    }
+    Ok(clean_paths)
+}
+
+/// An absolute `path` as Podman cleans a mount's destination, with Go's `path.Clean`: repeated
+/// slashes collapse, `.` goes, `..` removes the name before it, and no trailing slash remains.
+fn clean(path: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                names.pop();
+            }
+            name => names.push(name),
+        }
+    }
+    format!("/{}", names.join("/"))
 }
 
 /// Refuses address setup unless Podman runs rootless, so the setup container's `NET_ADMIN`
