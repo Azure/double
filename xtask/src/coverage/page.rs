@@ -170,6 +170,7 @@ mod tests {
             api_version: "7.5".to_owned(),
             files: Vec::new(),
             optional_version: Vec::new(),
+            endpoint_paths: Vec::new(),
             owns: Vec::new(),
         }
     }

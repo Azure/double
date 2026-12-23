@@ -21,13 +21,26 @@ pub(crate) fn findings(
         let spec = specs.iter().find(|spec| spec.matches(pin));
         for id in &pin.optional_version {
             let defined = spec.is_none_or(|spec| {
-                spec.operations
-                    .iter()
-                    .any(|operation| operation.id == *id && final_capture(&operation.path))
+                spec.operations.iter().any(|operation| {
+                    operation.id == *id && final_capture(without_query(&operation.path))
+                })
             });
             if !defined {
                 findings.push(format!(
                     "The spec pin of {} lists {id} in `optional_version`, but the pinned files don't define {id} with a path that ends in a capture.",
+                    pin.short
+                ));
+            }
+        }
+        for (name, _) in &pin.endpoint_paths {
+            let used = spec.is_none_or(|spec| {
+                spec.operations
+                    .iter()
+                    .any(|operation| group(&operation.id) == name)
+            });
+            if !used {
+                findings.push(format!(
+                    "The spec pin of {} gives {name} an endpoint path in `endpoint_paths`, but no operation in the pinned files has an ID that starts with `{name}_`.",
                     pin.short
                 ));
             }
@@ -171,13 +184,51 @@ fn against_spec(pin: &Pin, spec: &Spec, route: &NamedRoute) -> Option<String> {
             "{at} has the path template `{path}`, but the server matches only the URI path. Remove the query from the template."
         ));
     }
-    let optional = pin.optional_version.contains(&operation.id);
-    (!answers(method, path, route.resource_manager, optional, operation)).then(|| {
+    // Only the operation's own path may lose its final capture, not the endpoint path's.
+    let optional = pin.optional_version.contains(&operation.id)
+        && final_capture(without_query(&operation.path));
+    let sent = Operation {
+        path: sent_path(pin, operation),
+        ..operation.clone()
+    };
+    (!answers(method, path, route.resource_manager, optional, &sent)).then(|| {
+        let sends = if sent.path == operation.path {
+            String::new()
+        } else {
+            format!(", which a request sends as `{} {}`", sent.method, sent.path)
+        };
         format!(
-            "{at} answers `{method} {path}`, but the pinned specification defines {} as `{} {}`. Name the operation the route answers.",
+            "{at} answers `{method} {path}`, but the pinned specification defines {} as `{} {}`{sends}. Name the operation the route answers.",
             operation.id, operation.method, operation.path
         )
     })
+}
+
+/// The path a request sends for `operation`: its specification path without the query, after
+/// the endpoint path that `pin` gives the operation's group. An empty or `/` specification path
+/// sends the endpoint path alone.
+fn sent_path(pin: &Pin, operation: &Operation) -> String {
+    let rest = without_query(&operation.path);
+    let endpoint = pin
+        .endpoint_paths
+        .iter()
+        .find(|(name, _)| name == group(&operation.id))
+        .map_or("", |(_, path)| path.as_str());
+    match rest {
+        "" | "/" if endpoint.is_empty() => "/".to_owned(),
+        "" | "/" => endpoint.to_owned(),
+        _ => format!("{endpoint}{rest}"),
+    }
+}
+
+/// `path` without its query.
+fn without_query(path: &str) -> &str {
+    path.split('?').next().unwrap_or_default()
+}
+
+/// The group of the operation `id`, the text before its first `_`.
+fn group(id: &str) -> &str {
+    id.split('_').next().unwrap_or_default()
 }
 
 /// Whether a route with `method` and `path` answers `operation`. Each segment's literal text must
@@ -253,6 +304,7 @@ mod tests {
             api_version: "2022-12-01".to_owned(),
             files: vec![FILE.to_owned()],
             optional_version: Vec::new(),
+            endpoint_paths: Vec::new(),
             owns: vec![format!("crates/{short}/**")],
         }
     }
@@ -590,6 +642,160 @@ mod tests {
             findings(&[vault], &[secrets()], &[], &[]),
             [
                 "The spec pin of vault lists GetSecrets in `optional_version`, but the pinned files don't define GetSecrets with a path that ends in a capture."
+            ]
+        );
+    }
+
+    /// A Queue Storage pin read from the registry. The specification's host template, `{url}`,
+    /// holds the account for the `Service_` operations and the account and the queue for the
+    /// `Queue_` operations, and a request sends them first in its path.
+    fn queues() -> (Pin, Spec) {
+        let registry = r#"
+services:
+  - short: storage
+    name: Storage
+    provider_crate: storage
+    paths: [docs/services/storage/**]
+    spec:
+      name: Queue Storage
+      commit: 0123456789abcdef0123456789abcdef01234567
+      api_version: "2022-12-01"
+      files: [specification/stable/2022-12-01/subscriptions.json]
+      endpoint_paths:
+        Service: /{account}
+        Queue: /{account}/{queue}
+"#;
+        let pin = super::super::pins::read(registry).unwrap().remove(0);
+        let spec = Spec {
+            operations: vec![
+                defined("Service_GetQueues", "GET", "?comp=list"),
+                defined("Queue_Create", "PUT", "/"),
+                defined("Queue_GetProperties", "GET", "?comp=metadata"),
+                defined("Queue_SendMessage", "POST", "/messages"),
+                defined("Queue_PeekMessages", "GET", "/messages?peekonly=true"),
+                defined("Queue_DeleteMessage", "DELETE", "/messages/{messageId}"),
+            ],
+            ..spec("storage")
+        };
+        (pin, spec)
+    }
+
+    #[test]
+    fn a_route_answers_an_operation_after_its_endpoint_path_without_the_query() {
+        let (pin, spec) = queues();
+        let file = "crates/storage/src/lib.rs";
+        let routes = [
+            route("Service_GetQueues", "GET", "/{account}", file),
+            route("Queue_Create", "PUT", "/{account}/{queue}", file),
+            route("Queue_GetProperties", "GET", "/{account}/{queue}", file),
+            route(
+                "Queue_SendMessage",
+                "POST",
+                "/{account}/{queue}/messages",
+                file,
+            ),
+            route(
+                "Queue_PeekMessages",
+                "GET",
+                "/{account}/{queue}/messages",
+                file,
+            ),
+            route(
+                "Queue_DeleteMessage",
+                "DELETE",
+                "/{account}/{queue}/messages/{id}",
+                file,
+            ),
+        ];
+
+        assert_eq!(
+            findings(&[pin], &[spec], &routes, &markers_for("storage", &routes)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_endpoint_path_for_a_group_without_operations_fails() {
+        let (mut pin, spec) = queues();
+        pin.endpoint_paths
+            .push(("Queues".to_owned(), "/{account}/{queue}".to_owned()));
+
+        assert_eq!(
+            findings(&[pin], &[spec], &[], &[]),
+            [
+                "The spec pin of storage gives Queues an endpoint path in `endpoint_paths`, but no operation in the pinned files has an ID that starts with `Queues_`."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pin_without_endpoint_paths_compares_the_path_without_its_query() {
+        let spec = Spec {
+            operations: vec![defined(
+                "Subscriptions_List",
+                "GET",
+                "/subscriptions?view=all",
+            )],
+            ..subscriptions()
+        };
+        let routes = [route(
+            "Subscriptions_List",
+            "GET",
+            "/subscriptions",
+            "crates/arm/src/lib.rs",
+        )];
+
+        assert_eq!(
+            findings(
+                &[pin("arm")],
+                &[spec],
+                &routes,
+                &markers_for("arm", &routes)
+            ),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_endpoint_path_applies_only_to_its_own_operations() {
+        let (pin, spec) = queues();
+        let file = "crates/storage/src/lib.rs";
+        let routes = [
+            route("Service_GetQueues", "GET", "/{account}/{queue}", file),
+            route("Queue_Create", "PUT", "/{account}", file),
+            route("Queue_SendMessage", "POST", "/messages", file),
+        ];
+
+        assert_eq!(
+            findings(&[pin], &[spec], &routes, &markers_for("storage", &routes)),
+            [
+                "crates/storage/src/lib.rs:3 answers `GET /{account}/{queue}`, but the pinned specification defines Service_GetQueues as `GET ?comp=list`, which a request sends as `GET /{account}`. Name the operation the route answers.",
+                "crates/storage/src/lib.rs:3 answers `PUT /{account}`, but the pinned specification defines Queue_Create as `PUT /`, which a request sends as `PUT /{account}/{queue}`. Name the operation the route answers.",
+                "crates/storage/src/lib.rs:3 answers `POST /messages`, but the pinned specification defines Queue_SendMessage as `POST /messages`, which a request sends as `POST /{account}/{queue}/messages`. Name the operation the route answers.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_capture_from_an_endpoint_path_cannot_be_left_out() {
+        let (mut pin, spec) = queues();
+        pin.optional_version = vec!["Queue_Create".to_owned(), "Queue_DeleteMessage".to_owned()];
+        let file = "crates/storage/src/lib.rs";
+        let routes = [
+            route("Queue_Create", "PUT", "/{account}", file),
+            route(
+                "Queue_DeleteMessage",
+                "DELETE",
+                "/{account}/{queue}/messages",
+                file,
+            ),
+        ];
+
+        assert_eq!(
+            findings(&[pin], &[spec], &routes, &markers_for("storage", &routes)),
+            [
+                "The spec pin of storage lists Queue_Create in `optional_version`, but the pinned files don't define Queue_Create with a path that ends in a capture.",
+                "crates/storage/src/lib.rs:3 answers `PUT /{account}`, but the pinned specification defines Queue_Create as `PUT /`, which a request sends as `PUT /{account}/{queue}`. Name the operation the route answers.",
             ]
         );
     }
