@@ -146,6 +146,17 @@ impl Case {
     /// Runs the check on `body` against the pull request from `base` to `head`. Returns the exit
     /// code and the report.
     pub(crate) fn check(&self, body: &str, base: &str, head: &str) -> (Option<i32>, Value) {
+        self.check_with(body, base, head, &[])
+    }
+
+    /// As `check`, with more arguments after the required ones.
+    pub(crate) fn check_with(
+        &self,
+        body: &str,
+        base: &str,
+        head: &str,
+        more: &[&str],
+    ) -> (Option<i32>, Value) {
         let file = self.root.join("body.md");
         fs::write(&file, body).unwrap();
         let mut command = self.invoke();
@@ -155,6 +166,7 @@ impl Case {
             .arg("--state")
             .arg(&self.state);
         command.args(["--run", RUN, "--base", base, "--head", head]);
+        command.args(more);
         let out = command.output().unwrap();
         let report = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
             json!({

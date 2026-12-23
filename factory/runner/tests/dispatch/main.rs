@@ -190,6 +190,14 @@ const TESTS: &[harness::Test] = &[
         evidence::action_needs_a_commit_from_the_workdir,
     ),
     (
+        "action_supersedes_recorded_commits",
+        evidence::action_supersedes_recorded_commits,
+    ),
+    (
+        "action_supersedes_chains_and_pruned_commits",
+        evidence::action_supersedes_chains_and_pruned_commits,
+    ),
+    (
         "supply_and_authorize_are_recorded",
         evidence::supply_and_authorize_are_recorded,
     ),

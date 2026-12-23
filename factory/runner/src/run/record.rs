@@ -230,6 +230,9 @@ pub(crate) struct Followup {
     pub(crate) reason: String,
     /// The full ID of the commit the action produced in the run's working directory.
     pub(crate) commit: String,
+    /// The full IDs of the commits of earlier actions that this action's commit replaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) supersedes: Vec<String>,
     /// The state the run had ended in when the action was recorded.
     pub(crate) after: Ending,
 }
