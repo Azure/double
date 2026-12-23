@@ -742,9 +742,23 @@ pub(crate) fn build_agent_gets_the_draft_check() {
         !prompt.contains("{check}") && !prompt.contains("{draft}"),
         "{prompt}"
     );
-    let pinned = Scratch::new("shipped-build-pinned");
-    let (prompt, _) = build_prompt(&pinned, "shipped-build-pinned", "Rowan", Some("20"));
-    assert!(prompt.contains(DRAFT_HEADING), "{prompt}");
+    leaves_out_the_package_build(&prompt, true);
+    for contract in ["20", "26"] {
+        let run = format!("shipped-build-pinned-{contract}");
+        let pinned = Scratch::new(&run);
+        let (prompt, _) = build_prompt(&pinned, &run, "Rowan", Some(contract));
+        assert!(prompt.contains(DRAFT_HEADING), "{prompt}");
+        leaves_out_the_package_build(&prompt, false);
+    }
+}
+
+/// Asserts that the build prompt's draft check says the draft leaves out the package build, from
+/// contract 27, or only the coverage check, before it, and not the other.
+fn leaves_out_the_package_build(prompt: &str, package: bool) {
+    let with = "leaves out `cargo xtask coverage --check` and the package build, which need the build image";
+    let without = "leaves out `cargo xtask coverage --check`, which needs the build image";
+    assert_eq!(prompt.contains(with), package, "{prompt}");
+    assert_eq!(prompt.contains(without), !package, "{prompt}");
 }
 
 /// A build agent whose definition grants no `shell`, and a build run pinned to a contract before
