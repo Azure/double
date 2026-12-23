@@ -58,7 +58,7 @@ pub(crate) const BEFORE_REGISTERED: &str = "52";
 
 /// The contract from which the official integration runs its client tests in the runner-owned
 /// `run-client-tests` step, and its client test classifies the report that step kept.
-pub(crate) const CLIENT_RUN: &str = "31";
+pub(crate) const CLIENT_RUN: &str = "57";
 
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.

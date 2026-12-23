@@ -23,7 +23,7 @@
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
-//!   workflow `--contract 52`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 57`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -233,6 +233,21 @@
 //!   that attempt wrote in the run's `client-view` folder, failing `client-file-missing` or
 //!   `client-file-stale`. When select-package pins a container image, expose-controls and
 //!   test-client-view fail `commands-empty` for an empty `commands`.
+//!
+//!   From contract 57, expose-controls names the acceptance `suite`, and the runner-owned
+//!   `run-client-tests` step runs the clients with `--run-client-tests`. Its check fails
+//!   `product-mismatch` for a report whose `product` isn't the pinned image by digest,
+//!   `client-run-missing` for a report with no run ID or no scenario a client runner reported,
+//!   `client-untested` for a released client of the scope, at its version, that the suite's
+//!   clients don't include, and, in a run, `client-report-missing` or `client-report-changed`
+//!   when the report kept at `runs/<run>/client-view/client-tests.json` is gone or differs from
+//!   the output.
+//!   test-client-view reads `--input run-client-tests FILE`, failing `input-missing` without it:
+//!   each scenario cites that kept report as its `artifact`, failing `client-report-uncited`,
+//!   the kept report still equals the input, failing `client-report-missing` or
+//!   `client-report-changed`, and each scenario's outcome is the report's, failing
+//!   `client-outcome-mismatch`, or `client-scenario-unreported` for a scenario the report lacks
+//!   or marks missing. A run on contract 56 or earlier keeps the per-file rule above.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -562,10 +577,11 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// the published result, contract 52, [`official::COMMITTED`], takes the official
 /// integration only as a commit, contract 53, [`crates::REGISTERED`], records where each
 /// protocol is implemented in the protocol registry, contract 54, [`late::NOT_EMULATED`], lets a
-/// build remove its own service from the services that aren't emulated, and contract 56,
+/// build remove its own service from the services that aren't emulated, contract 56,
 /// [`docs::MATRIX_WORDING`], holds the scope text the coverage matrix copies to the content wording
-/// rules.
-const CURRENT: u8 = docs::MATRIX_WORDING;
+/// rules, and contract 57, [`official::CLIENT_RUN`], runs the official integration's client tests
+/// in a runner step whose report the client test classifies.
+const CURRENT: u8 = official::CLIENT_RUN;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
