@@ -81,7 +81,9 @@ impl Run {
     /// `{contract:N}` stays only for contract `N` or later, and one that cites `{contract:<N}`
     /// only for a contract before `N`, so a run pinned to an older contract gets that contract's
     /// instructions; each `{contract}` becomes the step's contract, and a line that cites it is
-    /// left out of a step without one. A step without a `validation` gets no `{check}`: its
+    /// left out of a step without one. Each `{run-folder}` becomes the run's folder relative to
+    /// the state directory, `runs/<run>/`, so a prompt names a file the run keeps by its exact
+    /// path. A step without a `validation` gets no `{check}`: its
     /// prompt leaves out each line that cites `{check}` or `{draft}`. A step whose agent can't
     /// run a command gets no `{check}` either: its prompt leaves out each section that cites
     /// one, and the runner still checks its reply. A step without a template is dispatched
@@ -132,6 +134,7 @@ impl Run {
                 && conditions(line).all(|(_, condition)| condition.admits(contract))
         };
         let cites_check = |line: &str| line.contains("{check}") || line.contains("{draft}");
+        let folder = self.store.cite("");
         let cites = text
             .split_inclusive('\n')
             .any(|line| kept(line) && cites_check(line));
@@ -153,7 +156,8 @@ impl Run {
                 let line = match contract {
                     Some(number) => line.replace("{contract}", &number.to_string()),
                     None => line,
-                };
+                }
+                .replace("{run-folder}", &folder);
                 match &check {
                     Some(check) => line
                         .replace("{check}", check)

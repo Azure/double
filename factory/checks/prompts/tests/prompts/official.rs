@@ -2017,7 +2017,7 @@ pub(crate) fn client_view_before_the_client_repair_contract_keeps_its_prompt() {
     let workflow = tree.work().join(WORKFLOW);
     let current = fs::read_to_string(&workflow).unwrap();
     let pinned = current.replace(
-        &format!("--contract, \"{CLIENT_REPAIR}\""),
+        &format!("--contract, \"{REPORT_PATH}\""),
         &format!("--contract, \"{CLIENT_ERROR}\""),
     );
     assert_ne!(pinned, current);

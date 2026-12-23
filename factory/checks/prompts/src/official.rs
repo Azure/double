@@ -50,6 +50,11 @@ pub(crate) const CLIENT_ERROR: u8 = 34;
 /// names the package select-scope pins as each case's client.
 pub(crate) const CLIENT_REPAIR: u8 = 35;
 
+/// The step contract from which the runner gives test-client-view's prompt the exact path of the
+/// report run-client-tests kept, and the prompt says the report's own `run` isn't part of it. The
+/// check is unchanged.
+pub(crate) const REPORT_PATH: u8 = 36;
+
 /// The test-client-view findings that only test-client-view's output decides, given the inputs
 /// it read and the report run-client-tests kept, so a new output corrects each without another
 /// client run. Findings that depend on what the suite ran, or on files only the runner restores,
@@ -925,6 +930,29 @@ fn same_report(attempt: &Attempt, kept: &str, report: &Value) -> Option<Defect> 
     })
 }
 
+/// The `client-report-uncited` finding for a scenario that cites `path` instead of the `kept`
+/// report. The report's own `run` names the acceptance run, which a client test can mistake for
+/// the run's folder, so a citation built from it says so.
+fn uncited(id: &str, path: &str, kept: Option<&str>, acceptance: &str) -> Defect {
+    let mistaken = !acceptance.is_empty()
+        && path == format!("runs/{acceptance}/{}", crate::run::CLIENT_REPORT);
+    let hint = if mistaken {
+        format!(
+            "; {acceptance} is the report's `run`, the acceptance run's ID, \
+             not the run's folder"
+        )
+    } else {
+        String::new()
+    };
+    defect(
+        "client-report-uncited",
+        format!(
+            "{id}: {path} isn't the report run-client-tests kept, {}{hint}",
+            kept.unwrap_or("runs/<run>/client-view/client-tests.json")
+        ),
+    )
+}
+
 /// From [`CLIENT_RUN`], test-client-view classifies the report run-client-tests kept rather
 /// than running clients: each scenario cites that report, `runs/<run>/client-view/client-tests.json`
 /// in the client test's own run, which still holds what run-client-tests returned, and each
@@ -946,6 +974,7 @@ fn reported(
     };
     let mut defects = Vec::new();
     let kept = attempt.map(|attempt| format!("{}{}", attempt.run, crate::run::CLIENT_REPORT));
+    let acceptance = text(report, "run");
     let outcomes: BTreeMap<&str, &str> = items(report, "scenarios")
         .iter()
         .map(|scenario| (text(scenario, "id"), text(scenario, "outcome")))
@@ -968,14 +997,7 @@ fn reported(
         if report_path {
             cited = true;
         } else {
-            defects.push(defect(
-                "client-report-uncited",
-                format!(
-                    "{id}: {path} isn't the report run-client-tests kept, {}",
-                    kept.as_deref()
-                        .unwrap_or("runs/<run>/client-view/client-tests.json")
-                ),
-            ));
+            defects.push(uncited(id, path, kept.as_deref(), acceptance));
         }
         let ran = match outcomes.get(id).copied() {
             None | Some("missing") => {
