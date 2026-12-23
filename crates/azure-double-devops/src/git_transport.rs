@@ -46,29 +46,45 @@ pub(crate) const ROUTES: [(&str, Method, &str); 3] = [
     ),
 ];
 
-pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
-    let DevOps { git, projects, .. } = devops;
+/// Refuses a request that didn't arrive over HTTPS or that lacks the authentication the REST
+/// routes take.
+fn admit(devops: &DevOps, call: &Call<'_>) -> Result<(), Response> {
     if !call
         .origins
         .get(Host::DevOps)
         .is_some_and(|origin| origin.starts_with("https://"))
     {
-        return unsupported("Smart Git uses the Azure DevOps HTTPS listener.");
+        return Err(unsupported(
+            "Smart Git uses the Azure DevOps HTTPS listener.",
+        ));
     }
-    if let Err(mut response) = authorize(call, devops.directory.as_deref(), &devops.clock) {
+    authorize(call, devops.directory.as_deref(), &devops.clock).map_err(|mut response| {
         response.headers_mut().insert(
             header::WWW_AUTHENTICATE,
             HeaderValue::from_static("Basic realm=\"Azure Double\""),
         );
+        response
+    })
+}
+
+pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
+    let DevOps {
+        git,
+        projects,
+        scenarios,
+        ..
+    } = devops;
+    if let Err(response) = admit(devops, call) {
         return response;
     }
 
     let organization = call.param("organization").expect("organization");
-    let Some((key, repository)) = projects
-        .id_by_name(
-            organization,
-            call.param("projectName").expect("project name"),
-        )
+    let project = projects.id_by_name(
+        organization,
+        call.param("projectName").expect("project name"),
+    );
+    let Some((key, repository)) = project
+        .clone()
         .zip(
             percent_encoding::percent_decode_str(
                 call.param("repositoryName").expect("repository name"),
@@ -86,7 +102,13 @@ pub(crate) fn handle(devops: &DevOps, call: &Call<'_>) -> Response {
         return receive::advertise(&repository);
     }
     if call.route == RECEIVE {
-        return receive::receive(git, &key, &repository, call);
+        let scope = [
+            Some(organization),
+            project.as_deref(),
+            repository.metadata["id"].as_str(),
+        ];
+        let in_review = || scenarios.active_branches_in(scope, None);
+        return receive::receive(git, (&key, &repository), &in_review, call);
     }
     // Before a request too large to buffer, which it sends chunked, Git posts a lone flush packet
     // without the Git-Protocol header, to check that the server accepts its credentials.
