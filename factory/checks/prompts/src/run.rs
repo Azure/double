@@ -190,7 +190,9 @@ fn run_clients(
         return Err("the controls name no suite".to_owned());
     }
     if !repository_path(&suite) {
-        return Err(format!("the controls' suite isn't a repository path: {suite}"));
+        return Err(format!(
+            "the controls' suite isn't a repository path: {suite}"
+        ));
     }
     let report = scratch("client-tests");
     let mut command = acceptance_check(contract)?;
@@ -226,7 +228,7 @@ fn run_clients(
 fn repository_path(suite: &str) -> bool {
     !Path::new(suite).is_absolute()
         && !suite.starts_with(['/', '\\'])
-        && !suite.get(1..2).is_some_and(|colon| colon == ":")
+        && suite.get(1..2).is_none_or(|colon| colon != ":")
         && suite.split(['/', '\\']).all(|part| part != "..")
 }
 
@@ -252,7 +254,10 @@ fn reached(report: &[u8]) -> Result<(), String> {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    Err(format!("`acceptance` ran no client: {}", reasons.join("; ")))
+    Err(format!(
+        "`acceptance` ran no client: {}",
+        reasons.join("; ")
+    ))
 }
 
 /// The image the package selection pinned, as `NAME@DIGEST`: its `package.location` without a
