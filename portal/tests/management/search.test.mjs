@@ -1,6 +1,6 @@
 // Checks the search box at the top of every portal page against a real azure-double: what it finds
 // is what `azure-double resource search` answers, in the order it answers, grouped into services,
-// resource types and resources; the arrow keys move through the results, Enter opens one and Escape
+// resource types, resources, resource groups, subscriptions, users, groups and applications; the arrow keys move through the results, Enter opens one and Escape
 // closes them. Set AZURE_DOUBLE to the azure-double executable.
 
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import { themes } from "../../launch.mjs";
 import { axe, tabThrough } from "./a11y.mjs";
 import { PREFIX, WAIT, startInstance } from "./harness.mjs";
 import { browserIn, openPage, settled } from "./pages.mjs";
-import { SUBSCRIPTIONS, VAULTS, removeSubscription, seedVaults } from "./vaults.mjs";
+import { CLIENT, SUBSCRIPTIONS, TENANT, USER, VAULTS, removeSubscription, seedVaults } from "./vaults.mjs";
 
 const executable = process.env.AZURE_DOUBLE;
 assert.ok(executable, "Set AZURE_DOUBLE to the azure-double executable.");
@@ -52,7 +52,7 @@ test("the_search_box_is_at_the_top_of_every_page", async (t) => {
     const input = box(page);
     assert.equal(await input.count(), 1, file);
     assert.equal(await input.getAttribute("aria-expanded"), "false", file);
-    assert.match(await input.getAttribute("title") ?? "", /services, resource types, and resources/, file);
+    assert.match(await input.getAttribute("title") ?? "", /services, resource types, resources, resource groups, subscriptions, users, groups, and applications/, file);
     assert.equal(await page.getByRole("search").count(), 1, file);
   }
 });
@@ -157,7 +157,7 @@ test("a_search_with_no_match_says_so", async (t) => {
 
   assert.equal(await page.getByRole("listbox").count(), 0);
   assert.match((await page.locator("#cloud-search-results").innerText()).replace(/\s+/g, " "),
-    /No results for "no-such-thing"\. Search matches the names and IDs of services, resource types, and resources\./);
+    /No results for "no-such-thing"\. Search matches the names and IDs of services, resource types, resources, resource groups, subscriptions, users, groups, and applications\./);
   assert.equal(await page.locator("#cloud-search-status").innerText(), "No results.");
 });
 
@@ -172,8 +172,60 @@ test("a_vault_in_a_removed_subscription_isnt_found", async (t) => {
   assert.deepEqual(await groups(page), [{ name: "Resources", options: [`vault-1 ${VAULTS}`] }]);
 });
 
-test("keyboard_and_axe_pass_with_the_results_open_in_every_theme_and_width", async (t) => {
+test("the_box_finds_resource_groups_subscriptions_users_groups_and_applications", async (t) => {
   const { portal, endpoints } = await startInstance(t, [], executable);
+  await seedVaults(endpoints);
+  const { page } = await openPage(t, portal, "all-services.html");
+
+  await search(page, "synthetic");
+
+  assert.deepEqual(await groups(page), [
+    { name: "Subscriptions", options: ["Synthetic Subscription 1 Synthetic Tenant", "Synthetic Subscription 2 Synthetic Tenant"] },
+    { name: "Users", options: ["Synthetic User synthetic.user@synthetic.example"] },
+    { name: "Groups", options: ["Synthetic Group Synthetic Tenant"] },
+    { name: "Applications", options: [`Synthetic Application ${CLIENT}`] },
+  ]);
+  assert.equal(await page.locator("#cloud-search-status").innerText(), "5 results.");
+
+  // A resource group's name is in the IDs of the resources in it, which rank after it would by name.
+  await search(page, "group-");
+  assert.deepEqual(await groups(page), [
+    { name: "Resources", options: [`vault-1 ${VAULTS}`, `vault-2 ${VAULTS}`] },
+    { name: "Resource groups", options: ["group-1 Synthetic Subscription 1", "group-2 Synthetic Subscription 2"] },
+  ]);
+  // No result shows the user's password or the application's client secret.
+  assert.doesNotMatch(await page.locator("#cloud-search-results").innerText(), /Synthetic-Pass-1|synthetic-client-secret/);
+});
+
+test("enter_opens_a_directory_object_or_a_resource_groups_subscription_on_the_directory_page", async (t) => {
+  const { portal, endpoints } = await startInstance(t, [], executable);
+  await seedVaults(endpoints);
+  const { page } = await openPage(t, portal, "all-services.html");
+
+  await search(page, "Synthetic User");
+  await page.keyboard.press("ArrowDown");
+  assert.deepEqual(await active(page), { text: "Synthetic User synthetic.user@synthetic.example", selected: "true" });
+  await Promise.all([page.waitForURL(new RegExp(`/directory\\.html\\?tenant=${TENANT}&collection=users&id=${USER}$`)), page.keyboard.press("Enter")]);
+  await page.getByRole("region", { name: "Edit Synthetic User", exact: true }).waitFor();
+
+  // A resource group opens the subscription that holds it, where the Directory page shows it.
+  await search(page, "group-1");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.deepEqual(await active(page), { text: "group-1 Synthetic Subscription 1", selected: "true" });
+  await Promise.all([page.waitForURL(new RegExp(`/directory\\.html\\?tenant=${TENANT}&collection=subscriptions&id=${SUBSCRIPTIONS[0]}$`)),
+    page.keyboard.press("Enter")]);
+  await page.getByRole("region", { name: "Edit Synthetic Subscription 1", exact: true }).waitFor();
+
+  // A subscription opens its own entry.
+  await search(page, "Synthetic Subscription 2");
+  await page.keyboard.press("ArrowDown");
+  await Promise.all([page.waitForURL(new RegExp(`/directory\\.html\\?tenant=${TENANT}&collection=subscriptions&id=${SUBSCRIPTIONS[1]}$`)),
+    page.keyboard.press("Enter")]);
+  await page.getByRole("region", { name: "Edit Synthetic Subscription 2", exact: true }).waitFor();
+});
+
+test("keyboard_and_axe_pass_with_the_results_open_in_every_theme_and_width", async (t) => {  const { portal, endpoints } = await startInstance(t, [], executable);
   await seedVaults(endpoints);
   for (const theme of Object.keys(themes)) {
     await t.test(theme, async (t) => {
