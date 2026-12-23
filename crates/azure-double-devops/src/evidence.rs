@@ -4,6 +4,7 @@
 //! `PolicyEvaluationRecord` in the published Azure DevOps REST specification.
 
 use azure_double_provider::ManagementError;
+use azure_double_provider::http::Uri;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -47,6 +48,31 @@ pub(crate) struct Status {
     iteration_id: u32,
     state: String,
     context: Context,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_by: Option<Identity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    creation_date: Option<String>,
+}
+
+/// `IdentityRef` in the published specification, with the fields a fixture names.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Identity {
+    pub(crate) id: String,
+    pub(crate) display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unique_name: Option<String>,
+}
+
+impl Identity {
+    /// Whether the identity has an ID of letters, digits, hyphens or underscores and a name.
+    pub(crate) fn is_named(&self) -> bool {
+        identifier(&self.id) && !self.display_name.is_empty()
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -60,8 +86,41 @@ struct Context {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Evaluation {
-    evaluation_id: String,
+    #[serde(rename = "evaluationId")]
+    id: String,
     status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    configuration: Option<Configuration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<serde_json::Map<String, Value>>,
+}
+
+/// `PolicyConfiguration` in the published policy specification: the policy an evaluation checks.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Configuration {
+    id: u32,
+    #[serde(default = "first_revision")]
+    revision: u32,
+    is_enabled: bool,
+    is_blocking: bool,
+    #[serde(default)]
+    is_deleted: bool,
+    #[serde(rename = "type")]
+    kind: PolicyType,
+    #[serde(default)]
+    settings: serde_json::Map<String, Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PolicyType {
+    id: String,
+    display_name: String,
+}
+
+const fn first_revision() -> u32 {
+    1
 }
 
 /// The evidence one fixture seeds for its pull request, stored in the shapes the reads return.
@@ -104,18 +163,47 @@ impl Evidence {
                 STATUS_STATES.join(", ")
             )));
         }
+        if statuses.iter().any(|status| {
+            status
+                .target_url
+                .as_deref()
+                .is_some_and(|url| !is_web_url(url))
+                || status
+                    .created_by
+                    .as_ref()
+                    .is_some_and(|identity| !identity.is_named())
+                || status.creation_date.as_deref().is_some_and(|date| {
+                    time::OffsetDateTime::parse(
+                        date,
+                        &time::format_description::well_known::Rfc3339,
+                    )
+                    .is_err()
+                })
+        }) {
+            return Err(ManagementError::invalid_input(
+                "A status targetUrl must be an absolute http or https URL with a host, its createdBy a named identity, and its creationDate an RFC 3339 time.",
+            ));
+        }
         let mut evaluation_ids: Vec<&str> = Vec::new();
         for evaluation in evaluations {
-            if !identifier(&evaluation.evaluation_id)
-                || evaluation_ids.contains(&evaluation.evaluation_id.as_str())
+            if !identifier(&evaluation.id)
+                || evaluation_ids.contains(&evaluation.id.as_str())
                 || !EVALUATION_STATUSES.contains(&evaluation.status.as_str())
+                || evaluation
+                    .configuration
+                    .as_ref()
+                    .is_some_and(|configuration| {
+                        configuration.id == 0
+                            || !identifier(&configuration.kind.id)
+                            || configuration.kind.display_name.is_empty()
+                    })
             {
                 return Err(ManagementError::invalid_input(format!(
-                    "Policy evaluations need distinct evaluationId values and a status of {}.",
+                    "Policy evaluations need distinct evaluationId values and a status of {}. A configuration needs a positive id and a type with an id and a displayName.",
                     EVALUATION_STATUSES.join(", ")
                 )));
             }
-            evaluation_ids.push(&evaluation.evaluation_id);
+            evaluation_ids.push(&evaluation.id);
         }
         let artifact = format!("vstfs:///CodeReview/CodeReviewId/{project}/{pull_request}");
         Ok(Self {
@@ -179,6 +267,14 @@ impl Evidence {
     }
 }
 
+/// Whether `url` is an absolute `http` or `https` URL with a host.
+fn is_web_url(url: &str) -> bool {
+    url.parse::<Uri>().is_ok_and(|uri| {
+        matches!(uri.scheme_str(), Some("http" | "https"))
+            && uri.host().is_some_and(|host| !host.is_empty())
+    })
+}
+
 fn to_value(fixture: &impl Serialize) -> Value {
     serde_json::to_value(fixture).expect("fixture types serialize to JSON")
 }
@@ -222,6 +318,34 @@ mod tests {
         });
         evidence(&state).expect_err("the fixture is refused");
         evidence(&status).expect_err("the fixture is refused");
+    }
+
+    #[test]
+    fn takes_only_an_absolute_http_or_https_status_url_with_a_host() {
+        let fixture = |url: &str| {
+            json!({
+                "iterations": [{ "id": 1, "sourceRefCommit": { "commitId": "a".repeat(40) } }],
+                "statuses": [{ "iterationId": 1, "state": "failed", "context": { "name": "build" }, "targetUrl": url }],
+                "policyEvaluations": [],
+            })
+        };
+        for url in [
+            "http://ci.example.test",
+            "https://ci.example.test:8443/runs/1?tab=log#end",
+        ] {
+            evidence(&fixture(url)).expect(url);
+        }
+        for url in [
+            "https://",
+            "https:///runs/1",
+            "https://:443/runs/1",
+            "https:runs",
+            "ci.example.test/runs/1",
+            "/runs/1",
+            "ftp://ci.example.test/1",
+        ] {
+            evidence(&fixture(url)).expect_err(url);
+        }
     }
 
     #[test]
