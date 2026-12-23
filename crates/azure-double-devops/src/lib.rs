@@ -19,6 +19,7 @@ mod declaration;
 mod evidence;
 mod extensions;
 mod git;
+mod merges;
 mod pipelines;
 mod projects;
 mod protocol;
@@ -459,23 +460,35 @@ mod tests {
 
     use super::{DevOps, scenarios::Scenarios};
 
-    type Hook = Box<dyn FnOnce()>;
+    /// The number of yield points to pass, and what to run at the one after them.
+    type Hook = (usize, Box<dyn FnOnce()>);
 
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
-    /// The pull request store's yield point: runs the armed request once, at the first point
-    /// reached.
+    /// The pull request store's yield point: runs the armed request once, when it is due.
     fn interleave() {
-        if let Some(then) = HOOK.with(|hook| hook.borrow_mut().take()) {
+        let due = HOOK.with(|hook| {
+            let mut hook = hook.borrow_mut();
+            match hook.as_mut() {
+                Some((0, _then)) => hook.take(),
+                Some((pass, _then)) => {
+                    *pass -= 1;
+                    None
+                }
+                None => None,
+            }
+        });
+        if let Some((_passed, then)) = due {
             then();
         }
     }
 
-    /// Runs `then` at the next yield point of the pull request store.
-    fn arm(then: impl FnOnce() + 'static) {
-        HOOK.with(|hook| *hook.borrow_mut() = Some(Box::new(then)));
+    /// Runs `then` after `pass` yield points of the pull request store. Each write yields before
+    /// it reads and again before it publishes.
+    fn arm(pass: usize, then: impl FnOnce() + 'static) {
+        HOOK.with(|hook| *hook.borrow_mut() = Some((pass, Box::new(then))));
     }
 
     const PROJECT: [(&str, &str); 1] = [("organization", "contoso")];
@@ -580,25 +593,33 @@ mod tests {
             .collect()
     }
 
-    /// An abandon that lands between a completion's read and its write wins: the completion is
-    /// refused, and the source branch it would have deleted stays.
-    #[test]
-    fn a_completion_that_an_abandon_overtakes_keeps_the_source_branch() {
-        let mut provider = DevOps::new(Randomness::from_seed(1));
-        provider.scenarios = Scenarios::with_yield_point(ServiceClock::new(), interleave);
-        let provider = Rc::new(provider);
-        let params = pull_request(&provider);
-        let params: Vec<_> = params
-            .iter()
-            .map(|(name, value)| (*name, value.as_str()))
-            .collect();
+    /// The names and heads of the repository's branches, from a pull request's route parameters.
+    fn branches(provider: &DevOps, params: &[(&'static str, &str)]) -> Value {
+        let (_status, refs) = send(
+            provider,
+            "devops.refs.list",
+            Method::GET,
+            &params[..3],
+            &Value::Null,
+        );
+        refs["value"].clone()
+    }
+
+    /// Completes the pull request with an abandon arriving after `pass` yield points, and
+    /// returns both responses.
+    fn complete_as_an_abandon_arrives(
+        provider: &Rc<DevOps>,
+        params: &[(&'static str, &str)],
+        completion: &Value,
+        pass: usize,
+    ) -> [(StatusCode, Value); 2] {
         let abandoned = Rc::new(RefCell::new(None));
-        let (during, result) = (Rc::clone(&provider), Rc::clone(&abandoned));
+        let (during, result) = (Rc::clone(provider), Rc::clone(&abandoned));
         let owned: Vec<_> = params
             .iter()
             .map(|(name, value)| (*name, (*value).to_owned()))
             .collect();
-        arm(move || {
+        arm(pass, move || {
             let params: Vec<_> = owned
                 .iter()
                 .map(|(name, value)| (*name, value.as_str()))
@@ -611,31 +632,133 @@ mod tests {
                 &json!({"status": "abandoned"}),
             ));
         });
-        let (status, body) = send(
-            &provider,
+        let completed = send(
+            provider,
             "devops.pullRequest.update",
             Method::PATCH,
-            &params,
-            &json!({"status": "completed", "completionOptions": {"deleteSourceBranch": true}}),
+            params,
+            completion,
+        );
+        let abandoned = abandoned.borrow_mut().take().expect("the abandon ran");
+        [completed, abandoned]
+    }
+
+    /// Pushes a second commit to `topic`, which a completion must then merge, and returns the
+    /// completion's body.
+    fn push_to_topic(provider: &DevOps, params: &[(&'static str, &str)]) -> Value {
+        let head = branches(provider, params)[1]["objectId"].clone();
+        let (status, push) = send(
+            provider,
+            "devops.pushes.create",
+            Method::POST,
+            &params[..3],
+            &json!({
+                "refUpdates": [{"name": "refs/heads/topic", "oldObjectId": head}],
+                "commits": [{"comment": "Second", "changes": [{"changeType": "add",
+                    "item": {"path": "/b.txt"},
+                    "newContent": {"content": "b", "contentType": "rawtext"}}]}],
+            }),
+        );
+        assert_eq!(status, StatusCode::CREATED, "{push}");
+        json!({"status": "completed",
+            "lastMergeSourceCommit": {"commitId": push["commits"][0]["commitId"]}})
+    }
+
+    fn interleaved() -> Rc<DevOps> {
+        let mut provider = DevOps::new(Randomness::from_seed(1));
+        provider.scenarios = Scenarios::with_yield_point(ServiceClock::new(), interleave);
+        Rc::new(provider)
+    }
+
+    /// An abandon that lands between a completion's read and its claim wins: the completion is
+    /// refused, and the source branch it would have deleted stays.
+    #[test]
+    fn a_completion_that_an_abandon_overtakes_keeps_the_source_branch() {
+        let provider = interleaved();
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let before = branches(&provider, &params);
+        let completion =
+            json!({"status": "completed", "completionOptions": {"deleteSourceBranch": true}});
+        let [(completed, body), (abandoned, _)] =
+            complete_as_an_abandon_arrives(&provider, &params, &completion, 0);
+        assert_eq!(abandoned, StatusCode::OK);
+        assert_eq!(completed, StatusCode::CONFLICT, "{body}");
+        assert_eq!(branches(&provider, &params), before);
+    }
+
+    /// A completion that loses to an abandon merges nothing: every branch stays where it was.
+    #[test]
+    fn a_completion_that_an_abandon_overtakes_moves_no_branch() {
+        let provider = interleaved();
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let completion = push_to_topic(&provider, &params);
+        let before = branches(&provider, &params);
+        let [(completed, body), (abandoned, _)] =
+            complete_as_an_abandon_arrives(&provider, &params, &completion, 0);
+        assert_eq!(abandoned, StatusCode::OK);
+        assert_eq!(completed, StatusCode::CONFLICT, "{body}");
+        assert_eq!(branches(&provider, &params), before);
+    }
+
+    /// Once a completion has claimed the pull request, an abandon is refused and the completion
+    /// commits both the target branch and the completed status.
+    #[test]
+    fn an_abandon_that_arrives_during_a_completion_is_refused() {
+        let provider = interleaved();
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let completion = push_to_topic(&provider, &params);
+        let before = branches(&provider, &params);
+        // The claim's write yields twice, so the third point is the completed pull request's write.
+        let [(completed, body), (abandoned, refusal)] =
+            complete_as_an_abandon_arrives(&provider, &params, &completion, 2);
+        assert_eq!(abandoned, StatusCode::CONFLICT, "{refusal}");
+        assert_eq!(refusal["typeKey"], "PullRequestBeingCompleted");
+        assert_eq!(completed, StatusCode::OK, "{body}");
+        assert_eq!(body["status"], "completed");
+        let after = branches(&provider, &params);
+        assert_ne!(after[0], before[0]);
+        assert_eq!(after[0]["objectId"], body["lastMergeCommit"]["commitId"]);
+    }
+
+    /// A completion that the merge refuses releases the pull request for later writes.
+    #[test]
+    fn a_refused_completion_releases_the_pull_request() {
+        let provider = DevOps::new(Randomness::from_seed(1));
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        push_to_topic(&provider, &params);
+        let send_update = |body: Value| {
+            send(
+                &provider,
+                "devops.pullRequest.update",
+                Method::PATCH,
+                &params,
+                &body,
+            )
+        };
+        let before = branches(&provider, &params);
+        let (status, body) = send_update(
+            json!({"status": "completed", "lastMergeSourceCommit": {"commitId": "f".repeat(40)}}),
         );
         assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        let (status, body) = abandoned.borrow_mut().take().expect("the abandon ran");
+        assert_eq!(branches(&provider, &params), before);
+        let (status, body) = send_update(json!({"status": "abandoned"}));
         assert_eq!(status, StatusCode::OK, "{body}");
-        let (_status, refs) = send(
-            &provider,
-            "devops.refs.list",
-            Method::GET,
-            &params[..3],
-            &Value::Null,
-        );
-        assert!(
-            refs["value"]
-                .as_array()
-                .expect("refs")
-                .iter()
-                .any(|branch| branch["name"] == "refs/heads/topic"),
-            "{refs}"
-        );
     }
 
     #[test]
