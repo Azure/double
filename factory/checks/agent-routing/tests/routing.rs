@@ -4,6 +4,8 @@ use serde_json::Value;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Output;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -193,6 +195,91 @@ fn hooks_start_no_model_turn() {
         "{}",
         report.json
     );
+}
+
+/// Runs the shell hook of the plugin copy in `root` the way `hooks.json` declares it, with a
+/// `PATH` that holds only `sh`, `cat`, and `dirname`, as on Azure Linux images, which have no awk.
+#[cfg(unix)]
+fn run_shell_hook(root: &Path) -> Output {
+    let hooks = root.join("com.github.copilot/hooks");
+    let declared: Value = serde_json::from_str(
+        &fs::read_to_string(hooks.join("hooks.json")).expect("cannot read hooks.json"),
+    )
+    .expect("hooks.json is not JSON");
+    let command = declared["hooks"]["sessionStart"][0]["bash"]
+        .as_str()
+        .expect("no bash hook");
+    let found = Command::new("bash")
+        .args(["-c", "command -v bash sh cat dirname"])
+        .output()
+        .expect("cannot start bash");
+    let found = String::from_utf8(found.stdout).expect("bash printed invalid UTF-8");
+    let paths: Vec<&str> = found.lines().collect();
+    assert_eq!(
+        paths.len(),
+        4,
+        "bash, sh, cat, or dirname is missing: {found}"
+    );
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).expect("cannot create the tool directory");
+    for (tool, path) in ["sh", "cat", "dirname"].iter().zip(&paths[1..]) {
+        std::os::unix::fs::symlink(path, bin.join(tool)).expect("cannot link a tool");
+    }
+    Command::new(paths[0])
+        .args(["-c", command])
+        .current_dir(root)
+        .env_clear()
+        .env("PATH", &bin)
+        .env("COPILOT_HOOK_DIR", &hooks)
+        .stdin(Stdio::null())
+        .output()
+        .expect("cannot start the shell hook")
+}
+
+/// Expects the shell hook to print a routing table with a backslash, quotes, a tab, and a carriage
+/// return as one JSON string, byte for byte, without awk.
+#[cfg(unix)]
+#[test]
+fn shell_hook_runs_without_awk() {
+    let root = fixture("no-awk");
+    let hooks = root.join("com.github.copilot/hooks");
+    let mut table = fs::read_to_string(hooks.join("routing.md")).expect("cannot read routing.md");
+    table.push_str("| `a\\b` | \"Quoted\"\tand tabbed. |\r\n");
+    fs::write(hooks.join("routing.md"), &table).expect("cannot rewrite routing.md");
+    let output = run_shell_hook(&root);
+    let _ = fs::remove_dir_all(&root);
+    let expected = format!(
+        "{{\"additionalContext\":{}}}\n",
+        serde_json::to_string(&table.replace("\r\n", "\n"))
+            .expect("cannot encode the routing table")
+    );
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        ),
+        (Some(0), expected, String::new())
+    );
+}
+
+/// Expects the shell hook to fail without a response when the routing table is missing, so
+/// Copilot logs the failure. A successful response with empty context would hide it.
+#[cfg(unix)]
+#[test]
+fn shell_hook_fails_without_a_routing_table() {
+    let root = fixture("no-table");
+    fs::remove_file(root.join("com.github.copilot/hooks/routing.md"))
+        .expect("cannot remove routing.md");
+    let output = run_shell_hook(&root);
+    let _ = fs::remove_dir_all(&root);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        (output.status.success(), output.stdout.as_slice()),
+        (false, &b""[..]),
+        "{stderr}"
+    );
+    assert!(stderr.contains("routing.md"), "{stderr}");
 }
 
 /// Adds `tool` to the end of the definition's tool grant.
