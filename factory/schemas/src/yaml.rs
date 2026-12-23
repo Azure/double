@@ -1,11 +1,17 @@
-//! Reads a workflow definition from YAML into the JSON data model that its types and schema use.
+//! Reads a factory YAML file, such as a workflow definition or the protocol registry, into the JSON
+//! data model that its types and schema use.
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use yaml_rust2::{Event, Yaml, YamlLoader, parser::Parser};
 
-/// Parses one YAML document. Duplicate keys, anchors, aliases, keys that aren't strings, null
-/// values, and fractions are errors, so each value in the file appears once and means what it says.
-pub(crate) fn parse(text: &str) -> Result<Value, String> {
+/// Parses one YAML document.
+///
+/// # Errors
+///
+/// Returns an error for text that isn't one YAML document, and for duplicate keys, anchors,
+/// aliases, keys that aren't strings, null values, and fractions, so each value in the file appears
+/// once and means what it says.
+pub fn parse(text: &str) -> Result<Value, String> {
     scan(text)?;
     let mut documents = YamlLoader::load_from_str(text).map_err(|error| error.to_string())?;
     let document = documents
@@ -26,13 +32,13 @@ fn place(at: &str) -> String {
     }
 }
 
-/// Converts a YAML node at the JSON pointer `at`. No workflow field accepts null or a fraction,
-/// so both are errors here rather than values that the field checks would read as absent.
+/// Converts a YAML node at the JSON pointer `at`. No field of a factory file accepts null or a
+/// fraction, so both are errors here rather than values that the field checks would read as absent.
 fn json(node: Yaml, at: &str) -> Result<Value, String> {
     Ok(match node {
         Yaml::Null => {
             return Err(format!(
-                "{} is null; no workflow field accepts null",
+                "{} is null; no factory field accepts null",
                 place(at)
             ));
         }

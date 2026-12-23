@@ -1,0 +1,30 @@
+# The protocols Azure Double implements, one entry each, recorded once for every service that
+# speaks them. The factory's `prompts` check (factory/checks/prompts/src/protocols.rs) reads this
+# file at the commit a service-build step returns, and validates it against
+# workflows/schemas/protocols.schema.json, which describes each field. `name` is the protocol's
+# name in a step output, as discovery and the scope write it. `runtime` is where the
+# implementation runs: `server`, in the azure-double process, or `browser`, in a portal page.
+# `requires` lists what the protocol needs from Azure Double: `listener`, a listener of its own in
+# the server, or nothing. `implementation` is the path of the code that implements the protocol,
+# relative to the repository: under `crates/` for `server`, or `built-in` for HTTP, and under
+# `portal/protocols/` for `browser`. The service-build workflow's build-protocol-crates step adds
+# the entry of a protocol this file doesn't list, with its implementation, in the same commit.
+# See ../docs/factory/workflows/service-build.md.
+protocols:
+  - name: http
+    runtime: server
+    requires: [listener]
+    implementation: built-in
+  # The client runs a command, such as the Azure CLI's `az account get-access-token`, that has no
+  # network port. `azure-double client run azure-cli` runs the real Azure CLI against Azure
+  # Double's HTTP endpoints, so the command needs no listener of its own.
+  - name: command
+    runtime: server
+    requires: []
+    implementation: crates/azure-double/src/cli/client.rs
+  # The Azure DevOps extension SDK's messages between an extension's frame and the page that
+  # hosts it.
+  - name: xdm
+    runtime: browser
+    requires: []
+    implementation: portal/protocols/xdm.js

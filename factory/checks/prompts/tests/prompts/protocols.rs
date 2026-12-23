@@ -5,7 +5,7 @@ use crate::{
     external::CALLER,
     owned::{commit, git},
     stand_in,
-    support::{Checked, Tree, fixture, repo},
+    support::{BEFORE_REGISTERED, Checked, REGISTERED, Tree, fixture, repo},
 };
 use serde_json::{Value, json};
 use std::{
@@ -122,30 +122,6 @@ const COMMAND: Operation = Operation {
     speaks: "2",
     credential: "cli-account",
     sign_in: "The account signed in to the Azure CLI; the caller passes no credential.",
-    port: 0,
-    tls: "none",
-};
-
-/// A message between browser frames: the Azure DevOps extension SDK's XDM call that asks the
-/// host frame for a service.
-const XDM: Operation = Operation {
-    protocol: "xdm",
-    name: "getService",
-    interaction: "request-response",
-    message: "A window.postMessage carrying an XDM method invocation of `getService` on the \
-              host's service manager object with the contribution ID; the host frame answers \
-              with a message that resolves the call.",
-    contract: "https://github.com/microsoft/azure-devops-extension-sdk/blob/c4d112c8f8d1abd81089c5e38b2968e58a592f28/src/XDM.ts",
-    language: "JavaScript",
-    package: "azure-devops-extension-sdk",
-    version: "5.0.0",
-    repository: "https://github.com/microsoft/azure-devops-extension-sdk",
-    commit: "c4d112c8f8d1abd81089c5e38b2968e58a592f28",
-    call: "src/SDK.ts#L423",
-    sends: "An XDM `getService` invocation on the channel to the parent frame.",
-    speaks: "1",
-    credential: "none",
-    sign_in: "None; the host frame answers the extension frame it loaded.",
     port: 0,
     tls: "none",
 };
@@ -839,53 +815,6 @@ pub(crate) fn local_command_lists_no_ports() {
     ));
 }
 
-/// The service build asks for no listener for a protocol the emulator's server doesn't speak,
-/// even when its transport lists a port, and keeps asking while the server answers any of the
-/// protocol's operations.
-pub(crate) fn protocol_served_outside_the_server_needs_no_listener() {
-    let step = "build-the-fake";
-    let tree = Tree::new("protocols-listener-served-outside");
-    let (mut scope, mut discovery) = adding(&XDM);
-    discovery["clients"][1]["transports"][0]["ports"] = json!([443]);
-    let mut scenarios = fixture("write-and-validate-scenarios");
-    scenarios["scenarios"][0]["covers"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!(XDM.name));
-    let mut build = fixture(step);
-    let crates = committed(&tree, &mut build);
-    let check = |scope: &Value| {
-        tree.check_under(
-            Some("17"),
-            step,
-            &build,
-            &[
-                ("select-scope", scope),
-                ("write-and-validate-scenarios", &scenarios),
-                ("discover-behavior", &discovery),
-                ("build-protocol-crates", &crates),
-            ],
-        )
-    };
-    let missing = format!(
-        "{step}: listener-missing: {}: an implemented scenario speaks it",
-        XDM.protocol
-    );
-    check(&scope).names(&missing);
-
-    let operations = scope["operations"].as_array_mut().unwrap();
-    operations.last_mut().unwrap()["served_in"] = json!("portal/pages/devops.js");
-    check(&scope).passes(step);
-
-    // The server answers another operation of the protocol, so it speaks the protocol.
-    let operations = scope["operations"].as_array_mut().unwrap();
-    let mut wire = operations.last().unwrap().clone();
-    wire["name"] = json!("getConfiguration");
-    wire.as_object_mut().unwrap().remove("served_in");
-    operations.push(wire);
-    check(&scope).names(&missing);
-}
-
 /// A run on a contract before 16 is not asked for listeners: the same build without one passes
 /// under contracts 3 and 16 and fails under contract 17, as does a contract 17 check without
 /// scope or discovery. A contract 3 check doesn't read the service registry, so it passes without one.
@@ -1167,11 +1096,16 @@ pub(crate) fn missing_protocol_crate_is_built() {
     for operation in &OPERATIONS {
         let (_, discovery) = adding(operation);
         let declined = json!({ "base": base, "commit": base, "crates": [] });
-        tree.check_with(step, &declined, &[("discover-behavior", &discovery)])
-            .names(&format!(
-                "{step}: protocol-crate-missing: {}",
-                operation.protocol
-            ));
+        tree.check_under(
+            Some(BEFORE_REGISTERED),
+            step,
+            &declined,
+            &[("discover-behavior", &discovery)],
+        )
+        .names(&format!(
+            "{step}: protocol-crate-missing: {}",
+            operation.protocol
+        ));
     }
 
     amqp(&tree, &["fe2o3-amqp = \"0.18.4\""]);
@@ -1186,7 +1120,8 @@ pub(crate) fn missing_protocol_crate_is_built() {
     });
     let target = json!(base);
     let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
-    tree.check_with(step, &crates, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .passes(step);
     for (contract, valid) in [
         ("unknown", true),
         ("https://", false),
@@ -1194,7 +1129,7 @@ pub(crate) fn missing_protocol_crate_is_built() {
     ] {
         let mut cited = crates.clone();
         cited["crates"][0]["contract"] = json!(contract);
-        let checked = tree.check_with(step, &cited, &inputs);
+        let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &cited, &inputs);
         if valid {
             checked.passes(step);
         } else {
@@ -1204,9 +1139,10 @@ pub(crate) fn missing_protocol_crate_is_built() {
 
     let mut existing = crates.clone();
     existing["crates"][0]["origin"] = json!("existing");
-    tree.check_with(step, &existing, &inputs).names(&format!(
-        "{step}: protocol-crate-origin: {AMQP_CRATE} isn't a crate"
-    ));
+    tree.check_under(Some(BEFORE_REGISTERED), step, &existing, &inputs)
+        .names(&format!(
+            "{step}: protocol-crate-origin: {AMQP_CRATE} isn't a crate"
+        ));
 
     let fake = fixture("build-the-fake");
     let after = [("build-protocol-crates", &crates)];
@@ -1244,9 +1180,10 @@ pub(crate) fn missing_protocol_crate_is_built() {
         "//! The service.\n",
     );
     crates["commit"] = json!(commit(&work, "Also change the service"));
-    tree.check_with(step, &crates, &inputs).names(&format!(
-        "{step}: path-not-owned: crates/azure-double/src/lib.rs"
-    ));
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .names(&format!(
+            "{step}: path-not-owned: crates/azure-double/src/lib.rs"
+        ));
 }
 
 /// The step's report holds against the repository, not only against itself: a registry package
@@ -1282,7 +1219,7 @@ pub(crate) fn protocol_crate_report_matches_the_commit() {
         "commit": built,
         "crates": [amqp_entry("new", &reported)]
     });
-    let checked = tree.check_with(step, &unreported, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &unreported, &inputs);
     checked.names(&format!(
         "{step}: dependency-unreported: serde_amqp 0.13.1: Cargo.lock adds it at {built}"
     ));
@@ -1292,7 +1229,7 @@ pub(crate) fn protocol_crate_report_matches_the_commit() {
     http["contract"]["operations"].as_array_mut().unwrap().pop();
     let http_inputs = [("discover-behavior", &http), ("target-base", &from_base)];
     let elsewhere = json!({ "base": built, "commit": built, "crates": [] });
-    let checked = tree.check_with(step, &elsewhere, &http_inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &elsewhere, &http_inputs);
     checked.names(&format!(
         "{step}: base-mismatch: the step reports {built} as its start, but the target base is \
          {base}"
@@ -1304,7 +1241,7 @@ pub(crate) fn protocol_crate_report_matches_the_commit() {
         "commit": built,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    let checked = tree.check_with(step, &extra, &http_inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &extra, &http_inputs);
     checked.names(&format!(
         "{step}: protocol-crate-unneeded: amqp: no discovered operation uses it"
     ));
@@ -1319,7 +1256,8 @@ pub(crate) fn protocol_crate_report_matches_the_commit() {
         "commit": deleted,
         "crates": [amqp_entry("existing", &json!([]))]
     });
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &gone,
         &[
@@ -1356,15 +1294,17 @@ pub(crate) fn protocol_crate_meets_the_workspace_and_the_policy() {
     let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
     let allowed = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
     let crates = json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &allowed)] });
-    tree.check_with(step, &crates, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .passes(step);
 
     let mut twice = crates.clone();
     let mut other = amqp_entry("existing", &json!([]));
     other["crate"] = json!("crates/azure-double-amqp-lite");
     twice["crates"].as_array_mut().unwrap().push(other);
-    tree.check_with(step, &twice, &inputs).names(&format!(
-        "{step}: protocol-crate-duplicate: amqp: 2 entries"
-    ));
+    tree.check_under(Some(BEFORE_REGISTERED), step, &twice, &inputs)
+        .names(&format!(
+            "{step}: protocol-crate-duplicate: amqp: 2 entries"
+        ));
 
     amqp(&tree, &["copyleft-amqp = \"0.1.0\""]);
     lock(&tree);
@@ -1375,7 +1315,7 @@ pub(crate) fn protocol_crate_meets_the_workspace_and_the_policy() {
         "commit": copyleft,
         "crates": [amqp_entry("new", &claimed)]
     });
-    let checked = tree.check_with(step, &disallowed, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &disallowed, &inputs);
     checked.names(&format!(
         "{step}: dependency-policy: `cargo xtask deny` fails at {copyleft}: error[rejected]: \
          failed to satisfy license requirements"
@@ -1397,7 +1337,7 @@ pub(crate) fn protocol_crate_meets_the_workspace_and_the_policy() {
         "commit": excluded,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    let checked = tree.check_with(step, &outside, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &outside, &inputs);
     checked.names(&format!(
         "{step}: workspace-manifest-changed: Cargo.toml at {excluded}: `exclude` adds {AMQP_CRATE}"
     ));
@@ -1417,7 +1357,8 @@ pub(crate) fn protocol_crate_meets_the_workspace_and_the_policy() {
         "commit": unenrolled,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &outside,
         &[("discover-behavior", &discovery), ("target-base", &target)],
@@ -1457,7 +1398,8 @@ pub(crate) fn protocol_crate_enrolled_by_path_is_a_member() {
         "commit": start,
         "crates": [amqp_entry("existing", &json!([]))]
     });
-    tree.check_with(
+    tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &crates,
         &[("discover-behavior", &discovery), ("target-base", &target)],
@@ -1498,7 +1440,8 @@ pub(crate) fn protocol_crate_keeps_the_workspace_manifest() {
          \"crates/azure-double-amqp\"]\n",
         "Enroll the AMQP crate",
     );
-    tree.check_with(step, &enrolled, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &enrolled, &inputs)
+        .passes(step);
 
     for (manifest, message) in [
         (
@@ -1513,7 +1456,7 @@ pub(crate) fn protocol_crate_keeps_the_workspace_manifest() {
         ),
     ] {
         let changed = built(manifest, message);
-        let checked = tree.check_with(step, &changed, &inputs);
+        let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &changed, &inputs);
         checked.names(&format!("{step}: workspace-manifest-changed: "));
         assert!(!checked.stderr.contains("cargo"), "{}", checked.stderr);
     }
@@ -1547,7 +1490,8 @@ pub(crate) fn protocol_crate_keeps_the_workspace_members() {
         "commit": dropped,
         "crates": [amqp_entry("existing", &json!([]))]
     });
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &crates,
         &[("discover-behavior", &discovery), ("target-base", &target)],
@@ -1577,14 +1521,15 @@ pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
     let unchanged = json!({ "base": base, "commit": base, "crates": [] });
 
     write(&tree, "crates/azure-double/src/lib.rs", "//! Changed.\n");
-    tree.check_with(step, &unchanged, &http_inputs)
+    tree.check_under(Some(BEFORE_REGISTERED), step, &unchanged, &http_inputs)
         .names(&format!("{step}: worktree-unchecked: "));
     git(&work, &["checkout", "--quiet", "--", "."]);
     write(&tree, "notes.txt", "Left behind.\n");
-    tree.check_with(step, &unchanged, &http_inputs)
+    tree.check_under(Some(BEFORE_REGISTERED), step, &unchanged, &http_inputs)
         .names(&format!("{step}: worktree-unchecked: "));
     fs::remove_file(work.join("notes.txt")).unwrap();
-    tree.check_with(step, &unchanged, &http_inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &unchanged, &http_inputs)
+        .passes(step);
 
     amqp(&tree, &[]);
     lock(&tree);
@@ -1595,7 +1540,7 @@ pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
         "crates": [amqp_entry("new", &json!([]))]
     });
     write(&tree, &format!("{AMQP_CRATE}/notes.txt"), "Left behind.\n");
-    tree.check_with(step, &crates, &inputs)
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
         .names(&format!("{step}: worktree-unchecked: "));
     fs::remove_file(work.join(AMQP_CRATE).join("notes.txt")).unwrap();
 
@@ -1604,7 +1549,7 @@ pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
     let calls = stand_in::cargo_calls(&tree).len();
     let mut outside = crates.clone();
     outside["commit"] = json!(reached);
-    let checked = tree.check_with(step, &outside, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &outside, &inputs);
     checked.names(&format!(
         "{step}: path-not-owned: crates/azure-double/build.rs"
     ));
@@ -1627,10 +1572,11 @@ pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
             "dependencies": []
         }]
     });
-    tree.check_with(step, &unrelated, &inputs).names(&format!(
-        "{step}: protocol-crate-unrelated: crates/azure-double doesn't declare `protocol = \
+    tree.check_under(Some(BEFORE_REGISTERED), step, &unrelated, &inputs)
+        .names(&format!(
+            "{step}: protocol-crate-unrelated: crates/azure-double doesn't declare `protocol = \
          \"amqp\"`"
-    ));
+        ));
 
     // A report that starts somewhere other than the target base never reaches Cargo, even when
     // the start it reports holds a crate for the protocol that reuse would read.
@@ -1645,7 +1591,7 @@ pub(crate) fn protocol_crate_is_checked_before_cargo_runs() {
     entry["crate"] = json!(second);
     let moved = json!({ "base": served, "commit": again, "crates": [entry] });
     let calls = stand_in::cargo_calls(&tree).len();
-    let checked = tree.check_with(step, &moved, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &moved, &inputs);
     checked.names(&format!(
         "{step}: base-mismatch: the step reports {served} as its start, but the target base is \
          {base}"
@@ -1676,7 +1622,8 @@ pub(crate) fn defective_protocol_crate_report_never_runs_cargo() {
         "commit": built,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    tree.check_with(step, &crates, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .passes(step);
     let mut twice = crates.clone();
     twice["crates"]
         .as_array_mut()
@@ -1689,7 +1636,7 @@ pub(crate) fn defective_protocol_crate_report_never_runs_cargo() {
         (&invalid, "schema-invalid: /crates/0/contract"),
     ] {
         let calls = stand_in::cargo_calls(&tree).len();
-        let checked = tree.check_with(step, report, &inputs);
+        let checked = tree.check_under(Some(BEFORE_REGISTERED), step, report, &inputs);
         checked.names(&format!("{step}: {expected}"));
         assert_eq!(
             stand_in::cargo_calls(&tree)[calls..],
@@ -1783,7 +1730,8 @@ pub(crate) fn protocol_crate_is_inspected_in_isolation() {
     let pinned = pinned_toolchain();
     tree.set_env("RUSTUP_TOOLCHAIN", format!("{pinned}-unpinned"));
     let calls = stand_in::cargo_calls(&tree).len();
-    tree.check_with(step, &crates, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .passes(step);
     let checkouts = [plain(&repo()), plain(&work)];
     let ran = stand_in::cargo_calls(&tree)[calls..].to_vec();
     assert_ne!(ran, [] as [String; 0]);
@@ -1831,7 +1779,7 @@ pub(crate) fn protocol_crate_scratch_stays_outside_checkouts() {
             tree.set_env(name, &temporary);
         }
         let calls = stand_in::cargo_calls(&tree).len();
-        let checked = tree.check_with(step, &crates, &inputs);
+        let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs);
         checked.names(&format!(
             "{step}: scratch-inside-checkout: the temporary directory {} is inside the checkout \
              {}",
@@ -1874,7 +1822,8 @@ pub(crate) fn protocol_crate_scratch_is_never_a_planted_path() {
         tree.set_env(name, &temporary);
     }
     let calls = stand_in::cargo_calls(&tree).len();
-    tree.check_with(step, &crates, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .passes(step);
     let checkouts = [plain(&repo()), plain(&work)];
     let ran = stand_in::cargo_calls(&tree)[calls..].to_vec();
     assert_ne!(ran, [] as [String; 0]);
@@ -1918,7 +1867,7 @@ pub(crate) fn protocol_crate_is_declared_reused_and_needed() {
         "commit": undeclared,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    let checked = tree.check_with(step, &crates, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs);
     checked.names(&format!(
         "{step}: protocol-crate-unrelated: {AMQP_CRATE} doesn't declare `protocol = \"amqp\"`"
     ));
@@ -1939,7 +1888,7 @@ pub(crate) fn protocol_crate_is_declared_reused_and_needed() {
     let calls = stand_in::cargo_calls(&tree).len();
     let mut empty = crates.clone();
     empty["commit"] = json!(unbuilt);
-    let checked = tree.check_with(step, &empty, &inputs);
+    let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &empty, &inputs);
     checked.names(&format!(
         "{step}: protocol-crate-unbuilt: {AMQP_CRATE} has no package manifest at {unbuilt}"
     ));
@@ -1966,7 +1915,8 @@ pub(crate) fn protocol_crate_is_declared_reused_and_needed() {
     entry["crate"] = json!(second);
     let from_served = json!(served);
     let duplicate = json!({ "base": served, "commit": again, "crates": [entry] });
-    tree.check_with(
+    tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &duplicate,
         &[
@@ -1989,14 +1939,15 @@ pub(crate) fn protocol_crate_is_declared_reused_and_needed() {
     let (_, mut http) = adding(&OPERATIONS[0]);
     http["contract"]["operations"].as_array_mut().unwrap().pop();
     let changed = json!({ "base": base, "commit": touched, "crates": [] });
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &changed,
         &[("discover-behavior", &http), ("target-base", &target)],
     );
     checked.names(&format!(
-        "{step}: commit-changed: no protocol the discovered operations use needs a crate, so return \
-         the base {base} as `commit`, not {touched}"
+        "{step}: commit-changed: no protocol the discovered operations use needs an \
+         implementation, so return the base {base} as `commit`, not {touched}"
     ));
     assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
 }
@@ -2025,7 +1976,8 @@ pub(crate) fn protocol_crate_is_the_only_member_for_its_protocol() {
         "commit": built,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &crates,
         &[("discover-behavior", &discovery), ("target-base", &target)],
@@ -2062,7 +2014,8 @@ pub(crate) fn protocol_crate_reuse_counts_shared_crates_only() {
         "commit": built,
         "crates": [amqp_entry("new", &json!([]))]
     });
-    tree.check_with(
+    tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &crates,
         &[("discover-behavior", &discovery), ("target-base", &target)],
@@ -2080,7 +2033,8 @@ pub(crate) fn protocol_crate_reuse_counts_shared_crates_only() {
     let mut entry = amqp_entry("new", &json!([]));
     entry["crate"] = json!(second);
     let from_built = json!(built);
-    tree.check_with(
+    tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &json!({ "base": built, "commit": again, "crates": [entry] }),
         &[
@@ -2124,7 +2078,8 @@ pub(crate) fn protocol_crate_reuses_the_workspace_member() {
         "commit": base,
         "crates": [amqp_entry("existing", &json!([]))]
     });
-    tree.check_with(step, &member, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &member, &inputs)
+        .passes(step);
 
     write(
         &tree,
@@ -2135,7 +2090,8 @@ pub(crate) fn protocol_crate_reuses_the_workspace_member() {
     let swapped = commit(&work, "Swap the workspace's AMQP crate");
     let mut entry = amqp_entry("existing", &json!([]));
     entry["crate"] = json!(outside);
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &json!({ "base": base, "commit": swapped, "crates": [entry.clone()] }),
         &inputs,
@@ -2149,7 +2105,8 @@ pub(crate) fn protocol_crate_reuses_the_workspace_member() {
     // Listing the excluded package without touching the manifest is sent back to reuse the
     // member.
     git(&work, &["checkout", "--quiet", "--detach", &base]);
-    let checked = tree.check_with(
+    let checked = tree.check_under(
+        Some(BEFORE_REGISTERED),
         step,
         &json!({ "base": base, "commit": base, "crates": [entry] }),
         &inputs,
@@ -2318,11 +2275,12 @@ pub(crate) fn protocol_crate_follows_the_scope_contract() {
     ];
     let reported = json!([dependency("fe2o3-amqp", "0.18.4", "MIT/Apache-2.0")]);
     let crates = json!({ "base": base, "commit": built, "crates": [amqp_entry("new", &reported)] });
-    tree.check_with(step, &crates, &inputs).passes(step);
+    tree.check_under(Some(BEFORE_REGISTERED), step, &crates, &inputs)
+        .passes(step);
     for contract in ["unknown", "https://example.com/another-amqp-contract"] {
         let mut other = crates.clone();
         other["crates"][0]["contract"] = json!(contract);
-        let checked = tree.check_with(step, &other, &inputs);
+        let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &other, &inputs);
         checked.names(&format!(
             "{step}: protocol-crate-contract: amqp: {AMQP_CRATE} follows {contract}; build it \
              from the public contract the scope gives for amqp, {}",
@@ -2336,93 +2294,6 @@ pub(crate) fn protocol_crate_follows_the_scope_contract() {
         .names(&format!("{step}: input-missing: select-scope"));
     tree.check_lacking(Some("15"), step, &crates, &inputs, &["select-scope"])
         .passes(step);
-}
-
-/// When every scope operation in a protocol sets `served_in` to a file outside the emulator's
-/// server, as a portal page answers the Azure DevOps extension SDK's XDM messages between browser
-/// frames, the step needs no crate for it: an unchanged base with no crate passes, and a crate
-/// listed for it is unneeded. Another service's `provided_by` operation in the protocol needs no
-/// `served_in`. Without `served_in` on every answered operation the server speaks the protocol,
-/// so the same report misses its crate, and a `served_in` that isn't a file at the base outside
-/// `crates/` is unresolved. Scope gives `served_in` only for an operation outside HTTP.
-pub(crate) fn protocol_served_outside_the_server_needs_no_crate() {
-    let step = "build-protocol-crates";
-    let tree = Tree::new("protocols-crate-served-outside");
-    workspace(&tree, &[]);
-    write(&tree, "portal/pages/devops.js", "// Answers XDM.\n");
-    let base = commit(&tree.work(), "Portal");
-    let (mut scope, mut discovery) = adding(&XDM);
-    discovery["clients"][1]["transports"][0]["ports"] = json!([]);
-    let wire = scope.clone();
-    let operations = scope["operations"].as_array_mut().unwrap();
-    let xdm = operations.len() - 1;
-    operations.last_mut().unwrap()["served_in"] = json!("portal/pages/devops.js");
-    let mut provided = operations.last().unwrap().clone();
-    provided["name"] = json!("getHost");
-    provided["provided_by"] = json!("Azure DevOps");
-    provided.as_object_mut().unwrap().remove("served_in");
-    operations.push(provided);
-    let mut partly = scope.clone();
-    let mut second = partly["operations"][0].clone();
-    second["name"] = json!("getConfiguration");
-    second["protocol"] = json!("xdm");
-    partly["operations"].as_array_mut().unwrap().push(second);
-    tree.check("select-scope", &scope).passes("select-scope");
-    let mut http = scope.clone();
-    http["operations"][0]["served_in"] = json!("portal/pages/devops.js");
-    tree.check("select-scope", &http)
-        .names("select-scope: schema-invalid: /operations/0");
-    let target = json!(base);
-    let unchanged = json!({ "base": base, "commit": base, "crates": [] });
-    let with = |scope: &Value| -> Vec<(&str, Value)> {
-        vec![
-            ("discover-behavior", discovery.clone()),
-            ("select-scope", scope.clone()),
-            ("target-base", target.clone()),
-        ]
-    };
-    let inputs = with(&scope);
-    let inputs: Vec<(&str, &Value)> = inputs.iter().map(|(name, value)| (*name, value)).collect();
-    tree.check_with(step, &unchanged, &inputs).passes(step);
-
-    let entry = json!({
-        "protocol": "xdm",
-        "crate": "crates/azure-double-xdm",
-        "origin": "new",
-        "contract": XDM.contract,
-        "dependencies": []
-    });
-    let listed = json!({ "base": base, "commit": base, "crates": [entry] });
-    tree.check_with(step, &listed, &inputs).names(&format!(
-        "{step}: protocol-crate-unneeded: xdm: every scope operation in it sets `served_in`, so a \
-         file outside the emulator's server answers it; list only the crates for the protocols \
-         other than HTTP that discovery found and the server speaks"
-    ));
-
-    for missing in [&wire, &partly] {
-        let inputs = with(missing);
-        let inputs: Vec<(&str, &Value)> =
-            inputs.iter().map(|(name, value)| (*name, value)).collect();
-        tree.check_with(step, &unchanged, &inputs)
-            .names(&format!("{step}: protocol-crate-missing: xdm"));
-    }
-
-    for path in [
-        "portal/pages/missing.js",
-        "portal/pages",
-        "crates/azure-double/Cargo.toml",
-        "./crates/azure-double/Cargo.toml",
-        "portal/../crates/azure-double/Cargo.toml",
-    ] {
-        let mut unresolved = scope.clone();
-        unresolved["operations"][xdm]["served_in"] = json!(path);
-        let inputs = with(&unresolved);
-        let inputs: Vec<(&str, &Value)> =
-            inputs.iter().map(|(name, value)| (*name, value)).collect();
-        tree.check_with(step, &unchanged, &inputs).names(&format!(
-            "{step}: served-in-unresolved: {path} isn't a file at {base} outside `crates/`"
-        ));
-    }
 }
 
 /// When the scope gives two operations in one protocol their own public contracts, the crate
@@ -2466,15 +2337,20 @@ pub(crate) fn protocol_crate_follows_every_scope_contract() {
     let extra = "https://example.com/another-amqp-contract";
     let mut wanted = [first, second];
     wanted.sort_unstable();
-    tree.check_with(step, &report(Some(json!([first, second]))), &inputs)
-        .passes(step);
+    tree.check_under(
+        Some(BEFORE_REGISTERED),
+        step,
+        &report(Some(json!([first, second]))),
+        &inputs,
+    )
+    .passes(step);
     let mut over = [first, second, extra];
     over.sort_unstable();
     for (contracts, follows) in [
         (None, first.to_owned()),
         (Some(json!([first, second, extra])), over.join(" and ")),
     ] {
-        let checked = tree.check_with(step, &report(contracts), &inputs);
+        let checked = tree.check_under(Some(BEFORE_REGISTERED), step, &report(contracts), &inputs);
         checked.names(&format!(
             "{step}: protocol-crate-contract: amqp: {AMQP_CRATE} follows {follows}; build it \
              from the public contract the scope gives for amqp, {}",
@@ -3118,4 +2994,592 @@ fn linked(link: &Path, target: &Path) -> Vec<PathBuf> {
 #[cfg(not(unix))]
 fn linked(_link: &Path, _target: &Path) -> Vec<PathBuf> {
     Vec::new()
+}
+
+/// A message between browser frames: the Azure DevOps extension SDK's XDM call that asks the
+/// host frame for a service.
+const XDM: Operation = Operation {
+    protocol: "xdm",
+    name: "getService",
+    interaction: "request-response",
+    message: "A window.postMessage carrying an XDM method invocation of `getService` on the \
+              host's service manager object with the contribution ID; the host frame answers \
+              with a message that resolves the call.",
+    contract: "https://github.com/microsoft/azure-devops-extension-sdk/blob/c4d112c8f8d1abd81089c5e38b2968e58a592f28/src/XDM.ts",
+    language: "JavaScript",
+    package: "azure-devops-extension-sdk",
+    version: "5.0.0",
+    repository: "https://github.com/microsoft/azure-devops-extension-sdk",
+    commit: "c4d112c8f8d1abd81089c5e38b2968e58a592f28",
+    call: "src/SDK.ts#L423",
+    sends: "An XDM `getService` invocation on the channel to the parent frame.",
+    speaks: "1",
+    credential: "none",
+    sign_in: "None; the host frame answers the extension frame it loaded.",
+    port: 0,
+    tls: "none",
+};
+
+/// When every scope operation in a protocol sets `served_in` to a file outside the emulator's
+/// server, as a portal page answers the Azure DevOps extension SDK's XDM messages between browser
+/// frames, the step needs no crate for it: an unchanged base with no crate passes, and a crate
+/// listed for it is unneeded. Another service's `provided_by` operation in the protocol needs no
+/// `served_in`. Without `served_in` on every answered operation the server speaks the protocol,
+/// so the same report misses its crate, and a `served_in` that isn't a file at the base outside
+/// `crates/` is unresolved. Scope gives `served_in` only for an operation outside HTTP. All of
+/// this holds before contract 40; from it the registry replaces `served_in`, and the scope check
+/// rejects it.
+pub(crate) fn protocol_served_outside_the_server_needs_no_crate() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-crate-served-outside");
+    workspace(&tree, &[]);
+    write(&tree, "portal/pages/devops.js", "// Answers XDM.\n");
+    let base = commit(&tree.work(), "Portal");
+    let (mut scope, mut discovery) = adding(&XDM);
+    discovery["clients"][1]["transports"][0]["ports"] = json!([]);
+    let wire = scope.clone();
+    let operations = scope["operations"].as_array_mut().unwrap();
+    let xdm = operations.len() - 1;
+    operations.last_mut().unwrap()["served_in"] = json!("portal/pages/devops.js");
+    let mut provided = operations.last().unwrap().clone();
+    provided["name"] = json!("getHost");
+    provided["provided_by"] = json!("Azure DevOps");
+    provided.as_object_mut().unwrap().remove("served_in");
+    operations.push(provided);
+    let mut partly = scope.clone();
+    let mut second = partly["operations"][0].clone();
+    second["name"] = json!("getConfiguration");
+    second["protocol"] = json!("xdm");
+    partly["operations"].as_array_mut().unwrap().push(second);
+    tree.check_under(Some(BEFORE_REGISTERED), "select-scope", &scope, &[])
+        .passes("select-scope");
+    tree.check_under(Some(REGISTERED), "select-scope", &scope, &[])
+        .names(&format!(
+            "select-scope: schema-invalid: /operations/{xdm}/served_in: the protocol registry"
+        ));
+    let mut http = scope.clone();
+    http["operations"][0]["served_in"] = json!("portal/pages/devops.js");
+    tree.check_under(Some(BEFORE_REGISTERED), "select-scope", &http, &[])
+        .names("select-scope: schema-invalid: /operations/0");
+    let target = json!(base);
+    let unchanged = json!({ "base": base, "commit": base, "crates": [] });
+    let with = |scope: &Value| -> Vec<(&str, Value)> {
+        vec![
+            ("discover-behavior", discovery.clone()),
+            ("select-scope", scope.clone()),
+            ("target-base", target.clone()),
+        ]
+    };
+    let inputs = with(&scope);
+    let inputs: Vec<(&str, &Value)> = inputs.iter().map(|(name, value)| (*name, value)).collect();
+    tree.check_under(Some(BEFORE_REGISTERED), step, &unchanged, &inputs)
+        .passes(step);
+
+    let entry = json!({
+        "protocol": "xdm",
+        "crate": "crates/azure-double-xdm",
+        "origin": "new",
+        "contract": XDM.contract,
+        "dependencies": []
+    });
+    let listed = json!({ "base": base, "commit": base, "crates": [entry] });
+    tree.check_under(Some(BEFORE_REGISTERED), step, &listed, &inputs).names(&format!(
+        "{step}: protocol-crate-unneeded: xdm: every scope operation in it sets `served_in`, so a \
+         file outside the emulator's server answers it; list only the protocols other than HTTP \
+         that discovery found and the server speaks"
+    ));
+
+    for missing in [&wire, &partly] {
+        let inputs = with(missing);
+        let inputs: Vec<(&str, &Value)> =
+            inputs.iter().map(|(name, value)| (*name, value)).collect();
+        tree.check_under(Some(BEFORE_REGISTERED), step, &unchanged, &inputs)
+            .names(&format!("{step}: protocol-crate-missing: xdm"));
+    }
+
+    for path in [
+        "portal/pages/missing.js",
+        "portal/pages",
+        "crates/azure-double/Cargo.toml",
+        "./crates/azure-double/Cargo.toml",
+        "portal/../crates/azure-double/Cargo.toml",
+    ] {
+        let mut unresolved = scope.clone();
+        unresolved["operations"][xdm]["served_in"] = json!(path);
+        let inputs = with(&unresolved);
+        let inputs: Vec<(&str, &Value)> =
+            inputs.iter().map(|(name, value)| (*name, value)).collect();
+        tree.check_under(Some(BEFORE_REGISTERED), step, &unchanged, &inputs)
+            .names(&format!(
+                "{step}: served-in-unresolved: {path} isn't a file at {base} outside `crates/`"
+            ));
+    }
+}
+
+/// The service build asks for no listener for a protocol the emulator's server doesn't speak,
+/// even when its transport lists a port, and keeps asking while the server answers any of the
+/// protocol's operations.
+pub(crate) fn protocol_served_outside_the_server_needs_no_listener() {
+    let step = "build-the-fake";
+    let tree = Tree::new("protocols-listener-served-outside");
+    let (mut scope, mut discovery) = adding(&XDM);
+    discovery["clients"][1]["transports"][0]["ports"] = json!([443]);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(XDM.name));
+    let mut build = fixture(step);
+    let crates = committed(&tree, &mut build);
+    let check = |scope: &Value| {
+        tree.check_under(
+            Some("17"),
+            step,
+            &build,
+            &[
+                ("select-scope", scope),
+                ("write-and-validate-scenarios", &scenarios),
+                ("discover-behavior", &discovery),
+                ("build-protocol-crates", &crates),
+            ],
+        )
+    };
+    let missing = format!(
+        "{step}: listener-missing: {}: an implemented scenario speaks it",
+        XDM.protocol
+    );
+    check(&scope).names(&missing);
+
+    let operations = scope["operations"].as_array_mut().unwrap();
+    operations.last_mut().unwrap()["served_in"] = json!("portal/pages/devops.js");
+    check(&scope).passes(step);
+
+    // The server answers another operation of the protocol, so it speaks the protocol.
+    let operations = scope["operations"].as_array_mut().unwrap();
+    let mut wire = operations.last().unwrap().clone();
+    wire["name"] = json!("getConfiguration");
+    wire.as_object_mut().unwrap().remove("served_in");
+    operations.push(wire);
+    check(&scope).names(&missing);
+}
+
+/// The protocol registry's path, and the entries the registry tests start from: HTTP, built in,
+/// and a browser protocol implemented in a portal module.
+const REGISTRY: &str = "factory/protocols.yaml";
+const SEEDED: &str = "protocols:\n  - name: http\n    runtime: server\n    requires: [listener]\n    \
+                      implementation: built-in\n  - name: xdm\n    runtime: browser\n    \
+                      requires: []\n    implementation: portal/protocols/xdm.js\n";
+
+/// The registry entry of a protocol that runs in the server from `path` and requires `requires`.
+fn served(name: &str, requires: &str, path: &str) -> String {
+    format!(
+        "  - name: {name}\n    runtime: server\n    requires: {requires}\n    implementation: \
+         {path}\n"
+    )
+}
+
+/// Asserts a draft check of the crate step passed the checks that read Git.
+fn drafted(checked: &Checked, step: &str) {
+    assert_eq!(checked.code, Some(0), "expected a pass: {}", checked.stderr);
+    assert!(
+        checked
+            .stdout
+            .ends_with(&format!("step `{step}` draft passed its checks\n")),
+        "{}",
+        checked.stdout
+    );
+}
+
+/// The registry's own copy is valid under its schema, and each implementation it records exists
+/// in the repository, where its runtime says it is.
+pub(crate) fn repository_protocol_registry_is_valid() {
+    let tree = Tree::new("protocols-registry-own");
+    let text = fs::read_to_string(repo().join(REGISTRY)).unwrap();
+    let mut implementations = 0;
+    for line in text.lines() {
+        if let Some(path) = line.trim().strip_prefix("implementation: ")
+            && path != "built-in"
+        {
+            assert!(repo().join(path).exists(), "{path} is missing");
+            implementations += 1;
+        }
+    }
+    assert!(implementations > 0, "{text}");
+    let work = tree.work();
+    git(&work, &["init", "--quiet"]);
+    write(&tree, REGISTRY, &text);
+    write(
+        &tree,
+        "crates/azure-double/src/cli/client.rs",
+        "// The client runner.\n",
+    );
+    write(&tree, "portal/protocols/xdm.js", "// XDM.\n");
+    let base = commit(&work, "Base");
+    let (_, discovery) = adding(&COMMAND);
+    let output = json!({
+        "base": base,
+        "commit": base,
+        "protocols": [{ "protocol": "command", "origin": "existing", "contract": COMMAND.contract, "dependencies": [] }]
+    });
+    let target = json!(base);
+    let step = "build-protocol-crates";
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    drafted(&tree.check_draft(REGISTERED, step, &output, &inputs), step);
+}
+
+/// Registries the schema or the placement rules reject, beside the AMQP entry `amqp_line`, each
+/// with a part of the problem the check names.
+fn misplaced(amqp_line: &str) -> Vec<(String, &'static str)> {
+    vec![
+        (
+            format!(
+                "{SEEDED}{}",
+                served("amqp", "[listener]", "portal/protocols/amqp.js")
+            ),
+            "amqp: portal/protocols/amqp.js doesn't fit its runtime",
+        ),
+        (
+            format!("{SEEDED}{}", served("amqp", "[listener]", "built-in")),
+            "amqp: built-in doesn't fit its runtime; only `http` is `built-in`",
+        ),
+        (
+            format!(
+                "{}{amqp_line}",
+                SEEDED.replace("requires: []", "requires: [listener]")
+            ),
+            "xdm: a `browser` protocol runs in a portal page, so it can't require a `listener`",
+        ),
+        (
+            format!("{SEEDED}{amqp_line}{amqp_line}"),
+            "amqp: listed more than once",
+        ),
+        (
+            format!(
+                "{SEEDED}{}",
+                served("amqp", "[listener, listener]", AMQP_CRATE)
+            ),
+            "",
+        ),
+        (
+            format!("{SEEDED}{}", served("amqp", "[server]", AMQP_CRATE)),
+            "",
+        ),
+        (
+            format!(
+                "{SEEDED}{}",
+                served("amqp", "[]", AMQP_CRATE)
+                    .replace("    runtime", "    name: amqp\n    runtime")
+            ),
+            "key `name` appears more than once",
+        ),
+        (
+            format!(
+                "{SEEDED}{amqp_line}{}",
+                served("mqtt", "[listener]", AMQP_CRATE)
+            ),
+            "mqtt: crates/azure-double-amqp implements another listed protocol too",
+        ),
+    ]
+}
+
+/// From contract 40 the step lists its protocols, and the registry at its commit records each
+/// one's implementation: a protocol it doesn't register, a `new` one the base already registers
+/// or an `existing` one it doesn't, a changed entry, an implementation that isn't there, and a
+/// registry its schema or placement rules reject each fail, and the step lists `protocols`, not
+/// `crates`, as an earlier contract lists `crates`, not `protocols`.
+pub(crate) fn protocol_registry_records_each_implementation() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-registry");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(&tree, REGISTRY, SEEDED);
+    write(&tree, "portal/protocols/xdm.js", "// XDM.\n");
+    let base = commit(&work, "Register HTTP and XDM");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let entry = |origin: &str| json!({ "protocol": "amqp", "origin": origin, "contract": OPERATIONS[0].contract, "dependencies": [] });
+    let check = |commit: &str, origin: &str| {
+        let output = json!({ "base": base, "commit": commit, "protocols": [entry(origin)] });
+        tree.check_draft(REGISTERED, step, &output, &inputs)
+    };
+
+    amqp(&tree, &[]);
+    lock(&tree);
+    let unregistered = commit(&work, "Build the AMQP crate");
+    check(&unregistered, "new").names(&format!(
+        "{step}: protocol-unregistered: amqp: {REGISTRY} has no entry for it"
+    ));
+
+    let amqp_line = served("amqp", "[listener]", AMQP_CRATE);
+    write(&tree, REGISTRY, &format!("{SEEDED}{amqp_line}"));
+    let registered = commit(&work, "Register AMQP");
+    drafted(&check(&registered, "new"), step);
+    check(&registered, "existing").names(&format!(
+        "{step}: protocol-crate-origin: amqp: {REGISTRY} doesn't register it at {base}"
+    ));
+    let crates = json!({
+        "base": base,
+        "commit": registered,
+        "crates": [{ "protocol": "amqp", "crate": AMQP_CRATE, "origin": "new", "contract": OPERATIONS[0].contract, "dependencies": [] }]
+    });
+    let listed = json!({ "base": base, "commit": registered, "protocols": [entry("new")] });
+    for (contract, output, field) in [
+        (REGISTERED, &crates, "protocols"),
+        (BEFORE_REGISTERED, &listed, "crates"),
+    ] {
+        let missing = format!("{step}: evidence-missing: /: missing property `{field}`");
+        tree.check_draft(contract, step, output, &inputs)
+            .names(&missing);
+    }
+
+    write(
+        &tree,
+        &format!("{AMQP_CRATE}/src/lib.rs"),
+        "//! AMQP, extended.\n",
+    );
+    let extended = commit(&work, "Extend the AMQP crate");
+    let reuse = json!({ "base": registered, "commit": extended, "protocols": [entry("existing")] });
+    let target_registered = json!(registered);
+    let at_registered = [
+        ("discover-behavior", &discovery),
+        ("target-base", &target_registered),
+    ];
+    let reused = tree.check_draft(REGISTERED, step, &reuse, &at_registered);
+    drafted(&reused, step);
+    let mut renew = reuse.clone();
+    renew["protocols"][0]["origin"] = json!("new");
+    tree.check_draft(REGISTERED, step, &renew, &at_registered)
+        .names(&format!(
+            "{step}: protocol-crate-origin: amqp: {REGISTRY} registers it at {registered}"
+        ));
+
+    let rewrite = |registry: &str, message: &str| {
+        git(&work, &["checkout", "--quiet", "--detach", &registered]);
+        write(&tree, REGISTRY, registry);
+        write(&tree, "portal/protocols/host.js", "// XDM.\n");
+        commit(&work, message)
+    };
+    let moved = rewrite(
+        &format!("{}{amqp_line}", SEEDED.replace("xdm.js", "host.js")),
+        "Move XDM",
+    );
+    let changed = json!({ "base": registered, "commit": moved, "protocols": [entry("existing")] });
+    tree.check_draft(REGISTERED, step, &changed, &at_registered)
+        .names(&format!(
+            "{step}: protocol-registry-changed: xdm: {REGISTRY} changes or drops its entry"
+        ));
+
+    let missing = rewrite(
+        &format!(
+            "{SEEDED}{}",
+            served("amqp", "[listener]", "crates/azure-double-gone")
+        ),
+        "Point AMQP at a missing crate",
+    );
+    check(&missing, "new").names(&format!(
+        "{step}: protocol-implementation-missing: amqp: crates/azure-double-gone"
+    ));
+
+    for (registry, problem) in misplaced(&amqp_line) {
+        let invalid = rewrite(&registry, "Register AMQP badly");
+        let checked = check(&invalid, "new");
+        checked.names(&format!(
+            "{step}: protocol-registry-invalid: {REGISTRY} at {invalid}: "
+        ));
+        assert!(
+            checked.stderr.contains(problem),
+            "{problem}: {}",
+            checked.stderr
+        );
+    }
+}
+
+/// From contract 40 the registry is valid at the step's commit even when every discovered
+/// operation uses HTTP and the report lists no protocols: a missing or invalid registry fails,
+/// and a valid one passes.
+pub(crate) fn http_only_report_needs_a_valid_registry() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-registry-http");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(&tree, "portal/protocols/xdm.js", "// XDM.\n");
+    let (_, mut http) = adding(&OPERATIONS[0]);
+    http["contract"]["operations"].as_array_mut().unwrap().pop();
+    let check = |registry: Option<&str>, message: &str| {
+        match registry {
+            Some(registry) => write(&tree, REGISTRY, registry),
+            None => fs::remove_file(work.join(REGISTRY)).unwrap(),
+        }
+        let base = commit(&work, message);
+        let target = json!(base);
+        let output = json!({ "base": base, "commit": base, "protocols": [] });
+        let inputs = [("discover-behavior", &http), ("target-base", &target)];
+        (tree.check_draft(REGISTERED, step, &output, &inputs), base)
+    };
+
+    let (checked, unregistered) = check(None, "Leave the registry out");
+    checked.names(&format!(
+        "{step}: protocol-registry-invalid: {REGISTRY} doesn't exist at {unregistered}"
+    ));
+
+    let (checked, invalid) = check(
+        Some(&SEEDED.replace("runtime: browser", "runtime: elsewhere")),
+        "Register XDM badly",
+    );
+    checked.names(&format!(
+        "{step}: protocol-registry-invalid: {REGISTRY} at {invalid}: "
+    ));
+
+    drafted(&check(Some(SEEDED), "Register HTTP and XDM").0, step);
+}
+
+/// From contract 40 a new protocol that runs in the server is its own crate, and the step adds
+/// only the registry entries it lists as `new` and changes only their implementations.
+pub(crate) fn new_protocol_changes_only_its_own() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-registry-owned");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    write(&tree, REGISTRY, SEEDED);
+    write(&tree, "portal/protocols/xdm.js", "// XDM.\n");
+    let base = commit(&work, "Register HTTP and XDM");
+    amqp(&tree, &[]);
+    lock(&tree);
+    let built = commit(&work, "Build the AMQP crate");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let check = |registry: &str, message: &str| {
+        git(&work, &["checkout", "--quiet", "--detach", &built]);
+        write(&tree, REGISTRY, registry);
+        let commit = commit(&work, message);
+        let output = json!({
+            "base": base,
+            "commit": commit,
+            "protocols": [{ "protocol": "amqp", "origin": "new", "contract": OPERATIONS[0].contract, "dependencies": [] }]
+        });
+        (tree.check_draft(REGISTERED, step, &output, &inputs), commit)
+    };
+    let amqp_line = served("amqp", "[listener]", AMQP_CRATE);
+
+    let inside = served("amqp", "[listener]", &format!("{AMQP_CRATE}/src/lib.rs"));
+    check(
+        &format!("{SEEDED}{inside}"),
+        "Point AMQP at a file in its crate",
+    )
+    .0
+    .names(&format!(
+        "{step}: protocol-crate-unbuilt: amqp: {AMQP_CRATE}/src/lib.rs isn't a crate directory"
+    ));
+
+    let mqtt = served("mqtt", "[listener]", "crates/azure-double-mqtt");
+    let (checked, unlisted) = check(&format!("{SEEDED}{amqp_line}{mqtt}"), "Register MQTT too");
+    checked.names(&format!(
+        "{step}: protocol-registry-changed: mqtt: {REGISTRY} adds it at {unlisted}, but the \
+         report doesn't list it as `new`"
+    ));
+
+    write(&tree, "portal/protocols/host.js", "// Stray.\n");
+    git(&work, &["add", "portal/protocols/host.js"]);
+    check(
+        &format!("{SEEDED}{amqp_line}"),
+        "Register AMQP with a stray file",
+    )
+    .0
+    .names(&format!("{step}: path-not-owned: portal/protocols/host.js"));
+}
+
+/// From contract 40 a protocol listed as `new` brings new code: its registry entry may not point
+/// at an implementation the base already has, and the step fails without a registry.
+pub(crate) fn new_protocol_brings_new_implementation() {
+    let step = "build-protocol-crates";
+    let tree = Tree::new("protocols-registry-origin");
+    workspace(&tree, &[]);
+    let work = tree.work();
+    fs::remove_file(work.join(REGISTRY)).unwrap();
+    write(&tree, "portal/protocols/xdm.js", "// XDM.\n");
+    amqp(&tree, &[]);
+    lock(&tree);
+    let base = commit(&work, "Build the AMQP crate unregistered");
+    let (_, discovery) = adding(&OPERATIONS[0]);
+    let target = json!(base);
+    let inputs = [("discover-behavior", &discovery), ("target-base", &target)];
+    let check = |commit: &str| {
+        let output = json!({
+            "base": base,
+            "commit": commit,
+            "protocols": [{ "protocol": "amqp", "origin": "new", "contract": OPERATIONS[0].contract, "dependencies": [] }]
+        });
+        tree.check_draft(REGISTERED, step, &output, &inputs)
+    };
+
+    write(&tree, "README.md", "AMQP, unregistered.\n");
+    let unregistered = commit(&work, "Touch the README");
+    check(&unregistered).names(&format!(
+        "{step}: protocol-registry-invalid: {REGISTRY} doesn't exist at {unregistered}"
+    ));
+
+    write(
+        &tree,
+        REGISTRY,
+        &format!("{SEEDED}{}", served("amqp", "[listener]", AMQP_CRATE)),
+    );
+    let registered = commit(&work, "Register the existing AMQP crate");
+    check(&registered).names(&format!(
+        "{step}: protocol-crate-origin: amqp: {AMQP_CRATE} already exists at {base}"
+    ));
+}
+
+/// From contract 40 the build needs a listener exactly for a protocol whose registry entry
+/// requires one, whatever ports its clients list, and fails for a protocol the registry doesn't
+/// record or a registry it can't read.
+pub(crate) fn listener_follows_the_protocol_registry() {
+    let step = "build-the-fake";
+    let operation = &OPERATIONS[0];
+    let (scope, discovery) = adding(operation);
+    let mut scenarios = fixture("write-and-validate-scenarios");
+    scenarios["scenarios"][0]["covers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(operation.name));
+    for (registry, expected) in [
+        (
+            format!("{SEEDED}{}", served("amqp", "[listener]", AMQP_CRATE)),
+            Some("listener-missing: amqp: an implemented scenario speaks it"),
+        ),
+        (
+            format!("{SEEDED}{}", served("amqp", "[]", AMQP_CRATE)),
+            None,
+        ),
+        (SEEDED.to_owned(), Some("protocol-unregistered: amqp: ")),
+        (
+            SEEDED.replace("runtime: browser", "runtime: elsewhere"),
+            Some("protocol-registry-invalid: "),
+        ),
+    ] {
+        let tree = Tree::new("protocols-listener-registry");
+        write(&tree, REGISTRY, &registry);
+        let mut build = fixture(step);
+        let crates = committed(&tree, &mut build);
+        let checked = tree.check_draft(
+            REGISTERED,
+            step,
+            &build,
+            &[
+                ("select-scope", &scope),
+                ("write-and-validate-scenarios", &scenarios),
+                ("discover-behavior", &discovery),
+                ("build-protocol-crates", &crates),
+            ],
+        );
+        match expected {
+            Some(expected) => checked.names(&format!("{step}: {expected}")),
+            None => assert!(
+                !checked.stderr.contains("listener-missing"),
+                "{}",
+                checked.stderr
+            ),
+        }
+    }
 }

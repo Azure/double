@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The protocols Azure Double implements: factory/protocols.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocols"],
+  "properties": {
+    "protocols": {
+      "description": "One entry for each protocol, with a name no other entry has.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "runtime", "requires", "implementation"],
+        "properties": {
+          "name": {
+            "description": "The protocol's name in a step output, as discovery and the scope write it.",
+            "$ref": "common.schema.json#/$defs/protocol"
+          },
+          "runtime": {
+            "description": "Where the implementation runs.",
+            "oneOf": [
+              {
+                "const": "server",
+                "description": "Inside the azure-double process: a Rust crate, or code in one, under `crates/`, or `built-in` for `http`."
+              },
+              {
+                "const": "browser",
+                "description": "In a portal page: a JavaScript module under `portal/protocols/` that the page imports."
+              }
+            ]
+          },
+          "requires": {
+            "description": "What the protocol needs from Azure Double, each at most once. An empty list needs nothing.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "oneOf": [
+                {
+                  "const": "listener",
+                  "description": "A listener of its own in Azure Double's server, which the service build records under `listeners` for a protocol other than HTTP. Only a `server` protocol has one."
+                }
+              ]
+            }
+          },
+          "implementation": {
+            "description": "The path of the file or directory that implements the protocol, relative to the repository root, or `built-in` for `http`, which the server answers itself.",
+            "type": "string",
+            "pattern": "^(built-in|crates/[^/].*|portal/protocols/[^/].*)$"
+          }
+        }
+      }
+    }
+  }
+}

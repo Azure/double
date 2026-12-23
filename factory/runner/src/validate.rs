@@ -1,10 +1,10 @@
 //! Checks a workflow definition before the runner executes it.
 use crate::run::record::Hold;
-use crate::schema::{
-    workflow::{BLOCKED, COMPLETE, Derived, Interruption, Kind, Step, Workflow, cited_input},
-    yaml,
+use crate::schema::workflow::{
+    BLOCKED, COMPLETE, Derived, Interruption, Kind, Step, Workflow, cited_input,
 };
 use exists::{STRING, Verdict, exists, same, unreadable};
+use factory_schemas::yaml;
 use numbers::Inexact;
 use reach::{Reach, Refused, Spot};
 use serde_json::{Map, Value};

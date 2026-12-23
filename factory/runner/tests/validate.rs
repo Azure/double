@@ -565,7 +565,7 @@ fn validate_rejects_ambiguous_yaml() {
         (
             "empty value",
             edit("agent: Linden\n", "agent:\n"),
-            "`/steps/0/agent` is null; no workflow field accepts null",
+            "`/steps/0/agent` is null; no factory field accepts null",
         ),
         (
             "spending of 2^63",

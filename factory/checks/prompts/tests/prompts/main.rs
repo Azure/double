@@ -813,6 +813,30 @@ const TESTS: &[harness::Test] = &[
         protocols::listener_serves_each_protocol,
     ),
     (
+        "listener_follows_the_protocol_registry",
+        protocols::listener_follows_the_protocol_registry,
+    ),
+    (
+        "protocol_registry_records_each_implementation",
+        protocols::protocol_registry_records_each_implementation,
+    ),
+    (
+        "new_protocol_brings_new_implementation",
+        protocols::new_protocol_brings_new_implementation,
+    ),
+    (
+        "http_only_report_needs_a_valid_registry",
+        protocols::http_only_report_needs_a_valid_registry,
+    ),
+    (
+        "new_protocol_changes_only_its_own",
+        protocols::new_protocol_changes_only_its_own,
+    ),
+    (
+        "repository_protocol_registry_is_valid",
+        protocols::repository_protocol_registry_is_valid,
+    ),
+    (
         "listener_follows_the_scope_operation",
         protocols::listener_follows_the_scope_operation,
     ),

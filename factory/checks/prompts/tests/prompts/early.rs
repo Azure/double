@@ -46,10 +46,14 @@ pub(crate) fn every_step_fixture_passes() {
             let checked = tree.check(step, &output);
             checked.names(&format!("{step}: target-base-unresolved: "));
             assert_eq!(checked.stderr.lines().count(), 1, "{}", checked.stderr);
+            // Before contract 40 the step lists its protocols in `crates`.
+            let mut legacy = output.clone();
+            legacy["crates"] = legacy["protocols"].take();
+            legacy.as_object_mut().unwrap().remove("protocols");
             let checked = tree.check_lacking(
                 Some("12"),
                 step,
-                &output,
+                &legacy,
                 &[("target-base", &target)],
                 &["discover-behavior"],
             );
