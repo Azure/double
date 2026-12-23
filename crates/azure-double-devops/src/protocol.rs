@@ -11,6 +11,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+pub(crate) const LOCAL_MARKER: &str = "azure-double-local";
+
 pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     json_response(status, &json!({ "message": message, "typeKey": code }))
 }
@@ -110,14 +112,9 @@ pub(crate) fn authorize(
     directory: Option<&Directory>,
     clock: &ServiceClock,
 ) -> Result<(), Response> {
-    let authorization = call
-        .request
-        .headers()
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if authorization == "Bearer azure-double-local"
-        || basic_marker(authorization, "azure-double-local")
+    let authorization = authorization(call);
+    if authorization.strip_prefix("Bearer ") == Some(LOCAL_MARKER)
+        || basic_marker(authorization, LOCAL_MARKER)
         || directory.is_some_and(|directory| {
             bearer::verify(
                 call,
@@ -153,6 +150,14 @@ pub(crate) fn authorize(
         "LocalMarkerRequired",
         message,
     ))
+}
+
+pub(crate) fn authorization<'a>(call: &'a Call<'_>) -> &'a str {
+    call.request
+        .headers()
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
 }
 
 /// Whether an `Authorization` header sends the fictional marker with Basic authentication. The

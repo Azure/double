@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { get } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import sdk from "azure-devops-node-api";
-import { client as markerClient, createProject, instant, setClock, start } from "./scenario-client.js";
+import { binary, client as markerClient, createProject, instant, setClock, start } from "./scenario-client.js";
 
 const tenant = "5b0f6a4e-2c1d-4e8f-9a3b-7c6d5e4f3a2b";
 const client = "0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
@@ -89,6 +94,46 @@ test("a token for another resource, with a changed signature, as a Basic passwor
   await setClock(endpoints.portal, new Date(Date.parse(instant) + 2 * 3600 * 1000).toISOString());
   await assert.rejects(core.getProjects(), { statusCode: 401 });
   await refused(endpoints.devOps, `Bearer ${valid}`);
+});
+
+function discover(url, ca, authorization) {
+  return new Promise((resolve, reject) => {
+    get(url, { ca, headers: { authorization, "git-protocol": "version=2" }, timeout: 5000 }, (response) => {
+      response.resume().on("end", () => resolve(response));
+    }).on("error", reject);
+  });
+}
+
+// Microsoft Learn clones with `http.extraheader="AUTHORIZATION: bearer $accessToken"` in
+// "Authenticate with your Git repos".
+test("smart Git over HTTPS takes the Entra token that the REST routes take", { timeout: 30000 }, async (t) => {
+  const state = await mkdtemp(join(tmpdir(), "azure-double-entra-"));
+  const env = { XDG_STATE_HOME: state };
+  const endpoints = await start(t, { args: ["--devops-origin", "https://localhost:0"], env });
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const ca = execFileSync(binary, ["certificate", "export"], { env: { ...process.env, ...env } });
+  const caFile = join(state, "root.pem");
+  await writeFile(caFile, ca);
+  const secret = randomUUID();
+  await importTenant(endpoints.portal, secret);
+
+  const valid = await token(endpoints.authority, secret, `${devOpsApp}/.default`);
+  const organization = new URL("fabrikam/", endpoints.devOps);
+  const connection = new sdk.WebApi(organization.href, sdk.getBearerHandler(valid), {
+    allowRedirects: false, socketTimeout: 5000, cert: { caFile },
+  });
+  const project = await createProject(await connection.getCoreApi(), "Workshop");
+  await (await connection.getGitApi()).createRepository({ name: "Library" }, project);
+  const url = new URL("Workshop/_git/Library/info/refs?service=git-upload-pack", organization);
+
+  const discovery = await discover(url, ca, `bearer ${valid}`);
+  assert.equal(discovery.statusCode, 200);
+  assert.equal(discovery.headers["content-type"], "application/x-git-upload-pack-advertisement");
+
+  const other = await token(endpoints.authority, secret, "api://other/.default");
+  const refusal = await discover(url, ca, `bearer ${other}`);
+  assert.equal(refusal.statusCode, 401);
+  assert.equal(refusal.headers["www-authenticate"], 'Basic realm="Azure Double"');
 });
 
 // The tenant store runs without the authority when another selected service needs it.
