@@ -88,6 +88,7 @@ const COPILOT: &[harness::Test] = tests!["copilot":
     dispatch::missing_agent_program_is_refused,
     dispatch::spending_in_a_huge_unit_rounds_up_to_one,
     dispatch::limit_under_copilot_minimum_is_refused,
+    dispatch::trust_folder_is_refused,
     streams::dropped_events_keep_no_output,
     streams::other_dropped_events_keep_the_reply,
     streams::earlier_drops_leave_a_later_reply,
