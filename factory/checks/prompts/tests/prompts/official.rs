@@ -2240,7 +2240,7 @@ pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
     let checked = check_view_given(&tree, CLIENT_REPAIR, &cites_report(), Some(&report), &given);
     let expected = BTreeSet::from(["package-unsupported".to_owned()]);
     assert_eq!(view_codes(&checked), expected, "{}", checked.stderr);
-    assert_eq!(checked.code, Some(4), "package-unsupported: {}", checked.stderr);
+    assert_eq!(checked.code, Some(4), "{}", checked.stderr);
 }
 
 /// From the client-repair contract, a scenario whose runner reports no client the scope pins at
