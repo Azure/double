@@ -136,18 +136,24 @@ impl Served {
     }
 
     /// Holds a request that arrived on the listener for `host` for the delay a provider sets, such
-    /// as a latency fault rule. The task waits without blocking the server's thread, so requests
-    /// held at the same time wait side by side.
-    async fn hold(&self, host: Host, request: &Request<Incoming>) {
-        let delay = self.dispatcher.delay(
-            host,
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        );
-        if let Some(wait) = delay {
+    /// as a latency fault rule, and then gives the answer a provider intercepts it with, such as
+    /// an error fault rule, and what gave it. The task waits without blocking the server's thread,
+    /// so requests held at the same time wait side by side.
+    async fn hold_and_intercept(
+        &self,
+        host: Host,
+        request: &Request<Incoming>,
+    ) -> Option<(Response<Bytes>, Answerer)> {
+        let (method, path, headers) = (request.method(), request.uri().path(), request.headers());
+        if let Some(wait) = self.dispatcher.delay(host, method, path, headers) {
             tokio::time::sleep(wait).await;
         }
+        let mut intercepted = self.dispatcher.intercept(host, method, path, headers)?;
+        let by = intercepted
+            .extensions_mut()
+            .remove::<FaultName>()
+            .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
+        Some((intercepted, by))
     }
 
     /// Answers a request that arrived on the listener for `host`, and says what answered it.
@@ -161,20 +167,9 @@ impl Served {
                 manage::respond(&self.dispatcher.catalog, &self.dispatcher.origins, request).await;
             return (response, Answerer::Management);
         }
-        self.hold(host, &request).await;
-        let intercepted = self.dispatcher.intercept(
-            host,
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        );
-        if let Some(mut intercepted) = intercepted {
+        if let Some((intercepted, by)) = self.hold_and_intercept(host, &request).await {
             // Reading the body keeps the connection open for the client's retry.
             discard(request.into_body()).await;
-            let by = intercepted
-                .extensions_mut()
-                .remove::<FaultName>()
-                .map_or(Answerer::Interceptor, |name| Answerer::Fault(name.0));
             return (intercepted.map(Full::new), by);
         }
         if host == Host::ManagedIdentity
