@@ -484,6 +484,113 @@ fn the_full_check_reports_a_listed_script_that_git_does_not_track() {
 }
 
 #[test]
+fn a_table_cell_over_the_limit_fails_both_checks() {
+    let scratch = Scratch::new("long-cell");
+    let cell = "a".repeat(81);
+    scratch.stage(
+        "docs/services/notes.md",
+        &format!("| A |\n|---|\n| {cell} |\n"),
+    );
+
+    for args in [&["lint-content"][..], &["lint-content", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{out}");
+        assert!(
+            out.contains(
+                "error: docs/services/notes.md:3: The table cell shows 81 characters, over the limit of 80."
+            ),
+            "{out}"
+        );
+    }
+}
+
+/// The source of the long cell list, which the command compiles in.
+const LONG_CELLS: &str = include_str!("../src/content/cell_length.rs");
+
+/// Each listed page and the number of long cells its entry allows.
+fn long_cell_entries() -> Vec<(&'static str, usize)> {
+    let (_, list) = LONG_CELLS
+        .split_once("const LONG: &[(&str, usize, &str)] = &[")
+        .expect("the list is in its file");
+    let (list, _) = list.split_once("\n];").expect("the list ends");
+    let mut parts = list.split('"').skip(1);
+    let mut entries = Vec::new();
+    while let (Some(page), Some(rest)) = (parts.next(), parts.next()) {
+        let count = rest.split(',').nth(1).expect("an entry has a count");
+        entries.push((page, count.trim().parse().expect("a count is a number")));
+    }
+    entries
+}
+
+#[test]
+fn a_listed_page_passes_with_fewer_long_cells_and_fails_with_more() {
+    let scratch = Scratch::new("long-cell-list");
+    let (page, allowed) = long_cell_entries()[0];
+    let row = format!("| {} |\n", "a".repeat(81));
+    let table = |count| format!("| A |\n|---|\n{}", row.repeat(count));
+    // The full check looks at the list only when Git tracks its file, and then
+    // every listed page has to be there. The others keep their whole count.
+    for (listed, count) in long_cell_entries() {
+        scratch.write(listed, &table(count));
+    }
+    scratch.write("xtask/src/content/cell_length.rs", "// The list's file.\n");
+    scratch.git(["add", "."]);
+
+    // A listed page may be generated, and its stub has no sources here, so the full check
+    // reports that. It may report nothing else.
+    for count in [allowed, allowed - 1, 0] {
+        scratch.stage(page, &table(count));
+
+        let out = text(&scratch.xtask(&["lint-content"]));
+        let errors: Vec<&str> = out
+            .lines()
+            .filter(|line| line.starts_with("error: "))
+            .collect();
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.contains(": The page can't be generated")),
+            "{count}: {out}"
+        );
+        let staged = scratch.xtask(&["lint-content", "--staged"]);
+        assert!(staged.status.success(), "{count}: {}", text(&staged));
+    }
+
+    scratch.stage(page, &table(allowed + 1));
+
+    for args in [&["lint-content"][..], &["lint-content", "--staged"]] {
+        let output = scratch.xtask(args);
+        let out = text(&output);
+        assert!(!output.status.success(), "{out}");
+        assert!(out.contains(&format!("error: {page}:3: ")), "{out}");
+        assert!(out.contains(&format!("allows at most {allowed}.")), "{out}");
+    }
+}
+
+#[test]
+fn the_full_check_reports_a_listed_long_cell_page_that_git_does_not_track() {
+    let scratch = Scratch::new("long-cell-paths");
+    fs::create_dir_all(scratch.dir.join("xtask/src/content"))
+        .expect("the list's folder is created");
+    scratch.stage("xtask/src/content/cell_length.rs", "// The list's file.\n");
+
+    let output = scratch.xtask(&["lint-content"]);
+    let out = text(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(
+        out.contains(&format!(
+            "The long cell list names {}, which Git doesn't track.",
+            long_cell_entries()[0].0
+        )),
+        "{out}"
+    );
+    // The staged check sees only the staged files, so it can't tell.
+    let staged = scratch.xtask(&["lint-content", "--staged"]);
+    assert!(staged.status.success(), "{}", text(&staged));
+}
+
+#[test]
 fn the_full_check_reports_a_generated_page_that_differs_from_its_sources() {
     let scratch = Scratch::new("generated-page");
     let cases = fs::read_to_string(
