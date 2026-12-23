@@ -47,6 +47,8 @@ fn main() -> ExitCode {
     if let Err(error) = fs::write(report, written.to_string()) {
         return unavailable(&format!("cannot write {report}: {error}"));
     }
-    let code = script["exit"].as_u64().and_then(|code| u8::try_from(code).ok());
+    let code = script["exit"]
+        .as_u64()
+        .and_then(|code| u8::try_from(code).ok());
     ExitCode::from(code.unwrap_or(2))
 }
