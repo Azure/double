@@ -1253,6 +1253,10 @@ const TESTS: &[harness::Test] = &[
         guides::leave_unset_spares_only_its_variable,
     ),
     (
+        "leave_unset_ignores_link_destinations",
+        guides::leave_unset_ignores_link_destinations,
+    ),
+    (
         "settings_are_variables_guides_have_readers_set",
         guides::settings_are_variables_guides_have_readers_set,
     ),

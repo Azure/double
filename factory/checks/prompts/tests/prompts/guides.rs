@@ -300,6 +300,69 @@ pub(crate) fn leave_unset_spares_only_its_variable() {
         .passes(STEP);
 }
 
+/// A guide subsection for the pinned client whose sentences hold links: a setting word in the
+/// destination of a link inside a leave-unset phrase, the phrase's `unset` as a link's text, and
+/// a setting word in a destination before the phrase.
+const LINKED_UNSET: &str = "\
+# Start Azure Double
+
+## Run the resource groups listener
+
+#### Use a loopback endpoint
+
+The client endpoint probes run azure-mgmt-resource 23.1.1.
+
+Set `EXAMPLE_ENDPOINT_OVERRIDE` and leave `EXAMPLE_LEGACY_ENDPOINT` at its [default](https://example.com/settings) (unset).
+
+Set nothing else: leave `EXAMPLE_OLD_HOST` [unset](https://example.com/defaults).
+
+Set `EXAMPLE_TOKEN_SCOPE` per the [reference](https://example.com/settings), and leave `EXAMPLE_OLD_SCOPE` unset.
+";
+
+/// A leave-unset phrase is read without its link destinations and URLs, and with its link text,
+/// as the setting words are: a setting word in a destination inside the phrase doesn't end it,
+/// a link's text `unset` does, and one in a destination outside the phrase changes nothing. A
+/// page that names no variable fails on the two settings alone, passes once it names them, and a
+/// run pinned to contract 28 keeps passing it.
+pub(crate) fn leave_unset_ignores_link_destinations() {
+    let parent = "../../start-azure-double.md#run-the-resource-groups-listener";
+    let tree = Tree::new("guides-setting-linked-unset");
+    fs::write(tree.work().join(START), LINKED_UNSET).unwrap();
+    let docs = page_with(
+        &tree,
+        &format!(" The [start guide]({parent}) runs the listener."),
+        &[parent],
+    );
+    let failed = tree.check_under(Some(&shipped()), STEP, &docs, &[]);
+    for setting in ["EXAMPLE_ENDPOINT_OVERRIDE", "EXAMPLE_TOKEN_SCOPE"] {
+        failed.names(&format!(
+            "write-service-docs: guide-setting-unmentioned: {setting} \
+             (docs/start-azure-double.md#use-a-loopback-endpoint)"
+        ));
+    }
+    for name in [
+        "EXAMPLE_LEGACY_ENDPOINT",
+        "EXAMPLE_OLD_HOST",
+        "EXAMPLE_OLD_SCOPE",
+    ] {
+        assert!(!failed.stderr.contains(name), "{}", failed.stderr);
+    }
+    tree.check_under(Some("28"), STEP, &docs, &[]).passes(STEP);
+
+    let tree = Tree::new("guides-setting-linked-unset-named");
+    fs::write(tree.work().join(START), LINKED_UNSET).unwrap();
+    let docs = page_with(
+        &tree,
+        &format!(
+            " The [start guide]({parent}) runs the listener. Set `EXAMPLE_ENDPOINT_OVERRIDE` to \
+             its origin and `EXAMPLE_TOKEN_SCOPE` to the token's scope."
+        ),
+        &[parent],
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
 /// The managed identity service, as a scope names it.
 const IDENTITY: &str = "Managed identities for Azure resources";
 
