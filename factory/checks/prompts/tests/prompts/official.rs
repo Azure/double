@@ -2077,6 +2077,104 @@ fn view_codes(checked: &Checked) -> BTreeSet<String> {
         .collect()
 }
 
+/// The client tests' decisions, which a limitation's block names.
+const DECISIONS: &str = "test-decisions";
+
+/// Client test outputs that each fail, against the fixture report and scope, with exactly the
+/// own-output findings listed beside each.
+fn own_output_views() -> Vec<(&'static [&'static str], Value)> {
+    vec![
+        (
+            &["client-report-uncited"],
+            changed_view(|view| {
+                view["scenarios"][0]["artifact"] = json!("runs/oi/client-view/other.json");
+            }),
+        ),
+        (
+            &["client-runner-mismatch", "client-unpinned"],
+            changed_view(|view| {
+                view["scenarios"][0]["case"]["client"]["name"] = json!("python");
+            }),
+        ),
+        (
+            &["gap-unfounded"],
+            changed_view(|view| {
+                view["gap"] = json!(true);
+                view["block"] = json!({
+                    "cause": "No decision settles it.",
+                    "items": ["status"],
+                    "input": DECISIONS,
+                    "clears": "A decision for it.",
+                });
+            }),
+        ),
+        (
+            &["gap-unreported"],
+            limited("status", true, EMULATOR_PAGE, None),
+        ),
+        (
+            &["block-mismatch"],
+            limited("status", true, EMULATOR_PAGE, Some(("open", DECISIONS))),
+        ),
+        (
+            &["block-input"],
+            limited(
+                "status",
+                true,
+                EMULATOR_PAGE,
+                Some(("status", "package-decisions")),
+            ),
+        ),
+        (
+            &["limitation-mismatch"],
+            limited("Elsewhere", true, EMULATOR_PAGE, Some(("Elsewhere", DECISIONS))),
+        ),
+        (
+            &["limitation-uncited"],
+            limited("status", false, "https://example.com/status", None),
+        ),
+        (
+            &["limitation-passed"],
+            limited(
+                "appconfig-list",
+                true,
+                EMULATOR_PAGE,
+                Some(("appconfig-list", DECISIONS)),
+            ),
+        ),
+        (
+            &["limitation-covered"],
+            limited(
+                "GetKeyValues",
+                true,
+                EMULATOR_PAGE,
+                Some(("GetKeyValues", DECISIONS)),
+            ),
+        ),
+        (
+            &["digest-mismatch"],
+            changed_view(|view| {
+                view["digest"] = json!(format!("sha256:{}", "1".repeat(64)));
+            }),
+        ),
+        (
+            &["scenario-duplicate"],
+            changed_view(|view| {
+                let again = view["scenarios"][0].clone();
+                view["scenarios"].as_array_mut().unwrap().push(again);
+            }),
+        ),
+        (
+            &["scenario-unrequired"],
+            changed_view(|view| {
+                let covers = view["scenarios"][0]["covers"].as_array_mut().unwrap();
+                covers.push(json!("GetKeyValues"));
+                view["scenarios"][1]["required"] = json!(false);
+            }),
+        ),
+    ]
+}
+
 /// From the client-repair contract, each finding about test-client-view's own output, which a
 /// new output corrects without another client run, fails alone with exit status 4, so its
 /// repair returns to test-client-view. A client the scope doesn't pin is also one the runner
@@ -2095,16 +2193,8 @@ pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
     failed["scenarios"][0]["outcome"] = json!("failed");
     failed["scenarios"][0]["detail"] =
         json!("HttpResponseError: (BadRequest) Status: 400. Code: SC1001. Message: Syntax error.");
-    let decisions = "test-decisions";
-    let cases: Vec<(&[&str], Value, &Value, &Value)> = vec![
-        (
-            &["client-report-uncited"],
-            changed_view(|view| {
-                view["scenarios"][0]["artifact"] = json!("runs/oi/client-view/other.json");
-            }),
-            &report,
-            &scope,
-        ),
+    let mut cases: Vec<(&[&str], Value, &Value, &Value)> = vec![
+        (&["client-outcome-mismatch"], cites_report(), &failed, &scope),
         (
             &["client-runner-mismatch"],
             changed_view(|view| {
@@ -2113,114 +2203,10 @@ pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
             &report,
             &two_pins,
         ),
-        (
-            &["client-runner-mismatch", "client-unpinned"],
-            changed_view(|view| {
-                view["scenarios"][0]["case"]["client"]["name"] = json!("python");
-            }),
-            &report,
-            &scope,
-        ),
-        (&["client-outcome-mismatch"], cites_report(), &failed, &scope),
-        (
-            &["gap-unfounded"],
-            changed_view(|view| {
-                view["gap"] = json!(true);
-                view["block"] = json!({
-                    "cause": "No decision settles it.",
-                    "items": ["status"],
-                    "input": decisions,
-                    "clears": "A decision for it.",
-                });
-            }),
-            &report,
-            &scope,
-        ),
-        (
-            &["gap-unreported"],
-            limited("status", true, EMULATOR_PAGE, None),
-            &report,
-            &scope,
-        ),
-        (
-            &["block-mismatch"],
-            limited("status", true, EMULATOR_PAGE, Some(("open", decisions))),
-            &report,
-            &scope,
-        ),
-        (
-            &["block-input"],
-            limited(
-                "status",
-                true,
-                EMULATOR_PAGE,
-                Some(("status", "package-decisions")),
-            ),
-            &report,
-            &scope,
-        ),
-        (
-            &["limitation-mismatch"],
-            limited("Elsewhere", true, EMULATOR_PAGE, Some(("Elsewhere", decisions))),
-            &report,
-            &scope,
-        ),
-        (
-            &["limitation-uncited"],
-            limited("status", false, "https://example.com/status", None),
-            &report,
-            &scope,
-        ),
-        (
-            &["limitation-passed"],
-            limited(
-                "appconfig-list",
-                true,
-                EMULATOR_PAGE,
-                Some(("appconfig-list", decisions)),
-            ),
-            &report,
-            &scope,
-        ),
-        (
-            &["limitation-covered"],
-            limited(
-                "GetKeyValues",
-                true,
-                EMULATOR_PAGE,
-                Some(("GetKeyValues", decisions)),
-            ),
-            &report,
-            &scope,
-        ),
-        (
-            &["digest-mismatch"],
-            changed_view(|view| {
-                view["digest"] = json!(format!("sha256:{}", "1".repeat(64)));
-            }),
-            &report,
-            &scope,
-        ),
-        (
-            &["scenario-duplicate"],
-            changed_view(|view| {
-                let again = view["scenarios"][0].clone();
-                view["scenarios"].as_array_mut().unwrap().push(again);
-            }),
-            &report,
-            &scope,
-        ),
-        (
-            &["scenario-unrequired"],
-            changed_view(|view| {
-                let covers = view["scenarios"][0]["covers"].as_array_mut().unwrap();
-                covers.push(json!("GetKeyValues"));
-                view["scenarios"][1]["required"] = json!(false);
-            }),
-            &report,
-            &scope,
-        ),
     ];
+    for (codes, view) in own_output_views() {
+        cases.push((codes, view, &report, &scope));
+    }
     for (codes, view, report, scope) in cases {
         let given = [("run-client-tests", report), ("select-scope", scope)];
         let checked = check_view_given(&tree, CLIENT_REPAIR, &view, Some(report), &given);

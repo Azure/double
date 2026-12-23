@@ -449,7 +449,11 @@ pub(crate) fn revalidate_returns_an_own_output_failure_to_its_step() {
     );
     assert_ne!(workflow, JUDGED);
     for (rejected, next) in [("build.json\nown", "build"), ("build.json", "plan")] {
-        let run = if next == "build" { "recheck-own" } else { "recheck-other" };
+        let run = if next == "build" {
+            "recheck-own"
+        } else {
+            "recheck-other"
+        };
         let scratch = completed_with(run, &workflow);
         reject(&scratch, Some(rejected));
         let out = scratch.invoke(run, "revalidate", &[]);
