@@ -17,6 +17,7 @@ mod executable;
 mod factory_windows;
 mod flags;
 mod guide_check;
+mod hooks;
 mod image;
 mod input_cache;
 mod lint_fixtures;
@@ -98,6 +99,8 @@ Tasks:
   guide-check    Run each command in docs/building.md, or in the given
                  guide, on a fresh Azure Linux 4 machine with Podman, and check
                  its output against the guide
+  hooks          Turn on the pre-commit hook for this clone and its
+                 worktrees, unless it has a hook path or hook of its own
   image [--dir <directory>]
                  Build the container image around the static Linux executable
                  for the engine's architecture, from the checked archive in
@@ -169,6 +172,7 @@ fn main() -> ExitCode {
         Some("coverage") => coverage::run(args),
         Some("deny") => deny::run(args),
         Some("factory-windows") => factory_windows::run(args),
+        Some("hooks") => hooks::run(args),
         Some("image") => image::run(args),
         Some("input-cache") => input_cache::run(args),
         Some("dev-container-pins") => match (args.next(), args.next()) {

@@ -37,7 +37,7 @@ Do these steps unless this step is asked for the result of a commit an earlier a
 8. Update the documentation that describes the new behavior. For each CLI command the build adds or changes, run the command against a build of the package and show in that documentation the exact command line and the output it printed, as a text block with fictional names and values.
 9. {contract:<27}Build the package and run its checks. Record the command and whether it passed.
 9. {contract:27}Don't build the package or run its tests with the host's tools to decide whether it passes. The step's check runs `cargo test --workspace --locked` on the committed tree in the pinned build image, inside the run's engine slot, and fails `package-failed` with what the command printed. Record that command as `package.command` and the result you expect as `package.result`; the check's run alone passes or fails the package.
-10. Commit the change and record the full commit SHA and branch.
+10. Commit the change and record the full commit SHA and branch. Make every commit of this step with `git -c core.hooksPath= commit`, which runs no hook, so committing builds no crate on the host.
     {contract:18}Write the trailers that the run's instructions name, such as `Co-authored-by:` lines, as one block at the end of each commit message, with a blank line before the block and none between or inside it. Git reads trailers only from the last paragraph, so a blank line between two `Co-authored-by:` lines drops the first. The check runs `git interpret-trailers --parse` on every non-merge commit from `base` to `commit` and fails `commit-trailers-split`, naming each co-author whose `Co-authored-by:` line it doesn't read as a trailer.
 
 ## Asked for the result of a commit

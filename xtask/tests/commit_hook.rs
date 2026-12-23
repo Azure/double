@@ -406,6 +406,81 @@ fn hook_runs_the_task_it_builds_for_a_configured_target() {
     assert_ne!(clone.head(), before);
 }
 
+/// The copy of the index keeps an unchanged file's modification time, so Cargo doesn't rebuild
+/// for it, and drops a file that the commit removes.
+#[test]
+fn hook_updates_only_the_changed_files_of_its_copy() {
+    let clone = ScratchClone::new("copy");
+    let path = "crates/azure-double/tests/length.rs";
+    let output = clone.commit(path, CLEAN);
+    assert!(output.status.success(), "{}", text(&output));
+    let copied = clone
+        .dir
+        .join("target/pre-commit/staged")
+        .join(MEMBER)
+        .join("src/lib.rs");
+    let modified = || {
+        fs::metadata(&copied)
+            .and_then(|metadata| metadata.modified())
+            .expect("the copy has a modification time")
+    };
+    let first = modified();
+
+    let output = clone.commit("notes.txt", "A note.\n");
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(modified(), first);
+
+    // A removed file leaves the copy too, so a module that still names it fails.
+    let lib = format!("{MEMBER}/src/lib.rs");
+    let module = format!("{MEMBER}/src/part.rs");
+    clone.write(&module, "//! A part.\n");
+    clone.git_ok(["add", &module]);
+    let output = clone.commit(&lib, "//! A crate to commit into.\n\nmod part;\n");
+    assert!(output.status.success(), "{}", text(&output));
+    let before = clone.head();
+    clone.git_ok(["rm", "--quiet", &module]);
+
+    let output = clone.commit_staged();
+
+    let rejected = text(&output);
+    assert!(
+        !output.status.success(),
+        "the commit succeeded:\n{rejected}"
+    );
+    assert!(rejected.contains("part"), "{rejected}");
+    assert_eq!(clone.head(), before);
+}
+
+/// A file that something changed, deleted or added in the copy doesn't reach the checks.
+#[test]
+fn hook_restores_its_copy() {
+    let clone = ScratchClone::new("restore");
+    let output = clone.commit("crates/azure-double/tests/length.rs", CLEAN);
+    assert!(output.status.success(), "{}", text(&output));
+    let copy = clone.dir.join("target/pre-commit/staged").join(MEMBER);
+    let lib = copy.join("src/lib.rs");
+    let kept = fs::read_to_string(&lib).expect("the copy is readable");
+    let deleted = copy.join("tests/length.rs");
+    let planted = copy.join("tests/planted.rs");
+
+    fs::write(&lib, "not Rust").expect("the copy is changed");
+    fs::remove_file(&deleted).expect("the copy is deleted");
+    fs::write(&planted, "not Rust").expect("a file is planted");
+    // Removing files from the copy leaves the working tree's untracked files alone.
+    clone.write("untracked.txt", "Mine.\n");
+
+    let output = clone.commit("notes.txt", "A note.\n");
+
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fs::read_to_string(&lib).expect("restored"), kept);
+    assert_eq!(fs::read_to_string(&deleted).expect("restored"), CLEAN);
+    assert!(!planted.exists(), "the planted file stayed");
+    assert_eq!(
+        clone.git_ok(["status", "--porcelain"]),
+        "?? untracked.txt\n"
+    );
+}
+
 /// Names the entries in `dir`, or none when it doesn't exist.
 fn entries(dir: &Path) -> Vec<String> {
     let Ok(read) = fs::read_dir(dir) else {
