@@ -1412,3 +1412,21 @@ pub(crate) fn controls_suite_and_pack_are_checked() {
     check_at(&tree, SUITE_CHECKED, "expose-controls", &absent, &[])
         .names("expose-controls: suite-invalid: tests/acceptance/app-configuration/absent.toml: ");
 }
+
+/// From the suite-checked contract, expose-controls refuses a suite that isn't a repository path,
+/// though the file it names reads and parses, and a suite whose pack can't be read.
+pub(crate) fn controls_suite_must_be_a_repository_path_with_a_pack() {
+    let tree = tree("controls-suite-path");
+    let mut controls = fixture("expose-controls");
+    let absolute = tree.work().join(SUITE).display().to_string();
+    for suite in [absolute, format!("tests/../{SUITE}")] {
+        controls["suite"] = json!(suite);
+        check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[]).names(&format!(
+            "expose-controls: suite-invalid: {suite}: isn't a path relative to the repository"
+        ));
+    }
+    let controls = fixture("expose-controls");
+    fs::remove_file(tree.work().join(PACK)).unwrap();
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &controls, &[])
+        .names(&format!("expose-controls: pack-invalid: {PACK}: cannot read it: "));
+}
