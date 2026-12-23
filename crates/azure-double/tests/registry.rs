@@ -173,9 +173,9 @@ fn the_service_command_lists_what_runs() {
     assert_eq!(names, ["clock", "mail", "faults"]);
 }
 
-/// `service list` lists every service this build declares, running or not, under the Azure portal
-/// category and product title it has there, with the option that starts each one that isn't
-/// running and the resource types each running one serves. The CLI prints what the API answers.
+/// `service list` lists every service this build declares, running or not, with its title and
+/// category, the option that starts each one that isn't running, and the resource types each
+/// running one serves. The CLI prints what the API answers.
 #[test]
 fn the_service_list_names_every_service_by_category_whether_it_runs_or_not() {
     let server = Instance::start(BIN, &["--service", "mail"]);
@@ -266,6 +266,43 @@ fn the_service_list_names_every_service_by_category_whether_it_runs_or_not() {
         ]
     );
     assert_eq!(server.run_json(&["service", "list"]), listed);
+}
+
+/// Each declared service is listed under its own title and category, ordered by category and
+/// then by title, the order the All services page shows them in.
+#[test]
+fn every_service_is_listed_under_its_title_and_category() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let answer = server.call("GET", "/api/management/services", None, None);
+
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let listed: Vec<[String; 3]> = answer
+        .json()
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|service| {
+            ["name", "title", "category"]
+                .map(|field| service[field].as_str().expect("text").to_owned())
+        })
+        .collect();
+    let expected = [
+        ["app-configuration", "App Configuration", "Developer tools"],
+        ["devops", "Azure DevOps", "DevOps"],
+        ["managed-identity", "Managed Identities", "Identity"],
+        ["authority", "Microsoft Entra ID", "Identity"],
+        ["graph", "Microsoft Graph", "Identity"],
+        ["directory", "Tenants", "Identity"],
+        ["monitor", "Azure Monitor", "Management and governance"],
+        ["arm", "Azure Resource Manager", "Management and governance"],
+        ["key-vault", "Azure Key Vault", "Security"],
+        ["storage", "Azure Storage", "Storage"],
+        ["faults", "Fault rules", "Other"],
+        ["mail", "Mail", "Other"],
+        ["clock", "Service clock", "Other"],
+    ];
+    assert_eq!(listed, expected.map(|row| row.map(str::to_owned)));
 }
 
 /// With every service running, Key Vault lists the resource type it serves, with the number of
