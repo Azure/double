@@ -224,10 +224,13 @@
 //!   `scenario-failed` finding quotes the error the report's case recorded: on one line, with
 //!   words that look like credentials redacted, and cut at 400 characters.
 //!
-//!   From contract 35, a test-client-view output whose every defect is `client-report-uncited`,
-//!   `client-runner-mismatch`, `client-unpinned` or `gap-unfounded` exits 4, so the workflow
-//!   returns it to test-client-view rather than to expose-controls. `client-runner-mismatch`
-//!   names the packages a scenario's runner reports when none is the case's client.
+//!   From contract 35, a test-client-view output whose every defect only that output decides,
+//!   given its inputs and the kept report, exits 4, so the workflow returns it to
+//!   test-client-view rather than to expose-controls; `official::OWN_OUTPUT` lists those defects.
+//!   A scenario whose runner reports no client the scope pins at its version fails
+//!   `client-run-unpinned`, which only another client run corrects. At every contract,
+//!   `client-runner-mismatch` names the packages a scenario's runner reports when none is the
+//!   case's client.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names

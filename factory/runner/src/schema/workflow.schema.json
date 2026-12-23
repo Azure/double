@@ -76,7 +76,7 @@
           "properties": {
             "success": { "$ref": "#/$defs/target" },
             "failure": { "$ref": "#/$defs/target", "not": { "const": "complete" } },
-            "output_failure": { "$ref": "#/$defs/target", "not": { "const": "complete" }, "description": "The target taken instead of `failure` when the step's check exits with status 4, which says that every defect it found is about the step's own output." },
+            "output_failure": { "$ref": "#/$defs/target", "not": { "const": "complete" }, "description": "The target taken instead of `failure` when the step's check exits with status 4, which says that every defect it found is about the step's own output. It is the step itself or `blocked`; validation refuses another step." },
             "branches": {
               "type": "array",
               "items": {

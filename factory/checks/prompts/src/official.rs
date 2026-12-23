@@ -45,18 +45,31 @@ pub(crate) const UNSERVED: u8 = 33;
 pub(crate) const CLIENT_ERROR: u8 = 34;
 
 /// The step contract from which a test-client-view failure whose every finding is one of
-/// [`OWN_OUTPUT`] returns to test-client-view, and its prompt names the package select-scope pins
-/// as each case's client.
+/// [`OWN_OUTPUT`] returns to test-client-view, a scenario whose runner reports no client the
+/// scope pins fails `client-run-unpinned` rather than `client-runner-mismatch`, and the prompt
+/// names the package select-scope pins as each case's client.
 pub(crate) const CLIENT_REPAIR: u8 = 35;
 
-/// The test-client-view findings about that step's own output alone: a cited file other than the
-/// kept report, a client the runner doesn't report or the scope doesn't pin, and a gap no
-/// limitation holds. Test-client-view can correct each without a new integration.
+/// The test-client-view findings that only test-client-view's output decides, given the inputs
+/// it read and the report run-client-tests kept, so a new output corrects each without another
+/// client run. Findings that depend on what the suite ran, or on files only the runner restores,
+/// aren't here.
 pub(crate) const OWN_OUTPUT: &[&str] = &[
     "client-report-uncited",
     "client-runner-mismatch",
     "client-unpinned",
+    "client-outcome-mismatch",
     "gap-unfounded",
+    "gap-unreported",
+    "block-mismatch",
+    "block-input",
+    "limitation-mismatch",
+    "limitation-uncited",
+    "limitation-passed",
+    "limitation-covered",
+    "digest-mismatch",
+    "scenario-duplicate",
+    "scenario-unrequired",
 ];
 
 /// Whether a failure of `step` under `contract` returns to that step: from [`CLIENT_REPAIR`], a
@@ -131,7 +144,9 @@ pub(crate) fn check<'v>(
                 output, scope, package, controls, decisions, routing, &errors,
             ));
             if contract >= CLIENT_RUN {
-                defects.extend(reported(output, scope, input("run-client-tests"), attempt));
+                let repair = contract >= CLIENT_REPAIR;
+                let report = input("run-client-tests");
+                defects.extend(reported(output, scope, report, attempt, repair));
             } else if let Some(attempt) = attempt {
                 defects.extend(client_runs(output, attempt));
             }
@@ -913,12 +928,15 @@ fn same_report(attempt: &Attempt, kept: &str, report: &Value) -> Option<Defect> 
 /// scenario's outcome is the report's for its ID. The report's `missing` and a scenario the
 /// report lacks are no run; any outcome other than passed, failed, or skipped is an error.
 /// Each scenario's client is a released client the scope pins, at the version the report's
-/// `runner` observed for that scenario.
+/// `runner` observed for that scenario. With `repair`, a scenario whose runner reports no client
+/// the scope pins at its version fails `client-run-unpinned`, since only another client run can
+/// correct it.
 fn reported(
     output: &Value,
     scope: &Value,
     report: Option<&Value>,
     attempt: Option<&Attempt>,
+    repair: bool,
 ) -> Vec<Defect> {
     let Some(report) = report else {
         return vec![defect("input-missing", "run-client-tests")];
@@ -969,26 +987,40 @@ fn reported(
         };
         let client = &scenario["case"]["client"];
         let (name, version) = (text(client, "name"), text(client, "version"));
-        let observed = runners.get(id).and_then(|versions| versions[name].as_str());
+        let versions = runners.get(id).copied();
+        let observed = versions.and_then(|versions| versions[name].as_str());
         if !pins.contains(&(name, version)) || observed != Some(version) {
             let pinned: Vec<String> = pins
                 .iter()
                 .map(|(package, version)| format!("{package} {version}"))
                 .collect();
-            let ran = match observed {
-                Some(observed) => format!("the client tests report {name} {observed} ran it"),
-                None => format!(
-                    "the runner that ran it reports {}, not {name}",
-                    reported_packages(runners.get(id).copied())
-                ),
-            };
-            defects.push(defect(
-                "client-runner-mismatch",
-                format!(
-                    "{id}: {name} {version}, but {ran}, and the scope pins {}",
-                    pinned.join(", ")
-                ),
-            ));
+            let ran_pinned = versions.is_some_and(|versions| {
+                pins.iter()
+                    .any(|(package, version)| versions[*package].as_str() == Some(*version))
+            });
+            let pinned = pinned.join(", ");
+            defects.push(if repair && !ran_pinned {
+                defect(
+                    "client-run-unpinned",
+                    format!(
+                        "{id}: the runner that ran it reports {}, and the scope pins {pinned}; \
+                         the suite has to run a pinned client",
+                        reported_packages(versions)
+                    ),
+                )
+            } else {
+                let ran = match observed {
+                    Some(observed) => format!("the client tests report {name} {observed} ran it"),
+                    None => format!(
+                        "the runner that ran it reports {}, not {name}",
+                        reported_packages(versions)
+                    ),
+                };
+                defect(
+                    "client-runner-mismatch",
+                    format!("{id}: {name} {version}, but {ran}, and the scope pins {pinned}"),
+                )
+            });
         }
         let outcome = text(scenario, "outcome");
         if outcome != ran {

@@ -152,10 +152,10 @@ impl Run {
 
     /// The step a settled result moves to, what the blocked run waits for when a route back is
     /// over its limit, how the move takes part in a route back, and the branch it took when it
-    /// took one that isn't a route back. A failure moves to `failed`, the failure target, a step answering
-    /// an active route back goes on to the next step asked or returns to the step that asked, and
-    /// otherwise the first chosen branch or success applies. A chosen route back goes first to the
-    /// earliest step asked in workflow order.
+    /// took one that isn't a route back. A failure moves to `failed`, the failure target, a step
+    /// answering an active route back goes on to the next step asked or returns to the step that
+    /// asked, and otherwise the first chosen branch or success applies. A chosen route back goes
+    /// first to the earliest step asked in workflow order.
     pub(super) fn next_step<'a>(
         &self,
         step: &'a Step,

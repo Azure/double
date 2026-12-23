@@ -1284,8 +1284,16 @@ fn transitions(
         Some(COMPLETE) => findings.push("a failure transition cannot complete the workflow".into()),
         Some(_) => {}
     }
-    if rules.output_failure.as_deref() == Some(COMPLETE) {
-        findings.push("an output failure transition cannot complete the workflow".into());
+    match rules.output_failure.as_deref() {
+        Some(COMPLETE) => {
+            findings.push("an output failure transition cannot complete the workflow".into());
+        }
+        Some(to) if to != step.id && to != BLOCKED => findings.push(format!(
+            "an output failure transition returns to its own step `{}` or to `{BLOCKED}`, not \
+             `{to}`",
+            step.id
+        )),
+        _ => {}
     }
     let targets = rules
         .success
