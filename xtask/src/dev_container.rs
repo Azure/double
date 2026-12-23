@@ -200,7 +200,7 @@ fn single<'a>(mut items: impl Iterator<Item = &'a str>) -> Result<Option<&'a str
 
 /// Returns the value of the script line `NAME=value`, which sets a variable at the
 /// top level of the script.
-fn script_variable(script: &str, name: &str) -> Result<Option<String>, Box<dyn Error>> {
+pub(crate) fn script_variable(script: &str, name: &str) -> Result<Option<String>, Box<dyn Error>> {
     let key = format!("{name}=");
     single(
         script
