@@ -794,8 +794,9 @@ body {
 }
 header {
   display: flex;
-  align-items: baseline;
-  gap: 1.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.25rem;
   padding: .8rem 1.5rem;
   background: var(--colorBrandBackground);
   color: var(--colorNeutralForegroundOnBrand);
@@ -806,6 +807,38 @@ header a {
   font-weight: var(--fontWeightSemibold);
   text-decoration: none;
 }
+/* The search box and its results, which open below it over the page, as the Azure portal's global
+   search does. */
+.cloud-search { position: relative; flex: 1 1 18rem; max-inline-size: 36rem; margin-inline-start: auto; }
+.cloud-search-results {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: calc(100% + .25rem);
+  z-index: 2;
+  max-block-size: min(28rem, 70vh);
+  overflow-y: auto;
+  padding-block: .25rem;
+  color: var(--colorNeutralForeground1);
+  background: var(--colorNeutralBackground1);
+  border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+  border-radius: var(--borderRadiusMedium);
+  box-shadow: var(--shadow16);
+}
+.cloud-search-group {
+  padding: .5rem .75rem .25rem;
+  font-size: var(--fontSizeBase200);
+  font-weight: var(--fontWeightSemibold);
+  color: var(--colorNeutralForeground2);
+}
+.cloud-search-option { display: block; padding: .375rem .75rem; cursor: pointer; overflow-wrap: anywhere; }
+.cloud-search-option .hint { display: block; }
+.cloud-search-option:hover { background: var(--colorNeutralBackground1Hover); }
+.cloud-search-option[aria-selected=true] {
+  background: var(--colorNeutralBackground1Selected);
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: -2px;
+}
+.cloud-search-empty { margin: 0; padding: .5rem .75rem; color: var(--colorNeutralForeground2); }
 .workspace { display: grid; grid-template-columns: minmax(10rem, 15rem) 1fr; }
 .rail { background: var(--colorNeutralBackground3); padding: 1.5rem .75rem; }
 .rail p { margin: 0 .75rem .5rem; font-weight: var(--fontWeightSemibold); color: var(--colorNeutralForeground2); }
@@ -1003,6 +1036,9 @@ details pre {
 @media (forced-colors: active) {
   header { border-block-end: var(--strokeWidthThin) solid CanvasText; }
   .rail [aria-current] { border-inline-start-color: Highlight; }
+  .cloud-search-results { border-color: CanvasText; }
+  .cloud-search-option[aria-selected=true] { forced-color-adjust: none; color: HighlightText; background: Highlight; outline-color: CanvasText; }
+  .cloud-search-option[aria-selected=true] .hint { color: HighlightText; }
   [data-outcome=error], [data-state=error], .notice[data-outcome=ok] { border-inline-start-color: CanvasText; }
   .operation, .panel, fieldset, th, td { border-color: CanvasText; }
   /* The system's own button colors, so that the text fill, which the browser leaves unforced,
@@ -1013,6 +1049,7 @@ details pre {
 @media (max-width: 38rem) {
   .workspace { display: block; }
   .rail { padding: .75rem; }
+  .cloud-search { flex-basis: 100%; max-inline-size: none; margin-inline-start: 0; }
   .rail fluent-link { display: inline-block; }
   .operation, .panel { padding: .75rem; }
   th, td { padding: .375rem .5rem; }
