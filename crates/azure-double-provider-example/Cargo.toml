@@ -32,6 +32,8 @@ base64 = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# Reads the tables of generated Markdown the way GitHub does, for the reference tests.
+azure-double-markdown = { version = "0.1.0", path = "../azure-double-markdown" }
 pem = { workspace = true }
 rcgen = { workspace = true }
 ring = { workspace = true }
