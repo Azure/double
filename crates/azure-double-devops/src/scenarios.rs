@@ -140,6 +140,9 @@ struct Completion {
     /// The update's `lastMergeSourceCommit`.
     commit: Option<String>,
     now: Stamp,
+    /// For an auto-completion, the pull request with the write applied but still active, which is
+    /// stored if the merge conflicts.
+    automatic: Option<Box<Scenario>>,
 }
 
 #[derive(Deserialize)]
@@ -797,8 +800,15 @@ impl Scenarios {
             {
                 next.seen = repository.moves.len();
             }
+            if completion.is_none() {
+                completion = match self.auto_complete(&mut next, services, call) {
+                    Ok(completion) => completion,
+                    Err(response) => return response,
+                };
+            }
             if let Some(completion) = completion {
-                match self.complete(services.git, call, &current, next, completion) {
+                let write = (next, result);
+                match self.complete(services.git, call, &current, write, completion) {
                     Some(response) => return response,
                     None => continue,
                 }
@@ -808,31 +818,23 @@ impl Scenarios {
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
-                return match call.route {
-                    "devops.reviewers.reset" | "devops.reviewer.delete" | "devops.label.delete" => {
-                        Response::new(azure_double_provider::Bytes::new())
-                    }
-                    "devops.statuses.update" => {
-                        let mut response = Response::new(azure_double_provider::Bytes::new());
-                        *response.status_mut() = StatusCode::NO_CONTENT;
-                        response
-                    }
-                    _ => json_response(StatusCode::OK, &result),
-                };
+                return respond(call, &result);
             }
         }
     }
 
     /// Claims the pull request read as `current`, completes it in its Git repository and stores
-    /// `next`, the completed pull request. A refused completion releases the claim, which leaves
-    /// the pull request and the branches as they were. Returns none, having changed nothing, when
-    /// another write reached the pull request before the claim.
+    /// `next`, the completed pull request, answering with `result`, or with the stored pull
+    /// request for a pull request update. A refused completion releases the claim, which leaves
+    /// the pull request and the branches as they were, except that an auto-completion whose merge
+    /// conflicts stores the write with `mergeStatus` `conflicts`. Returns none, having changed
+    /// nothing, when another write reached the pull request before the claim.
     fn complete(
         &self,
         git: &Git,
         call: &Call<'_>,
         current: &Versioned<Scenario>,
-        mut next: Scenario,
+        (mut next, result): (Scenario, Value),
         completion: Completion,
     ) -> Option<Response> {
         let key = call_key(call);
@@ -853,6 +855,12 @@ impl Scenarios {
         ) {
             Ok(fields) => fields,
             Err(response) => {
+                if let Some(mut active) = completion.automatic
+                    && conflicts(&response)
+                {
+                    active.pull_request["mergeStatus"] = json!("conflicts");
+                    return Some(self.publish(git, call, claim, *active, result));
+                }
                 // Only a reset removes a claimed pull request, and then nothing is left to release.
                 let _released =
                     self.store
@@ -871,16 +879,33 @@ impl Scenarios {
         for (field, value) in fields.as_object().expect("completion returns fields") {
             next.pull_request[field] = value.clone();
         }
-        let body = next.pull_request.clone();
+        Some(self.publish(git, call, claim, next, result))
+    }
+
+    /// Stores the outcome of a completion over its claim and answers with `result`, or with the
+    /// stored pull request for a pull request update.
+    fn publish(
+        &self,
+        git: &Git,
+        call: &Call<'_>,
+        claim: Version,
+        next: Scenario,
+        mut result: Value,
+    ) -> Response {
+        if call.route == "devops.pullRequest.update" {
+            result = next.pull_request.clone();
+        }
+        let key = call_key(call);
         if self
             .store
             .put(&key, next, Precondition::Matches(claim))
             .is_err()
         {
-            return Some(not_found());
+            return not_found();
         }
+        // Writes to the source branch during the claim passed this pull request by.
         self.follow(git, scope(call));
-        Some(json_response(StatusCode::OK, &body))
+        respond(call, &result)
     }
 
     fn change(
@@ -990,10 +1015,15 @@ impl Scenarios {
         call: &Call<'_>,
         input: &Value,
     ) -> Result<Value, Response> {
+        if scenario.imported && input.get("autoCompleteSetBy").is_some() {
+            return Err(unsupported(
+                "Auto-complete needs the pull request's Git repository, and this one was imported without one.",
+            ));
+        }
         let (date, seconds) = service_time(&self.clock)?;
         let commit = pull_requests::update(&mut scenario.pull_request, input, &date)?;
         if scenario.pull_request["status"] == "completed" {
-            if !scenario.imported && !policies_pass(services.policies, scenario, call) {
+            if !scenario.imported && !policies_pass(services.policies, scenario, call, false) {
                 return Err(error(
                     StatusCode::CONFLICT,
                     "PullRequestPoliciesNotMet",
@@ -1001,9 +1031,50 @@ impl Scenarios {
                 ));
             }
             let now = Stamp { date, seconds };
-            *completion = Some(Completion { commit, now });
+            *completion = Some(Completion {
+                commit,
+                now,
+                automatic: None,
+            });
         }
         Ok(scenario.pull_request.clone())
+    }
+
+    /// The completion of an active pull request created through the API that has auto-complete set
+    /// once every policy evaluation, blocking or optional, passes, merging the source branch's head
+    /// as an explicit completion would, or none when it isn't due. `scenario` then takes the
+    /// completed status. The service completes it in the background; the double does it in the
+    /// write that made the policies pass. A merge conflict leaves the pull request active, with
+    /// auto-complete set and `mergeStatus` `conflicts`.
+    fn auto_complete(
+        &self,
+        scenario: &mut Scenario,
+        services: Services<'_>,
+        call: &Call<'_>,
+    ) -> Result<Option<Completion>, Response> {
+        if scenario.pull_request["status"] != "active"
+            || scenario.imported
+            || scenario.pull_request["autoCompleteSetBy"].is_null()
+            || !policies_pass(services.policies, scenario, call, true)
+        {
+            return Ok(None);
+        }
+        let source = scenario.pull_request["sourceRefName"]
+            .as_str()
+            .expect("a pull request names its source branch");
+        let commit = services.git.repository(call)?.refs.get(source).cloned();
+        let active = Box::new(scenario.clone());
+        let (date, seconds) = service_time(&self.clock)?;
+        pull_requests::update(
+            &mut scenario.pull_request,
+            &json!({ "status": "completed" }),
+            &date,
+        )?;
+        Ok(Some(Completion {
+            commit,
+            now: Stamp { date, seconds },
+            automatic: Some(active),
+        }))
     }
 
     /// Posts a status to, or removes statuses from, the pull request's evidence.
@@ -1144,6 +1215,21 @@ fn followed(scenario: &Scenario, repository: &GitRepository, date: &str) -> Opti
     (next.iterations.len() > scenario.iterations.len()).then_some(next)
 }
 
+/// The response to a write that stored its change and whose JSON answer is `result`.
+fn respond(call: &Call<'_>, result: &Value) -> Response {
+    match call.route {
+        "devops.reviewers.reset" | "devops.reviewer.delete" | "devops.label.delete" => {
+            Response::new(azure_double_provider::Bytes::new())
+        }
+        "devops.statuses.update" => {
+            let mut response = Response::new(azure_double_provider::Bytes::new());
+            *response.status_mut() = StatusCode::NO_CONTENT;
+            response
+        }
+        _ => json_response(StatusCode::OK, result),
+    }
+}
+
 /// The response to a read of the pull request, or none when the call changes it.
 fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
     let reviewers = scenario.pull_request["reviewers"]
@@ -1262,16 +1348,28 @@ fn evaluate(policies: &Policies, scenario: &Scenario, call: &Call<'_>) -> Vec<Va
     policies.evaluate(call, &scenario.pull_request, statuses)
 }
 
-/// Whether every blocking evaluation of a pull request created through the API is approved or
-/// doesn't apply.
-fn policies_pass(policies: &Policies, scenario: &Scenario, call: &Call<'_>) -> bool {
+/// Whether every blocking evaluation, or with `optional` every evaluation, of a pull request
+/// created through the API is approved or doesn't apply.
+fn policies_pass(
+    policies: &Policies,
+    scenario: &Scenario,
+    call: &Call<'_>,
+    optional: bool,
+) -> bool {
     evaluate(policies, scenario, call).iter().all(|evaluation| {
-        evaluation["configuration"]["isBlocking"] != true
+        (!optional && evaluation["configuration"]["isBlocking"] != true)
             || matches!(
                 evaluation["status"].as_str(),
                 Some("approved" | "notApplicable")
             )
     })
+}
+
+/// Whether a completion failed on a merge conflict.
+fn conflicts(response: &Response) -> bool {
+    response.status() == StatusCode::CONFLICT
+        && serde_json::from_slice::<Value>(response.body())
+            .is_ok_and(|body| body["typeKey"] == "PullRequestMergeConflicts")
 }
 
 /// Records one notification for each distinct imported actor or reviewer that the comment
