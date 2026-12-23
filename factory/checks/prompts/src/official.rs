@@ -441,7 +441,9 @@ fn unserved<'v>(
             let why = if !operations.contains(name) {
                 "isn't an operation of the scope".to_owned()
             } else if !sent.contains(name) {
-                format!("isn't one of the scope's {plane}-plane operations, the ones the client sends")
+                format!(
+                    "isn't one of the scope's {plane}-plane operations, the ones the client sends"
+                )
             } else if !unsupported.contains(name) {
                 "select-package marks it supported, so the client needs a scenario it ran"
                     .to_owned()
@@ -469,9 +471,14 @@ fn unserved<'v>(
 /// `.../sdk/resourcemanager/...` in Go, and `data` for every other package.
 fn client_plane(package: &str) -> &'static str {
     let package = package.to_ascii_lowercase();
-    let management = ["azure-mgmt-", "@azure/arm-", "azure.resourcemanager", "azure-resourcemanager-"]
-        .iter()
-        .any(|prefix| package.starts_with(prefix))
+    let management = [
+        "azure-mgmt-",
+        "@azure/arm-",
+        "azure.resourcemanager",
+        "azure-resourcemanager-",
+    ]
+    .iter()
+    .any(|prefix| package.starts_with(prefix))
         || package.contains("/sdk/resourcemanager/");
     if management { "control" } else { "data" }
 }
