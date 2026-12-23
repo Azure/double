@@ -190,6 +190,7 @@ dependencies = [
  "azure-double-bearer",
  "azure-double-directory",
  "azure-double-entra",
+ "azure-double-guid",
  "azure-double-provider",
  "azure-double-state",
  "base64 0.23.1",
