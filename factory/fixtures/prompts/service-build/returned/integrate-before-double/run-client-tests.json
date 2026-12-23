@@ -1,0 +1,56 @@
+{
+  "product": "example.com/resource-groups-emulator@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "run": "stand-in",
+  "clients": [
+    {
+      "name": "python",
+      "image": "client-python:azure-mgmt-resource-23.1.1",
+      "versions": {
+        "azure-mgmt-resource": "23.1.1"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "rg-create-or-update",
+      "outcome": "passed",
+      "runner": {
+        "name": "python",
+        "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "versions": {
+          "azure-mgmt-resource": "23.1.1"
+        }
+      }
+    },
+    {
+      "id": "rg-delete",
+      "outcome": "failed",
+      "runner": {
+        "name": "python",
+        "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "versions": {
+          "azure-mgmt-resource": "23.1.1"
+        }
+      }
+    }
+  ],
+  "control": {
+    "run": "stand-in-control",
+    "scenarios": [
+      {
+        "id": "rg-create-or-update",
+        "outcome": "failed",
+        "detail": "The control closed the connection."
+      },
+      {
+        "id": "rg-delete",
+        "outcome": "failed",
+        "detail": "The control closed the connection."
+      }
+    ]
+  },
+  "accepted": false,
+  "reasons": [
+    "required scenario rg-delete failed"
+  ]
+}

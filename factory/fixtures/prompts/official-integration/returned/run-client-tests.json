@@ -1,0 +1,70 @@
+{
+  "product": "mcr.microsoft.com/azure-app-configuration/app-configuration-emulator@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "run": "stand-in",
+  "clients": [
+    {
+      "name": "python",
+      "image": "client-python:azure-appconfiguration-1.7.1",
+      "versions": {
+        "azure-appconfiguration": "1.7.1"
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "appconfig-set-get",
+      "outcome": "passed",
+      "runner": {
+        "name": "python",
+        "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "versions": {
+          "azure-appconfiguration": "1.7.1"
+        }
+      }
+    },
+    {
+      "id": "appconfig-list",
+      "outcome": "passed",
+      "runner": {
+        "name": "python",
+        "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "versions": {
+          "azure-appconfiguration": "1.7.1"
+        }
+      }
+    },
+    {
+      "id": "appconfig-delete",
+      "outcome": "passed",
+      "runner": {
+        "name": "python",
+        "image": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "versions": {
+          "azure-appconfiguration": "1.7.1"
+        }
+      }
+    }
+  ],
+  "control": {
+    "run": "stand-in-control",
+    "scenarios": [
+      {
+        "id": "appconfig-set-get",
+        "outcome": "failed",
+        "detail": "The control closed the connection."
+      },
+      {
+        "id": "appconfig-list",
+        "outcome": "failed",
+        "detail": "The control closed the connection."
+      },
+      {
+        "id": "appconfig-delete",
+        "outcome": "failed",
+        "detail": "The control closed the connection."
+      }
+    ]
+  },
+  "accepted": true,
+  "reasons": []
+}
