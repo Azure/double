@@ -1,7 +1,7 @@
 //! Which lines of a Markdown file are outside a code block, and what a line says
 //! outside its inline code.
 
-use pulldown_cmark::{CodeBlockKind, Event, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 
 use crate::parser;
 
@@ -29,6 +29,32 @@ pub fn outside_code(text: &str) -> Vec<(usize, &str)> {
         .map(|(number, _, trimmed, _)| (number, trimmed))
         .collect()
 }
+
+/// Returns the text of each fenced code block, with the number of its first
+/// line, counted from 1, and without the indentation and block quote markers of
+/// the block's container. An empty block is left out.
+#[must_use]
+pub fn fenced(text: &str) -> Vec<(usize, String)> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    let mut inside = false;
+    for (event, range) in parser(text).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => inside = true,
+            Event::End(TagEnd::CodeBlock) => {
+                inside = false;
+                blocks.extend(open.take());
+            }
+            Event::Text(code) if inside => {
+                let line = text[..range.start].matches('\n').count() + 1;
+                open.get_or_insert((line, String::new())).1.push_str(&code);
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 /// Returns each line outside a fenced code block: its number, the line as
 /// written, the line without its indentation and list item markers, and
 /// whether the line is in an indented code block.
@@ -159,6 +185,16 @@ mod tests {
     fn a_fence_ends_with_its_list_item_and_indented_code_opens_no_fence() {
         assert!(lines("- Item\n\n  ~~~\n  code\n# After\n").contains(&(5, "# After")));
         assert!(outside_code("Text\n\n    ~~~\n\n# Real\n").contains(&(5, "# Real")));
+    }
+
+    #[test]
+    fn a_fenced_block_is_read_without_its_containers_markers() {
+        let text = "Text.\n\n> - ```sh\n>   one\n>   two\n>   ```\n\n    indented\n\n~~~\nthree\n";
+
+        assert_eq!(
+            fenced(text),
+            [(4, "one\ntwo\n".to_owned()), (11, "three\n".to_owned())]
+        );
     }
 
     #[test]

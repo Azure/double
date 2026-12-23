@@ -41,7 +41,7 @@ The [Azure CLI](https://learn.microsoft.com/cli/azure/) can sign in to Azure Dou
 ```shell
 podman exec double azure-double init --directory /tmp/seed
 podman exec double azure-double tenant import --document /tmp/seed/tenant.json
-podman run --detach --replace --name az --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1 sleep infinity
+podman run --detach --replace --name az --network container:double -e AZURE_CORE_INSTANCE_DISCOVERY=false -e REQUESTS_CA_BUNDLE=/tmp/root.pem mcr.microsoft.com/azure-cli:2.94.1@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a sleep infinity
 podman exec double azure-double certificate export | podman exec -i az sh -c 'cat > /tmp/root.pem'
 podman exec az az cloud register --name AzureDouble --endpoint-resource-manager https://localhost:7401/ --endpoint-active-directory https://localhost:7402 --endpoint-active-directory-resource-id https://management.core.windows.net/ --endpoint-microsoft-graph-resource-id https://localhost:7403/ --skip-endpoint-discovery
 podman exec az az cloud set --name AzureDouble
