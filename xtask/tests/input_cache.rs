@@ -180,6 +180,49 @@ fn only_a_mount_point_makes_an_empty_folder_an_input_cache() {
     assert!(!has_cache("$cache", "/elsewhere"));
 }
 
+/// A Windows checkout can end the image pin's line with CRLF, and the cache it fills must hold
+/// the list that a run from the committed pin, which ends with LF, looks for.
+#[test]
+fn the_system_key_ignores_the_pins_line_ending() {
+    let scratch = Scratch::new("input-cache", "system-key");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace folder");
+    let key = |pin: &str, body: &str| {
+        scratch.write("ci/azure-linux-image", pin);
+        let output = provision(&scratch, &format!("here=\"$SCRATCH/ci\"\n{body}"));
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    };
+    let pin = "example.test/azurelinux/base/core:3.0";
+    let lf = key(&format!("{pin}\n"), "system_key");
+    // An LF pin's key is the hash of the pin's raw bytes, so caches filled from LF pins keep theirs.
+    let raw = "{ cat \"$here/azure-linux-image\"; uname -m; cached_packages; } \
+               | sha256sum | cut -d' ' -f1";
+    assert_eq!(key(&format!("{pin}\n"), raw), lf);
+    assert_eq!(key(&format!("{pin}\r\n"), "system_key"), lf);
+    assert_eq!(key(&format!(" \t{pin} \t\r\n"), "system_key"), lf);
+}
+
+/// A run that finds no list for its key names that key and the keys the cache holds, so a cache
+/// filled for another image or machine is easy to tell apart.
+#[test]
+fn restoring_names_the_system_key_it_needs_and_the_keys_the_cache_holds() {
+    let scratch = Scratch::new("input-cache", "system-keys");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace folder");
+    let restore = || {
+        let output = provision(&scratch, "system_key() { echo wanted; }\nrestore_system");
+        assert!(!output.status.success());
+        text(&output.stderr)
+    };
+    let lacks = "The input cache lacks the system packages of this image under key wanted. The cache \
+                 holds:";
+    fs::create_dir_all(scratch.path("cache")).expect("the cache folder");
+    let stderr = restore();
+    assert!(stderr.contains(&format!("{lacks} none.")), "{stderr}");
+    scratch.write("cache/system/other", "");
+    let stderr = restore();
+    assert!(stderr.contains(&format!("{lacks} other.")), "{stderr}");
+}
+
 #[test]
 fn cargo_builds_offline_from_the_crates_the_cache_restores() {
     let scratch = Scratch::new("input-cache", "restore");
