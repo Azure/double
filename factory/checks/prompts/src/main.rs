@@ -194,16 +194,17 @@
 //!   `run-client-tests` step runs the clients with `--run-client-tests`. Its check fails
 //!   `product-mismatch` for a report whose `product` isn't the pinned image by digest,
 //!   `client-run-missing` for a report with no run ID or no scenario a client runner reported,
-//!   `client-untested` for a released client of the scope, at its version, that the suite's
-//!   clients don't include, and, in a run, `client-report-missing` or `client-report-changed`
+//!   `client-untested` for a released client of the scope, at its version, that no scenario's
+//!   `runner` reports running, and, in a run, `client-report-missing` or `client-report-changed`
 //!   when the report kept at `runs/<run>/client-view/client-tests.json` is gone or differs from
 //!   the output.
 //!   test-client-view reads `--input run-client-tests FILE`, failing `input-missing` without it:
 //!   each scenario cites that kept report as its `artifact`, failing `client-report-uncited`,
 //!   the kept report still equals the input, failing `client-report-missing` or
 //!   `client-report-changed`, and each scenario's outcome is the report's, failing
-//!   `client-outcome-mismatch`, or `client-scenario-unreported` for a scenario the report lacks
-//!   or marks missing. A run on contract 30 or earlier keeps the per-file rule above.
+//!   `client-outcome-mismatch`, each scenario's client is a released client the scope pins at
+//!   the version the report's `runner` observed for it, failing `client-runner-mismatch`, or
+//!   `client-scenario-unreported` for a scenario the report lacks or marks missing. A run on contract 30 or earlier keeps the per-file rule above.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names

@@ -37,7 +37,10 @@
         "additionalProperties": false,
         "required": ["case", "required", "covers", "outcome", "artifact"],
         "properties": {
-          "case": { "$ref": "../../schemas/pack.schema.json#/$defs/case" },
+          "case": {
+            "description": "The scenario as a specification pack case. From contract 31, its `client` is a released client the scope pins, at the version the client test report's `runner` observed for the scenario.",
+            "$ref": "../../schemas/pack.schema.json#/$defs/case"
+          },
           "required": {
             "description": "Always true: the scope operations, with the credential forms released clients send for them, are the official implementation's required set, and each scenario covers scope operations.",
             "type": "boolean"

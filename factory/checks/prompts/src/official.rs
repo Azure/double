@@ -65,7 +65,7 @@ pub(crate) fn check<'v>(
                 output, scope, package, controls, decisions, routing,
             ));
             if contract >= CLIENT_RUN {
-                defects.extend(reported(output, input("run-client-tests"), attempt));
+                defects.extend(reported(output, scope, input("run-client-tests"), attempt));
             } else if let Some(attempt) = attempt {
                 defects.extend(client_runs(output, attempt));
             }
@@ -510,9 +510,10 @@ fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
 
 /// The report `prompts --run-client-tests` printed is the one it ran: it names the image
 /// select-package pinned, by digest, as its product, a client runner reported at least one
-/// scenario in a run with an ID, the suite's clients include each released client the scope
-/// pins at its version, and, in a run, it is the report the command kept in the run's
-/// `client-view` folder, which test-client-view cites.
+/// scenario in a run with an ID, each released client the scope pins ran at least one
+/// scenario at its version, as the scenario's `runner` observed it, and, in a run, it is the
+/// report the command kept in the run's `client-view` folder, which test-client-view cites.
+/// The suite's declared `clients` aren't evidence that a scenario ran with them.
 fn client_tests(
     output: &Value,
     scope: &Value,
@@ -520,19 +521,19 @@ fn client_tests(
     attempt: Option<&Attempt>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
-    let suite: BTreeSet<(&str, &str)> = items(output, "clients")
+    let ran: BTreeSet<(&str, &str)> = items(output, "scenarios")
         .iter()
-        .filter_map(|client| client["versions"].as_object())
+        .filter_map(|scenario| scenario["runner"]["versions"].as_object())
         .flatten()
         .map(|(package, version)| (package.as_str(), version.as_str().unwrap_or_default()))
         .collect();
     for client in items(scope, "clients") {
         let pinned = (text(client, "package"), text(client, "version"));
-        if !suite.contains(&pinned) {
+        if !ran.contains(&pinned) {
             defects.push(defect(
                 "client-untested",
                 format!(
-                    "{} {}: the suite's clients don't include this released client of the scope",
+                    "{} {}: no scenario in the report ran with this released client of the scope",
                     pinned.0, pinned.1
                 ),
             ));
@@ -579,7 +580,14 @@ fn same_report(attempt: &Attempt, kept: &str, report: &Value) -> Option<Defect> 
 /// in the client test's own run, which still holds what run-client-tests returned, and each
 /// scenario's outcome is the report's for its ID. The report's `missing` and a scenario the
 /// report lacks are no run; any outcome other than passed, failed, or skipped is an error.
-fn reported(output: &Value, report: Option<&Value>, attempt: Option<&Attempt>) -> Vec<Defect> {
+/// Each scenario's client is a released client the scope pins, at the version the report's
+/// `runner` observed for that scenario.
+fn reported(
+    output: &Value,
+    scope: &Value,
+    report: Option<&Value>,
+    attempt: Option<&Attempt>,
+) -> Vec<Defect> {
     let Some(report) = report else {
         return vec![defect("input-missing", "run-client-tests")];
     };
@@ -588,6 +596,14 @@ fn reported(output: &Value, report: Option<&Value>, attempt: Option<&Attempt>) -
     let outcomes: BTreeMap<&str, &str> = items(report, "scenarios")
         .iter()
         .map(|scenario| (text(scenario, "id"), text(scenario, "outcome")))
+        .collect();
+    let runners: BTreeMap<&str, &Value> = items(report, "scenarios")
+        .iter()
+        .map(|scenario| (text(scenario, "id"), &scenario["runner"]["versions"]))
+        .collect();
+    let pins: BTreeSet<(&str, &str)> = items(scope, "clients")
+        .iter()
+        .map(|client| (text(client, "package"), text(client, "version")))
         .collect();
     let mut cited = false;
     for scenario in items(output, "scenarios") {
@@ -619,6 +635,27 @@ fn reported(output: &Value, report: Option<&Value>, attempt: Option<&Attempt>) -
             Some(outcome @ ("passed" | "failed" | "skipped")) => outcome,
             Some(_) => "error",
         };
+        let client = &scenario["case"]["client"];
+        let (name, version) = (text(client, "name"), text(client, "version"));
+        let observed = runners.get(id).and_then(|versions| versions[name].as_str());
+        if !pins.contains(&(name, version)) || observed != Some(version) {
+            let ran_it = observed.map_or_else(
+                || "another client".to_owned(),
+                |observed| format!("{name} {observed}"),
+            );
+            let pinned: Vec<String> = pins
+                .iter()
+                .map(|(package, version)| format!("{package} {version}"))
+                .collect();
+            defects.push(defect(
+                "client-runner-mismatch",
+                format!(
+                    "{id}: {name} {version}, but the client tests report {ran_it} ran it, \
+                     and the scope pins {}",
+                    pinned.join(", ")
+                ),
+            ));
+        }
         let outcome = text(scenario, "outcome");
         if outcome != ran {
             defects.push(defect(
