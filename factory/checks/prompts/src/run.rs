@@ -132,9 +132,11 @@ const CLIENT_REPORT: &str = "client-view/client-tests.json";
 /// package selection pinned by digest, through `acceptance` with the control run, offline. Keeps
 /// the report at `client-view/client-tests.json` in the folder of the run that retains the
 /// package selection, prints it, and exits 0 whether or not the scenarios passed: the report is
-/// the evidence a later step classifies. When the clients can't run (no `acceptance`, no engine,
-/// no local image, no pinned image, no suite, or no run) it leaves no report, prints nothing, says
-/// why on standard error, and exits 2.
+/// the evidence a later step classifies. A report counts as a run only with a run ID and a
+/// scenario a client runner reported. When the clients can't run (no `acceptance`, no engine, no
+/// local image, no pinned image, no suite or one outside the repository, no run, `acceptance`
+/// stopped, exited other than 0 or 1, wrote no report, or ran no client) it leaves no report,
+/// prints nothing, says why on standard error, and exits 2.
 pub(crate) fn client_tests(
     package: &Path,
     controls: &Path,
@@ -182,6 +184,9 @@ fn run_clients(
     if suite.is_empty() {
         return Err("the controls name no suite".to_owned());
     }
+    if !repository_path(&suite) {
+        return Err(format!("the controls' suite isn't a repository path: {suite}"));
+    }
     let report = scratch("client-tests");
     let mut command = acceptance_check(contract)?;
     command
@@ -201,6 +206,7 @@ fn run_clients(
         None => return Err("`acceptance` was stopped".to_owned()),
     }
     let written = written.map_err(|error| format!("`acceptance` wrote no report: {error}"))?;
+    reached(&written)?;
     if let Some(dir) = kept.parent() {
         fs::create_dir_all(dir)
             .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
@@ -210,8 +216,43 @@ fn run_clients(
     Ok(written)
 }
 
+/// Whether `suite` is a path relative to the repository that stays inside it: not absolute, and
+/// with no `..` part, in either separator.
+fn repository_path(suite: &str) -> bool {
+    !Path::new(suite).is_absolute()
+        && !suite.starts_with(['/', '\\'])
+        && !suite.get(1..2).is_some_and(|colon| colon == ":")
+        && suite.split(['/', '\\']).all(|part| part != "..")
+}
+
+/// Checks that the report shows a released client reached the product: a run ID and a scenario a
+/// runner reported. `acceptance` exits 1 both when scenarios fail and when no client ran (a
+/// required scenario doesn't trace, a client version differs, or a boundary probe fails); only
+/// the first is a run.
+fn reached(report: &[u8]) -> Result<(), String> {
+    let report: Value = serde_json::from_slice(report)
+        .map_err(|error| format!("`acceptance` wrote a report that isn't JSON: {error}"))?;
+    let run = report["run"].as_str().is_some_and(|run| !run.is_empty());
+    let ran = report["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|scenario| scenario["runner"].is_object());
+    if run && ran {
+        return Ok(());
+    }
+    let reasons: Vec<&str> = report["reasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    Err(format!("`acceptance` ran no client: {}", reasons.join("; ")))
+}
+
 /// The image the package selection pinned, as `NAME@DIGEST`: its `package.location` without a
-/// tag, and its `package.digest`. A tag can move to another image; a digest can't.
+/// tag or digest, and its `package.digest`, the pin select-package records. A tag can move to
+/// another image; a digest can't.
 fn pinned(selection: &Value) -> Result<String, String> {
     if !crate::official::image(selection) {
         return Err("the package selection pins no container image".to_owned());

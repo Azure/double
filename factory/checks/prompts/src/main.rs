@@ -235,7 +235,8 @@
 //!   emulator image the package selection pinned, by digest, through the `acceptance` check with
 //!   its control run. It keeps the report at `client-view/client-tests.json` in the folder of
 //!   the run that retains the package selection, prints it, and exits 0 whether or not the
-//!   scenarios passed. When the clients can't run, it leaves no report, prints nothing, says
+//!   scenarios passed. A report counts as a run only with a run ID and a scenario a client
+//!   runner reported. When the clients can't run, it leaves no report, prints nothing, says
 //!   `the client tests didn't run` and why on standard error, and exits 2.
 //! - `prompts --replay-demonstrations --docs FILE --evaluation FILE --acceptance FILE
 //!   [--contract N]` replays the demonstrations of the page the docs output names, read from the working directory, on the
