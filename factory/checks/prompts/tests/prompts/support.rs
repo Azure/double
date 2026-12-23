@@ -401,6 +401,7 @@ impl Tree {
             "DOUBLE_INPUT_CACHE",
             "DOUBLE_CARGO_CONFIG",
             "DOUBLE_FACTORY_ENGINE_ADMISSION",
+            "DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS",
             "FACTORY_TEST_REFUSE_RELEASE",
             TOOLCHAIN,
         ] {

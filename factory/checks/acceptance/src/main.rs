@@ -41,7 +41,7 @@ mod versions;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
@@ -83,7 +83,39 @@ fn check() -> Result<bool, String> {
     }
     let admission = EngineAdmission::acquire()?;
     let result = check_admitted(&args, &suite, plan.as_ref(), &admission);
-    admission.finish(result)
+    match result {
+        Err(error) => admission.finish(Err(error)),
+        Ok(mut verdict) => match admission.finish(Ok(())) {
+            Ok(()) => verdict.write(&args),
+            Err(error) => {
+                verdict.reasons.push(error.clone());
+                match verdict.write(&args) {
+                    Ok(_) => Err(error),
+                    Err(write_error) => Err(format!("{error}\n{write_error}")),
+                }
+            }
+        },
+    }
+}
+
+struct Verdict {
+    report: Value,
+    reasons: Vec<String>,
+    summary: String,
+    key: &'static str,
+    log: Option<PathBuf>,
+}
+
+impl Verdict {
+    fn write(self, args: &Args) -> Result<bool, String> {
+        finish(
+            args,
+            self.report,
+            &self.reasons,
+            &self.summary,
+            (self.key, self.log.as_deref()),
+        )
+    }
 }
 
 fn check_admitted(
@@ -91,7 +123,7 @@ fn check_admitted(
     suite: &suite::Suite,
     plan: Option<&replay::Plan>,
     admission: &EngineAdmission,
-) -> Result<bool, String> {
+) -> Result<Verdict, String> {
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
@@ -108,7 +140,10 @@ fn check_admitted(
     } else {
         (Cargo::Host, None)
     };
-    let log = build.as_ref().and_then(factory_build_image::Build::log);
+    let log = build
+        .as_ref()
+        .and_then(factory_build_image::Build::log)
+        .map(Path::to_owned);
     if let Some(plan) = plan {
         return replayed(args, suite, plan, &cargo, log);
     }
@@ -134,7 +169,13 @@ fn check_admitted(
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(args, report, &untraced, summary, ("accepted", log));
+        return Ok(Verdict {
+            report,
+            reasons: untraced,
+            summary: summary.to_owned(),
+            key: "accepted",
+            log,
+        });
     }
     if !args.build_image {
         addresses(args, suite)?;
@@ -180,7 +221,13 @@ fn check_admitted(
     if reasons.is_empty() && args.control {
         control::control(suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
-    finish(args, report, &reasons, &summary, ("accepted", log))
+    Ok(Verdict {
+        report,
+        reasons,
+        summary,
+        key: "accepted",
+        log,
+    })
 }
 
 /// Provisions the build image for the current directory, keeping its log in `kept`, and shows
@@ -240,8 +287,8 @@ fn replayed(
     suite: &suite::Suite,
     plan: &replay::Plan,
     cargo: &Cargo,
-    log: Option<&Path>,
-) -> Result<bool, String> {
+    log: Option<PathBuf>,
+) -> Result<Verdict, String> {
     if !args.build_image {
         addresses(args, suite)?;
     }
@@ -280,7 +327,13 @@ fn replayed(
         plan.demonstrations.len(),
         plan.setup.len()
     );
-    finish(args, report, &reasons, &summary, ("replayed", log))
+    Ok(Verdict {
+        report,
+        reasons,
+        summary,
+        key: "replayed",
+        log,
+    })
 }
 
 /// Writes the report unless it goes to standard output only, prints it, and prints the verdict,
