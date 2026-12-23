@@ -476,7 +476,9 @@ fn unserved<'v>(
 fn client_plane(package: &str) -> &'static str {
     let package = package.trim().to_ascii_lowercase();
     let java = match package.split_once(':') {
-        Some((group, artifact)) => group == "com.azure.resourcemanager" || java_management(artifact),
+        Some((group, artifact)) => {
+            group == "com.azure.resourcemanager" || java_management(artifact)
+        }
         None => package == "com.azure.resourcemanager" || java_management(&package),
     };
     let management = package.starts_with("azure-mgmt-")
@@ -492,11 +494,9 @@ fn client_plane(package: &str) -> &'static str {
 /// Whether a bare Go module name is a management library: `arm` and the service, such as
 /// `armcosmos`.
 fn go_management(module: &str) -> bool {
-    module
-        .strip_prefix("arm")
-        .is_some_and(|service| {
-            !service.is_empty() && service.bytes().all(|b| b.is_ascii_alphanumeric())
-        })
+    module.strip_prefix("arm").is_some_and(|service| {
+        !service.is_empty() && service.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 /// Whether a Maven artifact is a Java management library: `azure-resourcemanager`, the umbrella

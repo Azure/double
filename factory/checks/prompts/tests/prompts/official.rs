@@ -1551,7 +1551,10 @@ pub(crate) fn unserved_client_plane_follows_sdk_naming() {
         (".NET", "Azure.ResourceManager"),
         (".NET", "Azure.ResourceManager.AppConfiguration"),
         ("Java", "com.azure.resourcemanager"),
-        ("Java", "com.azure.resourcemanager:azure-resourcemanager-appconfiguration"),
+        (
+            "Java",
+            "com.azure.resourcemanager:azure-resourcemanager-appconfiguration",
+        ),
         ("Java", "com.azure.resourcemanager:azure-resourcemanager"),
         ("Java", "azure-resourcemanager"),
         ("Java", "azure-resourcemanager-appconfiguration"),
@@ -1567,7 +1570,10 @@ pub(crate) fn unserved_client_plane_follows_sdk_naming() {
         (".NET", "Azure.Data.AppConfiguration"),
         ("Java", "com.azure:azure-data-appconfiguration"),
         ("Java", "azure-data-appconfiguration"),
-        ("Go", "github.com/Azure/azure-sdk-for-go/sdk/data/azappconfig"),
+        (
+            "Go",
+            "github.com/Azure/azure-sdk-for-go/sdk/data/azappconfig",
+        ),
         ("Go", "azappconfig"),
     ];
     let report = fixture("run-client-tests");
