@@ -53,7 +53,9 @@ pub(crate) const CLIENT_REPAIR: u8 = 35;
 /// The test-client-view findings that only test-client-view's output decides, given the inputs
 /// it read and the report run-client-tests kept, so a new output corrects each without another
 /// client run. Findings that depend on what the suite ran, or on files only the runner restores,
-/// aren't here.
+/// aren't here. `package-unsupported` is here because a new output corrects it by listing the
+/// operation as a limitation with a Learn citation; `limitation-unreported` isn't, because only
+/// return-result's check raises it.
 pub(crate) const OWN_OUTPUT: &[&str] = &[
     "client-report-uncited",
     "client-runner-mismatch",
@@ -70,6 +72,7 @@ pub(crate) const OWN_OUTPUT: &[&str] = &[
     "digest-mismatch",
     "scenario-duplicate",
     "scenario-unrequired",
+    "package-unsupported",
 ];
 
 /// Whether a failure of `step` under `contract` returns to that step: from [`CLIENT_REPAIR`], a
