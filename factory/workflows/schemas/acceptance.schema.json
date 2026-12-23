@@ -46,7 +46,10 @@
             "description": "passed, failed, skipped, missing, or error. A runner's unknown outcome appears as the runner gave it, and the check counts it as an error.",
             "$ref": "common.schema.json#/$defs/text"
           },
-          "detail": { "type": "string" },
+          "detail": {
+            "description": "Why the scenario didn't pass, as its runner recorded it. For a failed case, the error the client saw, such as its status, service error code, and message, never a request or response body, headers, or tokens.",
+            "type": "string"
+          },
           "excluded": { "$ref": "common.schema.json#/$defs/text" },
           "tests": {
             "description": "The behavior tests the suite case ran for this scenario, as the build names them.",

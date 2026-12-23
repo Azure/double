@@ -39,6 +39,14 @@ pub(crate) const SUITE_CHECKED: u8 = 32;
 /// scenario that client ran.
 pub(crate) const UNSERVED: u8 = 33;
 
+/// The step contract from which run-client-tests refuses a failed case whose `detail` records no
+/// error message, and test-client-view's `scenario-failed` finding carries the error the case
+/// recorded, so the repair task the next expose-controls attempt receives names it.
+pub(crate) const CLIENT_ERROR: u8 = 34;
+
+/// The most characters of a case's recorded error a finding quotes.
+const ERROR_CHARS: usize = 400;
+
 /// A Microsoft page that states a limitation of an official implementation.
 const LEARN: &str = "https://learn.microsoft.com/";
 
@@ -81,13 +89,22 @@ pub(crate) fn check<'v>(
             } else {
                 BTreeSet::new()
             };
-            client_tests(output, scope, package, &exempt, attempt)
+            let mut defects = client_tests(output, scope, package, &exempt, attempt);
+            if contract >= CLIENT_ERROR {
+                defects.extend(case_errors(output));
+            }
+            defects
         }
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
             let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
+            let errors = if contract >= CLIENT_ERROR {
+                case_errors_of(input("run-client-tests"))
+            } else {
+                BTreeMap::new()
+            };
             defects.extend(client_view(
-                output, scope, package, controls, decisions, routing,
+                output, scope, package, controls, decisions, routing, &errors,
             ));
             if contract >= CLIENT_RUN {
                 defects.extend(reported(output, scope, input("run-client-tests"), attempt));
@@ -557,7 +574,7 @@ fn cited(entry: &Value, failed: &BTreeSet<&str>) -> bool {
 /// set: it is reported and never holds the run. From [`crate::ROUTING`] (`routing`), each
 /// operation select-package marks unsupported is a cited limitation, and a scenario that passed
 /// is no limitation and covers none. Under the `both` outcome a limitation holds nothing, but it
-/// is still cited.
+/// is still cited. A scenario that failed names the error `errors` holds for its ID.
 fn client_view(
     output: &Value,
     scope: &Value,
@@ -565,6 +582,7 @@ fn client_view(
     controls: &Value,
     decisions: &Value,
     routing: bool,
+    errors: &BTreeMap<&str, String>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
     same_digest(output, package, &mut defects);
@@ -597,7 +615,11 @@ fn client_view(
         let (id, outcome) = (text(&scenario["case"], "id"), text(scenario, "outcome"));
         scenarios.insert(id, scenario["required"] == true);
         if outcome != "passed" && !limited.contains(id) {
-            defects.push(defect("scenario-failed", format!("{id}: {outcome}")));
+            let detail = match errors.get(id) {
+                Some(error) => format!("{id}: {outcome}: {error}"),
+                None => format!("{id}: {outcome}"),
+            };
+            defects.push(defect("scenario-failed", detail));
         }
     }
     if routing {
@@ -728,6 +750,86 @@ fn client_tests(
         defects.extend(same_report(attempt, &kept, output));
     }
     defects
+}
+
+/// From [`CLIENT_ERROR`], each failed case of the client test report records the error the
+/// client saw in `detail`, such as its status, service error code, and message. A detail that is
+/// empty or one word, such as an exception's type name, records no message and fails
+/// `case-error-missing`.
+fn case_errors(report: &Value) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    for scenario in items(report, "scenarios") {
+        if text(scenario, "outcome") != "failed" {
+            continue;
+        }
+        let detail = text(scenario, "detail");
+        let words = detail.trim().trim_end_matches(':').split_whitespace().count();
+        if words > 1 {
+            continue;
+        }
+        let recorded = if words == 0 {
+            "is empty".to_owned()
+        } else {
+            format!("is only `{}`", error_text(detail))
+        };
+        defects.push(defect(
+            "case-error-missing",
+            format!(
+                "{}: the failed case's detail {recorded}; record the error the client saw: \
+                 its status, service error code, and message",
+                text(scenario, "id")
+            ),
+        ));
+    }
+    defects
+}
+
+/// The error each case of the client test `report` recorded that didn't pass, by scenario ID,
+/// as [`error_text`] quotes it. A case with an empty detail has no entry.
+fn case_errors_of(report: Option<&Value>) -> BTreeMap<&str, String> {
+    report
+        .map(|report| items(report, "scenarios"))
+        .unwrap_or_default()
+        .iter()
+        .filter(|scenario| text(scenario, "outcome") != "passed")
+        .map(|scenario| (text(scenario, "id"), error_text(text(scenario, "detail"))))
+        .filter(|(_, error)| !error.is_empty())
+        .collect()
+}
+
+/// A case's recorded error as a finding quotes it: on one line, with each word that looks like
+/// a credential replaced by `[redacted]`, and cut at [`ERROR_CHARS`] characters. A word looks
+/// like a credential when it follows an authorization scheme such as `Bearer`, assigns a key,
+/// signature, token, password, or secret, or holds a run of 32 or more letters, digits, and
+/// `+=_-`, as an encoded token or key does.
+fn error_text(detail: &str) -> String {
+    const ASSIGNED: [&str; 6] = [
+        "key=",
+        "sig=",
+        "signature=",
+        "token=",
+        "password=",
+        "secret=",
+    ];
+    let mut words = Vec::new();
+    let mut scheme = false;
+    for word in detail.split_whitespace() {
+        let lower = word.to_ascii_lowercase();
+        let encoded = word
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "+=_-".contains(c)))
+            .any(|run| run.len() >= 32);
+        let secret = scheme || encoded || ASSIGNED.iter().any(|name| lower.contains(name));
+        words.push(if secret { "[redacted]" } else { word });
+        scheme = matches!(
+            lower.trim_end_matches(':'),
+            "bearer" | "basic" | "sharedkey" | "sharedkeylite" | "pop"
+        );
+    }
+    let text = words.join(" ");
+    match text.char_indices().nth(ERROR_CHARS) {
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+        None => text,
+    }
 }
 
 /// A defect when the report kept at `kept`, relative to the state directory, is missing or
