@@ -1666,6 +1666,8 @@ mod tests {
     //! The authorization point decides every resource-group request, after the token check and
     //! before any group is read or written.
 
+    mod existing;
+
     use super::Groups;
     use azure_double_ambient::{Randomness, ServiceClock};
     use azure_double_directory::Directory;
