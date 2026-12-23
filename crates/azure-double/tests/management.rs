@@ -11,6 +11,34 @@ use serde_json::Value;
 /// The management operations this build declares, as the HTTP route and the command each one
 /// produces, in registry order followed by the platform management operations.
 const DECLARED: [(&str, &str, &str); 40] = [
+    ("POST", "/api/management/tenants", "tenant import"),
+    ("GET", "/api/management/tenants", "tenant list"),
+    ("GET", "/api/management/tenants/{tenant}", "tenant show"),
+    (
+        "DELETE",
+        "/api/management/tenants/{tenant}",
+        "tenant delete",
+    ),
+    (
+        "GET",
+        "/api/management/tenants/{tenant}/{collection}",
+        "tenant resource list",
+    ),
+    (
+        "GET",
+        "/api/management/tenants/{tenant}/{collection}/{id}",
+        "tenant resource show",
+    ),
+    (
+        "PUT",
+        "/api/management/tenants/{tenant}/{collection}/{id}",
+        "tenant resource set",
+    ),
+    (
+        "DELETE",
+        "/api/management/tenants/{tenant}/{collection}/{id}",
+        "tenant resource delete",
+    ),
     (
         "POST",
         "/api/management/devops/scenarios/{organization}/{projectId}",
@@ -45,34 +73,6 @@ const DECLARED: [(&str, &str, &str); 40] = [
         "POST",
         "/api/management/devops/tasks/{organization}",
         "devops task install",
-    ),
-    ("POST", "/api/management/tenants", "tenant import"),
-    ("GET", "/api/management/tenants", "tenant list"),
-    ("GET", "/api/management/tenants/{tenant}", "tenant show"),
-    (
-        "DELETE",
-        "/api/management/tenants/{tenant}",
-        "tenant delete",
-    ),
-    (
-        "GET",
-        "/api/management/tenants/{tenant}/{collection}",
-        "tenant resource list",
-    ),
-    (
-        "GET",
-        "/api/management/tenants/{tenant}/{collection}/{id}",
-        "tenant resource show",
-    ),
-    (
-        "PUT",
-        "/api/management/tenants/{tenant}/{collection}/{id}",
-        "tenant resource set",
-    ),
-    (
-        "DELETE",
-        "/api/management/tenants/{tenant}/{collection}/{id}",
-        "tenant resource delete",
     ),
     (
         "PUT",

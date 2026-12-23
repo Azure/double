@@ -12,10 +12,11 @@ export const binary = process.env.AZURE_DOUBLE_BIN ?? fileURLToPath(
   new URL("../../../target/debug/azure-double" + (process.platform === "win32" ? ".exe" : ""), import.meta.url),
 );
 
-export async function start(t, { clockInstant } = {}) {
+export async function start(t, { clockInstant, services = [] } = {}) {
   const child = spawn(binary, [
     "start", "--output", "json", "--portal-port", "0", "--resource-manager-port", "0",
     "--authority-port", "0", "--graph-port", "0", "--key-vault-port", "0", "--devops-port", "0",
+    ...services.flatMap((service) => ["--service", service]),
   ], { env: unseeded(), stdio: ["ignore", "pipe", "pipe"] });
   let errors = "";
   child.stderr.setEncoding("utf8").on("data", (chunk) => { errors += chunk; });
@@ -43,7 +44,7 @@ function unseeded() {
   return env;
 }
 
-async function setClock(portal, instant) {
+export async function setClock(portal, instant) {
   const clockUrl = new URL("api/management/time", portal);
   const clock = await fetch(clockUrl);
   assert.equal(clock.status, 200);

@@ -13,13 +13,6 @@ command takes each field as an option, prints text by default, and prints the AP
 
 | Command | Request | Changes state |
 | --- | --- | --- |
-| `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
-| `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
-| `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
-| `azure-double devops extension list` | `GET /api/management/devops/extensions/{organization}` | no |
-| `azure-double devops job queue` | `POST /api/management/devops/jobs/{organization}` | yes |
-| `azure-double devops job show` | `GET /api/management/devops/jobs/{organization}/{requestId}` | no |
-| `azure-double devops task install` | `POST /api/management/devops/tasks/{organization}` | yes |
 | `azure-double tenant import` | `POST /api/management/tenants` | yes |
 | `azure-double tenant list` | `GET /api/management/tenants` | no |
 | `azure-double tenant show` | `GET /api/management/tenants/{tenant}` | no |
@@ -28,6 +21,13 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double tenant resource show` | `GET /api/management/tenants/{tenant}/{collection}/{id}` | no |
 | `azure-double tenant resource set` | `PUT /api/management/tenants/{tenant}/{collection}/{id}` | yes |
 | `azure-double tenant resource delete` | `DELETE /api/management/tenants/{tenant}/{collection}/{id}` | yes |
+| `azure-double devops scenario import` | `POST /api/management/devops/scenarios/{organization}/{projectId}` | yes |
+| `azure-double devops scenario show` | `GET /api/management/devops/scenarios/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | no |
+| `azure-double devops extension install` | `POST /api/management/devops/extensions/{organization}` | yes |
+| `azure-double devops extension list` | `GET /api/management/devops/extensions/{organization}` | no |
+| `azure-double devops job queue` | `POST /api/management/devops/jobs/{organization}` | yes |
+| `azure-double devops job show` | `GET /api/management/devops/jobs/{organization}/{requestId}` | no |
+| `azure-double devops task install` | `POST /api/management/devops/tasks/{organization}` | yes |
 | `azure-double key vault configure` | `PUT /api/management/key-vault/configuration` | yes |
 | `azure-double key vault show` | `GET /api/management/key-vault/configuration` | no |
 | `azure-double mail list` | `GET /api/management/mail/{address}/messages` | no |
@@ -53,6 +53,167 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double request list` | `GET /api/management/requests` | no |
 | `azure-double request show` | `GET /api/management/requests/{sequence}` | no |
 | `azure-double service show` | `GET /api/management/service` | no |
+
+## `azure-double tenant import`
+
+Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource Manager (ARM) subscriptions, or replace one at the version you read.
+
+- Request: `POST /api/management/tenants`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--document <file>` | `document` | body | object | yes | The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions: {"organization": {...}, "users": [...], "groups": [...], "applications": [...], "servicePrincipals": [...], "appRoleAssignments": [...], "oauth2PermissionGrants": [...], "subscriptions": [...]}. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `tenant` | string | The tenant's id: the id of its organization. |
+| `displayName` | string | The displayName, or an empty string when there is none. |
+| `users` | integer | How many users the tenant has. |
+| `groups` | integer | How many groups the tenant has. |
+| `applications` | integer | How many applications the tenant has. |
+| `servicePrincipals` | integer | How many service principals the tenant has. |
+| `appRoleAssignments` | integer | How many app role assignments the tenant has. |
+| `oauth2PermissionGrants` | integer | How many delegated permission grants the tenant has. |
+| `subscriptions` | integer | How many subscriptions the tenant has. |
+| `changes` | object | Each field the tenant holds in another form than the document sent, by its path, such as applications[0].keyCredentials[0].key, with 'changed' or 'added'. Empty when the tenant holds the document as sent. |
+
+## `azure-double tenant list`
+
+List the tenants, with how many resources of each kind they have.
+
+- Request: `GET /api/management/tenants`
+- Changes state: no
+- Input: none
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `tenant` | string | The tenant's id: the id of its organization. |
+| `displayName` | string | The displayName, or an empty string when there is none. |
+| `users` | integer | How many users the tenant has. |
+| `groups` | integer | How many groups the tenant has. |
+| `applications` | integer | How many applications the tenant has. |
+| `servicePrincipals` | integer | How many service principals the tenant has. |
+| `appRoleAssignments` | integer | How many app role assignments the tenant has. |
+| `oauth2PermissionGrants` | integer | How many delegated permission grants the tenant has. |
+| `subscriptions` | integer | How many subscriptions the tenant has. |
+
+## `azure-double tenant show`
+
+Show a whole tenant as a tenant document.
+
+- Request: `GET /api/management/tenants/{tenant}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `tenant` | string | The tenant's id: the id of its organization. |
+| `displayName` | string | The displayName, or an empty string when there is none. |
+| `document` | object | The whole tenant as a tenant document, which imports as it is. |
+
+## `azure-double tenant delete`
+
+Delete a tenant and everything in it, at the version you read.
+
+- Request: `DELETE /api/management/tenants/{tenant}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+
+Returns nothing (`204 No Content`).
+
+## `azure-double tenant resource list`
+
+List the resources of one kind in a tenant.
+
+- Request: `GET /api/management/tenants/{tenant}/{collection}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The resource's id; for a subscription, its subscriptionId. |
+| `displayName` | string | The displayName, or an empty string when there is none. |
+| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
+| `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
+
+## `azure-double tenant resource show`
+
+Show one resource in a tenant.
+
+- Request: `GET /api/management/tenants/{tenant}/{collection}/{id}`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
+| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The resource's id; for a subscription, its subscriptionId. |
+| `displayName` | string | The displayName, or an empty string when there is none. |
+| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
+| `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
+
+## `azure-double tenant resource set`
+
+Create a resource in a tenant, or replace one at the version you read.
+
+- Request: `PUT /api/management/tenants/{tenant}/{collection}/{id}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
+| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
+| `--resource <file>` | `resource` | body | object | yes | The resource as a tenant document holds it, such as a user with passwordProfile.password or a group with members@odata.bind. |
+
+Returns one JSON object with these fields, and its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The resource's id; for a subscription, its subscriptionId. |
+| `displayName` | string | The displayName, or an empty string when there is none. |
+| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
+| `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
+
+## `azure-double tenant resource delete`
+
+Delete a resource that nothing else refers to, at the version you read.
+
+- Request: `DELETE /api/management/tenants/{tenant}/{collection}/{id}`
+- Changes state: yes
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
+| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
+| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
+
+Returns nothing (`204 No Content`).
 
 ## `azure-double devops scenario import`
 
@@ -221,167 +382,6 @@ Returns one JSON object with these fields, and its `etag` if it has a version:
 | `id` | string | The task id from task.json. |
 | `name` | string | The task name. |
 | `version` | string | The task version. |
-
-## `azure-double tenant import`
-
-Create a tenant from a JSON file of Microsoft Graph resources and Azure Resource Manager (ARM) subscriptions, or replace one at the version you read.
-
-- Request: `POST /api/management/tenants`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--document <file>` | `document` | body | object | yes | The tenant as Microsoft Graph resources and its Azure Resource Manager (ARM) subscriptions: {"organization": {...}, "users": [...], "groups": [...], "applications": [...], "servicePrincipals": [...], "appRoleAssignments": [...], "oauth2PermissionGrants": [...], "subscriptions": [...]}. |
-
-Returns one JSON object with these fields, and its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `tenant` | string | The tenant's id: the id of its organization. |
-| `displayName` | string | The displayName, or an empty string when there is none. |
-| `users` | integer | How many users the tenant has. |
-| `groups` | integer | How many groups the tenant has. |
-| `applications` | integer | How many applications the tenant has. |
-| `servicePrincipals` | integer | How many service principals the tenant has. |
-| `appRoleAssignments` | integer | How many app role assignments the tenant has. |
-| `oauth2PermissionGrants` | integer | How many delegated permission grants the tenant has. |
-| `subscriptions` | integer | How many subscriptions the tenant has. |
-| `changes` | object | Each field the tenant holds in another form than the document sent, by its path, such as applications[0].keyCredentials[0].key, with 'changed' or 'added'. Empty when the tenant holds the document as sent. |
-
-## `azure-double tenant list`
-
-List the tenants, with how many resources of each kind they have.
-
-- Request: `GET /api/management/tenants`
-- Changes state: no
-- Input: none
-
-Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `tenant` | string | The tenant's id: the id of its organization. |
-| `displayName` | string | The displayName, or an empty string when there is none. |
-| `users` | integer | How many users the tenant has. |
-| `groups` | integer | How many groups the tenant has. |
-| `applications` | integer | How many applications the tenant has. |
-| `servicePrincipals` | integer | How many service principals the tenant has. |
-| `appRoleAssignments` | integer | How many app role assignments the tenant has. |
-| `oauth2PermissionGrants` | integer | How many delegated permission grants the tenant has. |
-| `subscriptions` | integer | How many subscriptions the tenant has. |
-
-## `azure-double tenant show`
-
-Show a whole tenant as a tenant document.
-
-- Request: `GET /api/management/tenants/{tenant}`
-- Changes state: no
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-
-Returns one JSON object with these fields, and its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `tenant` | string | The tenant's id: the id of its organization. |
-| `displayName` | string | The displayName, or an empty string when there is none. |
-| `document` | object | The whole tenant as a tenant document, which imports as it is. |
-
-## `azure-double tenant delete`
-
-Delete a tenant and everything in it, at the version you read.
-
-- Request: `DELETE /api/management/tenants/{tenant}`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-
-Returns nothing (`204 No Content`).
-
-## `azure-double tenant resource list`
-
-List the resources of one kind in a tenant.
-
-- Request: `GET /api/management/tenants/{tenant}/{collection}`
-- Changes state: no
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-
-Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `id` | string | The resource's id; for a subscription, its subscriptionId. |
-| `displayName` | string | The displayName, or an empty string when there is none. |
-| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
-| `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
-
-## `azure-double tenant resource show`
-
-Show one resource in a tenant.
-
-- Request: `GET /api/management/tenants/{tenant}/{collection}/{id}`
-- Changes state: no
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
-
-Returns one JSON object with these fields, and its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `id` | string | The resource's id; for a subscription, its subscriptionId. |
-| `displayName` | string | The displayName, or an empty string when there is none. |
-| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
-| `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
-
-## `azure-double tenant resource set`
-
-Create a resource in a tenant, or replace one at the version you read.
-
-- Request: `PUT /api/management/tenants/{tenant}/{collection}/{id}`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
-| `--resource <file>` | `resource` | body | object | yes | The resource as a tenant document holds it, such as a user with passwordProfile.password or a group with members@odata.bind. |
-
-Returns one JSON object with these fields, and its `etag` if it has a version:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `id` | string | The resource's id; for a subscription, its subscriptionId. |
-| `displayName` | string | The displayName, or an empty string when there is none. |
-| `resource` | object | The resource as Microsoft Graph returns it, or, for a subscription, in the shape of the ARM Subscription model. |
-| `document` | object | The resource as a tenant document holds it. Change it and send it back with 'azure-double tenant resource set'. |
-
-## `azure-double tenant resource delete`
-
-Delete a resource that nothing else refers to, at the version you read.
-
-- Request: `DELETE /api/management/tenants/{tenant}/{collection}/{id}`
-- Changes state: yes
-
-| Option | Field | Sent in | Type | Required | Description |
-| --- | --- | --- | --- | --- | --- |
-| `--tenant <text>` | `tenant` | path | string | yes | The tenant's id: the id of its organization. |
-| `--collection <text>` | `collection` | path | string | yes | The kind of resource: organization, users, groups, applications, servicePrincipals, appRoleAssignments, oauth2PermissionGrants, or subscriptions. |
-| `--id <text>` | `id` | path | string | yes | The resource's id; for a subscription, its subscriptionId. |
-
-Returns nothing (`204 No Content`).
 
 ## `azure-double key vault configure`
 
