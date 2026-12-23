@@ -14,7 +14,10 @@
       "description": "The acceptance run's ID.",
       "$ref": "common.schema.json#/$defs/text"
     },
-    "clients": { "$ref": "acceptance.schema.json#/properties/clients" },
+    "clients": {
+      "description": "The clients the suite declares. They aren't evidence that a scenario ran with them; the check reads each scenario's `runner`.",
+      "$ref": "acceptance.schema.json#/properties/clients"
+    },
     "scenarios": {
       "description": "Each scenario of the suite with its outcome, and the runner that reported it when a client ran it.",
       "$ref": "acceptance.schema.json#/properties/scenarios"
