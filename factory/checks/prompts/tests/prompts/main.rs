@@ -1567,6 +1567,11 @@ const TESTS: &[harness::Test] = &[
         official::unserved_client_plane_follows_sdk_naming,
     ),
     (
+        "failed_case_error_reaches_the_repair",
+        official::failed_case_error_reaches_the_repair,
+    ),
+    ("failed_case_needs_its_error", official::failed_case_needs_its_error),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),

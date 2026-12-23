@@ -60,6 +60,10 @@ pub(crate) const SUITE_CHECKED: &str = "32";
 /// serves none of in `unserved`, and run-client-tests needs no scenario that client ran.
 pub(crate) const UNSERVED: &str = "33";
 
+/// The contract from which run-client-tests refuses a failed case that records no error message,
+/// and test-client-view's finding for a failed scenario carries the error the case recorded.
+pub(crate) const CLIENT_ERROR: &str = "34";
+
 /// The step contract from which discovery asks scope about a dependency library in scope that
 /// sends no requests, and scope may drop it.
 pub(crate) const CLIENT_ROUTE: &str = "28";

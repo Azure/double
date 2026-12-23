@@ -4,7 +4,9 @@
 use crate::{
     late::{BEFORE, DURING, STARTED, retain},
     stand_in,
-    support::{CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, UNSERVED, checked, repo},
+    support::{
+        CLIENT_ERROR, CLIENT_RUN, Checked, ROUTING, SUITE_CHECKED, Tree, UNSERVED, checked, repo,
+    },
     walk::build_runner,
 };
 use serde_json::{Map, Value, json};
@@ -203,66 +205,17 @@ pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
     fs::create_dir_all(suite.parent().unwrap()).unwrap();
     let script = json!({ "exit": 0, "report": fixture("run-client-tests") });
     fs::write(suite, script.to_string()).unwrap();
-    let prompts = "factory/prompts/official-integration";
-    fs::create_dir_all(tree.work().join(prompts)).unwrap();
-    for entry in fs::read_dir(repo().join(prompts)).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(
-            entry.path(),
-            tree.work().join(prompts).join(entry.file_name()),
-        )
-        .unwrap();
-    }
     let answers: Map<String, Value> = STEPS
         .iter()
         .map(|step| ((*step).to_owned(), json!([fixture(step)])))
         .collect();
-    let script = tree.write("answers", &Value::Object(answers));
-    let base = repo().join("factory/fixtures/workflows/official-integration/files/target-base.txt");
-    let mut inputs = vec![format!("target-base={}", base.display())];
-    for name in ["select-scope", "package-decisions", "test-decisions"] {
-        inputs.push(format!(
-            "{name}={}",
-            tree.write(name, &fixture(name)).display()
-        ));
-    }
-    let versions = tree.write("versions", &fixture("files/versions"));
-    inputs.push(format!("versions={}", versions.display()));
-    let mut command = Command::new(build_runner());
-    command
-        .args(["run", "--state"])
-        .arg(tree.root.join("state"))
-        .args(["--run", "oi-1", "--workflow", WORKFLOW, "--budget", "100"])
-        .arg("--workdir")
-        .arg(tree.work());
-    for input in &inputs {
-        command.args(["--input", input]);
-    }
-    tree.environment(&mut command);
-    let out = command
-        .arg("--")
-        .arg(env::current_exe().unwrap())
-        .arg("dispatch")
-        .arg(&script)
-        .env("HOME", &tree.root)
-        .env("USERPROFILE", &tree.root)
-        .env_remove("FACTORY_RUNNER_MINUTE")
-        .current_dir(tree.work())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let out = checked(&out);
+    let (out, orders) = run_official(&tree, "oi-1", answers);
     assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
     assert!(
         out.stdout.contains("run `oi-1` is complete"),
         "{}",
         out.stdout
     );
-    let orders: Vec<Value> = fs::read_to_string(script.with_extension("json.log"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
     let steps: Vec<&str> = orders.iter().map(|o| o["step"].as_str().unwrap()).collect();
     assert_eq!(steps, STEPS);
     for order in &orders {
@@ -281,6 +234,62 @@ pub(crate) fn runner_dispatches_each_step_with_its_prompt() {
             );
         }
     }
+}
+
+/// Runs the official integration workflow as run `run` to its end with the runner, the stand-in
+/// dispatch program answering each agent step with `answers`' outputs for it in turn, and the
+/// shipped prompts. Returns how the runner ended and every work order it dispatched, in order.
+fn run_official(tree: &Tree, run: &str, answers: Map<String, Value>) -> (Checked, Vec<Value>) {
+    let prompts = "factory/prompts/official-integration";
+    fs::create_dir_all(tree.work().join(prompts)).unwrap();
+    for entry in fs::read_dir(repo().join(prompts)).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(
+            entry.path(),
+            tree.work().join(prompts).join(entry.file_name()),
+        )
+        .unwrap();
+    }
+    let script = tree.write("answers", &Value::Object(answers));
+    let base = repo().join("factory/fixtures/workflows/official-integration/files/target-base.txt");
+    let mut inputs = vec![format!("target-base={}", base.display())];
+    for name in ["select-scope", "package-decisions", "test-decisions"] {
+        inputs.push(format!(
+            "{name}={}",
+            tree.write(name, &fixture(name)).display()
+        ));
+    }
+    let versions = tree.write("versions", &fixture("files/versions"));
+    inputs.push(format!("versions={}", versions.display()));
+    let mut command = Command::new(build_runner());
+    command
+        .args(["run", "--state"])
+        .arg(tree.root.join("state"))
+        .args(["--run", run, "--workflow", WORKFLOW, "--budget", "100"])
+        .arg("--workdir")
+        .arg(tree.work());
+    for input in &inputs {
+        command.args(["--input", input]);
+    }
+    tree.environment(&mut command);
+    let out = command
+        .arg("--")
+        .arg(env::current_exe().unwrap())
+        .arg("dispatch")
+        .arg(&script)
+        .env("HOME", &tree.root)
+        .env("USERPROFILE", &tree.root)
+        .env_remove("FACTORY_RUNNER_MINUTE")
+        .current_dir(tree.work())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let orders = fs::read_to_string(script.with_extension("json.log"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (checked(&out), orders)
 }
 
 /// The service build's call step checks what the workflow returns: the result that passes
@@ -1647,4 +1656,86 @@ pub(crate) fn unserved_client_sends_its_planes_operations() {
     let report = fixture("run-client-tests");
     check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &given)
         .names("run-client-tests: client-untested: @azure/app-configuration 1.8.0");
+}
+
+/// The error a client recorded for a failed case reaches the next expose-controls attempt: the
+/// run-client-tests step passes with the report it kept, test-client-view's check fails the
+/// scenario with that case's recorded error, and the repair task the runner hands expose-controls
+/// carries it. The error reaches the prompt on one line, cut to a bound, and with a bearer token
+/// it holds replaced.
+pub(crate) fn failed_case_error_reaches_the_repair() {
+    let tree = tree("official-client-error");
+    stand_in::install_acceptance(&tree);
+    let token = format!("eyJ{}", "a1B2".repeat(20));
+    let message = "HttpResponseError: (BadRequest) Status: 400. Code: SC1001. \
+                   Message: Syntax error, incorrect syntax near 'value'.";
+    let detail = format!(
+        "{message}\nAuthorization: Bearer {token}\n{}",
+        "trace ".repeat(2000)
+    );
+    let script = tree
+        .work()
+        .join("tests/acceptance/app-configuration/unauthorized.toml.stand-in.json");
+    let mut failing: Value = serde_json::from_slice(&fs::read(&script).unwrap()).unwrap();
+    failing["report"]["scenarios"][0]["detail"] = json!(detail);
+    fs::write(&script, failing.to_string()).unwrap();
+    let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
+    let passing = json!({ "exit": 0, "report": fixture("run-client-tests") });
+    fs::write(suite, passing.to_string()).unwrap();
+    let mut answers = Map::new();
+    for step in ["select-package", "return-result"] {
+        answers.insert(step.to_owned(), json!([fixture(step)]));
+    }
+    for step in ["expose-controls", "test-client-view"] {
+        let first = fixture(&format!("files/{step}-unauthorized"));
+        answers.insert(step.to_owned(), json!([first, fixture(step)]));
+    }
+    let (_, orders) = run_official(&tree, "app-configuration", answers);
+    let repaired: Vec<&Value> = orders
+        .iter()
+        .filter(|order| order["step"] == "expose-controls")
+        .collect();
+    assert_eq!(repaired.len(), 2, "{orders:?}");
+    let prompt = fs::read_to_string(repaired[1]["prompt"].as_str().unwrap()).unwrap();
+    let finding = format!("test-client-view: scenario-failed: appconfig-set-get: failed: {message}");
+    assert!(prompt.contains(&finding), "no `{finding}` in:\n{prompt}");
+    assert!(!prompt.contains(&token), "the token reached the prompt:\n{prompt}");
+    assert!(
+        !prompt.contains(&"trace ".repeat(100)),
+        "the error reached the prompt unbounded:\n{prompt}"
+    );
+}
+
+/// From the client-error contract, run-client-tests refuses a failed case whose detail records
+/// no error message, only nothing or the error's type, and passes one whose detail holds the
+/// status, service error code, and message the client saw. A run on the unserved contract keeps
+/// its verdict.
+pub(crate) fn failed_case_needs_its_error() {
+    let tree = tree("client-error-recorded");
+    let mut report = fixture("run-client-tests");
+    report["scenarios"][0]["outcome"] = json!("failed");
+    for detail in [
+        "",
+        "CosmosHttpResponseError",
+        "azure.core.exceptions.HttpResponseError:",
+        "System.Net.Http.HttpRequestException",
+    ] {
+        report["scenarios"][0]["detail"] = json!(detail);
+        check_tests_kept_at(&tree, CLIENT_ERROR, &report, Some(&report), &[])
+            .names("run-client-tests: case-error-missing: appconfig-set-get: ");
+        check_tests_kept_at(&tree, UNSERVED, &report, Some(&report), &[])
+            .passes("run-client-tests");
+    }
+    report["scenarios"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("detail");
+    check_tests_kept_at(&tree, CLIENT_ERROR, &report, Some(&report), &[])
+        .names("run-client-tests: case-error-missing: appconfig-set-get: ");
+    report["scenarios"][0]["detail"] = json!(
+        "HttpResponseError: (BadRequest) Status: 400. Code: SC1001. \
+         Message: Syntax error, incorrect syntax near 'value'."
+    );
+    check_tests_kept_at(&tree, CLIENT_ERROR, &report, Some(&report), &[])
+        .passes("run-client-tests");
 }
