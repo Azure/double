@@ -13,17 +13,18 @@
 //!   described under contract 10. Exit status 4 prints the same lines when, from contract 48, every
 //!   defect of a check-and-repair output is about the evaluation's own output: `output-not-json`,
 //!   `evidence-missing`, `schema-invalid`, `generated-value-seen`, `evaluation-file-missing`, or
-//!   `package-record-missing`. Exit status 5 prints the same lines when a defect is one only a
-//!   new version of a run input fixes, such as `target-base-unresolved`, and prints each such
-//!   input's name, such as `target-base`, on its own line of standard output. Exit status 6 prints
-//!   the same lines when every defect is that this machine can't provision the build image a task
-//!   runs in, such as when the input cache lacks a locked crate (`environment-unprovisioned`); with
-//!   any other defect the check exits as it would for that one. Exit status 2 is a usage or file
-//!   error.
+//!   `package-record-missing`, and when, from contract 61, every defect of a test-client-view
+//!   output is about its own output, as described under that contract. Exit status 5 prints the
+//!   same lines when a defect is one only a new version of a run input fixes, such as
+//!   `target-base-unresolved`, and prints each such input's name, such as `target-base`, on its
+//!   own line of standard output. Exit status 6 prints the same lines when every defect is that
+//!   this machine can't provision the build image a task runs in, such as when the input cache
+//!   lacks a locked crate (`environment-unprovisioned`); with any other defect the check exits as
+//!   it would for that one. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
 //!   The service-build workflow passes `--contract 56` to every step, the official-integration
-//!   workflow `--contract 60`, the version-update workflow `--contract 22`, and the pr-review
+//!   workflow `--contract 61`, the version-update workflow `--contract 22`, and the pr-review
 //!   workflow `--contract 44`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -265,6 +266,11 @@
 //!   `detail` is empty or one word, such as an exception's type name, and test-client-view's
 //!   `scenario-failed` finding quotes the error the report's case recorded: on one line, with
 //!   words that look like credentials redacted, and cut at 400 characters.
+//!
+//!   From contract 61, a test-client-view output whose every defect is `client-report-uncited`,
+//!   `client-runner-mismatch`, `client-unpinned` or `gap-unfounded` exits 4, so the workflow
+//!   returns it to test-client-view rather than to expose-controls. `client-runner-mismatch`
+//!   names the packages a scenario's runner reports when none is the case's client.
 //!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
@@ -611,8 +617,9 @@ const OWN_OUTPUT_CODES: [&str; 6] = [
 /// step starts, and contract 59, [`official::UNSERVED`], exempts from the client-run rule a scope
 /// client that the controls list in `unserved` because the official package serves none of its
 /// operations, and contract 60, [`official::CLIENT_ERROR`], has a failed client case record its
-/// error and brings that error to the repair.
-const CURRENT: u8 = official::CLIENT_ERROR;
+/// error and brings that error to the repair, and contract 61, [`official::CLIENT_REPAIR`],
+/// returns a client test that fails only on its own output to the client test.
+const CURRENT: u8 = official::CLIENT_REPAIR;
 
 /// Each defect code that only a new version of a run input fixes, with that input's name. The
 /// step's agent can't change an input, so the check exits with [`INPUT_ONLY_STATUS`] and names
@@ -1843,12 +1850,13 @@ fn main() -> ExitCode {
                     skipped(&step, contract);
                 }
                 let kind = if draft { "draft" } else { "output" };
-                let own_output = step == "check-and-repair"
-                    && contract >= OWN_OUTPUT_FROM
-                    && !defects.is_empty()
-                    && defects
-                        .iter()
-                        .all(|found| OWN_OUTPUT_CODES.contains(&found.code));
+                let own_output = official::own_output(&step, contract, &defects)
+                    || step == "check-and-repair"
+                        && contract >= OWN_OUTPUT_FROM
+                        && !defects.is_empty()
+                        && defects
+                            .iter()
+                            .all(|found| OWN_OUTPUT_CODES.contains(&found.code));
                 let status = report(
                     &step,
                     defects,
