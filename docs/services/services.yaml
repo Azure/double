@@ -163,6 +163,7 @@ services:
       - crates/azure-double/tests/devops_scenarios.rs
       - docs/services/azure-devops/**
       - portal/pages/devops.js
+      - portal/protocols/xdm.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
   # Azure Double has listeners for Blob Storage and Queue Storage and implements none of their

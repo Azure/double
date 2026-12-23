@@ -48,6 +48,12 @@ if (route !== "azure-double.devops." + context || serviceProject.id !== project.
     routeValues.pullRequestId !== config.pullRequestId?.toString() || pullRequestId !== routeValues.pullRequestId) {
   throw new Error("Contribution services disagreed about the current scope.");
 }
+try {
+  await SDK.getService("ms.example.unknown-service");
+  throw new Error("An unknown host service must not resolve.");
+} catch (error) {
+  if ((error?.message ?? String(error)) !== "Unsupported local extension host service: ms.example.unknown-service") throw error;
+}
 const state = document.querySelector("output");
 state.value = [id, project.name, config.repositoryId, config.pullRequestId, mode].join("|");
 state.dataset.token = await SDK.getAccessToken();
