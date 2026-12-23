@@ -386,7 +386,8 @@ fn variable(name: &str) -> bool {
 
 /// The indices, in `claim` split on backticks, of the code spans the claim says to leave or keep
 /// unset: those after a `leave` or `keep` and before the `unset` that ends the phrase, with no
-/// setting word between. In "Set `A` and leave `B` unset", that's `B` and not `A`.
+/// setting word between. In "Set `A` and leave `B` unset", that's `B` and not `A`. The words are
+/// read as `prose` reads them, without link destinations and URLs but with link text.
 fn left_unset(claim: &str) -> BTreeSet<usize> {
     let mut unset = BTreeSet::new();
     let mut pending = Vec::new();
@@ -398,11 +399,8 @@ fn left_unset(claim: &str) -> BTreeSet<usize> {
             }
             continue;
         }
-        for token in segment
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .map(str::to_lowercase)
-        {
-            match token.as_str() {
+        for token in prose(segment).split(|c: char| !c.is_alphanumeric() && c != '_') {
+            match token {
                 "leave" | "keep" => {
                     open = true;
                     pending.clear();
