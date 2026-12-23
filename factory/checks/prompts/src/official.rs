@@ -18,11 +18,17 @@ use std::{
 pub(crate) const STEPS: &[&str] = &[
     "select-package",
     "expose-controls",
+    "run-client-tests",
     "test-client-view",
     "return-result",
     "official-integration",
     "integrate-before-double",
 ];
+
+/// The step contract from which the workflow runs the client tests itself in
+/// `run-client-tests`: expose-controls names the acceptance suite, and test-client-view
+/// classifies the report that step kept instead of running clients.
+pub(crate) const CLIENT_RUN: u8 = 31;
 
 /// A Microsoft page that states a limitation of an official implementation.
 const LEARN: &str = "https://learn.microsoft.com/";
@@ -51,13 +57,16 @@ pub(crate) fn check<'v>(
             defects
         }
         "expose-controls" => expose(output, package),
+        "run-client-tests" => client_tests(output, scope, package, attempt),
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
             let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
             defects.extend(client_view(
                 output, scope, package, controls, decisions, routing,
             ));
-            if let Some(attempt) = attempt {
+            if contract >= CLIENT_RUN {
+                defects.extend(reported(output, input("run-client-tests"), attempt));
+            } else if let Some(attempt) = attempt {
                 defects.extend(client_runs(output, attempt));
             }
             defects
@@ -497,6 +506,138 @@ fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
         }
     }
     defects
+}
+
+/// The report `prompts --run-client-tests` printed is the one it ran: it names the image
+/// select-package pinned, by digest, as its product, a client runner reported at least one
+/// scenario in a run with an ID, the suite's clients include each released client the scope
+/// pins at its version, and, in a run, it is the report the command kept in the run's
+/// `client-view` folder, which test-client-view cites.
+fn client_tests(
+    output: &Value,
+    scope: &Value,
+    package: &Value,
+    attempt: Option<&Attempt>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let suite: BTreeSet<(&str, &str)> = items(output, "clients")
+        .iter()
+        .filter_map(|client| client["versions"].as_object())
+        .flatten()
+        .map(|(package, version)| (package.as_str(), version.as_str().unwrap_or_default()))
+        .collect();
+    for client in items(scope, "clients") {
+        let pinned = (text(client, "package"), text(client, "version"));
+        if !suite.contains(&pinned) {
+            defects.push(defect(
+                "client-untested",
+                format!(
+                    "{} {}: the suite's clients don't include this released client of the scope",
+                    pinned.0, pinned.1
+                ),
+            ));
+        }
+    }
+    if !package.is_null() {
+        let product = text(output, "product");
+        match crate::run::pinned(package) {
+            Ok(image) if image == product => {}
+            Ok(image) => defects.push(defect(
+                "product-mismatch",
+                format!("the report tests {product}, not the pinned image {image}"),
+            )),
+            Err(why) => defects.push(defect("product-mismatch", why)),
+        }
+    }
+    if let Err(why) = crate::run::reached(output) {
+        defects.push(defect("client-run-missing", why));
+    }
+    if let Some(attempt) = attempt {
+        let kept = format!("{}{}", attempt.run, crate::run::CLIENT_REPORT);
+        defects.extend(same_report(attempt, &kept, output));
+    }
+    defects
+}
+
+/// A defect when the report kept at `kept`, relative to the state directory, is missing or
+/// differs from `report`.
+fn same_report(attempt: &Attempt, kept: &str, report: &Value) -> Option<Defect> {
+    let Ok(bytes) = std::fs::read(attempt.state.join(kept)) else {
+        return Some(defect("client-report-missing", kept));
+    };
+    let same = serde_json::from_slice::<Value>(&bytes).is_ok_and(|read| read == *report);
+    (!same).then(|| {
+        defect(
+            "client-report-changed",
+            format!("{kept} differs from the report run-client-tests returned"),
+        )
+    })
+}
+
+/// From [`CLIENT_RUN`], test-client-view classifies the report run-client-tests kept rather
+/// than running clients: each scenario cites that report, `runs/<run>/client-view/client-tests.json`
+/// in the client test's own run, which still holds what run-client-tests returned, and each
+/// scenario's outcome is the report's for its ID. The report's `missing` and a scenario the
+/// report lacks are no run; any outcome other than passed, failed, or skipped is an error.
+fn reported(output: &Value, report: Option<&Value>, attempt: Option<&Attempt>) -> Vec<Defect> {
+    let Some(report) = report else {
+        return vec![defect("input-missing", "run-client-tests")];
+    };
+    let mut defects = Vec::new();
+    let kept = attempt.map(|attempt| format!("{}{}", attempt.run, crate::run::CLIENT_REPORT));
+    let outcomes: BTreeMap<&str, &str> = items(report, "scenarios")
+        .iter()
+        .map(|scenario| (text(scenario, "id"), text(scenario, "outcome")))
+        .collect();
+    let mut cited = false;
+    for scenario in items(output, "scenarios") {
+        let id = text(&scenario["case"], "id");
+        let path = text(scenario, "artifact");
+        let report_path = kept.as_deref().map_or_else(|| report_file(path), |kept| path == kept);
+        if report_path {
+            cited = true;
+        } else {
+            defects.push(defect(
+                "client-report-uncited",
+                format!(
+                    "{id}: {path} isn't the report run-client-tests kept, {}",
+                    kept.as_deref()
+                        .unwrap_or("runs/<run>/client-view/client-tests.json")
+                ),
+            ));
+        }
+        let ran = match outcomes.get(id).copied() {
+            None | Some("missing") => {
+                defects.push(defect(
+                    "client-scenario-unreported",
+                    format!("{id}: the client tests report no run of it"),
+                ));
+                continue;
+            }
+            Some(outcome @ ("passed" | "failed" | "skipped")) => outcome,
+            Some(_) => "error",
+        };
+        let outcome = text(scenario, "outcome");
+        if outcome != ran {
+            defects.push(defect(
+                "client-outcome-mismatch",
+                format!("{id}: {outcome}, but the client tests report {ran}"),
+            ));
+        }
+    }
+    if let (true, Some(attempt), Some(kept)) = (cited, attempt, &kept) {
+        defects.extend(same_report(attempt, kept, report));
+    }
+    defects
+}
+
+/// Whether `path` names a run's client test report, `runs/<run>/client-view/client-tests.json`.
+fn report_file(path: &str) -> bool {
+    path.strip_prefix("runs/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(run, rest)| {
+            !run.is_empty() && run != ".." && run != "." && rest == crate::run::CLIENT_REPORT
+        })
 }
 
 /// A scenario that passed shows the official implementation serves what it tests, so it is

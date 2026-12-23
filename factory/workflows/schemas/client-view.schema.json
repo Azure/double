@@ -48,7 +48,7 @@
           },
           "outcome": { "$ref": "common.schema.json#/$defs/outcome" },
           "artifact": {
-            "description": "The output the released client's run wrote, a file in the run's client-view folder, runs/<run>/client-view/, that the client test's attempt wrote.",
+            "description": "The output the released client's run wrote. From contract 31, the report run-client-tests kept, runs/<run>/client-view/client-tests.json in the client test's run; before, a file in the run's client-view folder, runs/<run>/client-view/, that the client test's attempt wrote.",
             "$ref": "common.schema.json#/$defs/artifact"
           }
         }

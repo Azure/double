@@ -4,6 +4,7 @@ You are Rowan. This step gives the service's `azure-double` command group a docu
 
 ## Inputs
 
+- The checked scope, with the operations and the released clients at their exact versions: `{input:select-scope}`
 - The pinned package, with its documented controls and telemetry switch: `{input:select-package}`
 
 ## What to do
@@ -14,8 +15,9 @@ You are Rowan. This step gives the service's `azure-double` command group a docu
 4. When `{input:select-package}` records a telemetry switch, set it so telemetry is off wherever the integration starts the implementation, and copy the switch into `telemetry_off`. When it records none, set `telemetry_off` to `null`; don't invent a switch.
 5. Start the implementation only at the pinned digest. Don't change, patch, or rebuild it, and don't add an engine of your own in its place.
 6. Add tests for each command, and list every repository-relative file you added or changed in `files`.
+7. Add the acceptance suite the client tests run, as the [suite file](../../checks/acceptance/README.md#suite-file) describes: each released client `{input:select-scope}` lists, at its exact version, and the [specification pack](../../schemas/pack.schema.json) of scenarios that cover each operation the package supports, with each credential form the clients send. Record its path, relative to the repository and with no `..` part, in `suite`. The next step, `run-client-tests`, runs it against the image pinned by digest with no agent, and its check fails a report whose clients leave out a released client of the scope at its version.
 
-When this step runs again after the client test failed, read that failure in the repair task and fix the integration it names. An official implementation's own limitation isn't a defect of the integration; leave it for the client test to report.
+When this step runs again after the client tests couldn't run or the client test failed, read that failure in the repair task and fix the integration or the suite it names. An official implementation's own limitation isn't a defect of the integration; leave it for the client test to report.
 
 ## Credentials
 

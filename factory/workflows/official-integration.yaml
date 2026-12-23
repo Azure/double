@@ -1,6 +1,6 @@
 # Integrates an official emulator or local runtime: docs/factory/workflows/official-integration.md.
 # The runner resolves programs on PATH from the service worktree root. `prompts` is the
-# factory/checks/prompts binary.
+# factory/checks/prompts binary, and `run-client-tests` runs the `acceptance` check through it.
 # Each agent step's prompt is factory/prompts/official-integration/<step id>.md.
 #
 # Inputs: `select-scope` is the service build's checked scope (schemas/scope.schema.json), with
@@ -15,7 +15,7 @@
 # clears it.
 name: official-integration
 inputs: [select-scope, target-base, versions, package-decisions, test-decisions]
-required_checks: [package, controls, acceptance, coverage]
+required_checks: [package, controls, client-run, acceptance, coverage]
 start: select-package
 steps:
   # 1. Select the package: pin it by digest, and check its installation terms, the scope
@@ -26,7 +26,7 @@ steps:
     agent: Linden
     inputs: [select-scope, package-decisions]
     output_schema: schemas/package.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, select-package, --output, "{output}", --contract, "22", --input, select-scope, "{input:select-scope}", --input, package-decisions, "{input:package-decisions}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, select-package, --output, "{output}", --contract, "31", --input, select-scope, "{input:select-scope}", --input, package-decisions, "{input:package-decisions}"]
     checks: [package]
     transitions:
       success: expose-controls
@@ -40,28 +40,47 @@ steps:
 
   # 2. Expose its controls: each command of the service's command group calls a documented
   # control. Each control left out has its reason, and telemetry is off where a switch exists.
-  # The attempt limit here bounds the repair loop from step 3.
+  # The controls name the acceptance suite the client tests run. The attempt limit here bounds
+  # the repair loops from steps 3 and 4.
   - id: expose-controls
     kind: agent
     agent: Rowan
-    inputs: [select-package]
+    inputs: [select-scope, select-package]
     output_schema: schemas/controls.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, expose-controls, --output, "{output}", --contract, "22", --input, select-package, "{input:select-package}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, expose-controls, --output, "{output}", --contract, "31", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}"]
     checks: [controls]
-    transitions: { success: test-client-view, failure: expose-controls }
+    transitions: { success: run-client-tests, failure: expose-controls }
     limits: { attempts: 3, minutes: 120, spending: 15 }
     after_interruption: { mode: rerun }
 
-  # 3. Test what the client sees: start the pinned implementation offline, run every command
-  # and the required scenarios with released clients. A broken integration returns to step 2
-  # for repair. A required limitation of the official implementation holds the run until
-  # `test-decisions` decides it.
+  # 3. Run the client tests, with no agent: the `acceptance` check runs the suite's released
+  # clients against the pinned image by digest, offline, with its control run, and the command
+  # keeps the report at runs/<run>/client-view/client-tests.json and prints it. Exit 0 passes
+  # whether or not the scenarios passed; the report is the evidence step 4 classifies. Its check
+  # holds the report to the pinned image and the scope's released clients. When the
+  # clients can't run, such as with no container engine or no local image, the command exits 2
+  # and the step fails, returning to step 2.
+  - id: run-client-tests
+    kind: command
+    command: [prompts, --run-client-tests, --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --contract, "31"]
+    inputs: [select-scope, select-package, expose-controls]
+    output_schema: schemas/client-tests.schema.json
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, run-client-tests, --output, "{output}", --contract, "31", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}"]
+    checks: [client-run]
+    transitions: { success: test-client-view, failure: expose-controls }
+    limits: { attempts: 3, minutes: 90, spending: 0 }
+    after_interruption: { mode: rerun }
+
+  # 4. Test what the client sees: run every command against the started implementation, and
+  # classify each required scenario from the report step 3 kept, which each scenario cites. A
+  # broken integration returns to step 2 for repair. A required limitation of the official
+  # implementation holds the run until `test-decisions` decides it.
   - id: test-client-view
     kind: agent
     agent: Ellis
-    inputs: [select-scope, select-package, expose-controls, test-decisions]
+    inputs: [select-scope, select-package, expose-controls, run-client-tests, test-decisions]
     output_schema: schemas/client-view.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, test-client-view, --output, "{output}", --contract, "22", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, test-decisions, "{input:test-decisions}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, test-client-view, --output, "{output}", --contract, "31", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, run-client-tests, "{input:run-client-tests}", --input, test-decisions, "{input:test-decisions}"]
     checks: [acceptance]
     transitions:
       success: return-result
@@ -73,7 +92,7 @@ steps:
     limits: { attempts: 3, minutes: 120, spending: 15 }
     after_interruption: { mode: rerun }
 
-  # 4. Return to the service build: the command group, tests, documentation, and coverage for
+  # 5. Return to the service build: the command group, tests, documentation, and coverage for
   # the tested version. A required behavior the official implementation lacks makes the result
   # a gap; it never authorizes building a replacement.
   - id: return-result
@@ -81,7 +100,7 @@ steps:
     agent: Sage
     inputs: [select-scope, select-package, expose-controls, test-client-view, target-base, versions]
     output_schema: schemas/official-result.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, return-result, --output, "{output}", --contract, "22", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, test-client-view, "{input:test-client-view}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, return-result, --output, "{output}", --contract, "31", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, test-client-view, "{input:test-client-view}"]
     checks: [coverage]
     transitions: { success: complete, failure: return-result }
     limits: { attempts: 2, minutes: 60, spending: 5 }

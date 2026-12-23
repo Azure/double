@@ -190,6 +190,21 @@
 //!   `client-file-stale`. When select-package pins a container image, expose-controls and
 //!   test-client-view fail `commands-empty` for an empty `commands`.
 //!
+//!   From contract 31, expose-controls names the acceptance `suite`, and the runner-owned
+//!   `run-client-tests` step runs the clients with `--run-client-tests`. Its check fails
+//!   `product-mismatch` for a report whose `product` isn't the pinned image by digest,
+//!   `client-run-missing` for a report with no run ID or no scenario a client runner reported,
+//!   `client-untested` for a released client of the scope, at its version, that the suite's
+//!   clients don't include, and, in a run, `client-report-missing` or `client-report-changed`
+//!   when the report kept at `runs/<run>/client-view/client-tests.json` is gone or differs from
+//!   the output.
+//!   test-client-view reads `--input run-client-tests FILE`, failing `input-missing` without it:
+//!   each scenario cites that kept report as its `artifact`, failing `client-report-uncited`,
+//!   the kept report still equals the input, failing `client-report-missing` or
+//!   `client-report-changed`, and each scenario's outcome is the report's, failing
+//!   `client-outcome-mismatch`, or `client-scenario-unreported` for a scenario the report lacks
+//!   or marks missing. A run on contract 30 or earlier keeps the per-file rule above.
+//!
 //!   An input named `use-case` is the run's use case as markdown text, an input named `service` is
 //!   the build request as text, and an input named `target-base` is text whose first line names
 //!   the commit the build starts from; every other input is
@@ -374,8 +389,9 @@ pub(crate) const ROUTING: u8 = 22;
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
 /// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
 /// check build the package and run its tests itself, contract 28 routes a scope client that
-/// sends no requests from discovery back to scope, and contract 38 fails a build that reads
-/// the process environment or holds a credential constant.
+/// sends no requests from discovery back to scope, contract 31 runs the official integration's
+/// client tests in a runner step whose report the client test classifies, and contract 38 fails a
+/// build that reads the process environment or holds a credential constant.
 const CURRENT: u8 = credentials::FROM;
 
 /// The steps that route back to select-scope and discover-behavior with questions.

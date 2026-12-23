@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Client test report for an official implementation",
+  "description": "The acceptance report `prompts --run-client-tests` prints and keeps at runs/<run>/client-view/client-tests.json: the suite's released clients run against the pinned image by digest, with the control run. This schema names the fields the workflow reads.",
+  "type": "object",
+  "required": ["product", "run", "clients", "scenarios", "accepted", "reasons"],
+  "properties": {
+    "product": {
+      "description": "The image the clients ran against, as the package selection pinned it: its location without a tag, and its digest.",
+      "type": "string",
+      "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$"
+    },
+    "run": {
+      "description": "The acceptance run's ID.",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "clients": { "$ref": "acceptance.schema.json#/properties/clients" },
+    "scenarios": {
+      "description": "Each scenario of the suite with its outcome, and the runner that reported it when a client ran it.",
+      "$ref": "acceptance.schema.json#/properties/scenarios"
+    },
+    "control": { "$ref": "acceptance.schema.json#/properties/control" },
+    "accepted": { "type": "boolean" },
+    "reasons": { "type": "array", "items": { "type": "string" } }
+  }
+}
