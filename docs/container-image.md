@@ -113,17 +113,23 @@ The response body includes the provider roster:
   "capabilities": ["directory check"],
   "portal": {"address": "http://127.0.0.1:7400/", "status": "running"},
   "providers": {
-    "integrations": [],
+    "integrations": [
+      {"consumer": "devops", "handle": "directory.store", "present": true, "provider": "directory"},
+      {"consumer": "devops", "handle": "authority.app-token-issuer", "present": true, "provider": "authority"}
+    ],
     "notStarted": [],
     "running": [
       {"name": "clock", "reason": "core", "summary": "The instance's one service clock."},
-      {"name": "arm", "reason": "asked", "summary": "Azure Resource Manager cloud metadata."},
-      {"name": "devops", "reason": "asked", "summary": "The Azure DevOps emulator."},
+      {"name": "app-configuration", "reason": "asked", "summary": "The Azure App Configuration emulator."},
       {"name": "directory", "reason": "asked", "summary": "The tenant store, and the tenant management operations."},
+      {"name": "arm", "reason": "asked", "summary": "Azure Resource Manager cloud metadata, subscription reads, the tenant list and resource groups."},
       {"name": "authority", "reason": "asked", "summary": "The Microsoft Entra sign-in authority."},
+      {"name": "devops", "reason": "asked", "summary": "The Azure DevOps emulator."},
       {"name": "key-vault", "reason": "asked", "summary": "Azure Key Vault secrets."},
       {"name": "mail", "reason": "asked", "summary": "The fake mail system."},
+      {"name": "managed-identity", "reason": "asked", "summary": "Managed identities for Azure resources."},
       {"name": "monitor", "reason": "asked", "summary": "The request view and the Activity Log."},
+      {"name": "storage", "reason": "asked", "summary": "The Azure Storage emulator, starting with Blob Storage."},
       {"name": "graph", "reason": "asked", "summary": "Microsoft Graph v1.0 reads."},
       {"name": "faults", "reason": "core", "summary": "The instance's fault rules."}
     ]

@@ -1,17 +1,31 @@
 use azure_double_ambient::Randomness;
+use azure_double_directory::DIRECTORY;
+use azure_double_entra::APP_TOKEN_ISSUER;
 use azure_double_provider::Host;
 use azure_double_provider::registry::{Built, CLOCK, Declaration};
 
 use crate::DevOps;
 
 /// Declares the DevOps listener, portal context route, and management operations.
+///
+/// When the authority runs, the REST routes also accept a Microsoft Entra access token for Azure
+/// DevOps from one of its tenants. The tenant store alone runs for other services too, so the
+/// handle the authority offers is what says it can issue one.
 #[must_use]
 pub fn declaration() -> Declaration {
     Declaration::new("devops", "The Azure DevOps emulator.", |handles| {
         let clock = handles.require(&CLOCK)?;
-        Ok(Built::new().provider(Box::new(DevOps::with_clock(Randomness::new(), clock))))
+        let mut devops = DevOps::with_clock(Randomness::new(), clock);
+        if let (Some(directory), Some(_)) =
+            (handles.get(&DIRECTORY), handles.get(&APP_TOKEN_ISSUER))
+        {
+            devops = devops.with_directory(directory);
+        }
+        Ok(Built::new().provider(Box::new(devops)))
     })
     .needs(&CLOCK)
+    .integrates(&DIRECTORY)
+    .integrates(&APP_TOKEN_ISSUER)
     .hosts(&[Host::DevOps, Host::Portal])
     .management(&["devops"])
 }
