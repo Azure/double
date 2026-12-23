@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 
 use args::Args;
 use engine::{Run, podman};
-use factory_build_image::Cargo;
+use factory_build_image::{Cargo, EngineAdmission};
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
@@ -84,6 +84,7 @@ fn check() -> Result<bool, String> {
     {
         return refused_setup(&args, &suite, plan, &refused);
     }
+    let admission = EngineAdmission::acquire()?;
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
@@ -95,7 +96,7 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept, args.disable_selinux_labels)?;
+        let (cargo, build) = build_image(kept, args.disable_selinux_labels, &admission)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
@@ -230,9 +231,14 @@ fn accepted(args: &Args, suite: &suite::Suite, cargo: &Cargo) -> Result<Outcome,
 fn build_image(
     kept: Option<&Path>,
     disable_selinux_labels: bool,
+    admission: &EngineAdmission,
 ) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) =
-        factory_build_image::build_image(Path::new("."), kept, disable_selinux_labels)?;
+    let (cargo, build) = factory_build_image::build_image_admitted(
+        Path::new("."),
+        kept,
+        disable_selinux_labels,
+        admission,
+    )?;
     show(&cargo, &build);
     Ok((cargo, build))
 }

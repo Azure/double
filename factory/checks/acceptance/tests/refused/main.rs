@@ -31,8 +31,17 @@ const PINNED: &str = "localhost/acceptance-check-tools@sha256:000000000000000000
 const DECLARED: &str = "addresses = [\"169.254.169.254/32\", \"169.254.170.2\"]";
 /// The variable in which the operator approves the tools image for address setup.
 const APPROVED: &str = "ACCEPTANCE_TOOLS_IMAGE";
+const ADMISSION: &str = "DOUBLE_FACTORY_ENGINE_ADMISSION";
 
 const TESTS: &[harness::Test] = &[
+    (
+        "admission_refusal_prevents_engine_use",
+        admission_refusal_prevents_engine_use,
+    ),
+    (
+        "admission_is_released_after_a_failed_check",
+        admission_is_released_after_a_failed_check,
+    ),
     (
         "a_rootful_engine_is_refused_before_any_run_starts",
         a_rootful_engine_is_refused_before_any_run_starts,
@@ -56,15 +65,43 @@ const TESTS: &[harness::Test] = &[
     reason = "the test harness owns its environment, arguments, and scratch directories"
 )]
 fn main() -> ExitCode {
-    if env::current_exe()
+    match env::current_exe()
         .expect("the test binary has a path")
         .file_stem()
-        .is_some_and(|stem| stem == "podman")
+        .and_then(OsStr::to_str)
     {
-        return podman();
+        Some("podman") => return podman(),
+        Some("admission") => return admission(),
+        _ => {}
     }
     let args: Vec<String> = env::args().skip(1).collect();
     harness::main(TESTS, &args)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test stand-in reads its command and log location"
+)]
+fn admission() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let calls = env::var_os("PODMAN_CALLS").expect("the test names the calls file");
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(calls)
+        .expect("open the calls file");
+    writeln!(file, "{}", args.join(" ")).expect("record the admission call");
+    match args.as_slice() {
+        [verb] if verb == "acquire" && env::var_os("REFUSE_SLOT").is_none() => {
+            writeln!(io::stdout().lock(), "slot-1").expect("write the lease");
+            ExitCode::SUCCESS
+        }
+        [verb, lease] if verb == "release" && lease == "slot-1" => ExitCode::SUCCESS,
+        _ => {
+            writeln!(io::stderr().lock(), "engine busy").expect("write the refusal");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// The stand-in `podman`: records its arguments, answers `info` with `PODMAN_ROOTLESS`, and
@@ -151,10 +188,6 @@ impl Folder {
 
     /// Runs the check on `suite` with the stand-in first on `PATH`, answering `rootless`, with
     /// `approved` as the operator's approved tools image and `extra` after the other arguments.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test harness owns its environment, arguments, and scratch directories"
-    )]
     fn invoke(
         &self,
         suite: &Path,
@@ -162,6 +195,22 @@ impl Folder {
         approved: Option<&str>,
         extra: &[&OsStr],
     ) -> Output {
+        self.command(suite, rootless, approved, extra)
+            .output()
+            .expect("start the acceptance check")
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test harness owns its environment"
+    )]
+    fn command(
+        &self,
+        suite: &Path,
+        rootless: &str,
+        approved: Option<&str>,
+        extra: &[&OsStr],
+    ) -> Command {
         let _ = fs::remove_file(self.calls());
         let _ = fs::remove_file(self.report());
         let path = env::var_os("PATH").unwrap_or_default();
@@ -178,11 +227,12 @@ impl Folder {
             .env("PATH", path)
             .env("PODMAN_CALLS", self.calls())
             .env("PODMAN_ROOTLESS", rootless)
+            .env_remove(ADMISSION)
             .env_remove(APPROVED);
         if let Some(approved) = approved {
             command.env(APPROVED, approved);
         }
-        command.output().expect("start the acceptance check")
+        command
     }
 
     /// Writes a replay plan whose setup assigns nothing and whose one demonstration prints a
@@ -211,6 +261,51 @@ impl Folder {
         let recorded = fs::read_to_string(self.calls()).unwrap_or_default();
         assert_eq!(recorded, calls, "{case}: the check's calls to Podman");
     }
+}
+
+fn with_admission(name: &str, refuse: bool) -> (Folder, Output) {
+    let folder = Folder::new(name);
+    let suite = folder.suite(&[(
+        &format!("tools = \"{TOOLS}\""),
+        &format!("tools = \"{PINNED}\""),
+    )]);
+    let hook = folder
+        .bin
+        .join(format!("admission{}", env::consts::EXE_SUFFIX));
+    fs::hard_link(
+        folder
+            .bin
+            .join(format!("podman{}", env::consts::EXE_SUFFIX)),
+        &hook,
+    )
+    .expect("link the admission stand-in");
+    let plan = folder.plan();
+    let mut command = folder.command(
+        &suite,
+        "false",
+        Some(PINNED),
+        &[OsStr::new("--replay"), plan.as_os_str()],
+    );
+    command.env(ADMISSION, hook).env_remove("REFUSE_SLOT");
+    if refuse {
+        command.env("REFUSE_SLOT", "1");
+    }
+    let output = command.output().expect("start the acceptance check");
+    (folder, output)
+}
+
+fn admission_refusal_prevents_engine_use() {
+    let (folder, output) = with_admission("admission-refusal", true);
+    folder.refused(&output, "engine admission", "acquire\n", "refused lease");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("engine busy"));
+}
+
+fn admission_is_released_after_a_failed_check() {
+    let (folder, output) = with_admission("admission-release", false);
+    assert_eq!(output.status.code(), Some(2));
+    let calls = fs::read_to_string(folder.calls()).expect("read the calls");
+    assert!(calls.starts_with("acquire\ninfo "), "{calls}");
+    assert!(calls.ends_with("\nrelease slot-1\n"), "{calls}");
 }
 
 impl Drop for Folder {

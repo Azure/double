@@ -54,8 +54,11 @@
 //! own. A check that finds a running container with the volume mounted fails, because two checks at
 //! different commits would run each other's test programs.
 
+mod admission;
 #[path = "../../../xtask/src/run/ownership.rs"]
 mod ownership;
+
+pub use admission::EngineAdmission;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -232,6 +235,7 @@ pub struct Build {
     /// Whether the check's commands mount the scope's build cache volume, which another check of
     /// the scope can write, so a result they give can depend on that check.
     shared: bool,
+    admission: Option<EngineAdmission>,
 }
 
 /// The name of the run `id`'s cargo container `n`.
@@ -393,6 +397,7 @@ impl Drop for Build {
             };
             self.note(&line);
         }
+        drop(self.admission.take());
     }
 }
 
@@ -644,16 +649,29 @@ struct Worktree {
 /// # Errors
 ///
 /// What the machine lacks, or why provisioning or an engine command failed.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tooling reads its configuration from its own command line and environment; a Unix \
-              socket path must stay short, so the engine service's socket lives in the system's \
-              temporary directory, as the CI job's does"
-)]
 pub fn build_image(
     dir: &Path,
     kept: Option<&Path>,
     disable_selinux_labels: bool,
+) -> Result<(Cargo, Build), String> {
+    let admission = EngineAdmission::acquire()?;
+    build_image_admitted(dir, kept, disable_selinux_labels, &admission)
+}
+
+/// Provisions a build image inside a check that has already acquired its engine slot.
+///
+/// # Errors
+///
+/// Returns an error when the build image cannot be provisioned.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tooling reads operator configuration from the environment and owns its scratch folders"
+)]
+pub fn build_image_admitted(
+    dir: &Path,
+    kept: Option<&Path>,
+    disable_selinux_labels: bool,
+    admission: &EngineAdmission,
 ) -> Result<(Cargo, Build), String> {
     let cwd = dir
         .canonicalize()
@@ -690,6 +708,7 @@ pub fn build_image(
     let mut build = Build::default();
     build.id = id;
     build.scope = scope(env::var(SCOPE).ok().filter(|name| !name.is_empty()))?;
+    build.admission = Some(admission.clone());
     let scratch = env::temp_dir().join(format!("double-acceptance-{}", build.id));
     private_dir(&scratch)?;
     build.scratch = Some(scratch.clone());
