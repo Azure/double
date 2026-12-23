@@ -177,7 +177,7 @@ impl DevOps {
                 _ => self.scenarios.list(call),
             },
             "devops.pullRequests.byProject" => self.project_pull_requests(call),
-            route if PULL_REQUEST_ROUTES.contains(&route) => self.scenarios.handle(call),
+            route if PULL_REQUEST_ROUTES.contains(&route) => self.scenarios.handle(&self.git, call),
             _ => error(
                 StatusCode::NOT_IMPLEMENTED,
                 "UnsupportedOperation",
@@ -188,8 +188,9 @@ impl DevOps {
 }
 
 /// The routes that read or change one stored pull request.
-const PULL_REQUEST_ROUTES: [&str; 21] = [
+const PULL_REQUEST_ROUTES: [&str; 22] = [
     "devops.pullRequest.get",
+    "devops.pullRequest.update",
     "devops.statuses.list",
     "devops.statuses.create",
     "devops.statuses.update",
@@ -233,8 +234,13 @@ fn extension_asset_routes() -> [(&'static str, Method, &'static str); 3] {
     ]
 }
 
-/// The routes that write a pull request's statuses, and read or write its labels.
-const PULL_REQUEST_EVIDENCE: [(&str, Method, &str); 5] = [
+/// The routes that update a pull request, write its statuses, and read or write its labels.
+const PULL_REQUEST_UPDATES: [(&str, Method, &str); 6] = [
+    (
+        "devops.pullRequest.update",
+        Method::PATCH,
+        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}",
+    ),
     (
         "devops.statuses.create",
         Method::POST,
@@ -343,7 +349,7 @@ impl Provider for DevOps {
         ]
         .into_iter()
         .chain(extension_asset_routes())
-        .chain(PULL_REQUEST_EVIDENCE)
+        .chain(PULL_REQUEST_UPDATES)
         .map(|(id, method, path)| Route {
             id,
             method,
@@ -430,12 +436,196 @@ impl Provider for DevOps {
 
 #[cfg(test)]
 mod tests {
-    use azure_double_ambient::Randomness;
-    use azure_double_provider::http::StatusCode;
-    use azure_double_provider::{Manage, Origins, Provider};
-    use serde_json::Map;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    use super::DevOps;
+    use azure_double_ambient::{Randomness, ServiceClock};
+    use azure_double_provider::http::{self, Method, StatusCode};
+    use azure_double_provider::{
+        Bytes, Call, Gate, Host, Manage, Origins, Provider, Request, Response,
+    };
+    use serde_json::{Map, Value, json};
+
+    use super::{DevOps, scenarios::Scenarios};
+
+    type Hook = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// The pull request store's yield point: runs the armed request once, at the first point
+    /// reached.
+    fn interleave() {
+        if let Some(then) = HOOK.with(|hook| hook.borrow_mut().take()) {
+            then();
+        }
+    }
+
+    /// Runs `then` at the next yield point of the pull request store.
+    fn arm(then: impl FnOnce() + 'static) {
+        HOOK.with(|hook| *hook.borrow_mut() = Some(Box::new(then)));
+    }
+
+    const PROJECT: [(&str, &str); 1] = [("organization", "contoso")];
+
+    /// Sends one request to the provider and returns the status and the JSON body.
+    fn send(
+        provider: &DevOps,
+        route: &'static str,
+        method: Method,
+        params: &[(&'static str, &str)],
+        body: &Value,
+    ) -> (StatusCode, Value) {
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .collect();
+        let request: Request = http::Request::builder()
+            .method(method)
+            .uri("/?api-version=7.1")
+            .header("authorization", "Bearer azure-double-local")
+            .body(Bytes::from(body.to_string()))
+            .expect("the request is valid");
+        let origins = Origins::new(vec![(Host::DevOps, "http://devops.test/".to_owned())]);
+        let gate = Gate::standard();
+        let response: Response =
+            provider.handle(&Call::new(route, &params, &request, &origins, &gate));
+        let body = serde_json::from_slice(response.body()).unwrap_or(Value::Null);
+        (response.status(), body)
+    }
+
+    /// A project with a repository whose `topic` branch is at the head of `main`, and an active
+    /// pull request from one to the other. Returns the parameters of the pull request's routes.
+    fn pull_request(provider: &DevOps) -> Vec<(&'static str, String)> {
+        let project = json!({"name": "demo", "capabilities": {
+            "versioncontrol": {"sourceControlType": "Git"},
+            "processTemplate": {"templateTypeId": "6b724908-ef14-45cf-84f8-768b5384da45"},
+        }});
+        let (status, created) = send(
+            provider,
+            "devops.projects.create",
+            Method::POST,
+            &PROJECT,
+            &project,
+        );
+        assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+        let (_status, projects) = send(
+            provider,
+            "devops.projects.list",
+            Method::GET,
+            &PROJECT,
+            &Value::Null,
+        );
+        let project = projects["value"][0]["id"]
+            .as_str()
+            .expect("a project")
+            .to_owned();
+        let mut params = vec![("organization", "contoso"), ("projectId", project.as_str())];
+        let (_status, repository) = send(
+            provider,
+            "devops.repositories.create",
+            Method::POST,
+            &params,
+            &json!({"name": "repo"}),
+        );
+        let repository = repository["id"].as_str().expect("a repository").to_owned();
+        params.push(("repositoryId", repository.as_str()));
+        let zero = "0".repeat(40);
+        let (_status, push) = send(
+            provider,
+            "devops.pushes.create",
+            Method::POST,
+            &params,
+            &json!({
+                "refUpdates": [{"name": "refs/heads/main", "oldObjectId": zero}],
+                "commits": [{"comment": "First", "changes": [{"changeType": "add",
+                    "item": {"path": "/a.txt"},
+                    "newContent": {"content": "a", "contentType": "rawtext"}}]}],
+            }),
+        );
+        let head = push["commits"][0]["commitId"].clone();
+        send(
+            provider,
+            "devops.refs.update",
+            Method::POST,
+            &params,
+            &json!([{"name": "refs/heads/topic", "oldObjectId": zero, "newObjectId": head}]),
+        );
+        let (status, created) = send(
+            provider,
+            "devops.pullRequests.create",
+            Method::POST,
+            &params,
+            &json!({"title": "Topic", "sourceRefName": "refs/heads/topic",
+                "targetRefName": "refs/heads/main"}),
+        );
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let number = created["pullRequestId"].to_string();
+        params.push(("pullRequestId", number.as_str()));
+        params
+            .into_iter()
+            .map(|(name, value)| (name, value.to_owned()))
+            .collect()
+    }
+
+    /// An abandon that lands between a completion's read and its write wins: the completion is
+    /// refused, and the source branch it would have deleted stays.
+    #[test]
+    fn a_completion_that_an_abandon_overtakes_keeps_the_source_branch() {
+        let mut provider = DevOps::new(Randomness::from_seed(1));
+        provider.scenarios = Scenarios::with_yield_point(ServiceClock::new(), interleave);
+        let provider = Rc::new(provider);
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let abandoned = Rc::new(RefCell::new(None));
+        let (during, result) = (Rc::clone(&provider), Rc::clone(&abandoned));
+        let owned: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .collect();
+        arm(move || {
+            let params: Vec<_> = owned
+                .iter()
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            *result.borrow_mut() = Some(send(
+                &during,
+                "devops.pullRequest.update",
+                Method::PATCH,
+                &params,
+                &json!({"status": "abandoned"}),
+            ));
+        });
+        let (status, body) = send(
+            &provider,
+            "devops.pullRequest.update",
+            Method::PATCH,
+            &params,
+            &json!({"status": "completed", "completionOptions": {"deleteSourceBranch": true}}),
+        );
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        let (status, body) = abandoned.borrow_mut().take().expect("the abandon ran");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_status, refs) = send(
+            &provider,
+            "devops.refs.list",
+            Method::GET,
+            &params[..3],
+            &Value::Null,
+        );
+        assert!(
+            refs["value"]
+                .as_array()
+                .expect("refs")
+                .iter()
+                .any(|branch| branch["name"] == "refs/heads/topic"),
+            "{refs}"
+        );
+    }
 
     #[test]
     fn unknown_management_operation_does_not_dispatch_to_import() {
