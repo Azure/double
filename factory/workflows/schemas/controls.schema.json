@@ -19,6 +19,19 @@
       "description": "The acceptance suite, a path relative to the repository with no `..` part, whose released clients and required scenarios the run-client-tests step runs against the pinned image with `prompts --run-client-tests`. Required from contract 31. From contract 32, the expose-controls check reads it with the acceptance check's suite parser and the specification pack it cites with the pack validator.",
       "$ref": "common.schema.json#/$defs/text"
     },
+    "unserved": {
+      "description": "From contract 33, each released client of the scope whose every operation select-package marks unsupported, exactly as select-scope lists it, with the scope operations it sends. The run-client-tests check needs no scenario such a client ran; the double serves those operations.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["client", "operations"],
+        "properties": {
+          "client": { "$ref": "common.schema.json#/$defs/client" },
+          "operations": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/text" } }
+        }
+      }
+    },
     "commands": {
       "description": "Each command in the group with the documented control it calls, exactly as select-package lists the control.",
       "type": "array",

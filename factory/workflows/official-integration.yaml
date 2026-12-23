@@ -26,7 +26,7 @@ steps:
     agent: Linden
     inputs: [select-scope, package-decisions]
     output_schema: schemas/package.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, select-package, --output, "{output}", --contract, "32", --input, select-scope, "{input:select-scope}", --input, package-decisions, "{input:package-decisions}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, select-package, --output, "{output}", --contract, "33", --input, select-scope, "{input:select-scope}", --input, package-decisions, "{input:package-decisions}"]
     checks: [package]
     transitions:
       success: expose-controls
@@ -47,7 +47,7 @@ steps:
     agent: Rowan
     inputs: [select-scope, select-package]
     output_schema: schemas/controls.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, expose-controls, --output, "{output}", --contract, "32", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, expose-controls, --output, "{output}", --contract, "33", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}"]
     checks: [controls]
     transitions: { success: run-client-tests, failure: expose-controls }
     limits: { attempts: 3, minutes: 120, spending: 15 }
@@ -62,10 +62,10 @@ steps:
   # and the step fails, returning to step 2.
   - id: run-client-tests
     kind: command
-    command: [prompts, --run-client-tests, --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --contract, "32"]
+    command: [prompts, --run-client-tests, --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --contract, "33"]
     inputs: [select-scope, select-package, expose-controls]
     output_schema: schemas/client-tests.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, run-client-tests, --output, "{output}", --contract, "32", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, run-client-tests, --output, "{output}", --contract, "33", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}"]
     checks: [client-run]
     transitions: { success: test-client-view, failure: expose-controls }
     limits: { attempts: 3, minutes: 90, spending: 0 }
@@ -80,7 +80,7 @@ steps:
     agent: Ellis
     inputs: [select-scope, select-package, expose-controls, run-client-tests, test-decisions]
     output_schema: schemas/client-view.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, test-client-view, --output, "{output}", --contract, "32", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, run-client-tests, "{input:run-client-tests}", --input, test-decisions, "{input:test-decisions}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, test-client-view, --output, "{output}", --contract, "33", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, run-client-tests, "{input:run-client-tests}", --input, test-decisions, "{input:test-decisions}"]
     checks: [acceptance]
     transitions:
       success: return-result
@@ -100,7 +100,7 @@ steps:
     agent: Sage
     inputs: [select-scope, select-package, expose-controls, test-client-view, target-base, versions]
     output_schema: schemas/official-result.schema.json
-    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, return-result, --output, "{output}", --contract, "32", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, test-client-view, "{input:test-client-view}"]
+    validation: [prompts, --workflow, factory/workflows/official-integration.yaml, --step, return-result, --output, "{output}", --contract, "33", --input, select-scope, "{input:select-scope}", --input, select-package, "{input:select-package}", --input, expose-controls, "{input:expose-controls}", --input, test-client-view, "{input:test-client-view}"]
     checks: [coverage]
     transitions: { success: complete, failure: return-result }
     limits: { attempts: 2, minutes: 60, spending: 5 }

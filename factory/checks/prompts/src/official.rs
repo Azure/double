@@ -34,6 +34,11 @@ pub(crate) const CLIENT_RUN: u8 = 31;
 /// specification pack that suite cites, with the parsers the client tests run.
 pub(crate) const SUITE_CHECKED: u8 = 32;
 
+/// The step contract from which expose-controls lists in `unserved` each scope client whose
+/// operations select-package marks all unsupported, and run-client-tests needs no scenario that
+/// client ran.
+pub(crate) const UNSERVED: u8 = 33;
+
 /// A Microsoft page that states a limitation of an official implementation.
 const LEARN: &str = "https://learn.microsoft.com/";
 
@@ -65,9 +70,19 @@ pub(crate) fn check<'v>(
             if contract >= SUITE_CHECKED {
                 defects.extend(suite_checked(text(output, "suite")).err());
             }
+            if contract >= UNSERVED {
+                defects.extend(unserved(output, scope, package).1);
+            }
             defects
         }
-        "run-client-tests" => client_tests(output, scope, package, attempt),
+        "run-client-tests" => {
+            let exempt = if contract >= UNSERVED {
+                unserved(controls, scope, package).0
+            } else {
+                BTreeSet::new()
+            };
+            client_tests(output, scope, package, &exempt, attempt)
+        }
         "test-client-view" => {
             let decisions = input("test-decisions").unwrap_or(&none);
             let mut defects = decisions_input("test-decisions", decisions, workflow, contract)?;
@@ -377,6 +392,50 @@ fn suite_checked(suite: &str) -> Result<(), Defect> {
         .map_err(|why| defect("pack-invalid", format!("{shown}: {why}")))
 }
 
+/// The scope clients `controls` lists in `unserved`, by package and version, whose operations are
+/// all scope operations select-package marks unsupported, and a defect for each entry that isn't:
+/// a client the scope doesn't pin, or an operation that isn't the scope's or that the package
+/// serves. The scope maps no client to the operations it sends, so the entry names them, and only
+/// a client the package serves none of them for is left without a scenario it ran.
+fn unserved<'v>(
+    controls: &'v Value,
+    scope: &Value,
+    package: &Value,
+) -> (BTreeSet<(&'v str, &'v str)>, Vec<Defect>) {
+    let unsupported = package_unsupported(package);
+    let operations = names(scope, "operations", "name");
+    let mut listed = BTreeSet::new();
+    let mut defects = Vec::new();
+    for entry in items(controls, "unserved") {
+        let client = &entry["client"];
+        let pinned = (text(client, "package"), text(client, "version"));
+        let shown = format!("{} {}", pinned.0, pinned.1);
+        let mut valid = items(scope, "clients").contains(client);
+        if !valid {
+            defects.push(defect(
+                "unserved-invalid",
+                format!("{shown}: isn't a released client of the scope"),
+            ));
+        }
+        for operation in entry["operations"].as_array().into_iter().flatten() {
+            let name = operation.as_str().unwrap_or_default();
+            let why = if !operations.contains(name) {
+                "isn't an operation of the scope"
+            } else if !unsupported.contains(name) {
+                "select-package marks it supported, so the client needs a scenario it ran"
+            } else {
+                continue;
+            };
+            valid = false;
+            defects.push(defect("unserved-invalid", format!("{shown}: {name}: {why}")));
+        }
+        if valid {
+            listed.insert(pinned);
+        }
+    }
+    (listed, defects)
+}
+
 /// The operations select-package marks unsupported. The official implementation doesn't serve
 /// them, whatever the outcome, so the client test lists each as a limitation and the returned
 /// result lists each in `unsupported`, where the service build's double takes it over under
@@ -552,11 +611,14 @@ fn client_runs(output: &Value, attempt: &Attempt) -> Vec<Defect> {
 /// scenario in a run with an ID, each released client the scope pins ran at least one
 /// scenario at its version, as the scenario's `runner` observed it, and, in a run, it is the
 /// report the command kept in the run's `client-view` folder, which test-client-view cites.
-/// The suite's declared `clients` aren't evidence that a scenario ran with them.
+/// The suite's declared `clients` aren't evidence that a scenario ran with them. A client in
+/// `unserved`, whose operations the package serves none of, needs no scenario: the double
+/// serves it.
 fn client_tests(
     output: &Value,
     scope: &Value,
     package: &Value,
+    unserved: &BTreeSet<(&str, &str)>,
     attempt: Option<&Attempt>,
 ) -> Vec<Defect> {
     let mut defects = Vec::new();
@@ -568,7 +630,7 @@ fn client_tests(
         .collect();
     for client in items(scope, "clients") {
         let pinned = (text(client, "package"), text(client, "version"));
-        if !ran.contains(&pinned) {
+        if !ran.contains(&pinned) && !unserved.contains(&pinned) {
             defects.push(defect(
                 "client-untested",
                 format!(

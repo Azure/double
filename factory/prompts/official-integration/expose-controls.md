@@ -19,6 +19,8 @@ You are Rowan. This step gives the service's `azure-double` command group a docu
 
    {contract:32}This step's check reads `suite` and the specification pack it cites with the parsers the client tests run, so a suite or pack they would refuse fails here, before any client starts: `suite-invalid` names the suite and what it needs, such as a `version_command` for a client that declares `versions`, and `pack-invalid` names the pack and the position or case the pack validator refuses. Fix the file the finding names.
 
+   {contract:33}A released client of the scope whose every operation `{input:select-package}` marks unsupported can't show the package working, so it needs no scenario it ran. List each such client in `unserved`, exactly as `{input:select-scope}` lists it, with the names of the scope operations it sends; the double builds them. The check fails `unserved-invalid` for a client the scope doesn't list, or for an operation the scope doesn't select or the package supports. Every other released client of the scope still needs at least one scenario that runs with it, or the run-client-tests check fails `client-untested`.
+
 When this step runs again after the client tests couldn't run or the client test failed, read that failure in the repair task and fix the integration or the suite it names. An official implementation's own limitation isn't a defect of the integration; leave it for the client test to report.
 
 ## Credentials
