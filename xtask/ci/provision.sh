@@ -59,9 +59,30 @@ cached_packages() {
 }
 
 # Names the image, the machine, and the cached package list, so the cache keeps a separate list
-# of downloads for each.
+# of downloads for each. The image is the pin's first line without a final CR or surrounding
+# blanks, as build-args.sh reads it, so a checkout that ends the line with CRLF keys the same list
+# as one that ends it with LF. The fill container holds only xtask/ci, so build-args.sh, which also
+# reads rust-toolchain.toml, can't run there.
 system_key() {
-    { cat "$here/azure-linux-image"; uname -m; cached_packages; } | sha256sum | cut -d' ' -f1
+    local image
+    IFS= read -r image < "$here/azure-linux-image" || true
+    image=${image%$'\r'}
+    image=${image#"${image%%[![:blank:]]*}"}
+    image=${image%"${image##*[![:blank:]]}"}
+    { printf '%s\n' "$image"; uname -m; cached_packages; } | sha256sum | cut -d' ' -f1
+}
+
+# Prints the keys of the system package lists that the cache holds, or "none".
+held_system_keys() {
+    local list held=()
+    for list in "$cache"/system/*; do
+        [[ ! -f $list ]] || held+=("${list##*/}")
+    done
+    if ((${#held[@]} > 0)); then
+        echo "${held[*]}"
+    else
+        echo none
+    fi
 }
 
 fill_system() {
@@ -83,8 +104,9 @@ fill_system() {
 # where its repositories' settings find their keys.
 restore_system() {
     local index downloads sum file rpms packages package keys key checked
-    index=$cache/system/$(system_key)
-    [[ -f $index ]] || missing "the system packages of this image" system
+    key=$(system_key)
+    index=$cache/system/$key
+    [[ -f $index ]] || missing "the system packages of this image under key $key. The cache holds: $(held_system_keys)" system
     downloads=$(mktemp -d)
     while read -r sum file; do
         if [[ $file != *.rpm || $file == */* || $file == .* ]]; then
