@@ -11,7 +11,7 @@
 mod admission;
 mod resource_groups;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use azure_double_ambient::ServiceClock;
 use azure_double_bearer::{self as bearer, Checked};
@@ -19,7 +19,7 @@ use azure_double_directory::{Collection, DIRECTORY, Directory, Tenant};
 use azure_double_provider::cloud::PIPELINE_CLOUD_NAME;
 use azure_double_provider::http::{self, Method, StatusCode};
 use azure_double_provider::registry::{Built, CLOCK, Category, Declaration};
-use azure_double_provider::resources::{RESOURCES, Resources};
+use azure_double_provider::resources::{Admission as Held, RESOURCES, Resources, Scopes, group_of};
 use azure_double_provider::{ADMISSION, Admission, Call, Host, Origins, Provider, Response, Route};
 use serde_json::{Map, Value, json};
 
@@ -81,11 +81,19 @@ impl ResourceManager {
 
     /// Reads which resources each provider holds from `resources`, so a group that still holds
     /// one isn't deleted, and registers the groups with it as scopes, so the gate of every
-    /// provider refuses a write to a resource in a group whose delete is in progress. Without it,
-    /// no provider's resources are known.
+    /// provider refuses a write to a resource in a group whose delete is in progress. It also
+    /// registers the subscriptions as a scope, so a resource in a subscription no tenant holds
+    /// any longer can't be read or listed, as a Resource Manager request for that subscription is
+    /// refused. Without it, no provider's resources are known.
     #[must_use]
     pub fn with_resources(self, resources: Resources) -> Self {
         resources.govern("resourceGroups", self.groups.scopes(self.clock.clone()));
+        resources.govern(
+            "subscriptions",
+            Arc::new(Membership {
+                directory: Arc::downgrade(&self.directory),
+            }),
+        );
         Self { resources, ..self }
     }
 
@@ -455,6 +463,30 @@ fn holder(directory: &Directory, id: &str) -> Option<String> {
         .into_iter()
         .find(|tenant| tenant.resource(Collection::Subscriptions, id).is_some())
         .map(|tenant| tenant.id().to_owned())
+}
+
+/// The subscriptions' answer about reading a resource: a resource under a resource group is
+/// readable only while some tenant holds its subscription, the membership [`holder`] reads for
+/// every Resource Manager request. It holds the tenant store weakly, so the resource index it
+/// registers with doesn't keep it alive.
+struct Membership {
+    directory: Weak<Directory>,
+}
+
+impl Scopes for Membership {
+    /// A subscription refuses no write here: Resource Manager's checks refuse a request for a
+    /// subscription no tenant holds before it writes anything.
+    fn refuse_write(&self, _path: &str, _resources: &Resources) -> Option<Response> {
+        None
+    }
+
+    fn reachable(&self, id: &str, _admission: &Held, _resources: &Resources) -> bool {
+        group_of(id).is_none_or(|(subscription, _)| {
+            self.directory
+                .upgrade()
+                .is_some_and(|directory| holder(&directory, &subscription).is_some())
+        })
+    }
 }
 
 /// Azure's answer to a token from one tenant for a subscription that `owner` holds. The
