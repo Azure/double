@@ -658,6 +658,17 @@ mod tests {
             scratch_paths(r#"{"/data":{},"/var/log":{}}"#).unwrap(),
             ["/data", "/var/log"]
         );
+        // Podman cleans a mount's destination and lists the clean path, so the check mounts and
+        // records each declared path in that form, once.
+        assert_eq!(scratch_paths(r#"{"/data/":{}}"#).unwrap(), ["/data"]);
+        assert_eq!(
+            scratch_paths(r#"{"/data":{},"/data//":{}}"#).unwrap(),
+            ["/data"]
+        );
+        assert_eq!(
+            scratch_paths(r#"{"//var/./cache/../log/":{}}"#).unwrap(),
+            ["/var/log"]
+        );
         // A path that isn't absolute, or whose comma would end the mount's destination and start
         // another option, gets no mount, and neither does a list Podman's record doesn't show.
         for declared in [r#"{"data":{}}"#, r#"{"/data,ro":{}}"#, "[]", "volumes"] {
