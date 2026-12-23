@@ -327,7 +327,7 @@ async function releasedClientVsix() {
       contents: `
 import * as SDK from "azure-devops-extension-sdk";
 import { getClient } from "azure-devops-extension-api";
-import { BuildRestClient } from "azure-devops-extension-api/Build";
+import { WikiRestClient } from "azure-devops-extension-api/Wiki";
 import { CoreRestClient } from "azure-devops-extension-api/Core";
 import { GitRestClient } from "azure-devops-extension-api/Git";
 import { PolicyRestClient } from "azure-devops-extension-api/Policy";
@@ -354,7 +354,7 @@ async function report() {
     policy: await locations.getResourceAreaLocation(PolicyRestClient.RESOURCE_AREA_ID),
     service: await locations.getServiceLocation(),
     deployment: await failure(locations.getServiceLocation(undefined, 1)),
-    build: await failure(locations.getResourceAreaLocation(BuildRestClient.RESOURCE_AREA_ID)),
+    wiki: await failure(locations.getResourceAreaLocation(WikiRestClient.RESOURCE_AREA_ID)),
     appToken: await failure(SDK.getAppToken()),
     pullRequest: { id: pullRequest.pullRequestId, title: pullRequest.title, repository: pullRequest.repository.id },
     releasedVersion: await git.getPullRequestById(pullRequestId, project).then(() => "resolved", (error) => error.status),
@@ -411,7 +411,7 @@ test("an extension built with the released SDK and REST client reaches its organ
     organization: 4,
     git: organizationUrl, core: organizationUrl, policy: organizationUrl, service: organizationUrl,
     deployment: "Only the default service location of the current organization is supported.",
-    build: "Azure Double doesn't serve resource area 965220d5-5bb9-42cf-8d67-9b146df2a5a4.",
+    wiki: "Azure Double doesn't serve resource area bf7d82a0-8aa5-4613-94ef-6172a5ea01f3.",
     appToken: "Azure Double doesn't issue extension app tokens.",
     pullRequest: { id: pullRequestId, title: fixture.pullRequest.title, repository: localRepository },
     releasedVersion: 501,
