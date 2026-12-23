@@ -188,9 +188,12 @@ impl DevOps {
 }
 
 /// The routes that read or change one stored pull request.
-const PULL_REQUEST_ROUTES: [&str; 16] = [
+const PULL_REQUEST_ROUTES: [&str; 19] = [
     "devops.pullRequest.get",
     "devops.statuses.list",
+    "devops.labels.list",
+    "devops.labels.create",
+    "devops.label.delete",
     "devops.iterations.list",
     "devops.threads.get",
     "devops.threads.create",
@@ -227,6 +230,25 @@ fn extension_asset_routes() -> [(&'static str, Method, &'static str); 3] {
         ),
     ]
 }
+
+/// The routes that read or write a pull request's labels.
+const PULL_REQUEST_LABELS: [(&str, Method, &str); 3] = [
+    (
+        "devops.labels.list",
+        Method::GET,
+        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels",
+    ),
+    (
+        "devops.labels.create",
+        Method::POST,
+        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels",
+    ),
+    (
+        "devops.label.delete",
+        Method::DELETE,
+        "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/labels/{labelIdOrName}",
+    ),
+];
 
 impl Provider for DevOps {
     fn routes(&self) -> Vec<Route> {
@@ -309,6 +331,7 @@ impl Provider for DevOps {
         ]
         .into_iter()
         .chain(extension_asset_routes())
+        .chain(PULL_REQUEST_LABELS)
         .map(|(id, method, path)| Route {
             id,
             method,
