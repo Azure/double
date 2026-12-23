@@ -85,10 +85,20 @@ fn check() -> Result<bool, String> {
         return refused_setup(&args, &suite, plan, &refused);
     }
     let admission = EngineAdmission::acquire()?;
+    let result = check_admitted(&args, &suite, plan.as_ref(), &admission);
+    admission.finish(result)
+}
+
+fn check_admitted(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: Option<&replay::Plan>,
+    admission: &EngineAdmission,
+) -> Result<bool, String> {
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
     // What the check created for its build image is removed when the check returns.
     let (mut cargo, mut build) = if args.build_image {
@@ -96,15 +106,15 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept, args.disable_selinux_labels, &admission)?;
+        let (cargo, build) = build_image(kept, args.disable_selinux_labels, admission)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
     };
     loop {
-        let outcome = match &plan {
-            Some(plan) => replayed(&args, &suite, plan, &cargo)?,
-            None => accepted(&args, &suite, &cargo)?,
+        let outcome = match plan {
+            Some(plan) => replayed(args, suite, plan, &cargo)?,
+            None => accepted(args, suite, &cargo)?,
         };
         // A pass with a build cache that other checks can write doesn't stand: the whole check runs
         // again with an empty one of its own, and only that outcome is reported.
@@ -117,7 +127,7 @@ fn check() -> Result<bool, String> {
             continue;
         }
         let log = build.as_ref().and_then(factory_build_image::Build::log);
-        return finish(&args, outcome, log);
+        return finish(args, outcome, log);
     }
 }
 
@@ -233,12 +243,7 @@ fn build_image(
     disable_selinux_labels: bool,
     admission: &EngineAdmission,
 ) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) = factory_build_image::build_image_admitted(
-        Path::new("."),
-        kept,
-        disable_selinux_labels,
-        admission,
-    )?;
+    let (cargo, build) = admission.build_image(Path::new("."), kept, disable_selinux_labels)?;
     show(&cargo, &build);
     Ok((cargo, build))
 }
