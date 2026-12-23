@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use azure_double_ambient::{ServiceClock, SystemClock};
 use azure_double_guid::Guid;
@@ -97,15 +97,17 @@ impl Served {
         extensions: PortalExtensions,
     ) -> Result<Self, String> {
         let management = catalog.router()?;
+        let routes = Routes::new(&providers, &services.service_names)?;
         Ok(Self {
-            dispatcher: Arc::new(Dispatcher {
-                routes: Routes::new(&providers, &services.service_names)?,
+            dispatcher: Arc::new_cyclic(|this| Dispatcher {
+                routes,
                 providers,
                 catalog,
                 origins: Arc::new(origins),
                 authorizer: services.authorizer,
                 resources: services.resources,
                 admission: services.admission,
+                this: Weak::clone(this),
             }),
             management,
             requests: services.requests,
