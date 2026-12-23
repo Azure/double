@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./shell.css">
   <script src="./navigation.js"></script>
   <script src="./portal.js" defer></script>
+  <script src="./search.js" defer></script>
   <script src="./flags.js" defer></script>
 </head>
 <body>
@@ -15,6 +16,11 @@
   <header>
     <nav aria-label="Home"><a href="./index.html">Azure Double</a></nav>
     <span>Local portal</span>
+    <div role="search" class="cloud-search">
+      <input id="cloud-search" type="search" role="combobox" aria-label="Search this local cloud" aria-autocomplete="list" aria-expanded="false" aria-controls="cloud-search-results" autocomplete="off" spellcheck="false" maxlength="100" placeholder="Search services, resource types, and resources" title="Find the services, resource types, and resources this local cloud holds, by name or ID. Use the arrow keys to move through the results, Enter to open one, and Escape to close them.">
+      <div id="cloud-search-results" class="cloud-search-results" hidden></div>
+      <div id="cloud-search-status" class="visually-hidden" role="status" aria-live="polite"></div>
+    </div>
   </header>
   <div class="workspace">
     <nav class="rail" aria-label="Portal">

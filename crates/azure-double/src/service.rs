@@ -4,6 +4,8 @@
 //! list every declared service by category, as the portal's All services page shows them, with
 //! the resource types each running service serves and how many of each the instance holds.
 //! `azure-double resource list` and `/api/management/resources` list those resources.
+//! `azure-double resource search` and `/api/management/search` find the services, resource types and
+//! resources whose name or ID holds a query, as the portal's search box shows them.
 //!
 //! Every instance reports its registry, so these operations are built in like the service clock's.
 
@@ -19,6 +21,13 @@ use serde_json::{Map, Value, json};
 const SHOW: &str = "service-show";
 const LIST: &str = "service-list";
 const RESOURCES: &str = "resource-list";
+const SEARCH: &str = "resource-search";
+
+/// The longest query `resource search` takes, in characters.
+const QUERY_MAX: usize = 100;
+/// The most matches of each kind `resource search` returns, and how many it returns by default.
+const LIMIT_MAX: usize = 50;
+const LIMIT_DEFAULT: usize = 5;
 
 const LISTING: &[Field] = &[
     Field {
@@ -111,6 +120,53 @@ const RESOURCE: &[Field] = &[
     },
 ];
 
+const QUERY: Field = Field {
+    name: "query",
+    kind: Kind::Text,
+    required: true,
+    summary: "The text to find, 1 to 100 characters, compared without regard to case with each service's, resource type's and resource's name and ID.",
+};
+
+const LIMIT: Field = Field {
+    name: "limit",
+    kind: Kind::Integer,
+    required: false,
+    summary: "The most matches of each kind to return, 1 to 50. Leave it out for 5.",
+};
+
+const MATCH: &[Field] = &[
+    Field {
+        name: "kind",
+        kind: Kind::Text,
+        required: true,
+        summary: "What matched: service, resourceType or resource.",
+    },
+    Field {
+        name: "name",
+        kind: Kind::Text,
+        required: true,
+        summary: "The name a person knows it by: the service's title, the type, or the resource's name.",
+    },
+    Field {
+        name: "id",
+        kind: Kind::Text,
+        required: true,
+        summary: "The service's name, the type, or the resource's Resource Manager ID.",
+    },
+    Field {
+        name: "detail",
+        kind: Kind::Text,
+        required: true,
+        summary: "The service's category, the title of the service that serves the type, or the resource's type.",
+    },
+    Field {
+        name: "total",
+        kind: Kind::Integer,
+        required: true,
+        summary: "How many matches of this kind there are, including those past the limit.",
+    },
+];
+
 const RUNNING: Field = Field {
     name: "running",
     kind: Kind::List,
@@ -183,6 +239,88 @@ impl Services {
                 }))
             })
             .collect()
+    }
+
+    /// The services, resource types and resources whose name or ID holds `query`, without regard
+    /// to case, in that order and in the order `service list` and `resource list` give them, at
+    /// most `limit` of each kind. Only what those listings show can match.
+    fn search(
+        &self,
+        query: Option<&str>,
+        limit: Option<i64>,
+    ) -> Result<Vec<Record>, ManagementError> {
+        let query = query.unwrap_or_default().trim();
+        if query.is_empty() {
+            return Err(ManagementError::invalid_input(format!(
+                "The query is empty. Send 1 to {QUERY_MAX} characters to search for."
+            )));
+        }
+        let length = query.chars().count();
+        if length > QUERY_MAX {
+            return Err(ManagementError::invalid_input(format!(
+                "The query is {length} characters long. Send 1 to {QUERY_MAX} characters to search for."
+            )));
+        }
+        let limit = limit.map_or(Ok(LIMIT_DEFAULT), |sent| {
+            usize::try_from(sent)
+                .ok()
+                .filter(|limit| (1..=LIMIT_MAX).contains(limit))
+                .ok_or_else(|| {
+                    ManagementError::invalid_input(format!(
+                        "The limit {sent} is out of range. Send 1 to {LIMIT_MAX}, or leave out limit for {LIMIT_DEFAULT} matches of each kind."
+                    ))
+                })
+        })?;
+        let query = query.to_lowercase();
+        let holds = |text: &str| text.to_lowercase().contains(&query);
+        let listings = self.list();
+        let services: Vec<[&str; 3]> = listings
+            .iter()
+            .map(|listing| {
+                let field = |name| listing.fields[name].as_str().unwrap_or_default();
+                [field("title"), field("name"), field("category")]
+            })
+            .collect();
+        let types: Vec<[&str; 3]> = listings
+            .iter()
+            .flat_map(|listing| {
+                let title = listing.fields["title"].as_str().unwrap_or_default();
+                listing.fields["resourceTypes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(move |kind| {
+                        let kind = kind["type"].as_str().unwrap_or_default();
+                        [kind, kind, title]
+                    })
+            })
+            .collect();
+        let resources = self.resources(None)?;
+        let resources: Vec<[&str; 3]> = resources
+            .iter()
+            .map(|resource| {
+                let field = |name| resource.fields[name].as_str().unwrap_or_default();
+                [field("name"), field("id"), field("type")]
+            })
+            .collect();
+        let mut found = Vec::new();
+        for (kind, candidates) in [
+            ("service", services),
+            ("resourceType", types),
+            ("resource", resources),
+        ] {
+            let matches: Vec<[&str; 3]> = candidates
+                .into_iter()
+                .filter(|[name, id, _]| holds(name) || holds(id))
+                .collect();
+            let total = matches.len();
+            found.extend(matches.into_iter().take(limit).map(|[name, id, detail]| {
+                record(
+                    json!({"kind": kind, "name": name, "id": id, "detail": detail, "total": total}),
+                )
+            }));
+        }
+        Ok(found)
     }
 
     /// The resources of type `kind`, or of every type, or the not-started error when `kind` is a
@@ -269,6 +407,16 @@ impl Provider for Services {
                 input: &[TYPE],
                 output: Output::List(RESOURCE),
             },
+            Operation {
+                id: SEARCH,
+                summary: "Find the services, resource types and resources whose name or ID holds the query, grouped by kind, at most limit of each.",
+                noun: "resource",
+                verb: "search",
+                method: Method::GET,
+                path: "/search",
+                input: &[QUERY, LIMIT],
+                output: Output::List(MATCH),
+            },
         ]
     }
 
@@ -276,6 +424,11 @@ impl Provider for Services {
         match call.operation {
             LIST => return Ok(Reply::List(self.list())),
             RESOURCES => return self.resources(call.text(TYPE.name)).map(Reply::List),
+            SEARCH => {
+                return self
+                    .search(call.text(QUERY.name), call.integer(LIMIT.name))
+                    .map(Reply::List);
+            }
             _ => {}
         }
         let report = self.roster.report();

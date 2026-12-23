@@ -58,6 +58,7 @@ command takes each field as an option, prints text by default, and prints the AP
 | `azure-double service show` | `GET /api/management/service` | no |
 | `azure-double service list` | `GET /api/management/services` | no |
 | `azure-double resource list` | `GET /api/management/resources` | no |
+| `azure-double resource search` | `GET /api/management/search` | no |
 
 ## `azure-double tenant import`
 
@@ -1038,3 +1039,25 @@ Returns a JSON array of objects with these fields, each with its `etag` if it ha
 | `location` | string | The region the resource was created in. |
 | `subscriptionId` | string | The subscription that holds the resource. |
 | `resourceGroup` | string | The resource group that holds the resource. |
+
+## `azure-double resource search`
+
+Find the services, resource types and resources whose name or ID holds the query, grouped by kind, at most limit of each.
+
+- Request: `GET /api/management/search`
+- Changes state: no
+
+| Option | Field | Sent in | Type | Required | Description |
+| --- | --- | --- | --- | --- | --- |
+| `--query <text>` | `query` | query | string | yes | The text to find, 1 to 100 characters, compared without regard to case with each service's, resource type's and resource's name and ID. |
+| `--limit <integer>` | `limit` | query | integer | no | The most matches of each kind to return, 1 to 50. Leave it out for 5. |
+
+Returns a JSON array of objects with these fields, each with its `etag` if it has a version:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `kind` | string | What matched: service, resourceType or resource. |
+| `name` | string | The name a person knows it by: the service's title, the type, or the resource's name. |
+| `id` | string | The service's name, the type, or the resource's Resource Manager ID. |
+| `detail` | string | The service's category, the title of the service that serves the type, or the resource's type. |
+| `total` | integer | How many matches of this kind there are, including those past the limit. |
