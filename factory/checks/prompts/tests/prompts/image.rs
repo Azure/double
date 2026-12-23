@@ -647,6 +647,30 @@ pub(crate) fn an_unlisted_build_whose_package_builds_is_asked_for_its_list() {
     assert_eq!(package_containers(&tree).len(), 1);
 }
 
+/// Package builds of two fixtures whose packages share a name, run with a shared target folder,
+/// such as the `CARGO_TARGET_DIR` that the build image gives its containers, each build in their
+/// own `target` folder and leave the shared folder empty.
+pub(crate) fn package_builds_keep_out_of_a_shared_target_folder() {
+    let (passing, failing) = (
+        Tree::new("package-shared-passes"),
+        Tree::new("package-shared-fails"),
+    );
+    let shared = passing.root.join("shared-target");
+    fs::create_dir_all(&shared).unwrap();
+    for (tree, source, code) in [(&passing, COMPILES, 0), (&failing, FAILS_TEST, 1)] {
+        tree.install_engine();
+        tree.set_env("CARGO_TARGET_DIR", shared.as_os_str());
+        let (base, own) = package_graph(tree, source);
+        let result = check_claim(tree, &base, &own, "passed", &[]);
+        assert_eq!(result.code, Some(code), "{}", result.stderr);
+    }
+    let built: Vec<_> = fs::read_dir(&shared).unwrap().collect();
+    assert!(
+        built.is_empty(),
+        "a fixture built into the shared target folder: {built:?}"
+    );
+}
+
 /// The build-the-fake check builds the package and runs its tests in the build image, in the
 /// image's clone of the committed `HEAD` with no part of the worktree mounted and no network,
 /// with the committed Rust channel, and never with the host's cargo.
