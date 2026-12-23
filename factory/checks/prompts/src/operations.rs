@@ -37,6 +37,10 @@ pub(crate) const PACKAGE_BUILD: u8 = 27;
 /// CI test step, which compiles every crate in the workspace.
 pub(crate) const PACKAGE: [&str; 4] = ["--quiet", "test", "--workspace", "--locked"];
 
+/// How many of the last lines of the package build's standard error are repeated after its
+/// standard output: enough for why a test process died, which cargo and the process print last.
+const CAUSE_LINES: usize = 10;
+
 /// The variable that, set to `1`, keeps `cargo xtask coverage` on the host's cargo.
 const HOST_CARGO: &str = "DOUBLE_PROMPTS_HOST_CARGO";
 
@@ -330,10 +334,18 @@ impl<'a> Task<'a> {
         if output.status.success() {
             return None;
         }
-        // A test's failure goes to standard output and a compiler error to standard error, so
-        // the defect keeps both.
-        let text = [&output.stdout, &output.stderr]
-            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+        // A test's failure goes to standard output. A compiler error, and why a test process
+        // died, such as an abort, go to standard error. A repair task keeps the end, so standard
+        // output follows cargo's compile log, and the last lines of standard error follow
+        // standard output.
+        let [stdout, stderr] = [&output.stdout, &output.stderr]
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned());
+        let cause = match stderr.rmatch_indices('\n').nth(CAUSE_LINES - 1) {
+            _ if stdout.is_empty() => "",
+            Some((index, _)) => &stderr[index + 1..],
+            None => &stderr,
+        };
+        let text = [stderr.as_str(), &stdout, cause]
             .into_iter()
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()

@@ -1143,7 +1143,10 @@ fn report(step: &str, defects: Vec<Defect>, passed: &str) -> ExitCode {
         .any(|found| found.code == "scenarios-unlisted");
     let mut stderr = io::stderr().lock();
     for found in defects.into_iter().collect::<BTreeSet<_>>() {
-        let _ = writeln!(stderr, "{step}: {}: {}", found.code, found.detail);
+        // Indenting the later lines of a detail keeps them with their finding when the factory
+        // runner quotes the output.
+        let detail = found.detail.replace('\n', "\n  ");
+        let _ = writeln!(stderr, "{step}: {}: {detail}", found.code);
     }
     if unlisted {
         ExitCode::from(3)
