@@ -793,6 +793,16 @@ pub(crate) fn standalone_coverage_holds_admission_through_cleanup() {
             .count(),
         1
     );
+    let failed = tree.prompts_env(
+        &["--xtask-coverage", "--check"],
+        &[("FACTORY_TEST_REFUSE_RELEASE", "1")],
+    );
+    assert_eq!(failed.code, Some(2), "{}", failed.stderr);
+    assert!(
+        failed.stderr.contains("engine admission: release"),
+        "{}",
+        failed.stderr
+    );
 }
 
 /// The provisioning log `result` reported, after asserting that it is a new log of the run's own

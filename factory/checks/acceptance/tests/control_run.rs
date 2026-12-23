@@ -280,6 +280,7 @@ fn run_check(
     stand_ins: Option<&StandIns>,
 ) -> (Option<i32>, Value) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_acceptance"));
+    command.env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION");
     command
         .args(["--image", IMAGE, "--suite"])
         .arg(suite)

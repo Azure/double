@@ -401,6 +401,7 @@ impl Tree {
             "DOUBLE_INPUT_CACHE",
             "DOUBLE_CARGO_CONFIG",
             "DOUBLE_FACTORY_ENGINE_ADMISSION",
+            "FACTORY_TEST_REFUSE_RELEASE",
             TOOLCHAIN,
         ] {
             command.env_remove(var);

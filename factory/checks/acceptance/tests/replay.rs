@@ -27,6 +27,7 @@ fn replay(name: &str, plan: &Value, args: &[&str]) -> Output {
     let path = scratch(&format!("{name}-plan.json"));
     fs::write(&path, plan.to_string()).expect("write the plan");
     Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .arg("--replay")
         .arg(&path)
         .args(args)

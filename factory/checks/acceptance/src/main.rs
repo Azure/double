@@ -82,10 +82,20 @@ fn check() -> Result<bool, String> {
         return refused_setup(&args, &suite, plan, &refused);
     }
     let admission = EngineAdmission::acquire()?;
+    let result = check_admitted(&args, &suite, plan.as_ref(), &admission);
+    admission.finish(result)
+}
+
+fn check_admitted(
+    args: &Args,
+    suite: &suite::Suite,
+    plan: Option<&replay::Plan>,
+    admission: &EngineAdmission,
+) -> Result<bool, String> {
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
     // What the check created for its build image is removed when the check returns.
     let (cargo, build) = if args.build_image {
@@ -93,21 +103,21 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept, &admission)?;
+        let (cargo, build) = build_image(kept, admission)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
     };
     let log = build.as_ref().and_then(factory_build_image::Build::log);
-    if let Some(plan) = &plan {
-        return replayed(&args, &suite, plan, &cargo, log);
+    if let Some(plan) = plan {
+        return replayed(args, suite, plan, &cargo, log);
     }
     let pack = args
         .suite
         .parent()
         .unwrap_or(Path::new(""))
         .join(&suite.pack);
-    let (trace, untraced) = trace::trace(&suite, &pack, &cargo)?;
+    let (trace, untraced) = trace::trace(suite, &pack, &cargo)?;
     let clients: Vec<Value> = suite
         .client
         .iter()
@@ -119,15 +129,15 @@ fn check() -> Result<bool, String> {
     if !untraced.is_empty() {
         // No client runs, so every required scenario counts as missing. The trace reasons say
         // why; the per-scenario "has no result" reasons would only repeat that no client ran.
-        let counts = verdict::score(&suite, &[], &mut Vec::new());
+        let counts = verdict::score(suite, &[], &mut Vec::new());
         for (key, value) in counts.as_object().into_iter().flatten() {
             report[key] = value.clone();
         }
         let summary = "required scenarios don't trace to the specification pack; no client ran";
-        return finish(&args, report, &untraced, summary, ("accepted", log));
+        return finish(args, report, &untraced, summary, ("accepted", log));
     }
     if !args.build_image {
-        addresses(&args, &suite)?;
+        addresses(args, suite)?;
     }
     let mut run = Run::start(&cargo)?;
     let _ = writeln!(io::stderr(), "Run ID: {}", run.id);
@@ -141,7 +151,7 @@ fn check() -> Result<bool, String> {
     };
     let exercised = session::exercise(
         &product,
-        &suite,
+        suite,
         &args.timeout,
         &mut run,
         &mut report,
@@ -156,7 +166,7 @@ fn check() -> Result<bool, String> {
     if let Err(error) = run.cleanup() {
         reasons.push(error);
     }
-    let counts = verdict::score(&suite, &cases, &mut reasons);
+    let counts = verdict::score(suite, &cases, &mut reasons);
     for (key, value) in counts.as_object().into_iter().flatten() {
         report[key] = value.clone();
     }
@@ -168,9 +178,9 @@ fn check() -> Result<bool, String> {
     let summary = format!("required {}: {summary}", counts["required"]);
     // A product that fails its own suite already fails; the control would show nothing.
     if reasons.is_empty() && args.control {
-        control::control(&suite, &args.timeout, &cargo, &mut report, &mut reasons);
+        control::control(suite, &args.timeout, &cargo, &mut report, &mut reasons);
     }
-    finish(&args, report, &reasons, &summary, ("accepted", log))
+    finish(args, report, &reasons, &summary, ("accepted", log))
 }
 
 /// Provisions the build image for the current directory, keeping its log in `kept`, and shows
@@ -179,8 +189,7 @@ fn build_image(
     kept: Option<&Path>,
     admission: &EngineAdmission,
 ) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) =
-        factory_build_image::build_image_admitted(Path::new("."), kept, admission)?;
+    let (cargo, build) = admission.build_image(Path::new("."), kept)?;
     for (role, command) in [
         ("pack validator", cargo.shown(false)),
         ("run harness", cargo.shown(true)),

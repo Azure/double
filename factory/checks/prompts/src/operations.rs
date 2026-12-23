@@ -116,6 +116,9 @@ pub(crate) fn build(root: &Path, place: Place, coverage: bool, package: bool) ->
     if package {
         defects.extend(task.package());
     }
+    if let Err(error) = task.finish(Ok(())) {
+        defects.push(defect("engine-admission", error));
+    }
     defects
 }
 
@@ -144,6 +147,9 @@ pub(crate) fn page(root: &Path, page: &str, place: Place, lint: bool) -> Vec<Def
     };
     if lint {
         defects.extend(task.lint());
+    }
+    if let Err(error) = task.finish(Ok(())) {
+        defects.push(defect("engine-admission", error));
     }
     defects
 }
@@ -213,18 +219,38 @@ fn access(flag: Option<&str>) -> Access {
 struct Task<'a> {
     root: &'a Path,
     image: Option<(Cargo, factory_build_image::Build)>,
+    admission: Option<factory_build_image::EngineAdmission>,
 }
 
 impl<'a> Task<'a> {
     fn new(root: &'a Path, place: Place) -> Result<Self, String> {
-        let image = match place {
-            Place::Host => None,
-            Place::Image => Some(
-                factory_build_image::build_image(root, None)
-                    .map_err(|error| format!("cannot provision the build image: {error}"))?,
-            ),
+        let (image, admission) = match place {
+            Place::Host => (None, None),
+            Place::Image => {
+                let admission = factory_build_image::EngineAdmission::acquire()?;
+                let image = match admission.build_image(root, None) {
+                    Ok(image) => image,
+                    Err(error) => {
+                        return admission
+                            .finish(Err(format!("cannot provision the build image: {error}")));
+                    }
+                };
+                (Some(image), Some(admission))
+            }
         };
-        Ok(Self { root, image })
+        Ok(Self {
+            root,
+            image,
+            admission,
+        })
+    }
+
+    fn finish<T>(self, result: Result<T, String>) -> Result<T, String> {
+        drop(self.image);
+        match self.admission {
+            Some(admission) => admission.finish(result),
+            None => result,
+        }
     }
 
     /// A `cargo` command in the repository, with the host's cargo or in the image with `access`.
@@ -465,8 +491,14 @@ pub(crate) fn coverage(flag: Option<&str>) -> Result<ExitCode, String> {
         .command(false, flag)
         .stdin(Stdio::null())
         .status()
-        .map_err(|error| format!("cannot run `cargo xtask coverage`: {error}"))?;
-    drop(task);
+        .map_err(|error| format!("cannot run `cargo xtask coverage`: {error}"));
+    let cargo_status = status.as_ref().ok().copied();
+    let status = task.finish(status).map_err(|error| match cargo_status {
+        Some(status) if !status.success() => {
+            format!("cargo xtask coverage exited with {status}\n{error}")
+        }
+        _ => error,
+    })?;
     Ok(match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

@@ -123,6 +123,7 @@ fn both_cargo_commands_run_in_the_build_image() {
     // the engine throughout, so the leftover check must count only this run's.
     let decoys = [Decoy::new(), Decoy::new()];
     let output = Command::new(env!("CARGO_BIN_EXE_acceptance"))
+        .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
         .current_dir(root())
         .env(TOOLCHAIN_IMAGE, &toolchain)
         .env_remove("DOUBLE_ACCEPTANCE_HOST_CARGO")

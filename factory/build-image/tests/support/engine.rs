@@ -105,7 +105,11 @@ pub(crate) fn stand_in() -> Option<ExitCode> {
             record(&[vec!["admission".to_owned()], args.clone()].concat());
             match args.as_slice() {
                 [verb] if verb == "acquire" => println!("slot-1"),
-                [verb, token] if verb == "release" && token == "slot-1" => {}
+                [verb, token] if verb == "release" && token == "slot-1" => {
+                    if env::var_os("FACTORY_TEST_REFUSE_RELEASE").is_some() {
+                        return Some(ExitCode::FAILURE);
+                    }
+                }
                 _ => return Some(ExitCode::FAILURE),
             }
             Some(ExitCode::SUCCESS)

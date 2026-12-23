@@ -43,6 +43,10 @@ const TESTS: &[harness::Test] = &[
         admission_is_released_after_a_failed_check,
     ),
     (
+        "a_stalled_admission_hook_times_out",
+        a_stalled_admission_hook_times_out,
+    ),
+    (
         "a_rootful_engine_is_refused_before_any_run_starts",
         a_rootful_engine_is_refused_before_any_run_starts,
     ),
@@ -91,6 +95,11 @@ fn admission() -> ExitCode {
         .open(calls)
         .expect("open the calls file");
     writeln!(file, "{}", args.join(" ")).expect("record the admission call");
+    if env::var_os("STALL_SLOT")
+        .is_some_and(|verb| args.first().is_some_and(|arg| verb == arg.as_str()))
+    {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+    }
     match args.as_slice() {
         [verb] if verb == "acquire" && env::var_os("REFUSE_SLOT").is_none() => {
             writeln!(io::stdout().lock(), "slot-1").expect("write the lease");
@@ -263,7 +272,7 @@ impl Folder {
     }
 }
 
-fn with_admission(name: &str, refuse: bool) -> (Folder, Output) {
+fn with_admission(name: &str, refuse: bool, stall: Option<&str>) -> (Folder, Output) {
     let folder = Folder::new(name);
     let suite = folder.suite(&[(
         &format!("tools = \"{TOOLS}\""),
@@ -286,26 +295,44 @@ fn with_admission(name: &str, refuse: bool) -> (Folder, Output) {
         Some(PINNED),
         &[OsStr::new("--replay"), plan.as_os_str()],
     );
-    command.env(ADMISSION, hook).env_remove("REFUSE_SLOT");
+    command
+        .env(ADMISSION, hook)
+        .env_remove("REFUSE_SLOT")
+        .env_remove("STALL_SLOT")
+        .env("DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS", "1");
     if refuse {
         command.env("REFUSE_SLOT", "1");
+    }
+    if let Some(verb) = stall {
+        command.env("STALL_SLOT", verb);
     }
     let output = command.output().expect("start the acceptance check");
     (folder, output)
 }
 
 fn admission_refusal_prevents_engine_use() {
-    let (folder, output) = with_admission("admission-refusal", true);
+    let (folder, output) = with_admission("admission-refusal", true, None);
     folder.refused(&output, "engine admission", "acquire\n", "refused lease");
     assert!(String::from_utf8_lossy(&output.stderr).contains("engine busy"));
 }
 
 fn admission_is_released_after_a_failed_check() {
-    let (folder, output) = with_admission("admission-release", false);
+    let (folder, output) = with_admission("admission-release", false, None);
     assert_eq!(output.status.code(), Some(2));
     let calls = fs::read_to_string(folder.calls()).expect("read the calls");
     assert!(calls.starts_with("acquire\ninfo "), "{calls}");
     assert!(calls.ends_with("\nrelease slot-1\n"), "{calls}");
+}
+
+fn a_stalled_admission_hook_times_out() {
+    let (folder, output) = with_admission("admission-stalled-acquire", false, Some("acquire"));
+    folder.refused(&output, "engine admission", "acquire\n", "stalled acquire");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("acquire timed out"));
+    let (_, output) = with_admission("admission-stalled-release", false, Some("release"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("rootless"), "{stderr}");
+    assert!(stderr.contains("release timed out"), "{stderr}");
 }
 
 impl Drop for Folder {

@@ -203,7 +203,6 @@ pub struct Build {
     socket_dir: Option<PathBuf>,
     /// How many cargo container names [`Image`] has reserved.
     cargo: Arc<AtomicUsize>,
-    admission: Option<EngineAdmission>,
 }
 
 /// The name of the run `id`'s cargo container `n`.
@@ -329,7 +328,6 @@ impl Drop for Build {
             };
             self.note(&line);
         }
-        drop(self.admission.take());
     }
 }
 
@@ -486,25 +484,11 @@ struct Worktree {
 /// # Errors
 ///
 /// What the machine lacks, or why provisioning or an engine command failed.
-pub fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), String> {
-    let admission = EngineAdmission::acquire()?;
-    build_image_admitted(dir, kept, &admission)
-}
-
-/// Provisions a build image inside a check that has already acquired its engine slot.
-///
-/// # Errors
-///
-/// Returns an error when the build image cannot be provisioned.
 #[expect(
     clippy::disallowed_methods,
     reason = "tooling reads operator configuration from the environment and owns its scratch folders"
 )]
-pub fn build_image_admitted(
-    dir: &Path,
-    kept: Option<&Path>,
-    admission: &EngineAdmission,
-) -> Result<(Cargo, Build), String> {
+fn build_image(dir: &Path, kept: Option<&Path>) -> Result<(Cargo, Build), String> {
     let cwd = dir
         .canonicalize()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -539,7 +523,6 @@ pub fn build_image_admitted(
     let _ = writeln!(io::stderr(), "Build image run ID: {id}");
     let mut build = Build::default();
     build.id = id;
-    build.admission = Some(admission.clone());
     let scratch = env::temp_dir().join(format!("double-acceptance-{}", build.id));
     private_dir(&scratch)?;
     build.scratch = Some(scratch.clone());
