@@ -14,10 +14,12 @@ pub(super) struct Fixtures {
     pub(super) named_host: String,
 }
 
-/// One probe that `cases.json` expects, with its outcome and the text its detail contains.
+/// One probe that `cases.json` expects, with its client package, its outcome, and the text its
+/// detail contains.
 #[derive(Debug)]
 struct Case {
     id: String,
+    package: String,
     expect: String,
     detail: String,
 }
@@ -73,6 +75,7 @@ impl Cases {
             .map(|case| {
                 Ok(Case {
                     id: text(case, "id", "a case in cases.json")?,
+                    package: text(case, "package", "a case in cases.json")?,
                     expect: text(case, "expect", "a case in cases.json")?,
                     detail: text(case, "detail", "a case in cases.json")?,
                 })
@@ -94,6 +97,22 @@ impl Cases {
             .iter()
             .find(|(name, _)| name == package)
             .map(|(_, version)| version.as_str())
+    }
+
+    /// The ID of each probe, in the order of `cases.json`.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.probes.iter().map(|case| case.id.as_str())
+    }
+
+    /// The ID, client package, and expected outcome of the probe with the ID `id`.
+    pub(super) fn probe(&self, id: &str) -> Option<(&str, &str, &str)> {
+        self.probes.iter().find(|case| case.id == id).map(|case| {
+            (
+                case.id.as_str(),
+                case.package.as_str(),
+                case.expect.as_str(),
+            )
+        })
     }
 }
 
@@ -326,8 +345,8 @@ mod tests {
             "dotnet": { "Azure.Core": "1.64.0" }
         },
         "cases": [
-            { "id": "python-msal.authority.loopback", "expect": "refused", "detail": "https url" },
-            { "id": "dotnet-core.loopback", "expect": "accepted", "detail": "token received" }
+            { "id": "python-msal.authority.loopback", "package": "msal", "expect": "refused", "detail": "https url" },
+            { "id": "dotnet-core.loopback", "package": "Azure.Core", "expect": "accepted", "detail": "token received" }
         ]
     }"#;
 

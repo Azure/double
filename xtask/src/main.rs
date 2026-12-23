@@ -25,6 +25,7 @@ mod lint_map;
 mod moment;
 mod notices;
 mod package;
+mod pages;
 mod portal_assets;
 mod release;
 mod run;
@@ -121,7 +122,8 @@ Tasks:
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
                  documentation, and that each script is on the allowed list,
-                 in the tracked files, or with --staged in the staged files
+                 in the tracked files, or with --staged in the staged files.
+                 The full check also fails on a stale generated page
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
@@ -137,6 +139,12 @@ Tasks:
                  --merge <directory> --merge <directory> combines the
                  checked files of each static build into one release
                  with one SHA256SUMS, without rebuilding
+  pages [--check] [<root>]
+                 Write each documentation page that is generated from its
+                 sources, such as docs/client-endpoints.md from
+                 tests/acceptance/client-endpoints/cases.json. --check, and
+                 lint-content, fail on a page that differs from what its
+                 sources give
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way
@@ -194,6 +202,7 @@ fn main() -> ExitCode {
         },
         Some("notices") => notices::run(args),
         Some("package") => package::run(args),
+        Some("pages") => pages::run(args),
         Some("portal-assets") => match args.next().as_deref().and_then(|arg| arg.to_str()) {
             None => portal_assets::run(),
             Some("--check") => portal_assets::check(),

@@ -5,7 +5,8 @@
 //! tree, each one that a rule covers. The staged check lists only the files
 //! staged for the next commit and reads them from the index, so unstaged edits
 //! don't change its result. Both read the repository that contains the current
-//! directory, and neither uses the network.
+//! directory, and neither uses the network. The full check also fails on a
+//! generated page that differs from what its sources give.
 
 mod cloud_names;
 mod final_newline;
@@ -140,6 +141,14 @@ fn check(root: &Path, scope: Scope) -> Result<Vec<Finding>, Box<dyn Error>> {
             && let Some(registry) = read(root, scope, owners::REGISTRY)?
         {
             findings.extend(owners::check(&paths, &String::from_utf8_lossy(&registry)));
+        }
+        // A generated page's sources lie across the workspace, which the staged check doesn't see
+        // whole. A repository without the page has none to compare.
+        let generated = crate::pages::PAGES
+            .iter()
+            .filter(|page| paths.iter().any(|path| path == page.path));
+        for (path, message) in crate::pages::stale(root, generated)? {
+            findings.push(Finding::error(path, 1, message));
         }
     }
     // A link names another file, which the staged check may not see, so only
