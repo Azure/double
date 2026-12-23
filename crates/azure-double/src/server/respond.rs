@@ -252,18 +252,19 @@ impl Served {
     }
 
     /// Holds a request that arrived on the listener for `host` for the delay a provider sets, such
-    /// as a latency fault rule. The task waits without blocking the server's thread, so requests
-    /// held at the same time wait side by side.
-    async fn hold(&self, host: Host, request: &Request<Incoming>) {
-        let delay = self.dispatcher.delay(
-            host,
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        );
-        if let Some(wait) = delay {
+    /// as a latency fault rule, and then gives the answer a provider intercepts it with, such as
+    /// an error fault rule. The task waits without blocking the server's thread, so requests held
+    /// at the same time wait side by side.
+    async fn hold_and_intercept(
+        &self,
+        host: Host,
+        request: &Request<Incoming>,
+    ) -> Option<Response<Bytes>> {
+        let (method, path, headers) = (request.method(), request.uri().path(), request.headers());
+        if let Some(wait) = self.dispatcher.delay(host, method, path, headers) {
             tokio::time::sleep(wait).await;
         }
+        self.dispatcher.intercept(host, method, path, headers)
     }
 
     /// Answers a request that arrived on the listener for `host`, and says what answered it and
@@ -278,14 +279,7 @@ impl Served {
             let response = manage::respond(catalog, &self.management, origins, request).await;
             return (response, Answerer::Management, None);
         }
-        self.hold(host, &request).await;
-        let intercepted = self.dispatcher.intercept(
-            host,
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        );
-        if let Some(intercepted) = intercepted {
+        if let Some(intercepted) = self.hold_and_intercept(host, &request).await {
             return self.intercepted(host, request, intercepted).await;
         }
         if let Some((refused, by)) = self.identity_refusal(host, &request) {
