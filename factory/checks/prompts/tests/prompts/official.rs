@@ -1697,9 +1697,13 @@ pub(crate) fn failed_case_error_reaches_the_repair() {
         .collect();
     assert_eq!(repaired.len(), 2, "{orders:?}");
     let prompt = fs::read_to_string(repaired[1]["prompt"].as_str().unwrap()).unwrap();
-    let finding = format!("test-client-view: scenario-failed: appconfig-set-get: failed: {message}");
+    let finding =
+        format!("test-client-view: scenario-failed: appconfig-set-get: failed: {message}");
     assert!(prompt.contains(&finding), "no `{finding}` in:\n{prompt}");
-    assert!(!prompt.contains(&token), "the token reached the prompt:\n{prompt}");
+    assert!(
+        !prompt.contains(&token),
+        "the token reached the prompt:\n{prompt}"
+    );
     assert!(
         !prompt.contains(&"trace ".repeat(100)),
         "the error reached the prompt unbounded:\n{prompt}"
