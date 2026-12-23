@@ -352,7 +352,7 @@ impl Provider for DevOps {
             | "devops.extension.nestedAsset" => self.extensions.asset(call),
             "devops.local.context" => match self.scenarios.context(call) {
                 Some(mut context) => {
-                    context["extensions"] = self.extensions.list(call);
+                    context["extensions"] = self.extensions.project_extensions(call);
                     json_response(StatusCode::OK, &context)
                 }
                 None => error(
@@ -371,6 +371,7 @@ impl Provider for DevOps {
             scenarios::show_operation(),
             extensions::operation(),
             extensions::list_operation(),
+            extensions::feature_operation(),
         ]
         .into_iter()
         .chain(agent::operations())
@@ -381,6 +382,7 @@ impl Provider for DevOps {
         &[
             "devops.scenario.import",
             "devops.extension.install",
+            "devops.extension-feature.set",
             "devops.job.queue",
             "devops.task.install",
         ]
@@ -393,6 +395,7 @@ impl Provider for DevOps {
         match call.operation {
             "devops.extension.install" => self.extensions.install(call),
             "devops.extension.list" => Ok(self.extensions.list_managed(call)),
+            "devops.extension-feature.set" => self.extensions.set_feature(&self.projects, call),
             "devops.scenario.show" => self.scenarios.show(call),
             "devops.scenario.import" => self.scenarios.import(&self.projects, &self.git, call),
             _ => Err(ManagementError::new(

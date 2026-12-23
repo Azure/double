@@ -2,16 +2,35 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { strToU8, zipSync } from "fflate";
 
-function contribution(id, type, target, properties) {
-  return { id, type: `ms.vss-web.${type}`, targets: [target], properties };
+const feature = "fabrikam.offline-review.preview";
+
+function contribution(id, type, target, properties, gated = false) {
+  return {
+    id, type: `ms.vss-web.${type}`, targets: [target], properties,
+    ...(gated ? { constraints: [{ name: "Feature", properties: { featureId: feature } }] } : {}),
+  };
 }
 
-export async function readonlyVsix(settingsProperties = {}) {
+export async function readonlyVsix(featureProperties = {}) {
   const { outputFiles: [{ contents }] } = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL("../../", import.meta.url)),
       contents: `
 import * as SDK from "azure-devops-extension-sdk";
+SDK.register("review", () => ({
+  async execute() {
+    const layout = await SDK.getService("ms.vss-features.host-page-layout-service");
+    try {
+      await layout.openMessageDialog("Unsupported confirmation", { showCancel: true });
+      throw new Error("A confirmation must not look like a supported dialog.");
+    } catch (error) {
+      if ((error?.message ?? String(error)) !== "Only a title is supported for local message dialogs.") throw error;
+    }
+    await layout.openMessageDialog("The fictional action ran.", { title: "Test action" });
+    const finished = await fetch(new URL("?action=complete", location.href));
+    if (!finished.ok) throw new Error("The completion request failed.");
+  },
+}));
 await SDK.init({ loaded: false });
 const id = SDK.getContributionId();
 const project = SDK.getPageContext().webContext.project;
@@ -41,10 +60,14 @@ await SDK.notifyLoadSucceeded();`,
     contributions: [
       contribution("tab", "tab", "ms.vss-code-web.pr-tabs", { name: "Offline tab", uri: "dist/index.html" }),
       contribution("hub", "hub", "ms.vss-code-web.code-hub-group", { name: "Offline hub", uri: "dist/index.html" }),
-      {
-        ...contribution("settings", "hub", "ms.vss-web.project-admin-hub-group", { name: "Offline settings", uri: "dist/index.html" }),
-        ...settingsProperties,
-      },
+      contribution("preview", "feature", "ms.vss-web.managed-features", {
+        name: "Offline preview", hostConfigurable: true, hostScopes: ["project"], userConfigurable: false, defaultState: false,
+        ...featureProperties,
+      }),
+      contribution("settings", "hub", "ms.vss-web.project-admin-hub-group", { name: "Offline settings", uri: "dist/index.html" }, true),
+      contribution("action", "action", "ms.vss-code-web.pull-request-action-menu", {
+        text: "Offline action", uri: "dist/index.html", registeredObjectId: "review",
+      }, true),
     ],
   };
   const assets = {

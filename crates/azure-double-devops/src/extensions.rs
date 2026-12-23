@@ -12,6 +12,7 @@ use azure_double_state::{Precondition, Store};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
+use crate::projects::Projects;
 use crate::protocol::{error, origin};
 
 mod manifest;
@@ -125,9 +126,61 @@ pub(crate) fn operation() -> Operation {
     }
 }
 
+pub(crate) fn feature_operation() -> Operation {
+    const ENABLED: Field = Field {
+        name: "enabled",
+        kind: Kind::Boolean,
+        required: true,
+        summary: "Whether the installed feature is enabled for this project.",
+    };
+    Operation {
+        id: "devops.extension-feature.set",
+        noun: "devops extension-feature",
+        verb: "set",
+        summary: "Set an installed local project feature.",
+        method: Method::PUT,
+        path: "/devops/extensions/{organization}/{publisherId}/{extensionId}/projects/{projectId}/features/{featureId}",
+        input: &[
+            Field {
+                name: "organization",
+                kind: Kind::Text,
+                required: true,
+                summary: "The local Azure DevOps organization.",
+            },
+            Field {
+                name: "publisherId",
+                kind: Kind::Text,
+                required: true,
+                summary: "The installed VSIX publisher.",
+            },
+            Field {
+                name: "extensionId",
+                kind: Kind::Text,
+                required: true,
+                summary: "The installed extension ID.",
+            },
+            Field {
+                name: "projectId",
+                kind: Kind::Text,
+                required: true,
+                summary: "The local project ID.",
+            },
+            Field {
+                name: "featureId",
+                kind: Kind::Text,
+                required: true,
+                summary: "The fully qualified feature contribution ID.",
+            },
+            ENABLED,
+        ],
+        output: Output::Item(&[ENABLED]),
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Extensions {
     store: Store<Installed>,
+    features: Store<bool>,
 }
 
 #[cfg(test)]
@@ -230,13 +283,17 @@ impl Extensions {
     pub(crate) fn new() -> Self {
         Self {
             store: Store::new(),
+            features: Store::new(),
         }
     }
 
-    pub(crate) fn list(&self, call: &Call<'_>) -> Value {
+    pub(crate) fn project_extensions(&self, call: &Call<'_>) -> Value {
         let organization = call
             .param("organization")
             .expect("the route captures organization");
+        let project = call
+            .param("projectId")
+            .expect("the route captures projectId");
         let entries: Vec<_> = self
             .store
             .snapshot()
@@ -244,9 +301,66 @@ impl Extensions {
             .filter(|(key, item)| {
                 *key == store_key(organization, &item.value.publisher, &item.value.id)
             })
-            .map(|(_, item)| item.value.metadata(call.origins, organization))
+            .map(|(_, item)| {
+                let mut metadata = item.value.metadata(call.origins, organization);
+                let features = metadata["contributions"]
+                    .as_array_mut()
+                    .expect("contributions are an array");
+                for feature in features.iter_mut().filter(|item| item["kind"] == "feature") {
+                    let id = feature["id"].as_str().expect("feature ID");
+                    let key = feature_key(organization, &item.value, project, id);
+                    feature["enabled"] =
+                        json!(self.features.get(&key).is_some_and(|entry| *entry.value));
+                }
+                metadata
+            })
             .collect();
         Value::Array(entries)
+    }
+
+    pub(crate) fn set_feature(
+        &self,
+        projects: &Projects,
+        call: &Manage<'_>,
+    ) -> Result<Reply, ManagementError> {
+        let text = |name| call.text(name).expect("management checks path input");
+        let organization = text("organization");
+        let project = text("projectId");
+        if projects.metadata(organization, project).is_none() {
+            return Err(ManagementError::new(
+                StatusCode::NOT_FOUND,
+                "ProjectNotFound",
+                "No such local project in this organization.",
+            ));
+        }
+        let key = store_key(organization, text("publisherId"), text("extensionId"));
+        let feature = text("featureId");
+        let installed = self
+            .store
+            .get(&key)
+            .filter(|installed| {
+                installed
+                    .value
+                    .contributions
+                    .iter()
+                    .any(|item| item.id == feature && item.placement == Placement::Feature)
+            })
+            .ok_or_else(|| {
+                ManagementError::new(
+                    StatusCode::NOT_FOUND,
+                    "FeatureNotFound",
+                    "No such feature in this installed local extension.",
+                )
+            })?;
+        let enabled = call.boolean("enabled").expect("management checks enabled");
+        let key = feature_key(organization, &installed.value, project, feature);
+        let _ = self.features.put(&key, enabled, Precondition::None);
+        Ok(Reply::Item(Record {
+            fields: [("enabled".to_owned(), json!(enabled))]
+                .into_iter()
+                .collect(),
+            version: None,
+        }))
     }
 
     pub(crate) fn install(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
@@ -423,6 +537,17 @@ impl Installed {
 
 fn store_key(organization: &str, publisher: &str, extension: &str) -> String {
     json!([organization, publisher, extension]).to_string()
+}
+
+fn feature_key(organization: &str, installed: &Installed, project: &str, feature: &str) -> String {
+    json!([
+        organization,
+        installed.publisher,
+        installed.id,
+        project,
+        feature
+    ])
+    .to_string()
 }
 
 fn segment(text: &str) -> bool {

@@ -126,5 +126,6 @@ These are Azure Double routes, not Azure DevOps REST APIs. They do not use `api-
 |---|---|
 | Portal: `POST /api/management/devops/extensions/{organization}` | Validate and install a trusted VSIX in memory. |
 | Portal: `GET /api/management/devops/extensions/{organization}` | List installed package metadata and asset URLs in that organization. |
-| Portal: `GET /api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | Read local PR context, notifications, and extension metadata. |
+| Portal: `PUT /api/management/devops/extensions/{organization}/{publisherId}/{extensionId}/projects/{projectId}/features/{featureId}` | Set `enabled` for a declared feature in an existing local project. |
+| Portal: `GET /api/devops/context/{organization}/{projectId}/{repositoryId}/{pullRequestId}` | Read local PR context, notifications, and extension metadata with the project's feature state. |
 | DevOps: `GET /{organization}/_extensions/{publisher}/{extension}/{version}/{asset-path}` | Serve original addressable asset bytes by version and path, with up to three path segments after the version. |

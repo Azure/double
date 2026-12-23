@@ -25,6 +25,8 @@ pub(super) enum Placement {
     Tab,
     Repos,
     Settings,
+    Feature,
+    Action,
 }
 
 impl Placement {
@@ -39,6 +41,10 @@ impl Placement {
             (Some("ms.vss-web.hub"), Some("ms.vss-web.project-admin-hub-group")) => {
                 Ok(Self::Settings)
             }
+            (Some("ms.vss-web.feature"), Some("ms.vss-web.managed-features")) => Ok(Self::Feature),
+            (Some("ms.vss-web.action"), Some("ms.vss-code-web.pull-request-action-menu")) => {
+                Ok(Self::Action)
+            }
             _ => Err("The VSIX contribution type and target aren't supported locally.".to_owned()),
         }
     }
@@ -48,6 +54,8 @@ impl Placement {
             Self::Tab => "tab",
             Self::Repos => "repos",
             Self::Settings => "settings",
+            Self::Feature => "feature",
+            Self::Action => "action",
         }
     }
 }
@@ -57,12 +65,14 @@ pub(super) struct Contribution {
     pub(super) id: String,
     pub(super) placement: Placement,
     pub(super) name: String,
-    uri: String,
+    uri: Option<String>,
+    gate: Option<String>,
+    object: Option<String>,
 }
 
 impl Contribution {
-    pub(super) fn url(&self, base: &str) -> String {
-        format!("{base}{}", self.uri)
+    pub(super) fn url(&self, base: &str) -> Option<String> {
+        self.uri.as_ref().map(|uri| format!("{base}{uri}"))
     }
 
     pub(super) fn metadata(&self, base: &str) -> Value {
@@ -71,6 +81,8 @@ impl Contribution {
             "kind": self.placement.name(),
             "name": self.name,
             "uri": self.url(base),
+            "featureId": self.gate,
+            "objectId": self.object,
         })
     }
 }
@@ -114,9 +126,17 @@ pub(super) fn parse(
         contributions.push(contribution);
     }
     if scope == Scope::Write
-        && !matches!(contributions.as_slice(), [tab] if tab.placement == Placement::Tab)
+        && !matches!(contributions.as_slice(), [tab] if tab.placement == Placement::Tab && tab.gate.is_none())
     {
-        return Err("A vso.code_write VSIX supports exactly one PR tab.".into());
+        return Err("A vso.code_write VSIX supports exactly one ungated PR tab.".into());
+    }
+    for gate in contributions.iter().filter_map(|item| item.gate.as_ref()) {
+        if !contributions
+            .iter()
+            .any(|item| item.placement == Placement::Feature && &item.id == gate)
+        {
+            return Err("A Feature constraint must name a project feature in this VSIX.".into());
+        }
     }
     Ok((scope, contributions))
 }
@@ -132,30 +152,86 @@ fn parse_contribution(
         .filter(|id| segment(id))
         .ok_or("The VSIX contribution needs a URL-safe ID.")?;
     let props = &declaration["properties"];
-    let name = props["name"]
-        .as_str()
-        .filter(|name| !name.is_empty())
-        .ok_or("The VSIX contribution needs a display name.")?;
-    if declaration
-        .get("constraints")
-        .is_some_and(|constraints| !constraints.as_array().is_some_and(Vec::is_empty))
-    {
-        return Err("Contribution constraints aren't supported locally.".into());
-    }
-    let uri = props["uri"]
-        .as_str()
-        .filter(|path| asset_path(path) && assets.contains_key(*path))
-        .filter(|path| {
-            path.rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("html"))
-        })
-        .ok_or("The VSIX contribution needs an addressable local HTML asset.")?;
+    let name = props[if placement == Placement::Action {
+        "text"
+    } else {
+        "name"
+    }]
+    .as_str()
+    .filter(|name| !name.is_empty())
+    .ok_or("The VSIX contribution needs a display name.")?;
+    let gate = feature_gate(declaration)?;
+    let uri = if placement == Placement::Feature {
+        if props.get("overrideRules").is_some() {
+            return Err("Local project features don't support override rules.".into());
+        }
+        if gate.is_some()
+            || props["hostScopes"] != json!(["project"])
+            || props["hostConfigurable"] != true
+            || props["userConfigurable"] != false
+            || props["defaultState"] != false
+        {
+            return Err(
+                "Local features must be off by default and configurable only by the project host."
+                    .into(),
+            );
+        }
+        None
+    } else {
+        let path = props["uri"]
+            .as_str()
+            .filter(|path| asset_path(path) && assets.contains_key(*path))
+            .filter(|path| {
+                path.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("html"))
+            })
+            .ok_or("The VSIX contribution needs an addressable local HTML asset.")?;
+        Some(path.to_owned())
+    };
+    let object = if placement == Placement::Action {
+        Some(
+            props["registeredObjectId"]
+                .as_str()
+                .filter(|id| segment(id))
+                .ok_or("A PR action needs a URL-safe registeredObjectId.")?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
     Ok(Contribution {
         id: format!("{extension}.{id}"),
         placement,
         name: name.to_owned(),
-        uri: uri.to_owned(),
+        uri,
+        gate,
+        object,
     })
+}
+
+fn feature_gate(declaration: &Value) -> Result<Option<String>, String> {
+    let Some(constraints) = declaration.get("constraints") else {
+        return Ok(None);
+    };
+    match constraints.as_array().map(Vec::as_slice) {
+        Some([]) => Ok(None),
+        Some([constraint])
+            if constraint["name"] == "Feature"
+                && constraint
+                    .as_object()
+                    .is_some_and(|object| object.len() == 2)
+                && constraint["properties"]
+                    .as_object()
+                    .is_some_and(|object| object.len() == 1) =>
+        {
+            constraint["properties"]["featureId"]
+                .as_str()
+                .filter(|id| segment(id))
+                .map(|id| Some(id.to_owned()))
+                .ok_or_else(|| "A Feature constraint needs a local featureId.".into())
+        }
+        _ => Err("Only one Feature constraint per contribution is supported locally.".into()),
+    }
 }
 
 #[cfg(test)]
@@ -182,13 +258,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_contribution_constraints() {
+    fn rejects_a_gate_that_is_not_a_feature_in_the_package() {
         let mut manifest = tab_manifest();
         manifest["contributions"][0]["constraints"] = json!([{
             "name": "Feature", "properties": {"featureId": "demo.review.reviewers"},
         }]);
         let reason = parse(&manifest, "demo.review", &assets()).unwrap_err();
-        assert!(reason.contains("constraints aren't supported"));
+        assert!(reason.contains("must name a project feature"));
     }
 
     #[test]
@@ -226,7 +302,7 @@ mod tests {
         assert!(
             parse(&manifest, "demo.review", &assets())
                 .unwrap_err()
-                .contains("one PR tab")
+                .contains("one ungated PR tab")
         );
     }
 }
