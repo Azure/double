@@ -447,8 +447,13 @@ impl Listing {
     /// The option that starts the service, or `None` when it's running.
     #[must_use]
     pub fn start(&self) -> Option<String> {
-        (!self.running).then(|| format!("--service {}", self.name))
+        (!self.running).then(|| start_option(self.name))
     }
+}
+
+/// The `azure-double start` option that starts the service named `name`.
+fn start_option(name: &str) -> String {
+    format!("--service {name}")
 }
 
 /// A service that is running.
@@ -490,7 +495,7 @@ impl NotStarted {
     /// The option that starts the service.
     #[must_use]
     pub fn option(&self) -> String {
-        format!("--service {}", self.name)
+        start_option(self.name)
     }
 
     /// The not-started error's message: it names the service and how to start it.
