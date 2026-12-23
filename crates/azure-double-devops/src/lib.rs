@@ -176,7 +176,15 @@ impl DevOps {
             | "devops.commits.get"
             | "devops.items.get" => self.handle_git(call),
             "devops.pullRequests.create" => match self.git.repository(call) {
-                Ok(repository) => self.scenarios.create(&repository, call),
+                Ok(repository) => {
+                    let response = self.scenarios.create(&repository, call);
+                    // A Git write between the repository read and the store missed the new pull
+                    // request, so its source branch may have moved since its first iteration.
+                    if response.status().is_success() {
+                        self.scenarios.follow(&self.git, scenarios::scope(call));
+                    }
+                    response
+                }
                 Err(response) => response,
             },
             "devops.pullRequests.list" => match self.git.repository(call) {
@@ -195,7 +203,7 @@ impl DevOps {
 }
 
 /// The routes that read or change one stored pull request.
-const PULL_REQUEST_ROUTES: [&str; 22] = [
+const PULL_REQUEST_ROUTES: [&str; 23] = [
     "devops.pullRequest.get",
     "devops.pullRequest.update",
     "devops.statuses.list",
@@ -205,6 +213,7 @@ const PULL_REQUEST_ROUTES: [&str; 22] = [
     "devops.labels.create",
     "devops.label.delete",
     "devops.iterations.list",
+    "devops.iteration.get",
     "devops.threads.get",
     "devops.threads.create",
     "devops.thread.get",
@@ -321,8 +330,8 @@ impl Provider for DevOps {
             ("devops.pullRequests.byProject", Method::GET, "/{organization}/{projectId}/_apis/git/pullRequests"),
             ("devops.statuses.list", Method::GET,
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/statuses"),
-            ("devops.iterations.list", Method::GET,
-                "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations"),
+            ("devops.iterations.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations"),
+            ("devops.iteration.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}/iterations/{iterationId}"),
             ("devops.evaluations.list", Method::GET, "/{organization}/{projectId}/_apis/policy/evaluations"),
             ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
             ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
@@ -653,6 +662,11 @@ mod tests {
     /// Pushes a second commit to `topic`, which a completion must then merge, and returns the
     /// completion's body.
     fn push_to_topic(provider: &DevOps, params: &[(&'static str, &str)]) -> Value {
+        add_to_topic(provider, params, "/b.txt")
+    }
+
+    /// As [`push_to_topic`], adding the file at `path`.
+    fn add_to_topic(provider: &DevOps, params: &[(&'static str, &str)], path: &str) -> Value {
         let head = branches(provider, params)[1]["objectId"].clone();
         let (status, push) = send(
             provider,
@@ -662,7 +676,7 @@ mod tests {
             &json!({
                 "refUpdates": [{"name": "refs/heads/topic", "oldObjectId": head}],
                 "commits": [{"comment": "Second", "changes": [{"changeType": "add",
-                    "item": {"path": "/b.txt"},
+                    "item": {"path": path},
                     "newContent": {"content": "b", "contentType": "rawtext"}}]}],
             }),
         );
@@ -766,6 +780,50 @@ mod tests {
         assert_eq!(branches(&provider, &params), before);
         let (status, body) = send_update(json!({"status": "abandoned"}));
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// Two writes to the source branch, the second landing before the first one's iteration is
+    /// stored, each give the pull request an iteration.
+    #[test]
+    fn overlapping_source_writes_each_add_an_iteration() {
+        let provider = interleaved();
+        let params = pull_request(&provider);
+        let params: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let first = branches(&provider, &params)[1]["objectId"].clone();
+        let second = Rc::new(RefCell::new(Value::Null));
+        let (during, moved) = (Rc::clone(&provider), Rc::clone(&second));
+        let owned: Vec<_> = params
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .collect();
+        arm(0, move || {
+            let params: Vec<_> = owned
+                .iter()
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            let completion = add_to_topic(&during, &params, "/c.txt");
+            *moved.borrow_mut() = completion["lastMergeSourceCommit"]["commitId"].clone();
+        });
+        let completion = push_to_topic(&provider, &params);
+        let pushed = completion["lastMergeSourceCommit"]["commitId"].clone();
+        let (status, iterations) = send(
+            &provider,
+            "devops.iterations.list",
+            Method::GET,
+            &params,
+            &Value::Null,
+        );
+        assert_eq!(status, StatusCode::OK, "{iterations}");
+        let heads: Vec<_> = iterations["value"]
+            .as_array()
+            .expect("iterations")
+            .iter()
+            .map(|iteration| iteration["sourceRefCommit"]["commitId"].clone())
+            .collect();
+        assert_eq!(heads, [first, pushed, second.borrow().clone()]);
     }
 
     #[test]
