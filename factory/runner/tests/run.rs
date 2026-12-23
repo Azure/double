@@ -3927,6 +3927,78 @@ fn pinned_step_reads_none_for_its_own_output() {
     assert!(prompt.starts_with("Replace `none`."), "{prompt}");
 }
 
+/// The client test of an official integration whose validation passes `--contract CONTRACT`,
+/// reading `run-client-tests` only from the client-run contract.
+const CLIENT_VIEW: &str = r#"
+name: official-integration
+inputs: [select-scope, select-package, expose-controls, INPUTS test-decisions]
+required_checks: [acceptance]
+start: test-client-view
+steps:
+  - id: test-client-view
+    kind: agent
+    agent: Sage
+    inputs: [select-scope, select-package, expose-controls, INPUTS test-decisions]
+    output_schema: any.schema.json
+    validation: [git, hash-object, "{output}", --contract, "CONTRACT"]
+    checks: [acceptance]
+    transitions: { success: complete, failure: test-client-view }
+    limits: { attempts: 3, minutes: 5, spending: 1 }
+    after_interruption: { mode: rerun }
+"#;
+
+/// The shipped client-test prompt gives a run each contract's instructions. A run pinned to a
+/// contract before the client run, whose step has no `run-client-tests` input, is asked to write
+/// its scenarios, run them, and cite a file each run wrote, and isn't told the runner ran the
+/// clients. A run on the client-run contract is told the reverse.
+#[test]
+fn pinned_client_view_gets_its_contract_instructions() {
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../prompts/official-integration/test-client-view.md");
+    let ran = "The runner already ran the released clients";
+    let per_file = [
+        "Write scenarios",
+        "Run each with one of the released clients",
+        "have each scenario's run write its output to its own file",
+    ];
+    let cites_report = [
+        "Don't run the clients yourself.",
+        "`run-client-tests` kept its report at",
+    ];
+    for (contract, inputs) in [("22", ""), ("31", "run-client-tests, ")] {
+        let s = Scratch::new(&format!("client-view-{contract}"));
+        fs::write(s.work.join("any.schema.json"), r#"{"type":"object"}"#).unwrap();
+        let prompts = s.work.join("factory/prompts/official-integration");
+        fs::create_dir_all(&prompts).unwrap();
+        fs::copy(&shipped, prompts.join("test-client-view.md")).unwrap();
+        let workflow = CLIENT_VIEW
+            .replace("CONTRACT", contract)
+            .replace("INPUTS ", inputs);
+        let mut given = vec![
+            "select-scope=scope.txt",
+            "select-package=scope.txt",
+            "expose-controls=scope.txt",
+            "test-decisions=scope.txt",
+        ];
+        if !inputs.is_empty() {
+            given.push("run-client-tests=scope.txt");
+        }
+        s.start("r", &workflow, "100", &given);
+        let next = s.next("r");
+        assert_eq!(next["step"], "test-client-view", "{next}");
+        let prompt = fs::read_to_string(next["prompt"].as_str().unwrap()).unwrap();
+        assert!(!prompt.contains("{contract"), "{contract}: {prompt}");
+        let pinned = contract == "22";
+        assert_eq!(prompt.contains(ran), !pinned, "{contract}: {prompt}");
+        for line in per_file {
+            assert_eq!(prompt.contains(line), pinned, "{contract}: {line}: {prompt}");
+        }
+        for line in cites_report {
+            assert_eq!(prompt.contains(line), !pinned, "{contract}: {line}: {prompt}");
+        }
+    }
+}
+
 /// `scope` routes back to `intake` when it needs evidence, and holds the run with its block when
 /// it says `held`. `build` routes back to `scope`, and only `build` reads `notes`.
 const ANSWER_HOLDS: &str = r#"

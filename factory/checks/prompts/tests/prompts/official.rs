@@ -1201,7 +1201,9 @@ pub(crate) fn client_tests_report_passes_its_step() {
     check_tests_kept(&tree, &no_runner, Some(&no_runner), &[])
         .names("run-client-tests: client-run-missing: ");
     let mut other = report.clone();
-    other["clients"][0]["versions"]["azure-appconfiguration"] = json!("1.6.0");
+    for scenario in other["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"]["versions"]["azure-appconfiguration"] = json!("1.6.0");
+    }
     check_tests_kept(&tree, &other, Some(&other), &[])
         .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
     check_tests_kept(&tree, &report, None, &[])
@@ -1328,4 +1330,35 @@ pub(crate) fn client_view_before_the_client_run_contract_keeps_its_verdicts() {
     check_view_kept(&tree, before, &cites_report(), Some(&report), &report).names(&format!(
         "test-client-view: client-file-stale: appconfig-set-get: {KEPT}"
     ));
+}
+
+/// A released client counts as tested only when it ran a scenario. A report whose suite declares
+/// the scope's client but runs every scenario with another client fails `run-client-tests`, and
+/// a client test that names the scope's client for a scenario another client ran fails, as does
+/// one that names a client the scope doesn't pin, whatever ran it.
+pub(crate) fn client_runs_count_only_the_clients_that_ran() {
+    let tree = tree("client-runs-observed");
+    let mut elsewhere = fixture("run-client-tests");
+    for scenario in elsewhere["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"] = json!({
+            "name": "node",
+            "image": format!("sha256:{}", "e".repeat(64)),
+            "versions": { "@azure/app-configuration": "1.8.0" }
+        });
+    }
+    let declared = &elsewhere["clients"][0]["versions"]["azure-appconfiguration"];
+    assert_eq!(declared, "1.7.1", "the suite declares the scope's client");
+    check_tests_kept(&tree, &elsewhere, Some(&elsewhere), &[])
+        .names("run-client-tests: client-untested: azure-appconfiguration 1.7.1");
+    check_view_kept(&tree, CLIENT_RUN, &cites_report(), Some(&elsewhere), &elsewhere)
+        .names("test-client-view: client-runner-mismatch: appconfig-set-get");
+
+    let mut older = fixture("run-client-tests");
+    for scenario in older["scenarios"].as_array_mut().unwrap() {
+        scenario["runner"]["versions"]["azure-appconfiguration"] = json!("1.6.0");
+    }
+    let mut unpinned = cites_report();
+    unpinned["scenarios"][0]["case"]["client"]["version"] = json!("1.6.0");
+    check_view_kept(&tree, CLIENT_RUN, &unpinned, Some(&older), &older)
+        .names("test-client-view: client-runner-mismatch: appconfig-set-get");
 }

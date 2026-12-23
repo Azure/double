@@ -1543,6 +1543,10 @@ const TESTS: &[harness::Test] = &[
         official::client_view_before_the_client_run_contract_keeps_its_verdicts,
     ),
     (
+        "client_runs_count_only_the_clients_that_ran",
+        official::client_runs_count_only_the_clients_that_ran,
+    ),
+    (
         "client_outputs_follow_their_schemas",
         official::client_outputs_follow_their_schemas,
     ),
