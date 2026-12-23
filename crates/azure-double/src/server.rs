@@ -546,6 +546,9 @@ async fn serve(
     // connections of stream listeners close when the runtime drops their work.
     drop(bound);
     let _ = time::timeout(DRAIN_LIMIT, connections.shutdown()).await;
+    // The server doesn't wait for work a provider goes on with after its handler returns; from
+    // here, each dispatch that work asks for answers 503 without reaching a route.
+    served.stop();
     Ok(())
 }
 
