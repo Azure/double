@@ -2269,8 +2269,10 @@ pub(crate) fn client_view_run_of_an_unpinned_client_repairs_the_suite() {
 
 /// From the report-path contract, the runner writes the exact path of the report
 /// run-client-tests kept into test-client-view's prompt, `runs/app-configuration/...` for run
-/// `app-configuration`, though the report's own `run` is `stand-in`; a client test whose every
-/// scenario cites that path passes, and the run completes.
+/// `app-configuration`, though the report's own `run` is `stand-in`. The prompt says the path is
+/// relative to the state directory, that `run-client-tests`' input holds the same report, and
+/// never to build the path from the report's `run`. A client test whose every scenario cites
+/// that path passes, and the run completes.
 pub(crate) fn client_view_prompt_gives_the_kept_report_path() {
     let tree = tree("client-view-report-path");
     let (run, orders, prompt) = client_view_prompt(&tree);
@@ -2279,6 +2281,14 @@ pub(crate) fn client_view_prompt_gives_the_kept_report_path() {
         prompt.contains(&format!("`{path}`")),
         "no `{path}` in:\n{prompt}"
     );
+    for said in [
+        "relative to the state directory, the folder above `runs/`",
+        "holds the same report",
+        "The report's own `run` is the acceptance run's ID, not this run's folder, so never \
+         build the path from it.",
+    ] {
+        assert!(prompt.contains(said), "no `{said}` in:\n{prompt}");
+    }
     for derived in ["runs/<run>", "{run-folder}"] {
         assert!(!prompt.contains(derived), "`{derived}` in:\n{prompt}");
     }
@@ -2329,4 +2339,25 @@ pub(crate) fn client_view_citing_the_acceptance_run_is_refused() {
          runs/oi/client-view/client-tests.json; stand-in is the report's `run`, the acceptance \
          run's ID, not the run's folder",
     );
+}
+
+/// A client test that cites a wrong run folder other than the report's own `run` fails
+/// `client-report-uncited` with the kept path and no word about the acceptance run.
+pub(crate) fn client_view_citing_another_run_has_no_acceptance_hint() {
+    let tree = tree("client-view-other-run");
+    let report = fixture("run-client-tests");
+    let mut view = cites_report();
+    for scenario in view["scenarios"].as_array_mut().unwrap() {
+        scenario["artifact"] = json!("runs/other/client-view/client-tests.json");
+    }
+    let checked = check_view_kept(&tree, REPORT_PATH, &view, Some(&report), &report);
+    let exact = "test-client-view: client-report-uncited: appconfig-set-get: \
+                 runs/other/client-view/client-tests.json isn't the report run-client-tests \
+                 kept, runs/oi/client-view/client-tests.json";
+    assert!(
+        checked.stderr.lines().any(|line| line == exact),
+        "no line `{exact}` in:\n{}",
+        checked.stderr
+    );
+    checked.repairs_itself("test-client-view: client-report-uncited: appconfig-set-get: ");
 }
