@@ -593,7 +593,9 @@ fn reported(output: &Value, report: Option<&Value>, attempt: Option<&Attempt>) -
     for scenario in items(output, "scenarios") {
         let id = text(&scenario["case"], "id");
         let path = text(scenario, "artifact");
-        let report_path = kept.as_deref().map_or_else(|| report_file(path), |kept| path == kept);
+        let report_path = kept
+            .as_deref()
+            .map_or_else(|| report_file(path), |kept| path == kept);
         if report_path {
             cited = true;
         } else {

@@ -105,11 +105,7 @@ impl Walk {
         let tree = Tree::new(test);
         script_acceptance(&tree, 0, &fixture("run-acceptance"));
         let official = tree.work().join(OFFICIAL_SUITE);
-        fs::write(
-            official.with_file_name(".gitignore"),
-            "/official.toml.*\n",
-        )
-        .unwrap();
+        fs::write(official.with_file_name(".gitignore"), "/official.toml.*\n").unwrap();
         package_stand_in(&tree.work());
         let base = commit_all(&tree.work(), "Base");
         let runner = build_runner();
@@ -167,10 +163,14 @@ impl Walk {
     /// Makes the official integration's client tests report `report` and exit as a run whose
     /// report accepts it does. The stand-in's files are ignored, so the work tree stays clean.
     fn report_clients(&self, report: &Value) {
-        let exit = if report["accepted"] == true { 0 } else { 1 };
+        let exit = u8::from(report["accepted"] != true);
         let script = json!({ "exit": exit, "report": report });
         let official = self.tree.work().join(OFFICIAL_SUITE);
-        fs::write(official.with_extension("toml.stand-in.json"), script.to_string()).unwrap();
+        fs::write(
+            official.with_extension("toml.stand-in.json"),
+            script.to_string(),
+        )
+        .unwrap();
     }
 
     fn runner_command(&self) -> Command {
@@ -898,7 +898,9 @@ pub(crate) fn both_outcome_blocks_without_the_takeover() {
     let given = [("select-scope", vec![both_scope()])];
     let answers = answers(&given, &called);
     let walk = Walk::requesting("walk-both-short", BOTH, &fixture("references"), &answers);
-    walk.report_clients(&renamed(fixture("integrate-before-double/run-client-tests")));
+    walk.report_clients(&renamed(fixture(
+        "integrate-before-double/run-client-tests",
+    )));
     let out = checked(&walk.run("rg-short"));
     assert_eq!(out.code, Some(3), "{}", out.stderr);
     let blocked: Value = serde_json::from_str(out.stdout.trim()).unwrap();

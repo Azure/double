@@ -1139,7 +1139,12 @@ fn check_view_kept(
     kept: Option<&Value>,
     report: &Value,
 ) -> Checked {
-    retain(tree, "runs/oi/record/1.json", &view_pending().to_string(), STARTED);
+    retain(
+        tree,
+        "runs/oi/record/1.json",
+        &view_pending().to_string(),
+        STARTED,
+    );
     retain(tree, VIEW_PROMPT, "Test what the client sees", STARTED);
     let path = tree.root.join("state").join(KEPT);
     match kept {
@@ -1214,7 +1219,12 @@ pub(crate) fn client_view_classifies_the_kept_report() {
     let report = fixture("run-client-tests");
     let view = cites_report();
     check_view_kept(&tree, CLIENT_RUN, &view, Some(&report), &report).passes("test-client-view");
-    retain(&tree, "runs/oi/record/1.json", &view_recorded().to_string(), STARTED);
+    retain(
+        &tree,
+        "runs/oi/record/1.json",
+        &view_recorded().to_string(),
+        STARTED,
+    );
     let output = tree.root.join("state").join(VIEW_OUTPUT);
     let given = [("run-client-tests", &report)];
     check_file(&tree, CLIENT_RUN, "test-client-view", &output, &given).passes("test-client-view");
