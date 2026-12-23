@@ -14,6 +14,10 @@
 //! - [`Randomness`] supplies generated identifiers from a seed. Anyone who knows the seed can
 //!   predict every value, so keys and secrets come from the operating system's random source
 //!   instead.
+//!
+//! [`ServiceClock`] is an instance's one service clock, kept as one entry in an `azure-double-state`
+//! store. [Ambient sources](https://github.com/Azure/double/blob/main/docs/ambient-sources.md) describes each source and how to test with
+//! it.
 
 mod randomness;
 mod service_clock;

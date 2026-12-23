@@ -1,4 +1,9 @@
 //! Development tasks for the Azure Double workspace, run as `cargo xtask <task>`.
+//!
+//! The [xtask page](https://github.com/Azure/double/blob/main/docs/xtask.md) describes each task. `src/ci.rs` runs the standard CI suite,
+//! which the [CI workflow](https://github.com/Azure/double/blob/main/.github/workflows/ci.yml) runs on every pull request. `src/run.rs`
+//! gives each check a [hermetic run](https://github.com/Azure/double/blob/main/docs/hermetic-runs.md) whose Podman resources and
+//! directories cleanup removes without touching anything else.
 
 mod ai_scan;
 mod artifact_check;
@@ -9,6 +14,7 @@ mod client_endpoints;
 mod content;
 mod contoso_sample;
 mod coverage;
+mod crate_table;
 mod deny;
 mod dev_container;
 mod engine;
@@ -145,10 +151,11 @@ Tasks:
   pages [--check] [<root>]
                  Write each documentation page that is generated from its
                  sources, such as docs/client-endpoints.md from
-                 tests/acceptance/client-endpoints/cases.json, and each
-                 table that a service page takes from the YAML file beside
-                 it. --check, and lint-content, fail on a page that differs
-                 from what its sources give
+                 tests/acceptance/client-endpoints/cases.json, the crate
+                 table of docs/architecture.md from each crate's Cargo.toml,
+                 and each table that a service page takes from the YAML file
+                 beside it. --check, and lint-content, fail on a page that
+                 differs from what its sources give
   portal-assets  Build the static portal in portal/dist. --check builds it
                  and fails naming any file it adds, removes, or changes,
                  leaving portal/dist as it found it either way

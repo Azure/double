@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-arm"
 version = "0.1.0"
-description = "Azure Resource Manager provider for Azure Double"
+description = "The Azure Resource Manager provider."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

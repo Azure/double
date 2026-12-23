@@ -81,6 +81,15 @@
 //! assert!(anchors.contains("tools--tips"));
 //! assert!(!anchors.contains("not-a-heading"));
 //! ```
+//!
+//! The link rule of [cargo xtask lint-content](https://github.com/Azure/double/blob/main/docs/xtask.md#cargo-xtask-lint-content) and the
+//! factory's `prompts --service-links` check find anchors and decode fragments with this crate, so
+//! both agree on which heading a fragment names. The table rule of the same task and the reference
+//! tests of `azure-double` and the example provider read tables with it. It depends only on
+//! `pulldown-cmark`, which the evidence check also uses, `percent-encoding`, which the Key Vault
+//! crate also uses, `regex-syntax`, whose Unicode word characters the slug keeps and which the
+//! prompts check builds through `boon`, and `unicase`, which `pulldown-cmark` uses to match link
+//! labels in any case. No shipped crate depends on it outside its tests.
 
 mod anchors;
 mod footnotes;

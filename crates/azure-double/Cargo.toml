@@ -107,3 +107,7 @@ required-features = ["trust-store"]
 
 [lints]
 workspace = true
+
+# The help banner prints the description, so the architecture page reads this crate's role here.
+[package.metadata.architecture]
+role = "The command line and server, which run the services that providers declare."

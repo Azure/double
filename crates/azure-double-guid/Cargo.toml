@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-guid"
 version = "0.1.0"
-description = "The one parser and formatter of the GUID text that Azure uses for identifiers"
+description = "The parser and formatter of the GUID text that Azure uses."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

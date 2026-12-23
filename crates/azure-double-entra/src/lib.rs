@@ -1,4 +1,12 @@
 //! Microsoft Entra ID authority endpoints for local authentication tests.
+//!
+//! The [authority provider](https://github.com/Azure/double/blob/main/docs/services/entra/README.md) has an account picker that reads
+//! immutable snapshots through `DirectoryRead` and `TenantRead` from the same directory as the
+//! management provider. Its own versioned stores retain per-tenant signing keys, codes, refresh
+//! grants, and browser sessions. It selects application permissions from resource-specific
+//! assignments and checks registered client credentials on each confidential grant. The
+//! `aws-lc-rs` dependency generates RSA key material. `ring` signs RS256 tokens, verifies PS256
+//! client assertions, and computes S256 challenges and certificate thumbprints.
 
 use std::{collections::HashMap, sync::Arc, time::UNIX_EPOCH};
 

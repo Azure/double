@@ -26,7 +26,11 @@ pub(crate) struct Page {
 }
 
 /// Every generated page.
-pub(crate) const PAGES: &[Page] = &[crate::client_endpoints::PAGE, crate::cli_guide::PAGE];
+pub(crate) const PAGES: &[Page] = &[
+    crate::client_endpoints::PAGE,
+    crate::cli_guide::PAGE,
+    crate::crate_table::PAGE,
+];
 
 /// Writes each generated page whose text differs from what its sources give,
 /// and prints its path, or with `--check` fails naming each such page instead.
@@ -111,14 +115,23 @@ fn current(root: &Path, page: &Page) -> Result<String, io::Error> {
     }
 }
 
+/// `page` with `block` between the comments `start` and `end`, or `None` when the page lacks
+/// either comment.
+pub(crate) fn between(page: &str, start: &str, end: &str, block: &str) -> Option<String> {
+    let from = page.find(start)? + start.len();
+    let to = from + page[from..].find(end)?;
+    Some(format!("{}\n{block}{}", &page[..from], &page[to..]))
+}
+
 /// A Markdown table with the header `header` and one row for each item of
-/// `rows`. A `|` in a cell is escaped, so it doesn't end the cell.
+/// `rows`. A `|` in a cell is escaped, so it doesn't end the cell. The lines of a cell are
+/// joined with a space, so a line break doesn't end the row.
 pub(crate) fn table<const N: usize>(
     header: [&str; N],
     rows: impl IntoIterator<Item = [String; N]>,
 ) -> String {
     let line = |cells: &mut dyn Iterator<Item = &str>| {
-        let cells: Vec<String> = cells.map(|cell| cell.replace('|', "\\|")).collect();
+        let cells: Vec<String> = cells.map(cell).collect();
         format!("| {} |\n", cells.join(" | "))
     };
     let mut table = line(&mut header.iter().copied());
@@ -129,6 +142,16 @@ pub(crate) fn table<const N: usize>(
         table.push_str(&line(&mut row.iter().map(String::as_str)));
     }
     table
+}
+
+/// `text` as the text of one table cell.
+fn cell(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join(" ").replace('|', "\\|")
 }
 
 #[cfg(test)]
@@ -172,6 +195,34 @@ mod tests {
     fn a_table_has_a_header_a_separator_and_escaped_cells() {
         let table = table(["Name", "Value"], [["`a|b`".to_owned(), "one".to_owned()]]);
         assert_eq!(table, "| Name | Value |\n|---|---|\n| `a\\|b` | one |\n");
+    }
+
+    #[test]
+    fn the_lines_of_a_cell_stay_in_one_row() {
+        let table = table(["Name"], [["one\ntwo\r\n\r\n  three\rfour\n".to_owned()]]);
+        assert_eq!(table, "| Name |\n|---|\n| one two three four |\n");
+    }
+
+    #[test]
+    fn a_block_replaces_only_the_text_between_the_comments() {
+        let page = "# Page\n\n<!-- a:start -->\nold\n<!-- a:end -->\n\nAfter.\n";
+        assert_eq!(
+            between(page, "<!-- a:start -->", "<!-- a:end -->", "new\n").as_deref(),
+            Some("# Page\n\n<!-- a:start -->\nnew\n<!-- a:end -->\n\nAfter.\n")
+        );
+        assert_eq!(
+            between("# Page\n", "<!-- a:start -->", "<!-- a:end -->", ""),
+            None
+        );
+        assert_eq!(
+            between(
+                "<!-- a:start -->\n",
+                "<!-- a:start -->",
+                "<!-- a:end -->",
+                ""
+            ),
+            None
+        );
     }
 
     #[test]

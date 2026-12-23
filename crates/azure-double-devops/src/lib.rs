@@ -2,6 +2,11 @@
 //!
 //! The provider serves only the operations in `docs/services/azure-devops/operations.md`. It does not establish
 //! compatibility with the live service, implement Git transport, or implement real authorization.
+//!
+//! The [Azure DevOps provider](https://github.com/Azure/double/blob/main/docs/services/azure-devops/README.md) resolves project names to IDs
+//! within the requested organization before Git and review operations. It shares SDK-created or
+//! imported pull request state with the reviewer and thread APIs, and serves the original addressable
+//! VSIX assets from the optional DevOps listener.
 
 use std::sync::Arc;
 

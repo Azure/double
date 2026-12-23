@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-app-configuration"
 version = "0.1.0"
-description = "Azure App Configuration data-plane provider for Azure Double"
+description = "The Azure App Configuration provider, which serves no routes."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

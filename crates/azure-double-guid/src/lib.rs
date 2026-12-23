@@ -14,6 +14,13 @@
 //! assert_eq!(u128::from(guid), 0x9b2d_6c52_0000_4000_8000_0000_0000_0042);
 //! assert!("{9b2d6c52-0000-4000-8000-000000000042}".parse::<Guid>().is_err());
 //! ```
+//!
+//! [`Guid`] converts to and from `u128`, and the crate has no dependencies. The directory import
+//! reads tenant, object, and key IDs with it, the request log reads correlation IDs with it, the
+//! monitor writes correlation IDs and the Activity Log's event and fallback correlation IDs with it,
+//! the Azure DevOps pull request list reads `searchCriteria.repositoryId` with it, and `Randomness`
+//! in `azure-double-ambient` generates values of its type. Test fixtures and the `xtask` benchmark
+//! write a few fixed GUIDs as literal text.
 
 use std::error::Error;
 use std::fmt;

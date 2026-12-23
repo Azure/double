@@ -7,6 +7,11 @@
 //! the executable starts the providers the registry resolves and passes them to the command line
 //! and the server, which serve every provider the same way. Adding a provider changes neither of
 //! them.
+//!
+//! The contract also covers hosts and the authorization gate, and the registry decides the order in
+//! which providers start. [Providers](https://github.com/Azure/double/blob/main/docs/providers.md) describes the contract. The
+//! [control plane design](https://github.com/Azure/double/blob/main/docs/design/arm-control-plane.md) proposes how providers declare
+//! resource types.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};

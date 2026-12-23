@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-provider"
 version = "0.1.0"
-description = "The contract between Azure Double and the providers that emulate Azure services"
+description = "The contract between the server and the providers."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

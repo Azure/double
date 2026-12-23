@@ -1,4 +1,9 @@
 //! The Azure Key Vault secrets data-plane provider.
+//!
+//! The [Key Vault secrets provider](https://github.com/Azure/double/blob/main/docs/services/key-vault/README.md) keeps versioned secret
+//! state and serves local authority discovery and bearer validation. It reads the runtime's shared
+//! directory to resolve callers and declares its listener configuration through the management
+//! contract.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
