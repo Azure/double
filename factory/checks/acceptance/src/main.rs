@@ -48,7 +48,7 @@ use serde_json::{Value, json};
 
 use args::Args;
 use engine::{Run, podman};
-use factory_build_image::Cargo;
+use factory_build_image::{Cargo, EngineAdmission};
 use session::Product;
 
 const USAGE: &str = "usage: acceptance --image IMAGE --suite FILE --report FILE|- \
@@ -81,6 +81,7 @@ fn check() -> Result<bool, String> {
     {
         return refused_setup(&args, &suite, plan, &refused);
     }
+    let admission = EngineAdmission::acquire()?;
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
@@ -92,7 +93,7 @@ fn check() -> Result<bool, String> {
             .report
             .as_ref()
             .map(|report| report.parent().unwrap_or(Path::new("")));
-        let (cargo, build) = build_image(kept)?;
+        let (cargo, build) = build_image(kept, &admission)?;
         (cargo, Some(build))
     } else {
         (Cargo::Host, None)
@@ -174,8 +175,12 @@ fn check() -> Result<bool, String> {
 
 /// Provisions the build image for the current directory, keeping its log in `kept`, and shows
 /// the pack validator's and run harness's commands on standard error and in the log.
-fn build_image(kept: Option<&Path>) -> Result<(Cargo, factory_build_image::Build), String> {
-    let (cargo, build) = factory_build_image::build_image(Path::new("."), kept)?;
+fn build_image(
+    kept: Option<&Path>,
+    admission: &EngineAdmission,
+) -> Result<(Cargo, factory_build_image::Build), String> {
+    let (cargo, build) =
+        factory_build_image::build_image_admitted(Path::new("."), kept, admission)?;
     for (role, command) in [
         ("pack validator", cargo.shown(false)),
         ("run harness", cargo.shown(true)),

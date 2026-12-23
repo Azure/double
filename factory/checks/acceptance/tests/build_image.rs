@@ -55,6 +55,7 @@ fn main() -> ExitCode {
     let stand_ins = StandIns::new();
     let mut tests: Vec<Test> = tests![
         cargo_commands_run_in_the_provisioned_image,
+        acceptance_holds_one_slot_through_build_image_cleanup,
         every_container_meets_the_capability_rule,
         a_local_engine_without_a_socket_gets_a_service,
         a_service_that_cannot_start_fails_the_check,
@@ -187,7 +188,7 @@ impl StandIns {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let exe = env::current_exe().unwrap();
-        for name in ["podman", "cargo"] {
+        for name in ["podman", "cargo", "admission"] {
             let stand_in = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
             fs::copy(&exe, stand_in).unwrap();
         }
@@ -307,6 +308,7 @@ impl StandIns {
             .env_remove(FAIL_CREATED)
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
+            .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
             .env_remove(TOOLCHAIN)
             .envs(vars.iter().copied())
             .output()
@@ -317,6 +319,32 @@ impl StandIns {
             commands: commands(&log),
         }
     }
+}
+
+fn acceptance_holds_one_slot_through_build_image_cleanup(stand_ins: &StandIns) {
+    let hook = stand_ins
+        .dir
+        .join("admission")
+        .with_extension(env::consts::EXE_EXTENSION);
+    let checked = stand_ins.check_in(
+        &stand_ins.root,
+        &[("DOUBLE_FACTORY_ENGINE_ADMISSION", hook.as_os_str())],
+    );
+    checked.reached_the_harness();
+    assert_eq!(
+        checked.starting(&["admission"]),
+        [
+            &vec!["admission", "acquire"],
+            &vec!["admission", "release", "slot-1"]
+        ],
+    );
+    assert_eq!(checked.commands.first().unwrap(), &["admission", "acquire"]);
+    assert_eq!(
+        checked.commands.last().unwrap(),
+        &["admission", "release", "slot-1"]
+    );
+    assert_eq!(checked.starting(&["image", "rm"]).len(), 1);
+    assert_eq!(checked.starting(&["volume", "rm"]).len(), 1);
 }
 
 impl Checked {

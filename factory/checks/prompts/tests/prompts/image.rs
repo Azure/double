@@ -764,6 +764,37 @@ pub(crate) fn xtask_coverage_runs_in_the_build_image() {
     assert_eq!(host_cargo(&tree), [task(&[])]);
 }
 
+pub(crate) fn standalone_coverage_holds_admission_through_cleanup() {
+    let tree = Tree::new("image-admission");
+    tree.install_engine();
+    tree.commit_all();
+    let hook = tree.admission_hook();
+    tree.set_env("DOUBLE_FACTORY_ENGINE_ADMISSION", hook);
+    let checked = tree.prompts(&["--xtask-coverage", "--check"]);
+    assert_eq!(checked.code, Some(0), "{}", checked.stderr);
+    let commands = tree.engine_commands();
+    assert_eq!(commands.first().unwrap(), &["admission", "acquire"]);
+    assert_eq!(
+        commands.last().unwrap(),
+        &["admission", "release", "slot-1"]
+    );
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|args| args.starts_with(&["admission".to_owned()]))
+            .count(),
+        2
+    );
+    assert_eq!(containers(&tree).len(), 1);
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|args| args.starts_with(&["volume".to_owned(), "rm".to_owned()]))
+            .count(),
+        1
+    );
+}
+
 /// The provisioning log `result` reported, after asserting that it is a new log of the run's own
 /// under the worktree's `target/acceptance/<run ID>/`.
 fn run_log(tree: &Tree, result: &Checked) -> PathBuf {
