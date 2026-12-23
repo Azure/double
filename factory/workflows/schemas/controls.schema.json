@@ -15,7 +15,7 @@
       "$ref": "package.schema.json#/$defs/digest"
     },
     "suite": {
-      "description": "The acceptance suite, a repository path, whose released clients and required scenarios `prompts --run-client-tests` runs against the pinned image.",
+      "description": "The acceptance suite, a path relative to the repository with no `..` part, whose released clients and required scenarios `prompts --run-client-tests` runs against the pinned image.",
       "$ref": "common.schema.json#/$defs/text"
     },
     "commands": {
