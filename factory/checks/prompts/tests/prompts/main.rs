@@ -1245,6 +1245,14 @@ const TESTS: &[harness::Test] = &[
         guides::page_names_settings_guides_give_its_clients,
     ),
     (
+        "an_escaped_fragment_links_its_section",
+        guides::an_escaped_fragment_links_its_section,
+    ),
+    (
+        "leave_unset_spares_only_its_variable",
+        guides::leave_unset_spares_only_its_variable,
+    ),
+    (
         "settings_are_variables_guides_have_readers_set",
         guides::settings_are_variables_guides_have_readers_set,
     ),

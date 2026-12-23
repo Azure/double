@@ -228,6 +228,78 @@ pub(crate) fn page_names_settings_guides_give_its_clients() {
         .passes(STEP);
 }
 
+/// A page that links the guide's section for the service, and its subsection for the pinned
+/// client only through a fragment with a `%` escape, `#use-a-loopback-%65ndpoint` for
+/// `#use-a-loopback-endpoint`, links that subsection, as the page's link check reads it, so the
+/// settings there aren't asked for.
+pub(crate) fn an_escaped_fragment_links_its_section() {
+    let parent = "../../start-azure-double.md#run-the-resource-groups-listener";
+    let subsection = "../../start-azure-double.md#use-a-loopback-%65ndpoint";
+    let tree = Tree::new("guides-setting-escaped");
+    fs::write(tree.work().join(START), GUIDE).unwrap();
+    let docs = page_with(
+        &tree,
+        &format!(
+            " The [start guide]({parent}) runs the listener, and \
+             [Use a loopback endpoint]({subsection}) gives the client's endpoint setting."
+        ),
+        &[parent, subsection],
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
+/// A guide subsection for the pinned client whose one sentence sets a variable and says to
+/// leave another unset.
+const MIXED: &str = "\
+# Start Azure Double
+
+## Run the resource groups listener
+
+#### Use a loopback endpoint
+
+The client endpoint probes run azure-mgmt-resource 23.1.1. Set `EXAMPLE_ENDPOINT_OVERRIDE` to the listener's origin and leave `EXAMPLE_LEGACY_ENDPOINT` unset.
+";
+
+/// The exception for a variable to leave unset covers only that variable, not the setting the
+/// same sentence gives: a page that links the guide's section for the service and names neither
+/// fails on the setting alone, passes once it names the setting, and a run pinned to contract 28
+/// keeps passing it.
+pub(crate) fn leave_unset_spares_only_its_variable() {
+    let parent = "../../start-azure-double.md#run-the-resource-groups-listener";
+    let tree = Tree::new("guides-setting-mixed");
+    fs::write(tree.work().join(START), MIXED).unwrap();
+    let docs = page_with(
+        &tree,
+        &format!(" The [start guide]({parent}) runs the listener."),
+        &[parent],
+    );
+    let failed = tree.check_under(Some(&shipped()), STEP, &docs, &[]);
+    failed.names(
+        "write-service-docs: guide-setting-unmentioned: EXAMPLE_ENDPOINT_OVERRIDE \
+         (docs/start-azure-double.md#use-a-loopback-endpoint)",
+    );
+    assert!(
+        !failed.stderr.contains("EXAMPLE_LEGACY_ENDPOINT"),
+        "{}",
+        failed.stderr
+    );
+    tree.check_under(Some("28"), STEP, &docs, &[]).passes(STEP);
+
+    let tree = Tree::new("guides-setting-mixed-named");
+    fs::write(tree.work().join(START), MIXED).unwrap();
+    let docs = page_with(
+        &tree,
+        &format!(
+            " The [start guide]({parent}) runs the listener. Set `EXAMPLE_ENDPOINT_OVERRIDE` to \
+             its origin."
+        ),
+        &[parent],
+    );
+    tree.check_under(Some(&shipped()), STEP, &docs, &[])
+        .passes(STEP);
+}
+
 /// The managed identity service, as a scope names it.
 const IDENTITY: &str = "Managed identities for Azure resources";
 
