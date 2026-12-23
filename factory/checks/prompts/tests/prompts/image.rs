@@ -542,7 +542,54 @@ pub(crate) fn a_claimed_pass_on_a_tree_whose_test_fails_fails() {
             result.stderr
         );
     }
+    // Every later line of the finding is indented, and the failing test's name comes after what
+    // cargo logs on standard error, where the end of the finding keeps it.
+    let (_, detail) = result
+        .stderr
+        .split_once("build-the-fake: package-failed: ")
+        .unwrap();
+    let detail: Vec<&str> = detail.lines().skip(1).collect();
+    let line = |text: &str| detail.iter().position(|line| line.contains(text));
+    let (log, name) = (line("error: test failed"), line("    tests::answers"));
+    assert!(
+        detail.iter().all(|line| line.starts_with("  "))
+            && log.is_some()
+            && name.is_some()
+            && log < name,
+        "{}",
+        result.stderr
+    );
     assert_eq!(package_containers(&tree).len(), 1);
+}
+
+/// A Graph source whose one test writes more than 4,096 bytes to standard output, as many
+/// passing tests do, and then aborts its process.
+const ABORTS: &str = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn aborts() {\n        use std::io::Write;\n        let passing = \"test passing ... ok\\n\".repeat(300);\n        std::io::stdout().write_all(passing.as_bytes()).unwrap();\n        std::process::abort();\n    }\n}\n";
+
+/// A build whose test process dies, which only standard error reports, fails `package-failed`
+/// with the cause in the last 4,096 bytes of the finding, the part a repair task keeps.
+pub(crate) fn a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end() {
+    let tree = Tree::new("package-test-aborts");
+    tree.install_engine();
+    let (base, own) = package_graph(&tree, ABORTS);
+    let result = check_claim(&tree, &base, &own, "passed", &[]);
+    assert_eq!(result.code, Some(1), "{}", result.stderr);
+    let (_, finding) = result
+        .stderr
+        .split_once("build-the-fake: package-failed: ")
+        .expect(&result.stderr);
+    let detail: Vec<&str> = finding
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .collect();
+    let detail = detail.join("\n");
+    assert!(detail.len() > 4096, "{detail}");
+    let end = String::from_utf8_lossy(&detail.as_bytes()[detail.len() - 4096..]);
+    assert!(
+        end.contains("signal: 6, SIGABRT"),
+        "the end of the finding lacks the cause:\n{end}"
+    );
 }
 
 /// A build whose commit isn't the working directory's `HEAD` fails `package-failed` without a

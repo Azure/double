@@ -278,6 +278,18 @@ const TESTS: &[harness::Test] = &[
         repair::repair_prompt_quotes_only_findings_before_trailing_output,
     ),
     (
+        "repair_prompt_bounds_many_cut_finding_details",
+        repair::repair_prompt_bounds_many_cut_finding_details,
+    ),
+    (
+        "repair_prompt_shares_the_limit_among_finding_details",
+        repair::repair_prompt_shares_the_limit_among_finding_details,
+    ),
+    (
+        "repair_prompt_keeps_the_end_of_a_finding_detail",
+        repair::repair_prompt_keeps_the_end_of_a_finding_detail,
+    ),
+    (
         "repair_prompt_keeps_the_last_whole_findings",
         repair::repair_prompt_keeps_the_last_whole_findings,
     ),

@@ -138,6 +138,10 @@ const TESTS: &[harness::Test] = &[
         image::a_claimed_pass_on_a_tree_whose_test_fails_fails,
     ),
     (
+        "a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end",
+        image::a_tree_whose_test_process_aborts_keeps_the_cause_at_the_end,
+    ),
+    (
         "a_build_behind_head_fails_without_a_package_build",
         image::a_build_behind_head_fails_without_a_package_build,
     ),
