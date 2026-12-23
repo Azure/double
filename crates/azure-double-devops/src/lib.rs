@@ -57,7 +57,7 @@ impl DevOps {
             agents: agent::Agents::new(randomness.clone(), clock.clone()),
             git: git::Git::new(&randomness, clock.clone()),
             projects: Projects::new(randomness),
-            pipelines: pipelines::Pipelines::new(),
+            pipelines: pipelines::Pipelines::new(clock.clone()),
             scenarios: scenarios::Scenarios::new(clock.clone()),
             extensions: extensions::Extensions::new(),
             clock,
@@ -419,6 +419,7 @@ impl Provider for DevOps {
             "devops.job.queue",
             "devops.task.install",
             "devops.pipeline.create",
+            "devops.pipeline.run.complete",
         ]
     }
 
