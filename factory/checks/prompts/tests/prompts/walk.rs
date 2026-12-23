@@ -108,7 +108,11 @@ impl Walk {
         fs::write(official.with_file_name(".gitignore"), "/official.toml.*\n").unwrap();
         let suites = repo().join(OFFICIAL_SUITES);
         fs::copy(suites.join("suite.toml"), &official).unwrap();
-        fs::copy(suites.join("pack.json"), official.with_file_name("pack.json")).unwrap();
+        fs::copy(
+            suites.join("pack.json"),
+            official.with_file_name("pack.json"),
+        )
+        .unwrap();
         package_stand_in(&tree.work());
         let base = commit_all(&tree.work(), "Base");
         let runner = build_runner();

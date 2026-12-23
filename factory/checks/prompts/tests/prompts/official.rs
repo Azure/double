@@ -1409,7 +1409,6 @@ pub(crate) fn controls_suite_and_pack_are_checked() {
 
     let mut absent = controls.clone();
     absent["suite"] = json!("tests/acceptance/app-configuration/absent.toml");
-    check_at(&tree, SUITE_CHECKED, "expose-controls", &absent, &[]).names(
-        "expose-controls: suite-invalid: tests/acceptance/app-configuration/absent.toml: ",
-    );
+    check_at(&tree, SUITE_CHECKED, "expose-controls", &absent, &[])
+        .names("expose-controls: suite-invalid: tests/acceptance/app-configuration/absent.toml: ");
 }
