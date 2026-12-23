@@ -137,9 +137,10 @@ Tasks:
                  on the files staged for the next commit
   lint-content [--staged]
                  Check that text files end with a newline, the wording of the
-                 documentation, and that each script is on the allowed list,
-                 in the tracked files, or with --staged in the staged files.
-                 The full check also fails on a stale generated page
+                 documentation, that each script is on the allowed list, and
+                 that only listed files turn off authority validation, in the
+                 tracked files, or with --staged in the staged files. The full
+                 check also fails on a stale generated page
   lint-fixtures  Check that Clippy reports exactly the expected lints for each
                  fixture in tests/lint-fixtures
   lint-map [<file>]
