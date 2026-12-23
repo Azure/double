@@ -9,7 +9,7 @@ use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
     Route,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -96,6 +96,26 @@ struct RepositoryInput {
     ref_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
+    /// Accepted and ignored, never echoed. No published schema defines `versionType`, so
+    /// accepting `commit`, and only `commit`, is a local choice.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        rename = "versionType",
+        skip_serializing
+    )]
+    _version_type: Option<VersionType>,
+}
+
+/// Reads a field that may be omitted but not `null`.
+fn not_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<VersionType>, D::Error> {
+    VersionType::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum VersionType {
+    Commit,
 }
 
 #[derive(Deserialize, Serialize)]
