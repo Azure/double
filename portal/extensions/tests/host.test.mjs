@@ -61,6 +61,8 @@ describe("with a provider installed", () => {
     await page.keyboard.press("Tab");
     assert.equal(await focused(), "Azure Double");
     await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Search this local cloud");
+    await page.keyboard.press("Tab");
     assert.equal(await focused(), "sample/inbox");
     await page.keyboard.press("Enter");
     await waitUntil(page, () => document.querySelector("[data-extension-slot='sample/inbox']").dataset.clicks === "1");
