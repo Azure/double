@@ -88,6 +88,22 @@ test("the released client reads a pull request by ID without its repository", { 
   }
 });
 
+// The Git specification writes `pullrequests` in these paths, and `pullRequests` in others.
+test("pull request reads accept the specification's spelling of each path", { timeout: 30000 }, async t => {
+  const { devOps } = await setup(t);
+  const read = async path => {
+    const response = await fetch(new URL(`fabrikam/${encodeURIComponent(name)}/_apis/git/${path}`, devOps), {
+      headers: { authorization: `Bearer ${marker}`, accept: "application/json" },
+    });
+    assert.equal(response.status, 200, `${path}: ${response.status}`);
+    return response.json();
+  };
+  const query = new URLSearchParams({ "searchCriteria.status": "active", "searchCriteria.targetRefName": main, "api-version": "7.1" });
+  assert.deepEqual(ids((await read(`repositories/${demo}/pullrequests?${query}`)).value), [101, 102, 103]);
+  assert.equal((await read("pullrequests/101?api-version=7.1")).pullRequestId, 101);
+  assert.equal((await read(`repositories/${demo}/PULLREQUESTS/101?api-version=7.1`)).pullRequestId, 101);
+});
+
 test("a fixture cannot reuse another repository's pull request ID", { timeout: 30000 }, async t => {
   const { git, project, portal } = await setup(t);
   const refused = await load(portal, project, other, 101);
