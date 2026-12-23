@@ -1591,6 +1591,18 @@ const TESTS: &[harness::Test] = &[
         official::client_runner_mismatch_names_the_reported_packages,
     ),
     (
+        "client_view_before_the_client_repair_contract_keeps_its_prompt",
+        official::client_view_before_the_client_repair_contract_keeps_its_prompt,
+    ),
+    (
+        "client_view_own_output_findings_each_repair_the_client_view",
+        official::client_view_own_output_findings_each_repair_the_client_view,
+    ),
+    (
+        "client_view_run_of_an_unpinned_client_repairs_the_suite",
+        official::client_view_run_of_an_unpinned_client_repairs_the_suite,
+    ),
+    (
         "case_error_redacts_a_scheme_credential",
         official::case_error_redacts_a_scheme_credential,
     ),

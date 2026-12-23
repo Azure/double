@@ -12,6 +12,7 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::Path,
     process::{Command, Stdio},
@@ -1161,6 +1162,17 @@ fn check_view_kept(
     kept: Option<&Value>,
     report: &Value,
 ) -> Checked {
+    check_view_given(tree, contract, view, kept, &[("run-client-tests", report)])
+}
+
+/// Checks `view` as `check_view_kept` does, with `given` replacing the fixture inputs.
+fn check_view_given(
+    tree: &Tree,
+    contract: &str,
+    view: &Value,
+    kept: Option<&Value>,
+    given: &[(&str, &Value)],
+) -> Checked {
     retain(
         tree,
         "runs/oi/record/1.json",
@@ -1176,8 +1188,7 @@ fn check_view_kept(
     }
     retain(tree, VIEW_OUTPUT, &view.to_string(), DURING);
     let output = tree.root.join("state").join(VIEW_OUTPUT);
-    let given = [("run-client-tests", report)];
-    check_file(tree, contract, "test-client-view", &output, &given)
+    check_file(tree, contract, "test-client-view", &output, given)
 }
 
 /// Checks `report` as run `oi`'s `run-client-tests` output under the client-run contract, with
@@ -1864,25 +1875,7 @@ pub(crate) fn scenario_failed_before_the_client_error_contract_quotes_nothing() 
 /// never the suite's runner label, and the check refuses the runner label and passes the package.
 pub(crate) fn client_view_names_the_pinned_package() {
     let tree = tree("client-view-package");
-    stand_in::install_acceptance(&tree);
-    let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
-    let passing = json!({ "exit": 0, "report": fixture("run-client-tests") });
-    fs::write(suite, passing.to_string()).unwrap();
-    let mut answers = Map::new();
-    for step in [
-        "select-package",
-        "expose-controls",
-        "test-client-view",
-        "return-result",
-    ] {
-        answers.insert(step.to_owned(), json!([fixture(step)]));
-    }
-    let (_, orders) = run_official(&tree, "app-configuration", answers);
-    let order = orders
-        .iter()
-        .find(|order| order["step"] == "test-client-view")
-        .unwrap_or_else(|| panic!("no test-client-view order in {orders:?}"));
-    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    let (_, prompt) = client_view_prompt(&tree);
     for rule in [
         "`case.client.name` is the `package` of the released client",
         "never the report's `runner.name`, which labels the suite's runner",
@@ -1989,4 +1982,273 @@ pub(crate) fn client_runner_mismatch_names_the_reported_packages() {
         "{}",
         checked.stderr
     );
+}
+
+/// Runs the official integration workflow as run `app-configuration` with the passing fixtures,
+/// and returns how the runner ended and the prompt of its first test-client-view dispatch.
+fn client_view_prompt(tree: &Tree) -> (Checked, String) {
+    stand_in::install_acceptance(tree);
+    let suite = tree.work().join(SUITE).with_extension("toml.stand-in.json");
+    let passing = json!({ "exit": 0, "report": fixture("run-client-tests") });
+    fs::write(suite, passing.to_string()).unwrap();
+    let mut answers = Map::new();
+    for step in [
+        "select-package",
+        "expose-controls",
+        "test-client-view",
+        "return-result",
+    ] {
+        answers.insert(step.to_owned(), json!([fixture(step)]));
+    }
+    let (run, orders) = run_official(tree, "app-configuration", answers);
+    let order = orders
+        .iter()
+        .find(|order| order["step"] == "test-client-view")
+        .unwrap_or_else(|| panic!("no test-client-view order in {orders:?}"));
+    let prompt = fs::read_to_string(order["prompt"].as_str().unwrap()).unwrap();
+    (run, prompt)
+}
+
+/// A run pinned to the client-error contract keeps that contract's test-client-view prompt: it
+/// isn't told what `case.client` names or that a repair can return to the client test.
+pub(crate) fn client_view_before_the_client_repair_contract_keeps_its_prompt() {
+    let tree = tree("client-view-prompt-before");
+    let workflow = tree.work().join(WORKFLOW);
+    let current = fs::read_to_string(&workflow).unwrap();
+    let pinned = current.replace(
+        &format!("--contract, \"{CLIENT_REPAIR}\""),
+        &format!("--contract, \"{CLIENT_ERROR}\""),
+    );
+    assert_ne!(pinned, current);
+    fs::write(&workflow, pinned).unwrap();
+    let (run, prompt) = client_view_prompt(&tree);
+    let old = "a client that isn't the released client the report's `runner` names for the \
+               scenario at its version";
+    assert!(prompt.contains(old), "no `{old}` in:\n{prompt}");
+    for rule in [
+        "`case.client.name` is the `package`",
+        "the repair returns to this step",
+    ] {
+        assert!(!prompt.contains(rule), "`{rule}` in:\n{prompt}");
+    }
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+}
+
+/// The Microsoft Learn page about the emulator, which a limitation may cite.
+const EMULATOR_PAGE: &str =
+    "https://learn.microsoft.com/en-us/azure/azure-app-configuration/emulator-overview";
+
+/// The client test citing the kept report with one limitation of `item`, cited by `source`,
+/// and, with `block`, the gap flag set and a block that lists that item from that input.
+fn limited(item: &str, required: bool, source: &str, block: Option<(&str, &str)>) -> Value {
+    let mut view = cites_report();
+    view["limitations"] = json!([{
+        "item": item,
+        "required": required,
+        "reason": "The emulator doesn't serve it.",
+        "sources": [source],
+    }]);
+    if let Some((listed, input)) = block {
+        view["gap"] = json!(true);
+        view["block"] = json!({
+            "cause": "No decision settles it.",
+            "items": [listed],
+            "input": input,
+            "clears": "A decision for it.",
+        });
+    }
+    view
+}
+
+/// The client test citing the kept report, changed by `change`.
+fn changed_view(change: impl FnOnce(&mut Value)) -> Value {
+    let mut view = cites_report();
+    change(&mut view);
+    view
+}
+
+/// The finding codes test-client-view's check printed.
+fn view_codes(checked: &Checked) -> BTreeSet<String> {
+    checked
+        .stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("test-client-view: "))
+        .filter_map(|rest| rest.split_once(": ").map(|(code, _)| code.to_owned()))
+        .collect()
+}
+
+/// From the client-repair contract, each finding about test-client-view's own output, which a
+/// new output corrects without another client run, fails alone with exit status 4, so its
+/// repair returns to test-client-view. A client the scope doesn't pin is also one the runner
+/// doesn't report at that version, so `client-unpinned` comes with `client-runner-mismatch`.
+pub(crate) fn client_view_own_output_findings_each_repair_the_client_view() {
+    let tree = tree("client-view-own-each");
+    let report = fixture("run-client-tests");
+    let scope = fixture("select-scope");
+    let mut two_pins = scope.clone();
+    two_pins["clients"].as_array_mut().unwrap().push(json!({
+        "language": "Python",
+        "package": "azure-appconfiguration",
+        "version": "1.6.0",
+    }));
+    let mut failed = report.clone();
+    failed["scenarios"][0]["outcome"] = json!("failed");
+    failed["scenarios"][0]["detail"] =
+        json!("HttpResponseError: (BadRequest) Status: 400. Code: SC1001. Message: Syntax error.");
+    let decisions = "test-decisions";
+    let cases: Vec<(&[&str], Value, &Value, &Value)> = vec![
+        (
+            &["client-report-uncited"],
+            changed_view(|view| {
+                view["scenarios"][0]["artifact"] = json!("runs/oi/client-view/other.json");
+            }),
+            &report,
+            &scope,
+        ),
+        (
+            &["client-runner-mismatch"],
+            changed_view(|view| {
+                view["scenarios"][0]["case"]["client"]["version"] = json!("1.6.0");
+            }),
+            &report,
+            &two_pins,
+        ),
+        (
+            &["client-runner-mismatch", "client-unpinned"],
+            changed_view(|view| {
+                view["scenarios"][0]["case"]["client"]["name"] = json!("python");
+            }),
+            &report,
+            &scope,
+        ),
+        (&["client-outcome-mismatch"], cites_report(), &failed, &scope),
+        (
+            &["gap-unfounded"],
+            changed_view(|view| {
+                view["gap"] = json!(true);
+                view["block"] = json!({
+                    "cause": "No decision settles it.",
+                    "items": ["status"],
+                    "input": decisions,
+                    "clears": "A decision for it.",
+                });
+            }),
+            &report,
+            &scope,
+        ),
+        (
+            &["gap-unreported"],
+            limited("status", true, EMULATOR_PAGE, None),
+            &report,
+            &scope,
+        ),
+        (
+            &["block-mismatch"],
+            limited("status", true, EMULATOR_PAGE, Some(("open", decisions))),
+            &report,
+            &scope,
+        ),
+        (
+            &["block-input"],
+            limited(
+                "status",
+                true,
+                EMULATOR_PAGE,
+                Some(("status", "package-decisions")),
+            ),
+            &report,
+            &scope,
+        ),
+        (
+            &["limitation-mismatch"],
+            limited("Elsewhere", true, EMULATOR_PAGE, Some(("Elsewhere", decisions))),
+            &report,
+            &scope,
+        ),
+        (
+            &["limitation-uncited"],
+            limited("status", false, "https://example.com/status", None),
+            &report,
+            &scope,
+        ),
+        (
+            &["limitation-passed"],
+            limited(
+                "appconfig-list",
+                true,
+                EMULATOR_PAGE,
+                Some(("appconfig-list", decisions)),
+            ),
+            &report,
+            &scope,
+        ),
+        (
+            &["limitation-covered"],
+            limited(
+                "GetKeyValues",
+                true,
+                EMULATOR_PAGE,
+                Some(("GetKeyValues", decisions)),
+            ),
+            &report,
+            &scope,
+        ),
+        (
+            &["digest-mismatch"],
+            changed_view(|view| {
+                view["digest"] = json!(format!("sha256:{}", "1".repeat(64)));
+            }),
+            &report,
+            &scope,
+        ),
+        (
+            &["scenario-duplicate"],
+            changed_view(|view| {
+                let again = view["scenarios"][0].clone();
+                view["scenarios"].as_array_mut().unwrap().push(again);
+            }),
+            &report,
+            &scope,
+        ),
+        (
+            &["scenario-unrequired"],
+            changed_view(|view| {
+                let covers = view["scenarios"][0]["covers"].as_array_mut().unwrap();
+                covers.push(json!("GetKeyValues"));
+                view["scenarios"][1]["required"] = json!(false);
+            }),
+            &report,
+            &scope,
+        ),
+    ];
+    for (codes, view, report, scope) in cases {
+        let given = [("run-client-tests", report), ("select-scope", scope)];
+        let checked = check_view_given(&tree, CLIENT_REPAIR, &view, Some(report), &given);
+        let expected: BTreeSet<String> = codes.iter().map(|code| (*code).to_owned()).collect();
+        assert_eq!(view_codes(&checked), expected, "{}", checked.stderr);
+        assert_eq!(checked.code, Some(4), "{codes:?}: {}", checked.stderr);
+    }
+}
+
+/// From the client-repair contract, a scenario whose runner reports no client the scope pins at
+/// its pinned version fails `client-run-unpinned`, which no client test output corrects, so the
+/// check exits 1 and the repair goes to expose-controls, whose suite ran the wrong client. Under
+/// the client-error contract the finding is `client-runner-mismatch`, as before.
+pub(crate) fn client_view_run_of_an_unpinned_client_repairs_the_suite() {
+    let tree = tree("client-view-run-unpinned");
+    let mut report = fixture("run-client-tests");
+    report["scenarios"][0]["runner"]["versions"] = json!({ "azure-appconfiguration": "1.6.0" });
+    let view = cites_report();
+    let checked = check_view_kept(&tree, CLIENT_REPAIR, &view, Some(&report), &report);
+    checked.names(
+        "test-client-view: client-run-unpinned: appconfig-set-get: the runner that ran it \
+         reports azure-appconfiguration 1.6.0, and the scope pins azure-appconfiguration 1.7.1",
+    );
+    assert!(
+        !checked.stderr.contains("client-runner-mismatch"),
+        "{}",
+        checked.stderr
+    );
+    check_view_kept(&tree, CLIENT_ERROR, &view, Some(&report), &report)
+        .names("test-client-view: client-runner-mismatch: appconfig-set-get: ");
 }

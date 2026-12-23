@@ -250,6 +250,9 @@ fn spawn(script: &str) -> ExitCode {
 ///   own SHA-256 to it, so a test learns which file each check ran.
 /// - A file `swap` beside this program names two files, one per line. The judge copies the
 ///   first over the second once, moving a file already there aside, and removes `swap`.
+///
+/// When `reject` has a second line `own`, the judge exits 4 instead, as a check that finds only
+/// defects in the step's own output.
 pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
     let this = env::current_exe().unwrap();
     let log = this.parent().unwrap().parent().unwrap().join("judged.log");
@@ -267,10 +270,15 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
         }
         fs::copy(from, to).unwrap();
     }
-    let reject = this.with_file_name("reject");
-    if fs::read_to_string(reject).is_ok_and(|named| named.trim() == expected) {
+    let reject = fs::read_to_string(this.with_file_name("reject")).unwrap_or_default();
+    let mut lines = reject.lines().map(str::trim);
+    if lines.next() == Some(expected) {
         println!("the newer check rejects `{expected}`");
-        return ExitCode::FAILURE;
+        return if lines.next() == Some("own") {
+            ExitCode::from(4)
+        } else {
+            ExitCode::FAILURE
+        };
     }
     if fs::read(expected).unwrap() == fs::read(actual).unwrap() {
         ExitCode::SUCCESS
@@ -282,7 +290,8 @@ pub(crate) fn judge(expected: &str, actual: &str) -> ExitCode {
 
 /// A check program, run as `listed listed <expected> <actual>`: exits 0 when the file `expected`,
 /// read from the working directory, has the same bytes as `actual`, 3 when `actual` holds an
-/// empty `items` list, as a check that finds only a list missing, and 1 otherwise.
+/// empty `items` list, as a check that finds only a list missing, 4 when `actual` sets `own`, as
+/// a check that finds only defects in the step's own output, and 1 otherwise.
 pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
     let output = fs::read(actual).unwrap();
     if fs::read(expected).unwrap() == output {
@@ -292,6 +301,10 @@ pub(crate) fn listed(expected: &str, actual: &str) -> ExitCode {
     if value["items"].as_array().is_some_and(Vec::is_empty) {
         println!("`{actual}` lists no items");
         return ExitCode::from(3);
+    }
+    if value["own"] == true {
+        println!("`{actual}` is wrong only in itself");
+        return ExitCode::from(4);
     }
     println!("`{actual}` differs from `{expected}`");
     ExitCode::FAILURE
