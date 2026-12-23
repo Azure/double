@@ -156,6 +156,10 @@ const TESTS: &[harness::Test] = &[
         image::an_unlisted_build_whose_package_builds_is_asked_for_its_list,
     ),
     (
+        "package_builds_keep_out_of_a_shared_target_folder",
+        image::package_builds_keep_out_of_a_shared_target_folder,
+    ),
+    (
         "build_the_fake_runs_the_package_build_in_the_build_image",
         image::build_the_fake_runs_the_package_build_in_the_build_image,
     ),
