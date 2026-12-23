@@ -18,11 +18,9 @@ use azure_double_provider::{
     Call, Host, Manage, ManagementError, Operation, Reply, Response, Route,
 };
 use azure_double_state::{Precondition, Store};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
-use crate::protocol::{error, service_time};
+use crate::protocol::{basic_marker, error, service_time};
 
 const KEY: &str = "agents";
 const POOL_ID: u64 = 1;
@@ -327,16 +325,8 @@ impl Agents {
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default();
-        if let Some(encoded) = header.strip_prefix("Basic ") {
-            let accepted = STANDARD
-                .decode(encoded.trim())
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .and_then(|pair| pair.split_once(':').map(|(_, token)| token == MARKER))
-                .unwrap_or(false);
-            if accepted {
-                return Ok(Caller::Basic);
-            }
+        if basic_marker(header, MARKER) {
+            return Ok(Caller::Basic);
         }
         if let Some(token) = header.strip_prefix("Bearer ")
             && let Some(Some(grant)) =

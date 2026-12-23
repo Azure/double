@@ -14,4 +14,6 @@ Read the current fixture with `azure-double devops scenario show --organization 
 
 The document has exactly `actor`, `repository`, and `pullRequest`. The actor has `id`, `displayName`, and optional `uniqueName`; the repository has `id` and `name`. The PR has `pullRequestId`, `title`, `status`, `sourceRefName`, `targetRefName`, and `reviewers`. Status is `active`, `completed`, or `abandoned`; branch references start with `refs/heads/`. Each reviewer has `id`, `displayName`, and `vote`, with optional string `uniqueName` and optional boolean `isFlagged` and `isContainer`. Votes are `-10`, `-5`, `0`, `5`, or `10`, and reviewer IDs are distinct. Organization and identity/repository IDs use letters, digits, hyphens or underscores; the PR number is positive. Unknown fields fail the import. Unknown management operations return `404 UnknownOperation` without importing a fixture.
 
+A pull request ID names one pull request in its organization, so a fixture that reuses an ID held by another repository of the organization is refused. An imported repository answers the pull request list without a Git repository created through the API.
+
 For reviewer and thread behavior, see [Git and review coverage](operations.md#git-and-review).

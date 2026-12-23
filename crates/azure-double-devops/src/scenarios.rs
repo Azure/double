@@ -5,14 +5,14 @@ use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Call, Field, Host, Kind, Manage, ManagementError, Operation, Output, Record, Reply, Response,
 };
-use azure_double_state::{Precondition, PutRefused, Store};
+use azure_double_state::{Precondition, PutRefused, Store, Version};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::git::Repository as GitRepository;
 use crate::projects::Projects;
 use crate::protocol::{
-    error, identifier, json_response, organization_url, service_time, unsupported,
+    decoded_query, error, identifier, json_response, organization_url, service_time, unsupported,
 };
 use crate::pull_requests::{self, reviewer_index};
 
@@ -230,23 +230,45 @@ impl Scenarios {
         let unchanged = self.store.get(&key).filter(|item| {
             item.value.actor == scenario.actor && item.value.pull_request == scenario.pull_request
         });
-        let version = unchanged
-            .map_or_else(
-                || self.store.put(&key, scenario, Precondition::Absent),
-                |item| Ok(item.version),
-            )
-            .map_err(|_failed| {
-                ManagementError::stale(
-                    "The local PR fixture",
-                    None,
-                    self.store.get(&key).map(|item| item.version.get()),
-                )
-            })?;
+        let version = match unchanged {
+            Some(item) => item.version,
+            None => self.add(&key, scenario)?,
+        };
         Ok(Reply::Item(Record {
             fields: json!({ "projectId": project_id, "repositoryId": repository_id, "pullRequestId": pr.id })
                 .as_object().expect("a record is an object").clone(),
             version: Some(version.get()),
         }))
+    }
+
+    /// Stores a new fixture, unless another repository of its organization holds its pull request
+    /// ID.
+    fn add(&self, key: &str, scenario: Scenario) -> Result<Version, ManagementError> {
+        let organization = scenario.organization.clone();
+        let id = scenario.pull_request["pullRequestId"].clone();
+        let repository = scenario.pull_request["repository"]["id"].clone();
+        self.store
+            .put_checked(key, scenario, Precondition::Absent, |current| {
+                if current.iter().any(|(_key, item)| {
+                    item.value.organization == organization
+                        && item.value.pull_request["repository"]["id"] != repository
+                        && item.value.pull_request["pullRequestId"] == id
+                }) {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            })
+            .map_err(|refused| match refused {
+                PutRefused::Check(()) => ManagementError::invalid_input(format!(
+                    "Another repository of this organization holds pull request ID {id}. Use an ID that no other repository holds."
+                )),
+                PutRefused::Precondition(_failed) => ManagementError::stale(
+                    "The local PR fixture",
+                    None,
+                    self.store.get(key).map(|item| item.version.get()),
+                ),
+            })
     }
 
     pub(crate) fn show(&self, call: &Manage<'_>) -> Result<Reply, ManagementError> {
@@ -351,23 +373,24 @@ impl Scenarios {
         }
     }
 
+    /// Lists the repository's pull requests that match the search criteria, then pages them with
+    /// `$skip` and `$top`, so filtering never leaves a page short.
     pub(crate) fn list(&self, call: &Call<'_>) -> Response {
-        match crate::protocol::decoded_query(call, "searchCriteria") {
-            Ok(None) => {}
-            Ok(Some(_criteria)) => {
-                return unsupported(
-                    "Pull request search criteria are outside this scenario. Omit searchCriteria.",
-                );
-            }
+        let search = match Search::new(call) {
+            Ok(search) => search,
             Err(response) => return response,
-        }
+        };
         let snapshot = self.store.snapshot();
-        let values: Vec<_> = snapshot
+        let mut values: Vec<_> = snapshot
             .iter()
-            .filter(|(_key, item)| {
-                in_scope(&item.value, call) && item.value.pull_request["status"] == "active"
-            })
+            .filter(|(_key, item)| in_scope(&item.value, call) && search.matches(&item.value))
             .map(|(_key, item)| item.value.pull_request.clone())
+            .collect();
+        values.sort_by_key(|value| value["pullRequestId"].as_u64());
+        let values: Vec<_> = values
+            .into_iter()
+            .skip(search.skip)
+            .take(search.top)
             .collect();
         json_response(
             StatusCode::OK,
@@ -375,15 +398,44 @@ impl Scenarios {
         )
     }
 
+    /// Whether an imported fixture holds the call's repository, which then exists without a Git
+    /// repository created through the API.
+    pub(crate) fn holds_repository(&self, call: &Call<'_>) -> bool {
+        self.store
+            .snapshot()
+            .iter()
+            .any(|(_key, item)| in_scope(&item.value, call))
+    }
+
+    /// Reads a pull request by ID within the project, without its repository.
+    pub(crate) fn by_id(&self, call: &Call<'_>) -> Response {
+        let id = call
+            .param("pullRequestId")
+            .expect("the route captures pull request")
+            .parse::<u64>()
+            .ok();
+        let snapshot = self.store.snapshot();
+        let mut matches = snapshot.iter().filter(|(_key, item)| {
+            in_project(&item.value, call) && item.value.pull_request["pullRequestId"].as_u64() == id
+        });
+        match (matches.next(), matches.next()) {
+            (Some((_key, item)), None) => json_response(StatusCode::OK, &item.value.pull_request),
+            (None, _) => error(
+                StatusCode::NOT_FOUND,
+                "PullRequestNotFound",
+                "No local pull request has this ID in the project.",
+            ),
+            (Some(_), Some(_)) => unsupported(
+                "More than one local pull request has this ID in the project, because pull requests created through the API are numbered within their repository. Read this one through its repository.",
+            ),
+        }
+    }
+
     pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
             let Some(current) = self.store.get(&key) else {
-                return error(
-                    StatusCode::NOT_FOUND,
-                    "PullRequestNotFound",
-                    "No imported pull request exists at this organization, project, repository and PR ID.",
-                );
+                return not_found();
             };
             if call.route == "devops.pullRequest.get" {
                 return json_response(StatusCode::OK, &current.value.pull_request);
@@ -563,9 +615,70 @@ impl Scenarios {
 }
 
 fn in_scope(scenario: &Scenario, call: &Call<'_>) -> bool {
+    in_project(scenario, call)
+        && scenario.pull_request["repository"]["id"].as_str() == call.param("repositoryId")
+}
+
+fn in_project(scenario: &Scenario, call: &Call<'_>) -> bool {
     Some(scenario.organization.as_str()) == call.param("organization")
         && scenario.project["id"].as_str() == call.param("projectId")
-        && scenario.pull_request["repository"]["id"].as_str() == call.param("repositoryId")
+}
+
+fn not_found() -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        "PullRequestNotFound",
+        "No imported pull request exists at this organization, project, repository and PR ID.",
+    )
+}
+
+/// The pull request search criteria and paging this provider serves.
+struct Search {
+    target: Option<String>,
+    skip: usize,
+    top: usize,
+}
+
+impl Search {
+    fn new(call: &Call<'_>) -> Result<Self, Response> {
+        if decoded_query(call, "searchCriteria")?.is_some() {
+            return Err(unsupported(
+                "Send search criteria as searchCriteria.status and searchCriteria.targetRefName.",
+            ));
+        }
+        // The specification types the status as a name; the released client sends the
+        // PullRequestStatus number, where 1 is Active.
+        if decoded_query(call, "searchCriteria.status")?
+            .is_some_and(|status| status != "active" && status != "1")
+        {
+            return Err(unsupported(
+                "Only active pull requests are listed. Send searchCriteria.status=active or omit it.",
+            ));
+        }
+        let number = |name: &str| -> Result<Option<usize>, Response> {
+            decoded_query(call, name)?
+                .map(|text| {
+                    text.parse().map_err(|_invalid| {
+                        unsupported(&format!("{name} must be a non-negative integer."))
+                    })
+                })
+                .transpose()
+        };
+        Ok(Self {
+            target: decoded_query(call, "searchCriteria.targetRefName")?,
+            skip: number("$skip")?.unwrap_or(0),
+            top: number("$top")?.unwrap_or(usize::MAX),
+        })
+    }
+
+    fn matches(&self, scenario: &Scenario) -> bool {
+        let pull_request = &scenario.pull_request;
+        pull_request["status"] == "active"
+            && self
+                .target
+                .as_ref()
+                .is_none_or(|target| pull_request["targetRefName"] == target.as_str())
+    }
 }
 
 fn key(organization: &str, project: &str, repository: &str, pull_request: &str) -> String {

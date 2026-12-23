@@ -40,6 +40,7 @@ fn released_node_client_scenarios() {
             "--test",
             "projects.test.js",
             "git.test.js",
+            "reads.test.js",
             "extension.test.js",
         ])
         .current_dir(scenarios)

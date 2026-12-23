@@ -56,8 +56,51 @@ pub(crate) fn origin(call: &Call<'_>, host: Host) -> String {
 pub(crate) fn query<'a>(call: &'a Call<'_>, name: &str) -> Option<&'a str> {
     call.request.uri().query()?.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
-        (key == name).then_some(value)
+        (decoded_name(key) == name).then_some(value)
     })
+}
+
+/// The released client percent-encodes query names, so `$skip` arrives as `%24skip`.
+fn decoded_name(name: &str) -> std::borrow::Cow<'_, str> {
+    percent_encoding::percent_decode_str(name).decode_utf8_lossy()
+}
+
+/// Accepts the fictional marker as a bearer token or as the Basic password.
+pub(crate) fn authorize(call: &Call<'_>) -> Result<(), Response> {
+    let authorization = call
+        .request
+        .headers()
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if authorization == "Bearer azure-double-local"
+        || basic_marker(authorization, "azure-double-local")
+    {
+        return Ok(());
+    }
+    Err(error(
+        StatusCode::UNAUTHORIZED,
+        "LocalMarkerRequired",
+        "Send the fictional marker 'azure-double-local' as a bearer token or as the Basic password, never real credentials.",
+    ))
+}
+
+/// Whether an `Authorization` header sends the fictional marker with Basic authentication. The
+/// published contract's `accessToken` scheme takes any user name with the token as the password.
+pub(crate) fn basic_marker(header: &str, marker: &str) -> bool {
+    use base64::Engine;
+    header
+        .strip_prefix("Basic ")
+        .and_then(|encoded| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .ok()
+        })
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|pair| {
+            pair.split_once(':')
+                .is_some_and(|(_, token)| token == marker)
+        })
 }
 
 pub(crate) fn decoded_query(call: &Call<'_>, name: &str) -> Result<Option<String>, Response> {
@@ -113,7 +156,14 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
         "devops.projects.get" => &["api-version", "includeCapabilities", "includeHistory"],
         "devops.operations.get" => &["api-version", "pluginId"],
         "devops.refs.list" => &["api-version", "filter"],
-        "devops.pullRequests.list" => &["api-version", "searchCriteria"],
+        "devops.pullRequests.list" => &[
+            "api-version",
+            "searchCriteria",
+            "searchCriteria.status",
+            "searchCriteria.targetRefName",
+            "$skip",
+            "$top",
+        ],
         "devops.pushes.get" => &["api-version", "includeCommits", "includeRefUpdates"],
         "devops.items.get" => &[
             "api-version",
@@ -135,7 +185,8 @@ pub(crate) fn check_version(call: &Call<'_>) -> Result<(), Response> {
         let Some((name, _)) = pair.split_once('=') else {
             return Err(unsupported("Query parameters must include a value."));
         };
-        if !allowed.contains(&name) || seen.contains(&name) {
+        let name = decoded_name(name);
+        if !allowed.contains(&name.as_ref()) || seen.contains(&name) {
             return Err(unsupported(
                 "Unknown or repeated query parameters are outside this experimental scenario.",
             ));
@@ -206,6 +257,12 @@ pub(crate) fn git_locations() -> Response {
             "9946fd70-0d40-406e-b686-b4744cbbcc37",
             "pullRequests",
             "{project}/_apis/git/repositories/{repositoryId}/{resource}/{pullRequestId}",
+            2,
+        ),
+        (
+            "01a46dea-7d46-4d40-bc84-319e7c260d99",
+            "pullRequests",
+            "{project}/_apis/git/{resource}/{pullRequestId}",
             2,
         ),
         (

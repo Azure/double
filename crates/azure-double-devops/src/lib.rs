@@ -4,7 +4,7 @@
 //! compatibility with the live service, implement Git transport, or implement real authorization.
 
 use azure_double_ambient::{Randomness, ServiceClock};
-use azure_double_provider::http::{HeaderValue, Method, StatusCode};
+use azure_double_provider::http::{Method, StatusCode};
 use azure_double_provider::{
     Call, Host, Manage, ManagementError, Operation, Provider, Reply, Response, Route,
 };
@@ -73,18 +73,8 @@ impl DevOps {
             }
             _ => {}
         }
-        if call
-            .request
-            .headers()
-            .get("authorization")
-            .map(HeaderValue::as_bytes)
-            != Some(b"Bearer azure-double-local")
-        {
-            return error(
-                StatusCode::UNAUTHORIZED,
-                "LocalMarkerRequired",
-                "Use the fictional bearer marker 'azure-double-local', never real credentials.",
-            );
+        if let Err(response) = protocol::authorize(call) {
+            return response;
         }
         if let Err(response) = protocol::check_version(call) {
             return response;
@@ -101,6 +91,7 @@ impl DevOps {
             "devops.locations" => protocol::locations(false),
             "devops.coreLocations" => protocol::locations(true),
             "devops.gitLocations" => protocol::git_locations(),
+            "devops.pullRequest.byId" => self.scenarios.by_id(call),
             "devops.resourceAreas" => json_response(
                 StatusCode::OK,
                 &json!({
@@ -134,8 +125,8 @@ impl DevOps {
                 Err(response) => response,
             },
             "devops.pullRequests.list" => match self.git.repository(call) {
-                Ok(_repository) => self.scenarios.list(call),
-                Err(response) => response,
+                Err(response) if !self.scenarios.holds_repository(call) => response,
+                _ => self.scenarios.list(call),
             },
             "devops.pullRequest.get"
             | "devops.threads.get"
@@ -197,6 +188,7 @@ impl Provider for DevOps {
             ),
             ("devops.pullRequest.get", Method::GET,
                 "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}/pullRequests/{pullRequestId}"),
+            ("devops.pullRequest.byId", Method::GET, "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}"),
             ("devops.repositories.create", Method::POST, "/{organization}/{projectId}/_apis/git/repositories"),
             ("devops.repositories.list", Method::GET, "/{organization}/{projectId}/_apis/git/repositories"),
             ("devops.repositories.get", Method::GET, "/{organization}/{projectId}/_apis/git/repositories/{repositoryId}"),
