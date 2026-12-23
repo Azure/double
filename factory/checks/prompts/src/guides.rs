@@ -16,10 +16,10 @@ use crate::{
     registry::Registry,
     scope::{items, text},
 };
-use azure_double_markdown::{Heading, headings, outside_code};
+use azure_double_markdown::{Heading, headings, names, outside_code};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
 };
@@ -157,7 +157,7 @@ impl Service {
             .filter_map(|link| {
                 let (_, fragment) = link.target.split_once('#')?;
                 let path = resolve(directory(doc), &link.target)?;
-                Some((path, fragment.to_lowercase()))
+                Some((path, fragment.to_owned()))
             })
             .collect();
         let routes = if served {
@@ -197,13 +197,19 @@ impl Service {
             .collect()
     }
 
+    /// Whether the page links the heading `anchor` of the guide at `path`, with its fragment as
+    /// written or with its `%` escapes decoded, as the page's link check reads it.
+    fn links(&self, path: &str, anchor: &str) -> bool {
+        let anchors = HashSet::from([anchor.to_owned()]);
+        self.linked
+            .iter()
+            .any(|(linked, fragment)| linked == path && names(&anchors, fragment))
+    }
+
     /// The sections of the guide at `path` that the page links, with their subsections.
     fn linked_in(&self, path: &str, guide: &Guide) -> Vec<(usize, usize)> {
         (0..guide.headings.len())
-            .filter(|&index| {
-                self.linked
-                    .contains(&(path.to_owned(), guide.headings[index].anchor.clone()))
-            })
+            .filter(|&index| self.links(path, &guide.headings[index].anchor))
             .map(|index| guide.section(index))
             .collect()
     }
@@ -378,10 +384,49 @@ fn variable(name: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// The indices, in `claim` split on backticks, of the code spans the claim says to leave or keep
+/// unset: those after a `leave` or `keep` and before the `unset` that ends the phrase, with no
+/// setting word between. In "Set `A` and leave `B` unset", that's `B` and not `A`.
+fn left_unset(claim: &str) -> BTreeSet<usize> {
+    let mut unset = BTreeSet::new();
+    let mut pending = Vec::new();
+    let mut open = false;
+    for (index, segment) in claim.split('`').enumerate() {
+        if index % 2 == 1 {
+            if open {
+                pending.push(index);
+            }
+            continue;
+        }
+        for token in segment
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .map(str::to_lowercase)
+        {
+            match token.as_str() {
+                "leave" | "keep" => {
+                    open = true;
+                    pending.clear();
+                }
+                "unset" => {
+                    unset.extend(pending.drain(..));
+                    open = false;
+                }
+                other if SETTING.contains(&other) => {
+                    open = false;
+                    pending.clear();
+                }
+                _ => {}
+            }
+        }
+    }
+    unset
+}
+
 /// The environment variables the lines `range` of the guide show as settings a reader gives: in
 /// a claim that sets, reads, or exports them, in a table whose header names such a word, as
 /// `NAME=value` in code, or assigned or exported at the start of a line, in a code block too. A
-/// variable named only in a claim that says to leave or keep it unset isn't one.
+/// variable a claim says to leave or keep unset isn't one, though the claim's other variables
+/// still are.
 fn settings(guide: &Guide, range: (usize, usize)) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut table = false;
@@ -395,13 +440,15 @@ fn settings(guide: &Guide, range: (usize, usize)) -> BTreeSet<String> {
         previous = row;
         for claim in claims(line) {
             let lower = prose(&claim);
-            if word(&lower, "unset", '_')
-                && (word(&lower, "leave", '_') || word(&lower, "keep", '_'))
-            {
-                continue;
-            }
             let shown = (row && table) || SETTING.iter().any(|setting| word(&lower, setting, '_'));
-            for span in claim.split('`').skip(1).step_by(2) {
+            let unset = left_unset(&claim);
+            for (_, span) in claim
+                .split('`')
+                .enumerate()
+                .skip(1)
+                .step_by(2)
+                .filter(|(index, _)| !unset.contains(index))
+            {
                 let name = match span.split_once('=') {
                     Some((name, _)) => name,
                     None if shown => span,
@@ -480,11 +527,7 @@ pub(crate) fn check(
         sections.extend(service.linked_in(&path, &guide));
         for index in 0..guide.headings.len() {
             let heading = &guide.headings[index];
-            if !within(&sections, heading.line)
-                || service
-                    .linked
-                    .contains(&(path.clone(), heading.anchor.clone()))
-            {
+            if !within(&sections, heading.line) || service.links(&path, &heading.anchor) {
                 continue;
             }
             let leaf = guide.leaf(index);
