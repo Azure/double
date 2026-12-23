@@ -6,10 +6,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
 
-const PAGE: &str = "docs/client-endpoints.md";
-const CASES: &str = "tests/acceptance/client-endpoints/cases.json";
+/// Each generated page, in the order the task writes it.
+const PAGES: [&str; 2] = ["docs/client-endpoints.md", "docs/cli.md"];
+/// The sources of the pages that aren't in the task itself.
+const SOURCES: [&str; 2] = [
+    "tests/acceptance/client-endpoints/cases.json",
+    "crates/azure-double/src/cli/cloud/options.json",
+];
 
-/// A workspace with this repository's `cases.json`, removed when dropped.
+/// A workspace with this repository's copy of each of `SOURCES` and no pages, removed when dropped.
 struct Scratch {
     dir: PathBuf,
 }
@@ -21,10 +26,13 @@ impl Scratch {
         if dir.exists() {
             fs::remove_dir_all(&dir).expect("a stale scratch workspace is removed");
         }
-        for folder in ["docs", "tests/acceptance/client-endpoints"] {
-            fs::create_dir_all(dir.join(folder)).expect("the scratch workspace is created");
+        fs::create_dir_all(dir.join("docs")).expect("the scratch workspace is created");
+        for source in SOURCES {
+            let path = dir.join(source);
+            fs::create_dir_all(path.parent().expect("a source has a folder"))
+                .expect("the scratch workspace is created");
+            fs::copy(repository().join(source), path).expect("the source is copied");
         }
-        fs::copy(repository().join(CASES), dir.join(CASES)).expect("cases.json is copied");
         Self { dir }
     }
 
@@ -48,6 +56,14 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+/// One line for each page: `line` with `{page}` replaced by the page's path.
+fn each_page(line: &str) -> String {
+    PAGES
+        .iter()
+        .map(|page| line.replace("{page}", page) + "\n")
+        .collect()
+}
+
 fn text(output: &Output) -> String {
     format!(
         "{}{}",
@@ -57,40 +73,46 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
-fn pages_writes_the_page_from_its_sources_and_then_finds_it_current() {
+fn pages_writes_each_page_from_its_sources_and_then_finds_it_current() {
     let scratch = Scratch::new("write");
     let written = scratch.pages(&[]);
     assert!(written.status.success(), "{}", text(&written));
-    assert_eq!(text(&written), format!("Wrote {PAGE}.\n"));
-    let committed = fs::read_to_string(repository().join(PAGE)).expect("the page is readable");
-    assert_eq!(
-        fs::read_to_string(scratch.dir.join(PAGE)).expect("the page is written"),
-        committed.replace("\r\n", "\n"),
-        "the committed page is the one cases.json gives"
-    );
+    assert_eq!(text(&written), each_page("Wrote {page}."));
+    for page in PAGES {
+        let committed = fs::read_to_string(repository().join(page)).expect("the page is readable");
+        assert_eq!(
+            fs::read_to_string(scratch.dir.join(page)).expect("the page is written"),
+            committed.replace("\r\n", "\n"),
+            "the committed {page} is the one its sources give"
+        );
+    }
 
     let current = scratch.pages(&[]);
     assert!(current.status.success(), "{}", text(&current));
-    assert_eq!(text(&current), format!("{PAGE} is current.\n"));
+    assert_eq!(text(&current), each_page("{page} is current."));
 }
 
 #[test]
-fn pages_check_fails_naming_a_stale_page_and_writes_nothing() {
+fn pages_check_fails_naming_each_stale_page_and_writes_nothing() {
     let scratch = Scratch::new("check");
-    fs::write(scratch.dir.join(PAGE), "# Client endpoint probes\n").expect("the page is written");
+    for page in PAGES {
+        fs::write(scratch.dir.join(page), "# Page\n").expect("the page is written");
+    }
     let stale = scratch.pages(&["--check"]);
     assert_eq!(stale.status.code(), Some(1), "{}", text(&stale));
     assert_eq!(
         text(&stale),
-        format!(
-            "{PAGE}: The page differs from what its sources give. Run `cargo xtask pages` and commit the result.\n"
+        each_page(
+            "{page}: The page differs from what its sources give. Run `cargo xtask pages` and commit the result."
         )
     );
-    assert_eq!(
-        fs::read_to_string(scratch.dir.join(PAGE)).expect("the page is readable"),
-        "# Client endpoint probes\n",
-        "a check writes nothing"
-    );
+    for page in PAGES {
+        assert_eq!(
+            fs::read_to_string(scratch.dir.join(page)).expect("the page is readable"),
+            "# Page\n",
+            "a check writes nothing"
+        );
+    }
 
     let written = scratch.pages(&[]);
     assert!(written.status.success(), "{}", text(&written));
@@ -115,8 +137,10 @@ fn pages_rejects_another_option_or_a_second_root() {
             text(&output)
         );
     }
-    assert!(
-        !scratch.dir.join(PAGE).exists(),
-        "a rejected run writes nothing"
-    );
+    for page in PAGES {
+        assert!(
+            !scratch.dir.join(page).exists(),
+            "a rejected run writes nothing"
+        );
+    }
 }
