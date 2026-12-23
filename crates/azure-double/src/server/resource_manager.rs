@@ -40,8 +40,9 @@ pub(super) struct Dispatcher {
     /// The dispatcher itself, which the Resource Manager of each call reaches without keeping it
     /// alive.
     pub(super) this: Weak<Dispatcher>,
-    /// Whether the server has stopped accepting connections, after which no dispatch reaches an
-    /// interceptor or a route.
+    /// Whether the server has stopped, which it marks once its connections have drained. A
+    /// dispatch that starts after that, or whose latency hold ends after it, reaches no
+    /// interceptor or route.
     pub(super) stopped: AtomicBool,
 }
 
@@ -122,8 +123,9 @@ impl Dispatcher {
 }
 
 impl Dispatcher {
-    /// Marks the server stopped: from now on, each dispatch answers `503 ServerStopping` without
-    /// reaching an interceptor or a route.
+    /// Marks the server stopped: from now on, each dispatch that starts, or whose latency hold
+    /// ends, answers `503 ServerStopping` without reaching an interceptor or a route. A dispatch
+    /// already past those points goes on to its route.
     pub(super) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
