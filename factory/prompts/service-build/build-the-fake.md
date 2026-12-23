@@ -92,7 +92,7 @@ Follow the rules in `factory/prompts/service-build/credentials.md`.
 {contract:20}   {check}
 {contract:20}   ```
 {contract:20}
-{contract:20}3. Fix every defect it prints in your draft and in your work, and run it again. Repeat until it prints no defect.
+{contract:20}3. Fix every defect it prints in your draft and in your work, and run it again. Repeat until it prints no defect. When this step is asked for the result of a commit, fix only the draft, and name each defect in the work in your reply instead of changing the work.
 {contract:20}4. Reply only when the check is clean, or when a defect that remains needs an input you can't change. In that case, name each remaining defect and the input that blocks it.
 {contract:20}
 {contract:20}{contract:<27}The draft check leaves out `cargo xtask coverage --check`, which needs the build image, and lists what it left out. Don't start the image to cover it. The check the runner runs on your reply is the only verdict. Don't commit the draft.
