@@ -1,6 +1,6 @@
 [package]
 name = "lint-fixtures"
 version = "0.1.0"
-description = "Code with patterns carried over from other languages, which the workspace lints reject"
+description = "Deliberately incorrect code that proves each lint in the policy fires."
 edition = "2024"
 publish = false

@@ -3,6 +3,8 @@
 //! occupy, and may name its provider crate. The factory's `prompts` check and
 //! `cargo xtask coverage` read the registry with this crate, so both accept the same file and
 //! patterns and match a file the same way.
+//!
+//! No shipped crate depends on this crate.
 
 use yaml_rust2::{Yaml, YamlLoader};
 

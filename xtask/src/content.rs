@@ -11,7 +11,7 @@
 mod cell_length;
 mod cloud_names;
 mod final_newline;
-mod layout;
+pub(crate) mod layout;
 mod links;
 mod owners;
 mod pins;

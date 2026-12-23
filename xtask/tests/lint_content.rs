@@ -82,6 +82,12 @@ impl Scratch {
             .expect("the source is readable");
             self.write(source, &text);
         }
+        // The crate table needs a workspace and a page with its markers.
+        self.write("Cargo.toml", "[workspace]\nmembers = []\n");
+        self.write(
+            "docs/architecture.md",
+            "# Architecture\n\n<!-- crates:start -->\n<!-- crates:end -->\n",
+        );
     }
 
     fn xtask(&self, args: &[&str]) -> Output {

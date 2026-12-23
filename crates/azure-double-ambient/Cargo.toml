@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-ambient"
 version = "0.1.0"
-description = "Test-controlled sources for the time, space, and randomness that Azure Double services read"
+description = "The clock, location, region, address, and identifier sources that services read."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

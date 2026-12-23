@@ -10,6 +10,9 @@
 //! A member that is a workspace of its own, or that the root excludes, isn't checked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::Path;
 
 use toml::{Table, Value};
 
@@ -22,7 +25,7 @@ const TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependenci
 
 /// The folders of the root workspace, as its manifest lists them.
 #[derive(Debug, Default)]
-pub(super) struct Members {
+pub(crate) struct Members {
     members: Vec<String>,
     exclude: Vec<String>,
 }
@@ -30,7 +33,7 @@ pub(super) struct Members {
 impl Members {
     /// Reads `members` and `exclude` from the root manifest `root`. A manifest without a workspace
     /// has none.
-    pub(super) fn read(root: &Table) -> Self {
+    pub(crate) fn read(root: &Table) -> Self {
         let list = |key: &str| {
             root.get("workspace")
                 .and_then(|workspace| workspace.get(key))
@@ -48,6 +51,39 @@ impl Members {
             members: list("members"),
             exclude: list("exclude"),
         }
+    }
+
+    /// The folder of each member under `root`, in path order: each listed folder and each folder
+    /// one level under a `folder/*` entry that has a manifest, without the excluded folders.
+    pub(crate) fn folders(&self, root: &Path) -> io::Result<Vec<String>> {
+        let mut folders = Vec::new();
+        for member in &self.members {
+            match member.strip_suffix("/*") {
+                Some(parent) => {
+                    for entry in fs::read_dir(root.join(parent))? {
+                        folders.push(format!("{parent}/{}", entry?.file_name().to_string_lossy()));
+                    }
+                }
+                None => folders.push(member.clone()),
+            }
+        }
+        folders.retain(|folder| {
+            let manifest = format!("{folder}/Cargo.toml");
+            root.join(&manifest).is_file() && self.contains(&manifest)
+        });
+        folders.sort();
+        folders.dedup();
+        Ok(folders)
+    }
+
+    /// Each excluded folder under `root` that holds a crate's manifest, in the order the root
+    /// manifest lists them.
+    pub(crate) fn excluded(&self, root: &Path) -> Vec<String> {
+        self.exclude
+            .iter()
+            .filter(|folder| root.join(folder).join("Cargo.toml").is_file())
+            .cloned()
+            .collect()
     }
 
     /// Whether `path` is the manifest of a member: in a listed folder, or one level under a

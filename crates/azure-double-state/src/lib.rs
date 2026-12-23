@@ -17,6 +17,9 @@
 //! and keeps the version counter, so a later write never reissues a version that an earlier write
 //! in the same store used. A store restores only its own snapshots, because another store's
 //! versions come from another counter.
+//!
+//! The [state engine](https://github.com/Azure/double/blob/main/docs/architecture.md#state-engine) section of the architecture page
+//! describes it.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;

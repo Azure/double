@@ -1,7 +1,7 @@
 [package]
 name = "azure-double-service-registry"
 version = "0.1.0"
-description = "The path patterns of the Azure Double service registry, which the factory and xtask share"
+description = "Reads the service registry and matches files to services."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

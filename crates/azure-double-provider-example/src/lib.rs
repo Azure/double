@@ -30,6 +30,8 @@
 //! with its own service's name, so a test can see which of the two receives the request. It also
 //! adds the `example` command group, and five management operations that list, show, set, import,
 //! and delete items in its own store.
+//!
+//! The crate's tests start the `azure-double-example` executable and check each route over HTTP.
 
 use std::ffi::OsString;
 use std::io::{self, Write};

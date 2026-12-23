@@ -1,6 +1,12 @@
 //! The Azure Resource Manager provider: the public cloud metadata that `az cloud register`
-//! reads before sign-in, the subscription reads, `Subscriptions_List` and `Subscriptions_Get`,
-//! the tenant list, `Tenants_List`, and the creation, reading, existence check and listing and deletion of resource groups.
+//! reads before sign-in, the [subscription list](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#list-subscriptions)
+//! and [read](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#read-a-subscription), `Subscriptions_List` and
+//! `Subscriptions_Get`, the tenant list, `Tenants_List`, and the
+//! [creation, reading, existence check, listing and deletion of resource groups](https://github.com/Azure/double/blob/main/docs/services/arm/README.md#create-and-read-resource-groups).
+//!
+//! It keeps the groups and their delete operations in versioned stores in memory, created with the
+//! instance and gone when it stops. A deleted group and its operation stay there, as entries that
+//! read as gone, until then. The provider doesn't implement other resource operations.
 
 mod admission;
 mod resource_groups;

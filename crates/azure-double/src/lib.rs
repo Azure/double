@@ -1,5 +1,12 @@
 //! Azure Double's command line and server. The `azure-double` executable runs them with the
 //! services it declares.
+//!
+//! `build.rs` finds provider declarations in Cargo manifests. The `assembly` module starts the
+//! selected services through the [registry](https://github.com/Azure/double/blob/main/docs/registry.md), shares the service clock, feature
+//! flags, and request log, and adds the service report. The CLI and the portal's HTTP listener use
+//! the same management catalog. The server serves the provider routes and the portal on loopback by
+//! default. The managed identity listener uses its own HTTP address, so released clients can reach
+//! it at the Azure Instance Metadata Service address.
 
 use std::process::ExitCode;
 

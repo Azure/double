@@ -11,6 +11,11 @@
 //! it doesn't create or wire one into a running instance: whoever constructs the provider passes
 //! the handle. A [`Mailbox`] is a handle: every clone delivers to and reads the same inboxes.
 //!
+//! The [fake email system](https://github.com/Azure/double/blob/main/docs/mail.md) keeps the inboxes in the state engine and stamps each
+//! message with the service clock. The `Mail` provider declares the
+//! [management operations](https://github.com/Azure/double/blob/main/docs/mail.md#the-mail-provider) that list, read, and delete messages
+//! and import and export inboxes through the same handle.
+//!
 //! # Examples
 //!
 //! The example is a stand-in. `Monitor` is defined in the example to show how a sender holds a

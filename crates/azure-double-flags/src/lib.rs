@@ -4,11 +4,13 @@
 //! version that turned it on by default, if any, and the version by which it and the code it
 //! guards must be gone. Everything that lists, reads, or checks flags reads this declaration.
 //! [Feature flags](https://github.com/Azure/double/blob/main/docs/design/feature-flags.md)
-//! describes the lifetime rule that `cargo xtask flags` enforces.
+//! describes the lifetime rule that [`cargo xtask flags`](https://github.com/Azure/double/blob/main/docs/xtask.md#cargo-xtask-flags)
+//! enforces against the workspace version.
 //!
-//! [`Flags`] holds whether each flag is on in one running instance. A flag starts on when the
-//! declaration says it's on by default, and a test can turn it on or off at run time. Code reads
-//! a flag with [`Flags::is_on`] and names it with a string literal, which is how
+//! [`Flags`] holds whether each flag is on in one running instance, and keeps each flag in an
+//! `azure-double-state` store. A flag starts on
+//! when the declaration says it's on by default, and a test can turn it on or off at run time.
+//! Code reads a flag with [`Flags::is_on`] and names it with a string literal, which is how
 //! `cargo xtask flags` finds each read.
 
 use std::error::Error;
