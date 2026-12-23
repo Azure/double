@@ -177,12 +177,12 @@ The task's argument tests run with the other `xtask` tests. The tests that build
 
 This comparison shows whether a change makes a row slower than the base revision. The [code instructions](../.github/instructions/code.instructions.md) ask for it when a change touches startup, a provider's request path, or the state store, and only a slowdown that it flags calls for a fix.
 
-1. Use one idle machine, and keep it idle through every run. For a pull request, use an Azure Linux 4 environment with the pinned toolchain.
+1. Use one idle machine, and keep it idle through every run. For a pull request, prefer an Azure Linux 4 environment with the pinned toolchain, the primary build and test platform, so reports from different pull requests compare.
 2. Run the task in a checkout of each revision, because `--exe` changes only the startup and request rows. Use the same options in every run.
 3. Run the task five times in each checkout, alternating between them and starting with the base: base, change, base, change, and so on. Each run prints one median for each row.
 4. Compare a row only when both revisions measure the same workload for it. Each checkout defines its own workloads, so the same command and row name can measure different work, such as when the change edits a benchmark's fixture or requests. Mark such a row as not comparable, say what differs, and flag no slowdown for it.
 5. Flag a slowdown for a comparable row when each of the change's five medians is slower than each of the base's five medians. A single run of each revision, or the spread within one run, flags no slowdown.
-6. Report the ten outputs in the order they ran, with both commit SHAs and the commands that produced them. When no row exercises the changed path, say so.
+6. Report the ten outputs in the order they ran, with both commit SHAs, the commands that produced them, and the operating system and toolchain they ran on. When no row exercises the changed path, say so.
 
 The comparison doesn't check a timing against a budget.
 
