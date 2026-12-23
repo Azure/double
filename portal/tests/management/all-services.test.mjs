@@ -162,23 +162,70 @@ test("a_type_without_resources_says_so", async (t) => {
   assert.match((await region.innerText()).replace(/\s+/g, " "),
     /No resources This instance holds no Microsoft\.KeyVault\/vaults resources\. Create one through the local Resource Manager, and it appears here\./);
   assert.equal(await page.locator("#page-status").innerText(), `0 resources of type ${VAULTS}.`);
-
-  const absent = (await openPage(t, portal, "all-services.html?type=Contoso.Widgets%2Fwidgets")).page;
-  const none = absent.getByRole("region", { name: "Contoso.Widgets/widgets resources", exact: true });
-  assert.match((await none.innerText()).replace(/\s+/g, " "), /No running service serves Contoso\.Widgets\/widgets\./);
 });
 
-test("a_service_with_its_own_page_links_to_it", async (t) => {
+test("a_type_whose_service_isnt_running_names_the_option_that_starts_it", async (t) => {
+  const { portal } = await started(t, ["--service", "mail"]);
+  const { page } = await openPage(t, portal, `all-services.html?type=${encodeURIComponent(VAULTS)}`);
+
+  const region = page.getByRole("region", { name: `${VAULTS} resources`, exact: true });
+  assert.equal(await region.locator("table").count(), 0);
+  const shown = (await region.innerText()).replace(/\s+/g, " ");
+  assert.match(shown, /No running service serves Microsoft\.KeyVault\/vaults\./);
+  assert.match(shown, /Start Azure Double with --service key-vault to run it\./);
+  assert.equal(await region.locator("code", { hasText: "--service key-vault" }).count(), 1);
+  assert.equal(await page.locator("#page-status").innerText(), `0 resources of type ${VAULTS}.`);
+});
+
+// Each link the page shows opens a page that loads: its heading names the page.
+test("every_link_the_page_shows_opens_its_page", async (t) => {
   const { portal } = await started(t, []);
   const { page } = await openPage(t, portal, "all-services.html");
+  const main = page.locator("main");
+  // The Azure DevOps page has no page status to settle on, so each destination counts as loaded when
+  // its heading shows.
+  const follow = async (name, url, heading) => {
+    await page.goto(new URL("all-services.html", portal).href);
+    await settled(page);
+    await Promise.all([page.waitForURL(url), main.getByRole("link", { name, exact: true }).click()]);
+    await page.getByRole("heading", { level: 1, name: heading, exact: true }).waitFor();
+  };
 
-  for (const [title, file] of [["Tenants", "directory.html"], ["Fault rules", "faults.html"], ["Azure DevOps", "devops.html"]]) {
-    assert.equal(await page.locator("main").getByRole("link", { name: title, exact: true }).getAttribute("href"), `./${file}`, title);
-  }
+  await follow("Tenants", /\/directory\.html$/, "Directory");
+  await follow("Fault rules", /\/faults\.html$/, "Faults");
+  await follow("Azure DevOps", /\/devops\.html$/, "Azure DevOps");
   assert.equal(await page.locator("main").getByRole("link", { name: "Azure Key Vault", exact: true }).count(), 0);
-  await Promise.all([page.waitForURL(/\/faults\.html$/),
-    page.locator("main").getByRole("link", { name: "Fault rules", exact: true }).click()]);
-  assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Faults");
+  await follow(`${VAULTS}, 0 resources`, /all-services\.html\?type=/, "All services");
+  await page.getByRole("region", { name: `${VAULTS} resources`, exact: true }).waitFor();
+  await Promise.all([page.waitForURL(/\/all-services\.html$/),
+    main.getByRole("link", { name: "All services", exact: true }).click()]);
+  await page.getByRole("region", { name: "Security", exact: true }).waitFor();
+});
+
+// Removes the subscription `subscription` of the seeded tenant through Directory.
+async function removeSubscription(portal, subscription) {
+  const path = new URL(`${PREFIX.slice(1)}/tenants/${TENANT}/subscriptions/${subscription}`, portal);
+  const read = await fetch(path, { headers: { Accept: "application/json" } });
+  assert.equal(read.status, 200, await read.clone().text());
+  const removed = await fetch(path, { method: "DELETE", headers: { Accept: "application/json", "Content-Type": "application/json", "If-Match": read.headers.get("etag") } });
+  assert.ok(removed.ok, `${removed.status}: ${await removed.text()}`);
+}
+
+test("a_vault_in_a_removed_subscription_is_neither_counted_nor_listed", async (t) => {
+  const { portal, endpoints } = await started(t, []);
+  const ids = await seedVaults(endpoints);
+  await removeSubscription(portal, SUBSCRIPTIONS[1]);
+  const { page } = await openPage(t, portal, "all-services.html");
+
+  const security = page.getByRole("region", { name: "Security", exact: true });
+  const link = security.getByRole("link", { name: `${VAULTS}, 1 resource`, exact: true });
+  await Promise.all([page.waitForURL(/all-services\.html\?type=/), link.click()]);
+  await settled(page);
+  const region = page.getByRole("region", { name: `${VAULTS} resources`, exact: true });
+  assert.deepEqual(await readTable(region.locator("table")), [
+    { Name: "vault-1", "Resource group": "group-1", Location: "eastus", Subscription: SUBSCRIPTIONS[0], "Resource ID": ids[0] },
+  ]);
+  assert.equal(await page.locator("#page-status").innerText(), `1 resource of type ${VAULTS}.`);
 });
 
 test("the_navigation_opens_all_services_from_every_page", async (t) => {

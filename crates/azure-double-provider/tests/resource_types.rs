@@ -405,3 +405,45 @@ fn one_service_may_serve_its_type_at_two_scopes_and_both_targets() {
         Some(("widgets", vec!["list-subscription"]))
     );
 }
+
+/// A service that lists a resource type with `.resource_types()` but serves no route for it in a
+/// resource group fails at startup, naming itself and the type. While it isn't running, the roster
+/// names it for the type it lists, in any ASCII case, so `resource list` of the type can say how to
+/// start it.
+#[test]
+fn a_listed_resource_type_must_be_served_and_names_its_service_while_stopped() {
+    let operations = route(
+        "operations",
+        Method::GET,
+        "/providers/Contoso.Widgets/operations",
+    );
+    let error = start(vec![
+        service("widgets", vec![operations]).resource_types(&["Contoso.Widgets/widgets"]),
+    ])
+    .expect_err("a listed type needs a route in a resource group");
+    assert!(
+        error.message().contains("'widgets'")
+            && error.message().contains("'Contoso.Widgets/widgets'"),
+        "{}",
+        error.message()
+    );
+    start(vec![
+        service("widgets", widget_routes()).resource_types(&["contoso.widgets/WIDGETS"]),
+    ])
+    .expect("the service serves the type it lists");
+
+    let running = Registry::new(vec![
+        service("widgets", widget_routes()).resource_types(&["Contoso.Widgets/widgets"]),
+        Declaration::new("other", "", |_| Ok(Built::new())),
+    ])
+    .start(&["other"], Handles::new())
+    .expect("other starts alone");
+    let roster = running.roster();
+    assert_eq!(
+        roster
+            .not_started_serving("CONTOSO.WIDGETS/widgets")
+            .map(|service| service.name),
+        Some("widgets")
+    );
+    assert!(roster.not_started_serving("Contoso.Widgets/gadgets").is_none());
+}

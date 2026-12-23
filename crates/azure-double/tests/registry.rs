@@ -335,6 +335,35 @@ fn a_running_service_lists_the_resource_types_it_serves() {
     assert_eq!(resources.json(), json!([]));
 }
 
+/// Without Key Vault running, `resource list` of the type Key Vault serves answers `503
+/// ServiceNotStarted` with the option that starts it, as a request for any service that isn't
+/// running does. A type no declared service serves lists nothing.
+#[test]
+fn a_type_whose_service_isnt_running_names_the_option_that_starts_it() {
+    let server = Instance::start(BIN, &["--service", "mail"]);
+
+    let answer = server.call(
+        "GET",
+        "/api/management/resources?type=microsoft.keyvault%2Fvaults",
+        None,
+        None,
+    );
+
+    assert_eq!(answer.status, 503, "{}", answer.text());
+    assert_eq!(
+        answer.json()["error"],
+        json!({"code": "ServiceNotStarted", "message": "The service 'key-vault' is not running in this Azure Double. Start Azure Double with --service key-vault to run it."})
+    );
+    let unknown = server.call(
+        "GET",
+        "/api/management/resources?type=Contoso.Widgets%2Fwidgets",
+        None,
+        None,
+    );
+    assert_eq!(unknown.status, 200, "{}", unknown.text());
+    assert_eq!(unknown.json(), json!([]));
+}
+
 #[test]
 fn an_unknown_service_name_fails_before_any_listener_binds() {
     let held = TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
