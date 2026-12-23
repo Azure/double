@@ -1997,7 +1997,12 @@ fn failed_findings(tree: &Tree, contract: &str, details: &[&str]) -> Vec<String>
         view["scenarios"][index]["outcome"] = json!("failed");
     }
     let checked = check_view_kept(tree, contract, &view, Some(&report), &report);
-    assert_eq!(checked.code, Some(1), "expected defects: {}", checked.stderr);
+    assert_eq!(
+        checked.code,
+        Some(1),
+        "expected defects: {}",
+        checked.stderr
+    );
     checked
         .stderr
         .lines()
