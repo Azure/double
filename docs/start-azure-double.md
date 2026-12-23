@@ -15,6 +15,7 @@ The following table lists the listeners. Each one uses a fixed port by default, 
 | Key Vault | The Azure Key Vault service listener. The printed address identifies the listener, not an individual vault. | 7404 | `--key-vault-port <port>` |
 | Azure DevOps | The [project, Git, and reviewer workflows](services/azure-devops/README.md) | Off unless selected | `--devops-port <port>` or `--devops-origin <https-origin>` |
 | Blob Storage | The Azure Blob Storage data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--blob-port <port>` or `--blob-origin <https-origin>` |
+| Queue Storage | The Azure Queue Storage data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--queue-port <port>` or `--queue-origin <https-origin>` |
 | App Configuration | The Azure App Configuration data plane. Its provider serves no routes, so it answers `501`. | Off unless selected | `--app-configuration-port <port>` or `--app-configuration-origin <https-origin>` |
 
 Each listener serves the routes of the [providers](providers.md) built into the executable for its service. A path that no route matches gets `501` on every listener but the portal, which serves its own pages for it, as the [provider guide](providers.md#matching-order) describes.
@@ -52,7 +53,7 @@ $ ./target/debug/azure-double start --portal-port 0 --resource-manager-port 0 --
 
 Selecting the Azure DevOps listener adds `endpoints.devOps`. With `--devops-port`, it speaks plain HTTP and advertises `127.0.0.1`. Its HTTPS origin follows the same local-only rules as the other service listeners.
 
-Selecting the Blob Storage listener with `--blob-port` or `--blob-origin` adds `endpoints.blob`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) name it by the host name `blob`.
+Selecting the Blob Storage listener with `--blob-port` or `--blob-origin` adds `endpoints.blob`, and selecting the Queue Storage listener with `--queue-port` or `--queue-origin` adds `endpoints.queue`. [Fault rules](management.md#fault-rules) and the [request log](management.md#request-log) name them by the host names `blob` and `queue`.
 
 Selecting the App Configuration listener adds `endpoints.appConfiguration`, and fault rules and the request log call it `appConfiguration`.
 
@@ -261,7 +262,7 @@ The listener validates requests. Token issuance requires a provider route, which
 
 `--name-suffix <suffix>` chooses the suffix of Azure Double's own cloud. It defaults to `azure-double.localhost` and must end in `.localhost`. Each suffix names its own cloud, so two instances with different suffixes register as different clouds. The suffix also bounds the [origin options](#serve-a-listener-over-https): every origin uses `localhost`, `127.0.0.1`, or a name under the suffix.
 
-`--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage and App Configuration are named per resource, such as `<account>.blob.core.windows.net` and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
+`--addressing` doesn't name the opt-in listeners, Azure DevOps, Blob Storage, Queue Storage, and App Configuration: under either addressing, each keeps the address its own port or origin option gives, such as `localhost`. In Azure, Blob Storage, Queue Storage, and App Configuration are named per resource, such as `<account>.blob.core.windows.net`, `<account>.queue.core.windows.net`, and `<store>.azconfig.io`, so their names under the suffix belong with each service's double.
 
 Azure Double's own cloud needs a client whose resolver sends every `*.localhost` name to this machine on its own, as [RFC 6761](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets resolvers do. `start` never changes the hosts file, a resolver, a trust store, or a client's configuration, and it prints the same on a machine that's ready for its addressing as on one that isn't; `azure-double status` reports what's missing. A client without native `*.localhost` resolution uses the default.
 
@@ -327,6 +328,7 @@ Give a service one of the following options in place of its port option. The [ma
 | Microsoft Graph | `--graph-origin <origin>` |
 | Key Vault | `--key-vault-origin <origin>` |
 | Blob Storage | `--blob-origin <origin>` |
+| Queue Storage | `--queue-origin <origin>` |
 | App Configuration | `--app-configuration-origin <origin>` |
 
 An origin is `https://<host>` or `https://<host>:<port>`. Use `localhost`, `127.0.0.1`, or a concrete name under the [name suffix](#choose-the-addressing), `azure-double.localhost` by default, where the listener binds. The Key Vault origin can also be a wildcard, one leading `*.` label before a concrete name under the name suffix, such as `https://*.vault.azure-double.localhost`. A wildcard directly under the suffix, such as `https://*.azure-double.localhost`, is refused, since its certificate would also cover the other services' names. The instance serves one vault: the Key Vault configuration's `vaultName` chooses its name under the wildcard, such as `contoso` for `contoso.vault.azure-double.localhost`, as [Configure the Key Vault listener](services/key-vault/configure.md) describes. The listener returns `421 Misdirected Request` if the connection cannot serve the requested host. For requests routed to Key Vault, an unsupported method gets `405 Method Not Allowed` and an unknown path gets `501 Not Implemented` before Key Vault checks the configured vault name. A supported Key Vault route at any other name under the wildcard then gets `421 Misdirected Request` from the vault and reads and changes nothing. Returned identifiers and links use the name in the request.

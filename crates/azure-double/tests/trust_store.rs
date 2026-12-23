@@ -764,6 +764,8 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
             "https://*.vault.azure-double.localhost:0",
             "--blob-port",
             "0",
+            "--queue-port",
+            "0",
             "--app-configuration-port",
             "0",
         ],
@@ -772,7 +774,7 @@ fn status_names_each_served_name_that_does_not_resolve_to_loopback() {
     let _trusted = Trusted::new(&claim);
     let hosts = HostsFile::new();
     let endpoints = instance.call("GET", "/api/status", None, None).json()["endpoints"].clone();
-    for service in ["blob", "appConfiguration"] {
+    for service in ["blob", "queue", "appConfiguration"] {
         let origin = endpoints[service].as_str().unwrap_or_default();
         assert!(
             origin

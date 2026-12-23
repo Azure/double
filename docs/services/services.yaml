@@ -163,8 +163,8 @@ services:
       - portal/pages/devops.js
       - portal/dist/devops.js
       - tests/acceptance/azure-devops/**
-  # Blob Storage is the first part of Azure Storage that Azure Double covers. Queue Storage,
-  # Table Storage and Azure Files aren't covered.
+  # Azure Double has listeners for Blob Storage and Queue Storage and implements none of their
+  # operations. Table Storage and Azure Files have no listener.
   - short: storage
     name: Azure Storage
     source: https://learn.microsoft.com/en-us/azure/storage/common/storage-introduction

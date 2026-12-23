@@ -336,6 +336,7 @@ fn listener_label(host: Host) -> &'static str {
         Host::KeyVault => "Azure Key Vault",
         Host::DevOps => "Azure DevOps",
         Host::Blob => "Azure Blob Storage",
+        Host::Queue => "Azure Queue Storage",
         Host::AppConfiguration => "Azure App Configuration",
         Host::ManagedIdentity => "Managed identity",
         _ => host.name(),

@@ -253,7 +253,7 @@ fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
 /// Azure service at its own endpoint, so each service has its own listener, and a route is served
 /// only for its host. HTTPS services whose origins give the same port share one listener, which
 /// sends each request to the host whose name the request targets. `azure-double start` runs every
-/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`] and
+/// host but [`Host::ManagedIdentity`], [`Host::DevOps`], [`Host::Blob`], [`Host::Queue`] and
 /// [`Host::AppConfiguration`], which require an explicit listener option;
 /// `azure-double portal start` runs only [`Host::Portal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +281,10 @@ pub enum Host {
     /// with `--blob-port` or `--blob-origin`. A client reaches each public storage account's Blob
     /// service at `<account>.blob.core.windows.net`.
     Blob,
+    /// Azure Queue Storage's data plane, which stores queues and their messages. Its listener runs
+    /// only with `--queue-port` or `--queue-origin`. A client reaches each public storage account's
+    /// Queue service at `<account>.queue.core.windows.net`.
+    Queue,
     /// Azure App Configuration's data plane, which stores key-values. Its listener runs only with
     /// `--app-configuration-port` or `--app-configuration-origin`.
     AppConfiguration,
@@ -312,6 +316,7 @@ impl Host {
         Self::KeyVault,
         Self::DevOps,
         Self::Blob,
+        Self::Queue,
         Self::AppConfiguration,
         Self::ManagedIdentity,
     ];
@@ -328,6 +333,7 @@ impl Host {
             Self::KeyVault => "keyVault",
             Self::DevOps => "devOps",
             Self::Blob => "blob",
+            Self::Queue => "queue",
             Self::AppConfiguration => "appConfiguration",
             Self::ManagedIdentity => "managedIdentity",
         }
