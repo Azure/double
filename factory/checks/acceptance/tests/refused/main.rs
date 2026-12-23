@@ -47,6 +47,10 @@ const TESTS: &[harness::Test] = &[
         a_stalled_admission_hook_times_out,
     ),
     (
+        "a_release_failure_is_recorded_in_the_acceptance_report",
+        a_release_failure_is_recorded_in_the_acceptance_report,
+    ),
+    (
         "a_rootful_engine_is_refused_before_any_run_starts",
         a_rootful_engine_is_refused_before_any_run_starts,
     ),
@@ -105,7 +109,13 @@ fn admission() -> ExitCode {
             writeln!(io::stdout().lock(), "slot-1").expect("write the lease");
             ExitCode::SUCCESS
         }
-        [verb, lease] if verb == "release" && lease == "slot-1" => ExitCode::SUCCESS,
+        [verb, lease]
+            if verb == "release"
+                && lease == "slot-1"
+                && env::var_os("REFUSE_RELEASE").is_none() =>
+        {
+            ExitCode::SUCCESS
+        }
         _ => {
             writeln!(io::stderr().lock(), "engine busy").expect("write the refusal");
             ExitCode::from(1)
@@ -298,6 +308,7 @@ fn with_admission(name: &str, refuse: bool, stall: Option<&str>) -> (Folder, Out
     command
         .env(ADMISSION, hook)
         .env_remove("REFUSE_SLOT")
+        .env_remove("REFUSE_RELEASE")
         .env_remove("STALL_SLOT")
         .env("DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS", "1");
     if refuse {
@@ -333,6 +344,65 @@ fn a_stalled_admission_hook_times_out() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("rootless"), "{stderr}");
     assert!(stderr.contains("release timed out"), "{stderr}");
+}
+
+fn a_release_failure_is_recorded_in_the_acceptance_report() {
+    let folder = Folder::new("admission-report");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut pack: serde_json::Value = serde_json::from_slice(
+        &fs::read(fixtures.join("counts-pack.json")).expect("read the trace fixture"),
+    )
+    .expect("parse the trace fixture");
+    pack["scenarios"]
+        .as_array_mut()
+        .expect("read scenarios")
+        .retain(|scenario| scenario["case"]["id"] != "product-answers");
+    fs::write(folder.root.join("counts-pack.json"), pack.to_string())
+        .expect("write the trace fixture with one omitted scenario");
+    let suite = folder.root.join("counts.toml");
+    fs::copy(fixtures.join("counts.toml"), &suite).expect("copy the suite");
+    let hook = folder
+        .bin
+        .join(format!("admission{}", env::consts::EXE_SUFFIX));
+    fs::hard_link(
+        folder
+            .bin
+            .join(format!("podman{}", env::consts::EXE_SUFFIX)),
+        &hook,
+    )
+    .expect("link the admission stand-in");
+    let output = folder
+        .command(&suite, "true", None, &[])
+        .env(ADMISSION, hook)
+        .env("DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS", "5")
+        .env("REFUSE_RELEASE", "1")
+        .env_remove("REFUSE_SLOT")
+        .env_remove("STALL_SLOT")
+        .output()
+        .expect("run acceptance");
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.report()).expect("read acceptance report"))
+            .expect("parse acceptance report");
+    assert_eq!(report["accepted"], false);
+    let reasons = report["reasons"].as_array().expect("read reasons");
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.as_str().is_some_and(|s| s.contains("has no case"))),
+        "{report}"
+    );
+    assert!(
+        reasons.iter().any(|reason| reason
+            .as_str()
+            .is_some_and(|s| s.contains("engine admission: release"))),
+        "{report}"
+    );
 }
 
 impl Drop for Folder {

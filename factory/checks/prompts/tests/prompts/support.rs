@@ -424,6 +424,7 @@ impl Tree {
             "DOUBLE_BUILD_CACHE_SCOPE",
             "CARGO_TERM_COLOR",
             "DOUBLE_FACTORY_ENGINE_ADMISSION",
+            "DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS",
             "FACTORY_TEST_REFUSE_RELEASE",
             TOOLCHAIN,
         ] {

@@ -335,6 +335,8 @@ impl StandIns {
             .env_remove("DOUBLE_INPUT_CACHE")
             .env_remove("DOUBLE_CARGO_CONFIG")
             .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION")
+            .env_remove("DOUBLE_FACTORY_ENGINE_ADMISSION_TIMEOUT_SECONDS")
+            .env_remove("FACTORY_TEST_REFUSE_RELEASE")
             .env_remove(TOOLCHAIN)
             .envs(vars.iter().copied())
             .output()

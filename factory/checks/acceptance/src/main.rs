@@ -43,7 +43,7 @@ mod versions;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
@@ -86,7 +86,19 @@ fn check() -> Result<bool, String> {
     }
     let admission = EngineAdmission::acquire()?;
     let result = check_admitted(&args, &suite, plan.as_ref(), &admission);
-    admission.finish(result)
+    match result {
+        Err(error) => admission.finish(Err(error)),
+        Ok((mut outcome, log)) => match admission.finish(Ok(())) {
+            Ok(()) => finish(&args, outcome, log.as_deref()),
+            Err(error) => {
+                outcome.reasons.push(error.clone());
+                match finish(&args, outcome, log.as_deref()) {
+                    Ok(_) => Err(error),
+                    Err(write_error) => Err(format!("{error}\n{write_error}")),
+                }
+            }
+        },
+    }
 }
 
 fn check_admitted(
@@ -94,7 +106,7 @@ fn check_admitted(
     suite: &suite::Suite,
     plan: Option<&replay::Plan>,
     admission: &EngineAdmission,
-) -> Result<bool, String> {
+) -> Result<(Outcome, Option<PathBuf>), String> {
     // Provisioning starts containers, so in build-image mode a refused address setup stops the
     // check before it; otherwise the check refuses it just before the run starts.
     if args.build_image {
@@ -127,7 +139,7 @@ fn check_admitted(
             continue;
         }
         let log = build.as_ref().and_then(factory_build_image::Build::log);
-        return finish(args, outcome, log);
+        return Ok((outcome, log.map(Path::to_owned)));
     }
 }
 
