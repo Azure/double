@@ -292,6 +292,45 @@ impl Provider for Keeper {
     }
 }
 
+/// What a test holds of a write [`Latch`] holds: the sender that ends the hold.
+type Held = mpsc::Sender<()>;
+
+/// Holds each `PUT` to a Resource Manager path that ends in `/held`, as a latency rule holds a
+/// request, until the test ends the hold: it sends the test a [`Held`], waits until the test sends
+/// on it or drops it, and then holds the request for no further time.
+struct Latch {
+    held: mpsc::Sender<Held>,
+}
+
+impl Provider for Latch {
+    fn routes(&self) -> Vec<Route> {
+        Vec::new()
+    }
+
+    fn handle(&self, _call: &Call<'_>) -> Response {
+        unreachable!("the latch serves no route")
+    }
+
+    fn delay(
+        &self,
+        host: Host,
+        method: &Method,
+        path: &str,
+        _headers: &azure_double_provider::http::HeaderMap,
+    ) -> Option<Duration> {
+        if host != Host::ResourceManager || method != Method::PUT || !path.ends_with("/held") {
+            return None;
+        }
+        let (release, released) = mpsc::channel::<()>();
+        // A test that has finished no longer waits.
+        if self.held.send(release).is_ok() {
+            // The hold ends when the test sends on, or drops, its end.
+            let _released = released.recv();
+        }
+        Some(Duration::ZERO)
+    }
+}
+
 /// A fault rule: it answers every `PUT` to a Resource Manager path that ends in `/faulted` before
 /// any route does.
 struct Faulty;
@@ -439,6 +478,8 @@ struct Watch {
     /// What the test holds of each handle the keeper type keeps; it reports disconnected once the
     /// keeper type is dropped.
     kept: mpsc::Receiver<Kept>,
+    /// What the test holds of each write the latch holds, once the latch holds it.
+    held: mpsc::Receiver<Held>,
     /// Receives whether the server ran without a failure, once it has stopped.
     stopped: mpsc::Receiver<bool>,
 }
@@ -493,9 +534,11 @@ impl Server {
         let faults = Arc::new(Faults::default());
         let (sending, deployed) = mpsc::channel();
         let (keeping, kept) = mpsc::channel();
+        let (holding, held) = mpsc::channel();
         let mut providers: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Faulty),
             Arc::clone(&faults) as Arc<dyn Provider>,
+            Arc::new(Latch { held: holding }),
             Arc::clone(&widgets) as Arc<dyn Provider>,
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
@@ -523,6 +566,7 @@ impl Server {
         let watch = Watch {
             deployed,
             kept,
+            held,
             stopped,
         };
         (server, watch)
@@ -1363,19 +1407,14 @@ fn a_latency_rule_holds_a_write_dispatched_after_the_handler_returns() {
 }
 
 /// The server stops without waiting for a provider's background work, and once it stops, no
-/// write a provider dispatches reaches a route: a write that a latency rule held when the stop
-/// came answers Azure Double's `503 ServerStopping` when its delay ends, and so does each later
-/// write. Neither reaches the widget's handler.
+/// write a provider dispatches reaches a route: a write that is held when the stop comes answers
+/// Azure Double's `503 ServerStopping` once its hold ends, and so does each later write. Neither
+/// reaches the widget's handler. The test ends the hold itself, only after the server reports that
+/// it stopped, so the hold outlasts the stop however long the stop takes.
 #[test]
 fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
-    const DELAY: Duration = Duration::from_millis(3_000);
     let (server, watch) = Server::watched(Arc::new(LetsRefusalsThrough));
     server.create_group("g");
-    server.hold(
-        "slow-widgets",
-        "/subscriptions/*/resourceGroups/*/providers/Microsoft.Example/widgets/*",
-        DELAY,
-    );
     let query = format!("?api-version={WIDGET_VERSION}");
     let (held, later) = (
         widget(SUBSCRIPTION, "g", "held", &query),
@@ -1389,6 +1428,10 @@ fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
         ]),
     );
     assert_eq!(accepted.status, 201, "{}", accepted.body);
+    let release = watch
+        .held
+        .recv_timeout(STEP_LIMIT)
+        .expect("the latch holds the first write");
 
     server.stop.send(()).expect("the server is running");
     let ran = watch
@@ -1396,10 +1439,9 @@ fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
         .recv_timeout(STEP_LIMIT)
         .expect("the server stops");
     assert!(ran, "the server ran without a failure");
-    assert!(
-        matches!(watch.deployed.try_recv(), Err(mpsc::TryRecvError::Empty)),
-        "the server stops while the rule still holds the first write"
-    );
+    release
+        .send(())
+        .expect("the latch still holds the first write");
     let children = watch.writes();
     let stopping = |path: &str| {
         value!({"error": {"code": "ServerStopping", "message": format!(
