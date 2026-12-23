@@ -23,6 +23,21 @@ You are Rowan. You implement and repair. This step makes sure that a shared Rust
 
 You have no real credentials and must not obtain or use any. Don't keep tokens, keys, connection strings, or authenticated traffic in any output.
 
+{contract:20}## Check your draft before you reply
+{contract:20}The check that decides this step's result is a deterministic program, and every input it reads is a file you can read. Run it yourself after you commit and before you reply:
+{contract:20}
+{contract:20}1. Write your draft of the output to `{draft}`.
+{contract:20}2. Run this from the repository root:
+{contract:20}
+{contract:20}   ```
+{contract:20}   {check}
+{contract:20}   ```
+{contract:20}
+{contract:20}3. Fix every defect it prints in your draft and in your work, and run it again. Repeat until it prints no defect.
+{contract:20}4. Reply only when the check is clean, or when a defect that remains needs an input you can't change. In that case, name each remaining defect and the input that blocks it.
+{contract:20}
+{contract:20}The draft check runs the checks that read only Git and leaves out the checks that run cargo on the commit, the ones step 6 says come last: Cargo's reading of the workspace at `base` for reuse and at `commit` for membership, and the dependency policy. It lists what it left out. Build the workspace, run the crates' tests, and run `cargo xtask deny` as steps 5 and 7 say. The check the runner runs on your reply is the only verdict. Don't commit the draft.
+{contract:20}
 ## Output
 
 Return one JSON object that matches `factory/workflows/schemas/protocol-crates.schema.json`: `base`, `commit`, and `crates`, with one entry for each protocol other than HTTP, giving its `protocol`, the crate's directory, its `origin`, the protocol's `contract`, every public contract it follows in `contracts` when the scope gives more than one, and its new `dependencies`.
