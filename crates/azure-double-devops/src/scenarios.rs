@@ -11,6 +11,7 @@ use azure_double_state::{Precondition, PutRefused, Store, Version};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::commits::RefUpdate;
 use crate::evidence::{self, Evidence, Identity};
 use crate::git::{Git, Repository as GitRepository, repository_url};
 use crate::projects::Projects;
@@ -18,7 +19,7 @@ use crate::protocol::{
     decoded_query, error, identifier, json_response, organization_url, paging, refuse_links,
     resource_areas, service_time, unsupported,
 };
-use crate::pull_requests::{self, reviewer_index};
+use crate::pull_requests::{self, CompletionOptions, MergeCommit, reviewer_index};
 
 const ORGANIZATION: Field = Field {
     name: "organization",
@@ -165,27 +166,6 @@ const fn active() -> bool {
     true
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct MergeCommit {
-    commit_id: String,
-}
-
-/// `GitPullRequestCompletionOptions` in the published Git specification, with the fields a fixture
-/// names.
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CompletionOptions {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    merge_strategy: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    delete_source_branch: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    transition_work_items: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    merge_commit_message: Option<String>,
-}
-
 /// The optional pull request fields a fixture seeds, in the fixture's own spelling, which is
 /// also the spelling the reads return.
 const DETAILS: &[&str] = &[
@@ -213,6 +193,15 @@ struct Reviewer {
 }
 
 impl Scenarios {
+    /// Calls `yield_point` wherever two writes to pull requests can interleave, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_yield_point(clock: ServiceClock, yield_point: fn()) -> Self {
+        Self {
+            store: Store::with_yield_point(yield_point),
+            clock,
+        }
+    }
+
     pub(crate) fn new(clock: ServiceClock) -> Self {
         Self {
             store: Store::new(),
@@ -553,13 +542,20 @@ impl Scenarios {
         repositories
     }
 
-    /// The branches that active pull requests of the call's repository name as their source or
-    /// target.
-    pub(crate) fn active_branches(&self, call: &Call<'_>) -> BTreeSet<String> {
+    /// The branches that active pull requests of the call's repository, other than the one stored
+    /// at `except`, name as their source or target.
+    pub(crate) fn active_branches(
+        &self,
+        call: &Call<'_>,
+        except: Option<&str>,
+    ) -> BTreeSet<String> {
         let mut branches = BTreeSet::new();
-        for (_key, item) in self.store.snapshot().iter() {
+        for (key, item) in self.store.snapshot().iter() {
             let pull_request = &item.value.pull_request;
-            if in_scope(&item.value, call) && pull_request["status"] == "active" {
+            if in_scope(&item.value, call)
+                && pull_request["status"] == "active"
+                && except != Some(key)
+            {
                 for field in ["sourceRefName", "targetRefName"] {
                     if let Some(name) = pull_request[field].as_str() {
                         branches.insert(name.to_owned());
@@ -650,7 +646,9 @@ impl Scenarios {
         )
     }
 
-    pub(crate) fn handle(&self, call: &Call<'_>) -> Response {
+    /// Serves the routes of one stored pull request. `git` holds the repositories created through
+    /// the API, which a completion checks and whose source branch it may delete.
+    pub(crate) fn handle(&self, git: &Git, call: &Call<'_>) -> Response {
         loop {
             let key = call_key(call);
             let Some(current) = self.store.get(&key) else {
@@ -659,7 +657,9 @@ impl Scenarios {
             if let Some(response) = read(&current.value, call) {
                 return response;
             }
-            if current.value.pull_request["status"] != "active" {
+            if current.value.pull_request["status"] != "active"
+                && !reactivates(&current.value, call)
+            {
                 return error(
                     StatusCode::CONFLICT,
                     "PullRequestNotActive",
@@ -667,7 +667,8 @@ impl Scenarios {
                 );
             }
             let mut next = (*current.value).clone();
-            let result = match self.change(&mut next, call) {
+            let mut deletion = None;
+            let result = match self.change(&mut next, (git, &mut deletion), call) {
                 Ok(result) => result,
                 Err(response) => return response,
             };
@@ -676,6 +677,11 @@ impl Scenarios {
                 .put(&key, next, Precondition::Matches(current.version))
                 .is_ok()
             {
+                if let Some(update) = deletion
+                    && let Err(response) = self.delete_source(git, call, &key, &update)
+                {
+                    return response;
+                }
                 return match call.route {
                     "devops.reviewers.reset" | "devops.reviewer.delete" | "devops.label.delete" => {
                         Response::new(azure_double_provider::Bytes::new())
@@ -691,7 +697,47 @@ impl Scenarios {
         }
     }
 
-    fn change(&self, scenario: &mut Scenario, call: &Call<'_>) -> Result<Value, Response> {
+    /// Updates the pull request. When the update completes it and the source branch is to be
+    /// deleted, `deletion` takes the deletion, for the caller to apply once the update is stored.
+    fn update(
+        &self,
+        scenario: &mut Scenario,
+        (git, deletion): (&Git, &mut Option<RefUpdate>),
+        call: &Call<'_>,
+        input: &Value,
+    ) -> Result<Value, Response> {
+        let (now, _seconds) = service_time(&self.clock)?;
+        let commit = pull_requests::update(&mut scenario.pull_request, input, &now)?;
+        if scenario.pull_request["status"] == "completed" {
+            let others = self.active_branches(call, Some(&call_key(call)));
+            *deletion =
+                pull_requests::complete(git, call, &scenario.pull_request, commit, &others)?;
+        }
+        Ok(scenario.pull_request.clone())
+    }
+
+    /// Deletes the source branch of the completed pull request stored at `key`, unless a pull
+    /// request created since the completion checked it names the branch, which then stays.
+    fn delete_source(
+        &self,
+        git: &Git,
+        call: &Call<'_>,
+        key: &str,
+        update: &RefUpdate,
+    ) -> Result<(), Response> {
+        let others = self.active_branches(call, Some(key));
+        if others.contains(&update.name) {
+            return Ok(());
+        }
+        git.delete_branch(call, update, &others)
+    }
+
+    fn change(
+        &self,
+        scenario: &mut Scenario,
+        (git, deletion): (&Git, &mut Option<RefUpdate>),
+        call: &Call<'_>,
+    ) -> Result<Value, Response> {
         if call.route == "devops.reviewer.delete" {
             let reviewers = scenario.pull_request["reviewers"]
                 .as_array_mut()
@@ -717,6 +763,9 @@ impl Scenarios {
         match call.route {
             "devops.labels.create" => {
                 return pull_requests::add_label(&mut scenario.pull_request, &input);
+            }
+            "devops.pullRequest.update" => {
+                return self.update(scenario, (git, deletion), call, &input);
             }
             "devops.statuses.create" | "devops.statuses.update" => {
                 return self.statuses(scenario, call, input);
@@ -916,6 +965,15 @@ fn read(scenario: &Scenario, call: &Call<'_>) -> Option<Response> {
         }
         _ => return None,
     })
+}
+
+/// Whether the call reactivates an abandoned pull request, the one change a pull request that
+/// isn't active takes.
+fn reactivates(scenario: &Scenario, call: &Call<'_>) -> bool {
+    call.route == "devops.pullRequest.update"
+        && scenario.pull_request["status"] == "abandoned"
+        && serde_json::from_slice::<Value>(call.request.body())
+            .is_ok_and(|input| matches!(pull_requests::new_status(&input), Ok(Some("active"))))
 }
 
 /// The thread statuses that thread creation and updates accept.
@@ -1198,12 +1256,8 @@ fn check_input(input: &Input) -> Result<(), ManagementError> {
             "The fixture needs named identities and repository, a positive PR number, active/completed/abandoned status, refs/heads branches, and distinct reviewers with votes -10, -5, 0, 5 or 10.",
         ));
     }
-    let commit = |merge: &Option<MergeCommit>| {
-        merge.as_ref().is_none_or(|merge| {
-            merge.commit_id.len() == 40
-                && merge.commit_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-    };
+    let commit = |merge: &Option<MergeCommit>| merge.as_ref().is_none_or(MergeCommit::is_valid);
+
     if pr.labels.iter().any(|label| label.name.is_empty())
         || !commit(&pr.last_merge_source_commit)
         || !commit(&pr.last_merge_target_commit)
@@ -1214,13 +1268,7 @@ fn check_input(input: &Input) -> Result<(), ManagementError> {
         || pr
             .completion_options
             .as_ref()
-            .and_then(|options| options.merge_strategy.as_deref())
-            .is_some_and(|strategy| {
-                !matches!(
-                    strategy,
-                    "noFastForward" | "squash" | "rebase" | "rebaseMerge"
-                )
-            })
+            .is_some_and(|options| !options.is_valid())
     {
         return Err(ManagementError::invalid_input(
             "Labels need names, merge commits a 40-digit hexadecimal commitId, autoCompleteSetBy a named identity, and a mergeStrategy is noFastForward, squash, rebase or rebaseMerge.",
