@@ -239,6 +239,59 @@ impl Provider for Deployer {
     }
 }
 
+const KEEPER: &str = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Example/keepers/{keeperName}";
+
+/// What a test holds of the handle [`Keeper`] keeps: the sender that lets the keeper's thread
+/// dispatch, and the receiver of what that write answered.
+type Kept = (mpsc::Sender<()>, mpsc::Receiver<Child>);
+
+/// A type that only this test declares, `Microsoft.Example/keepers`, without Resource Manager's
+/// checks. Its `PUT` answers `201` at once and keeps the clone of [`Call::resource_manager`] on a
+/// thread of its own, which waits until the test releases it and then dispatches a `PUT` to the
+/// path the request's body names. The keeper alone holds `kept`, so its receiver reports
+/// disconnected once the keeper is dropped.
+struct Keeper {
+    kept: mpsc::Sender<Kept>,
+}
+
+impl Provider for Keeper {
+    fn routes(&self) -> Vec<Route> {
+        vec![Route {
+            id: "keeper-put",
+            host: Host::ResourceManager,
+            method: Method::PUT,
+            path: KEEPER,
+            operation: None,
+        }]
+    }
+
+    fn handle(&self, call: &Call<'_>) -> Response {
+        let path = String::from_utf8(call.request.body().to_vec()).expect("a path");
+        let resource_manager = Arc::clone(&call.resource_manager);
+        let (release, released) = mpsc::channel::<()>();
+        let (answering, answered) = mpsc::channel();
+        thread::spawn(move || {
+            // The wait ends when the test releases the thread or drops its end.
+            let _released = released.recv();
+            let answer = resource_manager.dispatch(Dispatch {
+                method: Method::PUT,
+                path_and_query: &path,
+                principal: Principal::verified(CALLER.to_owned(), None),
+                body: Bytes::from_static(br#"{"size":1}"#),
+                if_match: None,
+            });
+            // A test that has finished no longer waits.
+            let _delivered = answering.send(Child {
+                status: answer.status().as_u16(),
+                body: serde_json::from_slice(answer.body()).unwrap_or(Value::Null),
+            });
+        });
+        // A test that has finished no longer waits.
+        let _kept = self.kept.send((release, answered));
+        json(StatusCode::CREATED, &value!("kept"))
+    }
+}
+
 /// A fault rule: it answers every `PUT` to a Resource Manager path that ends in `/faulted` before
 /// any route does.
 struct Faulty;
@@ -383,6 +436,9 @@ struct Watch {
     /// What the writes of each deployment answered, once the deployment type has dispatched them
     /// all.
     deployed: mpsc::Receiver<Vec<Child>>,
+    /// What the test holds of each handle the keeper type keeps; it reports disconnected once the
+    /// keeper type is dropped.
+    kept: mpsc::Receiver<Kept>,
     /// Receives whether the server ran without a failure, once it has stopped.
     stopped: mpsc::Receiver<bool>,
 }
@@ -436,6 +492,7 @@ impl Server {
         let widgets = Arc::new(Widgets::default());
         let faults = Arc::new(Faults::default());
         let (sending, deployed) = mpsc::channel();
+        let (keeping, kept) = mpsc::channel();
         let mut providers: Vec<Arc<dyn Provider>> = vec![
             Arc::new(Faulty),
             Arc::clone(&faults) as Arc<dyn Provider>,
@@ -443,6 +500,7 @@ impl Server {
             Arc::new(Gadgets),
             Arc::new(Relay(Host::ResourceManager)),
             Arc::new(Deployer { deployed: sending }),
+            Arc::new(Keeper { kept: keeping }),
         ];
         let clock = ServiceClock::new();
         let mut admission = None;
@@ -453,15 +511,21 @@ impl Server {
             providers.insert(1, Arc::new(arm));
         }
         let catalog = Catalog::new(&providers).expect("the providers' operations are valid");
-        Self::serving(
+        let (server, stopped) = Self::serving(
             providers,
             catalog,
-            (widgets, faults, deployed),
+            (widgets, faults),
             authorizer,
             admission,
             resources,
             clock,
-        )
+        );
+        let watch = Watch {
+            deployed,
+            kept,
+            stopped,
+        };
+        (server, watch)
     }
 
     /// Starts the server with only the relay, on the authority listener, as the running service
@@ -489,11 +553,7 @@ impl Server {
         Self::serving(
             providers,
             catalog,
-            (
-                Arc::new(Widgets::default()),
-                Arc::new(Faults::default()),
-                mpsc::channel().1,
-            ),
+            (Arc::new(Widgets::default()), Arc::new(Faults::default())),
             Arc::new(Standard),
             None,
             Resources::default(),
@@ -505,18 +565,18 @@ impl Server {
     /// Starts the listeners for `providers`, `catalog` and `authorizer`, with `admission` as
     /// Resource Manager's checks when the Resource Manager service runs, `resources` as the
     /// instance's resource index, with the scope of [`CLOSING`] in it, and `clock` as the service
-    /// clock. The tests read the widget type, the fault rules and the writes the deployment type
-    /// dispatched in `(widgets, faults, deployed)`. The server stops once the test sends on, or
-    /// drops, [`Server::stop`], and then reports that it stopped on [`Watch::stopped`].
+    /// clock. The tests read the widget type and the fault rules in `(widgets, faults)`. The server
+    /// stops once the test sends on, or drops, [`Server::stop`], and then drops its providers and
+    /// reports whether it ran without a failure on the receiver this returns.
     fn serving(
         providers: Vec<Arc<dyn Provider>>,
         catalog: Catalog,
-        (widgets, faults, deployed): (Arc<Widgets>, Arc<Faults>, mpsc::Receiver<Vec<Child>>),
+        (widgets, faults): (Arc<Widgets>, Arc<Faults>),
         authorizer: Arc<dyn Authorizer>,
         admission: Option<Arc<dyn Admission>>,
         resources: Resources,
         clock: ServiceClock,
-    ) -> (Self, Watch) {
+    ) -> (Self, mpsc::Receiver<bool>) {
         resources.govern("closing", Arc::new(Closing));
         let service_clock = clock.clone();
         let (sender, receiver) = mpsc::channel();
@@ -556,6 +616,7 @@ impl Server {
                 ready,
                 until,
             );
+            drop(providers);
             // A test that has finished no longer waits.
             let _reported = stopped_sender.send(ran.is_ok());
         });
@@ -570,7 +631,7 @@ impl Server {
             clock,
             stop,
         };
-        (server, Watch { deployed, stopped })
+        (server, stopped)
     }
 
     /// Sends `method path` with `body` and no token to the Resource Manager listener, and returns
@@ -1350,5 +1411,54 @@ fn a_write_dispatched_once_the_server_stops_answers_503_and_reaches_no_route() {
         .map(|child| (child.status, &child.body))
         .collect();
     assert_eq!(answers, [(503, &stopping(&held)), (503, &stopping(&later))]);
+    assert_eq!(server.handled(), 0);
+}
+
+/// A handle a provider's thread keeps reaches the server without keeping it alive: the server
+/// stops and drops its providers while the thread still holds the handle, and the write the
+/// thread dispatches once the test releases it answers Azure Double's `503 ServerStopping`
+/// without reaching a route.
+#[test]
+fn a_handle_kept_past_the_stop_keeps_no_provider_alive_and_answers_503() {
+    let (server, watch) = Server::watched(Arc::new(LetsRefusalsThrough));
+    let widget = widget(
+        SUBSCRIPTION,
+        "g",
+        "w",
+        &format!("?api-version={WIDGET_VERSION}"),
+    );
+    let keeper = format!(
+        "/subscriptions/{SUBSCRIPTION}/resourceGroups/g/providers/Microsoft.Example/keepers/k"
+    );
+    let accepted = server.send("PUT", &keeper, &widget);
+    assert_eq!(accepted.status, 201, "{}", accepted.body);
+    let (release, answered) = watch
+        .kept
+        .recv_timeout(STEP_LIMIT)
+        .expect("the keeper keeps its handle");
+
+    server.stop.send(()).expect("the server is running");
+    let ran = watch
+        .stopped
+        .recv_timeout(STEP_LIMIT)
+        .expect("the server stops");
+    assert!(ran, "the server ran without a failure");
+    let dropped = watch.kept.recv_timeout(STEP_LIMIT);
+    assert!(
+        matches!(dropped, Err(mpsc::RecvTimeoutError::Disconnected)),
+        "the server drops its providers while a thread keeps a handle: {dropped:?}"
+    );
+
+    release.send(()).expect("the keeper's thread waits");
+    let child = answered
+        .recv_timeout(STEP_LIMIT)
+        .expect("the keeper's thread dispatches");
+    assert_eq!(child.status, 503, "{child:?}");
+    assert_eq!(
+        child.body,
+        value!({"error": {"code": "ServerStopping", "message": format!(
+            "Azure Double is stopping, so it doesn't dispatch PUT {widget}."
+        )}})
+    );
     assert_eq!(server.handled(), 0);
 }
