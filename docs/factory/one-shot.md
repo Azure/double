@@ -1,6 +1,6 @@
 # Build a missing feature in one run
 
-When Azure Double doesn't do something you need, you can ask a coding agent to have [the factory](README.md) build it from one request. The agent reads the factory's pages, writes the run's five input files, starts the [service build](workflows/service-build.md) without a person answering prompts, and reports what happened. This page shows the request, how to send it, the inputs, and the commands, using the first part of [running Azure Pipelines against Azure Double](https://github.com/Azure/double/issues/394) as the example.
+When Azure Double doesn't do something you need, you can ask a coding agent to have [the factory](README.md) build it from one request. The agent reads the factory's pages, writes the run's input files, starts the [service build](workflows/service-build.md) without a person answering prompts, and reports what happened. This page shows the request, how to send it, the inputs, and the commands, using the first part of [running Azure Pipelines against Azure Double](https://github.com/Azure/double/issues/394) as the example.
 
 ## Write the request
 
@@ -51,15 +51,16 @@ Keep the machine awake until the agent reports the result, because a build can r
 
 ## Check the inputs
 
-A service build reads five files. The agent writes them from the request and its research. They decide what gets built, so read them when the result differs from what you asked for.
+A service build reads five files. A run that integrates an official implementation, under the `official` or `both` outcome or for a local runtime, reads two more. The agent writes them from the request and its research. They decide what gets built, so read them when the result differs from what you asked for.
 
 | Input | What it holds | In the example |
 |---|---|---|
-| `service` | The service's name | `Azure DevOps` |
+| `service` | The service's name. For a service with an official emulator, also an `Outcome:` line of its own, such as `Outcome: both`, that names the outcome the [service build](workflows/service-build.md) takes: `official`, `double`, or `both`. Without one, the run holds at `select-scope`. | `Azure DevOps` |
 | `use-case` | What must work, as Markdown | The file below |
 | `versions` | The released clients and their versions | The file below |
 | `references` | Which runs against real Azure you authorize | The file below |
 | `target-base` | The commit the change builds on | A full commit ID |
+| `package-decisions` and `test-decisions` | For a run that integrates an official implementation, the decisions that [official integration](workflows/official-integration.md#inputs-and-decisions) reads, each `{"decisions": []}` when the run starts. Without them, the run holds at the first step that reads one. | Not used |
 
 The use case decides what gets built. The [select-scope step](../../factory/prompts/service-build/select-scope.md) turns each paragraph, list item, table row, and code block into a requirement, or sets it aside with a reason, and each requirement needs a scenario or a sourced reason for having none. Write one item for each behavior you want tested, include a failure case, and say what belongs to later work.
 
@@ -116,7 +117,7 @@ The agent runs these commands for you. Run them yourself only when you want to d
    export PATH="$(cd ../factory-bin && pwd):$PATH"
    ```
 
-2. Create a folder for the inputs beside the checkout, and save the files from [Check the inputs](#check-the-inputs) there as `service.txt`, `use-case.md`, `versions.txt`, and `references.json`.
+2. Create a folder for the inputs beside the checkout, and save the files from [Check the inputs](#check-the-inputs) there as `service.txt`, `use-case.md`, `versions.txt`, and `references.json`. For a run that integrates an official implementation, also save `{"decisions": []}` as `package-decisions.json` and as `test-decisions.json`.
 
    ```shell
    mkdir ../inputs
@@ -135,6 +136,8 @@ The agent runs these commands for you. Run them yourself only when you want to d
    cd ../factory-work
    runner run --state ../factory-state --run my-feature-1 --workflow factory/workflows/service-build.yaml --budget 1000 --workdir "$PWD" --input service=../inputs/service.txt --input use-case=../inputs/use-case.md --input target-base=../inputs/target-base.txt --input versions=../inputs/versions.txt --input references=../inputs/references.json -- copilot-dispatch --model MODEL --allow-all
    ```
+
+   For a run that integrates an official implementation, add `--input package-decisions=../inputs/package-decisions.json --input test-decisions=../inputs/test-decisions.json` before `--`.
 
 `--budget` caps the run's spending in units. The example allows 1000, more than the workflow's default, for the reason [the service build's budget](copilot-dispatch.md#the-service-builds-budget) gives.
 
