@@ -30,7 +30,7 @@ const API_VERSION: &str = "2026-05-15";
 const SECRET: &str = "synthetic-client-secret";
 
 struct Server {
-    _instance: Instance,
+    instance: Instance,
     /// The Key Vault listener's `host:port`.
     vaults: String,
     /// The Key Vault listener's port.
@@ -81,7 +81,7 @@ impl Server {
             .expect("numeric port");
         import(&portal);
         let server = Self {
-            _instance: instance,
+            instance,
             port,
             resource_manager: address("resourceManager"),
             arm_token: token(&authority, RESOURCE_MANAGER_AUDIENCE),
@@ -105,6 +105,27 @@ impl Server {
             Some(&self.arm_token),
         );
         assert_eq!(status, 201, "{body}");
+    }
+
+    /// Reads the management path `path`, which answers 200, and returns its JSON.
+    fn management(&self, path: &str) -> Value {
+        let answer = self.instance.call("GET", path, None, None);
+        assert_eq!(answer.status, 200, "{path}: {}", answer.text());
+        answer.json()
+    }
+
+    /// The number of vaults `service list` counts under Key Vault's resource type.
+    fn vault_count(&self) -> u64 {
+        let services = self.management("/api/management/services");
+        let types = services
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|service| service["name"] == "key-vault")
+            .unwrap_or_else(|| panic!("key-vault is listed: {services}"))["resourceTypes"]
+            .clone();
+        assert_eq!(types[0]["type"], "Microsoft.KeyVault/vaults", "{types}");
+        types[0]["count"].as_u64().expect("a count")
     }
 
     fn vault_path(group: &str, name: &str) -> String {
@@ -385,6 +406,60 @@ fn assert_misdirected(server: &Server, name: &str) {
     assert_eq!(
         status, 421,
         "no token is asked for a vault that isn't served"
+    );
+}
+
+/// A vault created through the Resource Manager is a resource the management API lists by its
+/// type, across resource groups, and counts under Key Vault in `service list`; a deleted vault
+/// leaves both. The CLI prints what the API answers.
+#[test]
+fn a_created_vault_is_listed_by_type_and_counted_until_deleted() {
+    let server = Server::start();
+    for (group, name, location) in [
+        ("sample-group", "sample-vault", "eastus"),
+        ("pinned-group", "other-vault", "westus"),
+    ] {
+        let mut request = properties(TENANT, &all_secrets());
+        request["location"] = json!(location);
+        let (status, body) = server.arm("PUT", group, name, &request);
+        assert_eq!(status, 201, "{body}");
+    }
+
+    let listed = server.management("/api/management/resources?type=microsoft.keyvault%2Fvaults");
+    let expected = |group: &str, name: &str, location: &str| {
+        json!({
+            "id": format!("/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}"),
+            "name": name,
+            "type": "Microsoft.KeyVault/vaults",
+            "location": location,
+            "subscriptionId": SUBSCRIPTION,
+            "resourceGroup": group,
+        })
+    };
+    assert_eq!(
+        listed,
+        json!([
+            expected("pinned-group", "other-vault", "westus"),
+            expected("sample-group", "sample-vault", "eastus"),
+        ])
+    );
+    assert_eq!(server.management("/api/management/resources"), listed);
+    assert_eq!(
+        server.instance.run_json(&["resource", "list", "--type", "Microsoft.KeyVault/vaults"]),
+        listed
+    );
+    assert_eq!(server.vault_count(), 2);
+
+    let (status, body) = server.arm("DELETE", "pinned-group", "other-vault", &Value::Null);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        server.management("/api/management/resources?type=Microsoft.KeyVault%2Fvaults"),
+        json!([expected("sample-group", "sample-vault", "eastus")])
+    );
+    assert_eq!(server.vault_count(), 1);
+    assert_eq!(
+        server.management("/api/management/resources?type=Microsoft.Storage%2FstorageAccounts"),
+        json!([])
     );
 }
 
