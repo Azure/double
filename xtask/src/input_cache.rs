@@ -1,11 +1,14 @@
 //! Fills a local, content-addressed cache with the locked inputs of an isolated run: the crates
-//! that `Cargo.lock` pins, the packages that `portal/package-lock.json` pins, and the system
-//! packages that `xtask/ci/prepare.sh` installs.
+//! that `Cargo.lock` pins, the cargo-deny releases that `xtask/ci/prepare.sh` pins with the
+//! advisory database cargo-deny reads, the packages that `portal/package-lock.json` pins, and the
+//! system packages that `xtask/ci/prepare.sh` installs.
 //!
-//! Cargo, npm, and Podman download with the settings of the account that runs the task, so when
-//! those settings name a mirror, every download comes from it, and the task never asks another
-//! registry. The task stores each file as `<directory>/<algorithm>/<hex digest>` after checking
-//! the digest that the lockfile records. `cargo xtask ci --runtime podman` mounts the directory
+//! Cargo, npm, Git, and Podman download with the settings of the account that runs the task, so
+//! when those settings name a mirror, the crates, npm packages, and system packages come from it,
+//! and the task asks no other registry for them. The `deny` part downloads the cargo-deny release
+//! archives from GitHub with `curl`, whatever the account's mirror settings are. The task stores
+//! each file as `<directory>/<algorithm>/<hex digest>` after checking the digest that the lockfile
+//! or pin records. `cargo xtask ci --runtime podman` mounts the directory
 //! that `DOUBLE_INPUT_CACHE` names into its provisioning container, where
 //! `xtask/ci/provision.sh` installs from it without a registry.
 
@@ -25,11 +28,22 @@ use crate::{cargo, workspace_root};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "\
-Usage: cargo xtask input-cache [--manifest-path <Cargo.toml>] <directory> [crates] [npm] [system]";
+Usage: cargo xtask input-cache [--manifest-path <Cargo.toml>] <directory> [crates] [deny] [npm] [system]";
 
-const KINDS: [&str; 3] = ["crates", "npm", "system"];
+const KINDS: [&str; 4] = ["crates", "deny", "npm", "system"];
 
-/// Fills the cache with the kinds of input the arguments name, or with all three.
+/// The machines whose cargo-deny release `xtask/ci/provision.sh` installs from the cache, as
+/// Rust's target names spell them, with the `xtask/ci/prepare.sh` variable that pins each release
+/// archive's SHA-256.
+const DENY_RELEASES: [(&str, &str); 2] = [
+    ("x86_64", "CARGO_DENY_SHA256"),
+    ("aarch64", "CARGO_DENY_AARCH64_SHA256"),
+];
+
+/// The advisory database that cargo-deny reads when `deny.toml` names none.
+const ADVISORY_DB: &str = "https://github.com/rustsec/advisory-db";
+
+/// Fills the cache with the kinds of input the arguments name, or with all four.
 ///
 /// # Errors
 ///
@@ -67,6 +81,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     for kind in kinds {
         match kind.as_str() {
             "crates" => crates(&manifest, &directory)?,
+            "deny" => deny(root, &directory)?,
             "npm" => npm(&root.join("portal/package-lock.json"), &directory)?,
             _ => system(root, &directory)?,
         }
@@ -358,6 +373,103 @@ fn pack(package: &Package, directory: &Path, scratch: &Path) -> Result<()> {
         .into());
     }
     store(&blob, &bytes)
+}
+
+/// Downloads the cargo-deny release archive for each machine in [`DENY_RELEASES`] from GitHub, as
+/// `xtask/ci/prepare.sh` does, checks it against the SHA-256 that script pins, and stores it under
+/// that digest. It downloads an archive again when the cached copy doesn't match the digest. Then
+/// stores the advisory database, as [`advisory_db`] describes.
+fn deny(root: &Path, directory: &Path) -> Result<()> {
+    let script = fs::read_to_string(root.join("xtask/ci/prepare.sh"))?;
+    let pin = |name: &str| -> Result<String> {
+        crate::dev_container::script_variable(&script, name)?
+            .ok_or_else(|| format!("xtask/ci/prepare.sh doesn't set {name}").into())
+    };
+    let version = pin("CARGO_DENY_VERSION")?;
+    let sums = DENY_RELEASES
+        .iter()
+        .map(|(_, variable)| pin(variable))
+        .collect::<Result<Vec<_>>>()?;
+    let scratch = directory.join(format!(".deny-{}", process::id()));
+    fs::create_dir_all(&scratch)?;
+    let result = (|| {
+        for ((machine, variable), sum) in DENY_RELEASES.iter().zip(&sums) {
+            let blob = directory.join("sha256").join(sum);
+            // `provision.sh` refuses a copy that doesn't match and asks for this fill.
+            if fs::read(&blob).is_ok_and(|bytes| hex(&Sha256::digest(bytes)) == *sum) {
+                continue;
+            }
+            let url = format!(
+                "https://github.com/EmbarkStudios/cargo-deny/releases/download/{version}/\
+                 cargo-deny-{version}-{machine}-unknown-linux-musl.tar.gz"
+            );
+            succeeds(
+                Command::new("curl")
+                    .args(["--proto", "=https", "--tlsv1.2", "--fail", "--silent"])
+                    .args(["--show-error", "--location", "--retry", "5", "--output"])
+                    .arg("release.tar.gz")
+                    .arg(&url)
+                    .current_dir(&scratch),
+            )
+            .map_err(|error| format!("{url} couldn't be downloaded: {error}"))?;
+            let bytes = fs::read(scratch.join("release.tar.gz"))?;
+            if hex(&Sha256::digest(&bytes)) != *sum {
+                return Err(
+                    format!("{url} doesn't match {variable} in xtask/ci/prepare.sh").into(),
+                );
+            }
+            store(&blob, &bytes)?;
+        }
+        advisory_db(ADVISORY_DB, &scratch, directory)
+    })();
+    fs::remove_dir_all(&scratch)?;
+    result
+}
+
+/// Clones the newest commit of the advisory database at `url` with Git, which uses the account's
+/// settings, packs the clone with its Git folder into a gzip-compressed tar archive, stores the
+/// archive under its SHA-256, and writes that digest to the cache's `advisory-db` file, which
+/// `xtask/ci/provision.sh` reads. cargo-deny refuses a database whose newest commit is older than
+/// its staleness limit, so the cache needs this part filled again before then.
+fn advisory_db(url: &str, scratch: &Path, directory: &Path) -> Result<()> {
+    // Relative paths, because Git for Windows' tar reads a drive letter as a remote host.
+    succeeds(
+        Command::new("git")
+            .args([
+                "-c",
+                "core.autocrlf=false",
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                url,
+            ])
+            .arg("advisory-db")
+            .current_dir(scratch),
+    )
+    .map_err(|error| format!("the advisory database at {url} couldn't be cloned: {error}"))?;
+    succeeds(
+        Command::new("tar")
+            .args(["-czf", "advisory-db.tar.gz", "-C", "advisory-db", "."])
+            .current_dir(scratch),
+    )?;
+    let bytes = fs::read(scratch.join("advisory-db.tar.gz"))?;
+    let digest = hex(&Sha256::digest(&bytes));
+    store(&directory.join("sha256").join(&digest), &bytes)?;
+    store(
+        &directory.join("advisory-db"),
+        format!("{digest}\n").as_bytes(),
+    )
+}
+
+/// Runs `command` and fails with its exit status unless it succeeds.
+fn succeeds(command: &mut Command) -> Result<()> {
+    let status = command.status()?;
+    if !status.success() {
+        let program = command.get_program().display();
+        return Err(format!("{program} failed: {status}").into());
+    }
+    Ok(())
 }
 
 /// Downloads the system packages, and the packages they need that the pinned image lacks, from

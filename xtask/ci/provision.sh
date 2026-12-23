@@ -7,7 +7,9 @@
 #                            and downloads no tool. Fails when the image lacks the toolchain
 #                            RUSTUP_TOOLCHAIN names, or, without an input cache, when dev's
 #                            Cargo settings, in the canonical form the acceptance check writes,
-#                            don't replace crates.io with a source they define. Runs as dev in
+#                            don't replace crates.io with a source they define. With an input
+#                            cache, also installs cargo-deny, the advisory database, and, unless
+#                            PORTAL=false, the portal's npm packages from it. Runs as dev in
 #                            /build.
 #   fill-system              Downloads the system packages to /out for `cargo xtask input-cache`.
 #                            Runs as root in a fresh container of the pinned image.
@@ -15,10 +17,11 @@
 #                            that drives the host's engine through its socket. Runs as root,
 #                            after the system step.
 #
-# When the run mounts an input cache at /input-cache, the system and packages steps install the
-# system packages, the remote engine client, the crates, and the portal's npm packages from it
-# and from no registry, and fail naming each package the cache lacks. The engine-client step
-# then checks that the system step installed the client from the cache.
+# When the run mounts an input cache at /input-cache, the system, packages, and crates steps
+# install the system packages, the remote engine client, the crates, and the portal's npm packages
+# from it and from no registry, and the crates step also installs cargo-deny and the advisory
+# database. Each fails naming each package the cache lacks. The engine-client step then checks
+# that the system step installed the client from the cache.
 set -euo pipefail
 
 cache=/input-cache
@@ -177,6 +180,43 @@ restore_crates() {
     done
     printf '[source.crates-io]\nreplace-with = "input-cache"\n\n[source.input-cache]\ndirectory = "%s"\n' \
         "$source" > "$HOME/.cargo/config.toml"
+}
+
+# Where cargo-deny keeps the advisory database that deny.toml's default URL names, in Cargo's home.
+# The name ends with cargo-deny's hash of that URL.
+ADVISORY_DB=advisory-dbs/advisory-db-3157b0e258782691
+
+# Installs the pinned cargo-deny release for the machine and the advisory database from the cache.
+# The release archive must match its checksum in prepare.sh, and the database archive the
+# checksum that the cache's advisory-db file records when `cargo xtask input-cache` filled it.
+restore_deny() {
+    local deny sum db=$HOME/.cargo/$ADVISORY_DB
+    read -r deny sum < <(cargo_deny_release)
+    cached_file "$sum" "$deny" deny
+    mkdir -p "$HOME/.cargo/bin"
+    tar xzf "$cache/sha256/$sum" -C "$HOME/.cargo/bin" --strip-components=1 "$deny/cargo-deny"
+    [[ -f $cache/advisory-db ]] || missing "the advisory database" deny
+    read -r sum < "$cache/advisory-db" || true
+    if [[ ! $sum =~ ^[0-9a-f]{64}$ ]]; then
+        echo "The input cache's advisory-db file doesn't name an archive by its SHA-256. Fill the cache again with cargo xtask input-cache <directory> deny." >&2
+        exit 1
+    fi
+    cached_file "$sum" "the advisory database" deny
+    rm -rf "$db"
+    mkdir -p "$db"
+    tar xzf "$cache/sha256/$sum" -C "$db"
+    cargo deny --version
+}
+
+# Fails unless the cache holds the file with SHA-256 $1, which $2 names, from the cache's $3 part.
+cached_file() {
+    local actual
+    [[ -f $cache/sha256/$1 ]] || missing "$2" "$3"
+    actual=$(sha256sum < "$cache/sha256/$1")
+    if [[ ${actual%% *} != "$1" ]]; then
+        echo "The input cache's copy of $2 doesn't match its SHA-256. Fill the cache again with cargo xtask input-cache <directory> $3." >&2
+        exit 1
+    fi
 }
 
 # Prints the .cargo-checksum.json of the unpacked crate in $1, as `cargo vendor` writes it: the
@@ -389,6 +429,14 @@ provision_packages() {
         has_cache || configured_source
         fresh_registry
         cargo fetch --locked
+        # The build image runs the workspace tests, which need cargo-deny, the advisory database,
+        # and the portal's packages. Only an input cache holds them.
+        if has_cache; then
+            restore_deny
+            if [[ $portal == true ]]; then
+                portal_packages
+            fi
+        fi
     else
         fresh_registry
         # The offline run includes the portal-assets step and the portal tests, which need the

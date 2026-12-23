@@ -12,7 +12,9 @@
 //! pins and that its `rustc` reports the toolchain the commit pins. It provisions from that
 //! image's ID, not its tag. It never pulls an image or downloads a tool: it installs the system
 //! packages and the remote engine client from the image's own package repository, or from the
-//! input cache, and fetches the locked crates from the configured source only. Each cargo
+//! input cache, and fetches the locked crates from the configured source only. From an input
+//! cache it also installs cargo-deny, the advisory database, and the portal's npm packages, which
+//! the build-the-fake package build's workspace tests need. Each cargo
 //! command then runs in a container of the provisioned image's ID as `dev`, mapped to the
 //! engine's user, with no network, the committed Rust channel with no automatic toolchain
 //! install, the worktree mounted read-only, the worktree's `target/hermetic` mounted
@@ -1004,7 +1006,8 @@ fn provision(
         CLONE,
     ];
     // `cargo xtask input-cache` keys the cached system packages by the full list, Node.js
-    // included, so the system step installs that list from a cache.
+    // included, so the system step installs that list from a cache. With a cache, the crates step
+    // then installs the portal's packages with that Node.js, for the workspace tests.
     let portal = if sources.cache.is_some() {
         "PORTAL=true"
     } else {
@@ -1029,7 +1032,7 @@ fn provision(
     let rustup = format!("RUSTUP_TOOLCHAIN={channel}");
     build.step(
         &[
-            &["exec", "--env", "PORTAL=false", "--env", &rustup][..],
+            &["exec", "--env", portal, "--env", &rustup][..],
             &dev,
             &[&name, "bash", script, "crates", &commit, &tree],
         ]

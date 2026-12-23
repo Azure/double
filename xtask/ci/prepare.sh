@@ -100,14 +100,26 @@ retry() {
   return 1
 }
 
+# Prints the name of the pinned cargo-deny release archive for the machine, without its .tar.gz
+# suffix, and the archive's SHA-256. xtask/ci/provision.sh installs the same archive from an input
+# cache.
+cargo_deny_release() {
+  local arch sum=$CARGO_DENY_SHA256
+  arch=$(machine)
+  if [[ $arch == aarch64 ]]; then
+    sum=$CARGO_DENY_AARCH64_SHA256
+  fi
+  echo "cargo-deny-$CARGO_DENY_VERSION-$arch-unknown-linux-musl $sum"
+}
+
 tools() {
   local bin=${CARGO_HOME:-$HOME/.cargo}/bin
-  local arch downloads rustup_sha256=$RUSTUP_SHA256 deny_sha256=$CARGO_DENY_SHA256
+  local arch downloads rustup_sha256=$RUSTUP_SHA256 deny deny_sha256
   arch=$(machine)
   if [[ $arch == aarch64 ]]; then
     rustup_sha256=$RUSTUP_AARCH64_SHA256
-    deny_sha256=$CARGO_DENY_AARCH64_SHA256
   fi
+  read -r deny deny_sha256 < <(cargo_deny_release)
   downloads=$(mktemp -d)
   download "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$arch-unknown-linux-gnu/rustup-init" \
     "$downloads/rustup-init" "$rustup_sha256"
@@ -118,7 +130,6 @@ tools() {
   rustc --version
   cargo clippy --version
   cargo fmt --version
-  local deny=cargo-deny-$CARGO_DENY_VERSION-$arch-unknown-linux-musl
   download "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$deny.tar.gz" \
     "$downloads/deny.tar.gz" "$deny_sha256"
   tar xzf "$downloads/deny.tar.gz" -C "$bin" --strip-components=1 "$deny/cargo-deny"

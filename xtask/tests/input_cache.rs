@@ -461,6 +461,202 @@ fn restoring_npm_packages_refuses_a_tarball_that_doesnt_match_the_lockfile() {
     );
 }
 
+/// Packs the folder `name` in `pack` as a gzip-compressed tar archive, with `entry` as what the
+/// archive holds, stores it in the cache under its SHA-256, and returns the digest.
+fn cache_archive(scratch: &Scratch, name: &str, entry: &str) -> String {
+    let packed = Command::new("tar")
+        .current_dir(scratch.path(&format!("pack/{name}")))
+        .args(["czf", "../archive.tar.gz", entry])
+        .status()
+        .expect("tar runs");
+    assert!(packed.success());
+    let bytes = fs::read(scratch.path("pack/archive.tar.gz")).expect("the archive is packed");
+    let sum = hex(&Sha256::digest(&bytes));
+    scratch.write_bytes(&format!("cache/sha256/{sum}"), &bytes);
+    sum
+}
+
+/// The release and machine that the deny tests pin, with a `cargo` that runs the installed
+/// stand-in, whatever machine and Cargo run the test.
+const DENY_PINS: &str = "CARGO_DENY_VERSION=0.0.0\nmachine() { echo x86_64; }\n\
+                         cargo() { sh \"$HOME/.cargo/bin/cargo-$1\" \"${@:2}\"; }\n";
+
+/// Stores a stand-in `x86_64` cargo-deny release archive in the cache, which
+/// `restore_deny` installs once the script's pins name it, and returns those pins.
+fn cache_deny(scratch: &Scratch) -> String {
+    let release = "cargo-deny-0.0.0-x86_64-unknown-linux-musl";
+    scratch.write(
+        &format!("pack/deny/{release}/cargo-deny"),
+        "#!/bin/sh\necho stand-in cargo-deny \"$@\"\n",
+    );
+    let sum = cache_archive(scratch, "deny", release);
+    format!("{DENY_PINS}CARGO_DENY_SHA256={sum}\n")
+}
+
+/// Restoring cargo-deny names the release archive, then the advisory database, that the cache lacks.
+#[test]
+fn restoring_deny_names_what_the_cache_lacks() {
+    let scratch = Scratch::new("input-cache", "deny-missing");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace");
+    let output = provision(
+        &scratch,
+        &format!("{DENY_PINS}CARGO_DENY_SHA256=00\nrestore_deny"),
+    );
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "The input cache lacks cargo-deny-0.0.0-x86_64-unknown-linux-musl. Fill it with cargo \
+             xtask input-cache <directory> deny"
+        ),
+        "{stderr}"
+    );
+
+    let pins = cache_deny(&scratch);
+    let output = provision(&scratch, &format!("{pins}restore_deny"));
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("The input cache lacks the advisory database. Fill it"),
+        "{stderr}"
+    );
+}
+
+/// Filling the `deny` part reads every pin before it downloads anything, and names a pin that
+/// `prepare.sh` lacks.
+#[test]
+fn filling_deny_names_the_pin_prepare_sh_lacks() {
+    let scratch = Scratch::new("input-cache", "fill-deny-pins");
+    workspace(&scratch, &"0".repeat(64));
+    scratch.write(
+        "app/xtask/ci/prepare.sh",
+        "CARGO_DENY_VERSION=0.0.0\nCARGO_DENY_SHA256=00\n",
+    );
+    let output = command(&scratch, env!("CARGO_BIN_EXE_xtask"))
+        .args(["input-cache", "--manifest-path", "Cargo.toml"])
+        .arg(scratch.path("cache"))
+        .arg("deny")
+        .output()
+        .expect("xtask runs");
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("xtask/ci/prepare.sh doesn't set CARGO_DENY_AARCH64_SHA256"),
+        "{stderr}"
+    );
+    assert!(!scratch.path("cache/sha256").exists(), "{stderr}");
+}
+
+/// Filling the `deny` part again downloads a cargo-deny archive whose cached bytes don't match its
+/// pin, and keeps one whose bytes do. Stand-ins for `curl` and `git` take the place of GitHub.
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test harness puts its stand-ins ahead of the account's PATH"
+)]
+#[test]
+fn filling_deny_again_replaces_a_corrupt_release_archive() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let scratch = Scratch::new("input-cache", "fill-deny-corrupt");
+    workspace(&scratch, &"0".repeat(64));
+    let [x86_64, aarch64] = ["x86_64", "aarch64"].map(|bytes| hex(&Sha256::digest(bytes)));
+    scratch.write(
+        "app/xtask/ci/prepare.sh",
+        &format!(
+            "CARGO_DENY_VERSION=0.0.0\nCARGO_DENY_SHA256={x86_64}\n\
+             CARGO_DENY_AARCH64_SHA256={aarch64}\n"
+        ),
+    );
+    scratch.write(&format!("cache/sha256/{x86_64}"), "corrupt");
+    scratch.write(&format!("cache/sha256/{aarch64}"), "aarch64");
+    // The download serves only the x86_64 release, so fetching the intact archive fails.
+    for (name, script) in [
+        (
+            "curl",
+            "for url; do :; done\ncase $url in\n*x86_64*) printf x86_64 > release.tar.gz ;;\n\
+             *) exit 1 ;;\nesac\n",
+        ),
+        ("git", "mkdir advisory-db\n"),
+    ] {
+        scratch.write(&format!("stub/{name}"), &format!("#!/bin/sh\n{script}"));
+        fs::set_permissions(
+            scratch.path(&format!("stub/{name}")),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("the stand-in is executable");
+    }
+    let account = std::env::var_os("PATH").expect("PATH is set");
+    let path = std::env::join_paths(
+        std::iter::once(scratch.path("stub")).chain(std::env::split_paths(&account)),
+    )
+    .expect("the PATH joins");
+    let output = command(&scratch, env!("CARGO_BIN_EXE_xtask"))
+        .args(["input-cache", "--manifest-path", "Cargo.toml"])
+        .arg(scratch.path("cache"))
+        .arg("deny")
+        .env("PATH", path)
+        .output()
+        .expect("xtask runs");
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read_to_string(scratch.path(&format!("cache/sha256/{x86_64}")))
+            .expect("the release archive"),
+        "x86_64"
+    );
+}
+
+/// A cached archive whose bytes don't match the digest that names it is refused.
+#[test]
+fn restoring_deny_refuses_an_archive_that_doesnt_match_its_digest() {
+    let scratch = Scratch::new("input-cache", "deny-corrupt");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace");
+    let pins = cache_deny(&scratch);
+    let sum = hex(&Sha256::digest(b"the advisory database"));
+    scratch.write(
+        &format!("cache/sha256/{sum}"),
+        "a changed advisory database",
+    );
+    scratch.write("cache/advisory-db", &format!("{sum}\n"));
+    let output = provision(&scratch, &format!("{pins}restore_deny"));
+    let stderr = text(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "The input cache's copy of the advisory database doesn't match its SHA-256. Fill the \
+             cache again with cargo xtask input-cache <directory> deny."
+        ),
+        "{stderr}"
+    );
+    assert!(!scratch.path("home/.cargo/advisory-dbs").exists());
+}
+
+/// cargo-deny lands on Cargo's path and the advisory database, Git folder included, where
+/// cargo-deny looks for the database that `deny.toml` names by default.
+#[test]
+fn restoring_deny_installs_cargo_deny_and_the_advisory_database() {
+    let scratch = Scratch::new("input-cache", "deny");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace");
+    let pins = cache_deny(&scratch);
+    scratch.write("pack/db/.git/HEAD", "ref: refs/heads/main\n");
+    scratch.write("pack/db/crates/tiny/RUSTSEC-0000-0000.md", "an advisory\n");
+    let sum = cache_archive(&scratch, "db", ".");
+    scratch.write("cache/advisory-db", &format!("{sum}\n"));
+    let output = provision(&scratch, &format!("{pins}restore_deny"));
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stdout).contains("stand-in cargo-deny --version"),
+        "{}",
+        text(&output.stdout)
+    );
+    let db = scratch.path("home/.cargo/advisory-dbs/advisory-db-3157b0e258782691");
+    assert_eq!(
+        fs::read_to_string(db.join(".git/HEAD")).expect("the Git folder"),
+        "ref: refs/heads/main\n"
+    );
+    assert!(db.join("crates/tiny/RUSTSEC-0000-0000.md").is_file());
+}
+
 /// Commits the workspace, as the build image's checkout is, and returns the commit and its tree.
 fn commit_app(scratch: &Scratch) -> (String, String) {
     for args in [
@@ -532,6 +728,39 @@ fn provision_crates(scratch: &Scratch) -> Output {
         .env("RUSTUP_TOOLCHAIN", channel())
         .output()
         .expect("bash runs")
+}
+
+/// With an input cache, the crates step also installs cargo-deny with the advisory database, and
+/// the portal's packages unless the portal is off. Stand-ins take the place of both installs, which
+/// other tests cover.
+#[test]
+fn the_crates_step_installs_the_workspace_tests_needs_from_a_cache() {
+    for (portal, installed) in [("true", "npm\ndeny\nportal\n"), ("false", "deny\n")] {
+        let scratch = Scratch::new("input-cache", &format!("crates-step-{portal}"));
+        let sum = pack_tiny(&scratch);
+        workspace(&scratch, &sum);
+        scratch.write("app/portal/package-lock.json", "{}\n");
+        scratch.write_bytes(
+            &format!("cache/sha256/{sum}"),
+            &fs::read(scratch.path("tiny-1.0.0.crate")).expect("the crate is packed"),
+        );
+        let (commit, tree) = commit_app(&scratch);
+        let output = command(&scratch, bash())
+            .arg("-c")
+            .arg(format!(
+                "set -euo pipefail\nsource \"$PROVISION\"\ncache=\"$SCRATCH/cache\"\n\
+                 restore_npm() {{ echo npm; }}\nrestore_deny() {{ echo deny; }}\n\
+                 portal_packages() {{ echo portal; }}\nportal={portal}\n\
+                 provision_packages {commit} {tree} crates\n"
+            ))
+            .env("PROVISION", root().join(SCRIPT))
+            .env("SCRATCH", &scratch.0)
+            .env("RUSTUP_TOOLCHAIN", channel())
+            .output()
+            .expect("bash runs");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), installed);
+    }
 }
 
 /// Serves a sparse registry holding `tiny 1.0.0` on a loopback port, and returns its address.

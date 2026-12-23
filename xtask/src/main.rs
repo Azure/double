@@ -106,11 +106,12 @@ Tasks:
                  for the engine's architecture, from the checked archive in
                  target/package or <directory>, save it as a gzip-compressed
                  docker-archive there, and add it to SHA256SUMS
-  input-cache <directory> [crates] [npm] [system]
-                 Download the locked crates, the portal's npm packages, and
+  input-cache <directory> [crates] [deny] [npm] [system]
+                 Download the locked crates, the pinned cargo-deny releases
+                 and the advisory database, the portal's npm packages, and
                  the system packages of an isolated run into a cache that
-                 DOUBLE_INPUT_CACHE names, with this account's Cargo and npm
-                 settings and the image's package repositories.
+                 DOUBLE_INPUT_CACHE names, with this account's Cargo, Git,
+                 and npm settings and the image's package repositories.
                  --manifest-path <Cargo.toml> reads another workspace
   lint [--staged]
                  Run the lint steps of ci, which build no executable and run
