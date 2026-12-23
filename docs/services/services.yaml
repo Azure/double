@@ -11,11 +11,13 @@
 # ../factory/workflows/service-build.md for when the build can edit that crate. `spec` pins the
 # REST specification of a service that has one: its `name` in the operations table, the full
 # `commit` of Azure/azure-rest-api-specs, the `api_version` Azure Double emulates, quoted, which
-# is the newest one when it emulates several, the specification `files` at that commit, and, as
-# `optional_version`, the operations whose final version segment a route may leave out.
-# `cargo xtask coverage` reads each pin (../xtask.md). The service-build workflow's
-# register-service step appends the entry of a service the registry doesn't serve, without
-# a `source`, which a maintainer may add; the service's build may not.
+# is the newest one when it emulates several, and the specification `files` at that commit.
+# `optional_version` lists the operations whose final version segment a route may leave out.
+# `endpoint_paths` gives, for each operation group, the path a request sends before the
+# operation's path, when the specification's host template holds it. `cargo xtask coverage`
+# reads each pin (../xtask.md). The service-build workflow's register-service step appends the
+# entry of a service the registry doesn't serve, without a `source`, which a maintainer may
+# add; the service's build may not.
 #
 # `shared` lists the files that every service build may change, in the same path form: the files
 # that belong to no one service. The service-build workflow's build-the-fake check reads it from
