@@ -46,7 +46,14 @@ const DOCS: &str = "factory/fixtures/prompts/service-build/docs";
 pub(crate) const ROUTING: &str = "22";
 
 /// The step contract the production workflow passes, as `--contract` takes it.
-pub(crate) const CONTRACT: &str = "27";
+pub(crate) const CONTRACT: &str = "28";
+
+/// The step contract from which discovery asks scope about a dependency library in scope that
+/// sends no requests, and scope may drop it.
+pub(crate) const CLIENT_ROUTE: &str = "28";
+
+/// The last step contract before [`CLIENT_ROUTE`], whose runs keep the verdicts they had.
+pub(crate) const BEFORE_CLIENT_ROUTE: &str = "27";
 
 /// The workflow file, relative to the copy's root, as the production workflow names it.
 pub(crate) const WORKFLOW: &str = "factory/workflows/service-build.yaml";

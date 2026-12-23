@@ -53,12 +53,28 @@ impl UrlLoader for Relaxed {
 
 /// The output's schema defects under `contract`: missing evidence, then every other mismatch.
 pub(crate) fn validate(schema: &Path, output: &Value, contract: u8) -> Result<Vec<Defect>, String> {
+    validate_without(schema, output, contract, None)
+}
+
+/// The output's schema defects under `contract`, as `validate` finds them, with the schema's
+/// top-level property `omitted` left out, so an output that has it fails as one of a schema
+/// without it.
+pub(crate) fn validate_without(
+    schema: &Path,
+    output: &Value,
+    contract: u8,
+    omitted: Option<&str>,
+) -> Result<Vec<Defect>, String> {
     let url = location(schema)?;
     let mut document: Value = serde_json::from_slice(
         &fs::read(schema).map_err(|error| format!("cannot read {}: {error}", schema.display()))?,
     )
     .map_err(|error| format!("{} is not JSON: {error}", schema.display()))?;
     relax(&mut document, contract);
+    if let (Some(name), Some(Value::Object(properties))) = (omitted, document.get_mut("properties"))
+    {
+        properties.remove(name);
+    }
     let mut schemas = Schemas::new();
     let mut compiler = Compiler::new();
     compiler.enable_format_assertions();

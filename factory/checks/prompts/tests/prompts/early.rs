@@ -2,8 +2,8 @@
 use crate::{
     owned::{commit, git},
     support::{
-        ROUTING, Tree, WORKFLOW, authorized, both_scope, fixture, inputs_of, official_scope,
-        scenario,
+        BEFORE_CLIENT_ROUTE, CLIENT_ROUTE, ROUTING, Tree, WORKFLOW, authorized, both_scope,
+        fixture, inputs_of, official_scope, scenario,
     },
 };
 use serde_json::{Value, json};
@@ -1519,6 +1519,237 @@ pub(crate) fn pinned_client_must_be_analyzed() {
     discovery["clients"][0]["client"]["version"] = json!("23.2.0");
     tree.check("discover-behavior", &discovery)
         .names("discover-behavior: client-unanalyzed: azure-mgmt-resource 23.1.1");
+}
+
+/// A dependency library a scope can list by mistake: it sends no requests to the service.
+pub(crate) fn dependency_client() -> Value {
+    json!({ "language": "Python", "package": "typing_extensions", "version": "4.12.2" })
+}
+
+/// Discovery's question to scope about [`dependency_client`].
+pub(crate) const NO_REQUESTS: &str = "typing_extensions 4.12.2 sends no requests to Azure \
+                                      Resource Manager: is it a client this build analyzes?";
+
+/// The fixture scope with [`dependency_client`] among its clients.
+pub(crate) fn scope_with_dependency() -> Value {
+    let mut scope = fixture("select-scope");
+    scope["clients"]
+        .as_array_mut()
+        .unwrap()
+        .push(dependency_client());
+    scope
+}
+
+/// The fixture discovery that asks scope about `client` instead of analyzing it, where no
+/// analyzed client lists it as a dependency.
+fn discovery_asking_about(client: &Value) -> Value {
+    let mut discovery = fixture("discover-behavior");
+    discovery["needs_evidence"] = json!({
+        "select-scope": [{ "question": NO_REQUESTS, "client": client }]
+    });
+    discovery
+}
+
+/// The fixture discovery that asks scope about [`dependency_client`] instead of analyzing it,
+/// with the analyzed client listing it among its dependencies.
+pub(crate) fn discovery_asking_about_dependency() -> Value {
+    let mut discovery = discovery_asking_about(&dependency_client());
+    discovery["clients"][0]["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "typing_extensions", "version": "4.12.2" }));
+    discovery
+}
+
+/// The ways a scope client discovery asks about stays a client, by step 2 of the select-scope
+/// prompt: each gives the scope and the discovery, and names why the client stays.
+fn clients_that_stay() -> Vec<(Value, Value, &'static str)> {
+    let scope = scope_with_dependency();
+    let direct = discovery_asking_about(&dependency_client());
+    let mut credential = discovery_asking_about_dependency();
+    let mut form = credential["credential_forms"][0].clone();
+    form["client"] = dependency_client();
+    credential["credential_forms"]
+        .as_array_mut()
+        .unwrap()
+        .push(form);
+    let mut issuing = scope_with_dependency();
+    let token = json!({ "name": "Token", "plane": "identity", "api_version": "none" });
+    issuing["operations"].as_array_mut().unwrap().push(token);
+    let dependency = discovery_asking_about_dependency();
+    vec![
+        (scope.clone(), direct, "no client discovery analyzed"),
+        (scope, credential, "discovery records a credential form"),
+        (issuing, dependency, "the fake issues tokens"),
+    ]
+}
+
+/// Discovery may ask scope about a dependency library instead of analyzing it, and about no
+/// client the select-scope prompt's step 2 keeps: a client no analyzed client depends on, such as
+/// a token validator the tests call directly, one that sends a credential form, or any client
+/// when the fake issues tokens is still unanalyzed, and the defect says why.
+pub(crate) fn discovery_analyzes_a_client_scope_keeps() {
+    let tree = Tree::new("client-stays-unanalyzed");
+    for (scope, discovery, why) in clients_that_stay() {
+        tree.check_under(
+            Some(CLIENT_ROUTE),
+            "discover-behavior",
+            &discovery,
+            &[("select-scope", &scope)],
+        )
+        .names(&format!(
+            "discover-behavior: client-unanalyzed: typing_extensions 4.12.2: discovery asked \
+                 scope about it, but {why}"
+        ));
+    }
+}
+
+/// Scope answering discovery can't drop a client step 2 of its prompt keeps, though discovery
+/// asked about it: the token validator, a credential-building package, or a client no analyzed
+/// client depends on. The drop fails as `client-kept` and names why the client stays.
+pub(crate) fn scope_keeps_a_client_its_definition_keeps() {
+    let tree = Tree::new("scope-keeps-client");
+    for (earlier, asked, why) in clients_that_stay() {
+        let mut reply = earlier.clone();
+        reply["clients"] = fixture("select-scope")["clients"].clone();
+        reply["evidence_answers"] = json!([{
+            "question": NO_REQUESTS,
+            "answer": "It sends no requests, so it leaves the clients.",
+            "sources": ["https://pypi.org/project/typing-extensions/4.12.2/"]
+        }]);
+        let inputs = [("select-scope", &earlier), ("discover-behavior", &asked)];
+        tree.check_under(Some(CLIENT_ROUTE), "select-scope", &reply, &inputs)
+            .names(&format!(
+                "select-scope: client-kept: typing_extensions 4.12.2: {why}"
+            ));
+    }
+}
+
+/// A scope client discovery neither analyzes nor asks scope about is still unanalyzed, so a
+/// client that sends requests can't be left out of discovery.
+pub(crate) fn unasked_scope_client_must_be_analyzed() {
+    let tree = Tree::new("client-unasked");
+    let scope = scope_with_dependency();
+    tree.check_under(
+        Some(CLIENT_ROUTE),
+        "discover-behavior",
+        &fixture("discover-behavior"),
+        &[("select-scope", &scope)],
+    )
+    .names("discover-behavior: client-unanalyzed: typing_extensions 4.12.2");
+}
+
+/// Discovery that asks scope about a client that sends no requests passes without analyzing it,
+/// so the run routes back to scope; asking again after scope kept the client and answered fails,
+/// so a client that does send requests comes back to discovery to be analyzed.
+pub(crate) fn no_request_client_goes_back_to_scope() {
+    let tree = Tree::new("client-asked");
+    let scope = scope_with_dependency();
+    let discovery = discovery_asking_about_dependency();
+    tree.check_under(
+        Some(CLIENT_ROUTE),
+        "discover-behavior",
+        &discovery,
+        &[("select-scope", &scope)],
+    )
+    .passes("discover-behavior");
+    let mut kept = scope.clone();
+    kept["evidence_answers"] = json!([{
+        "question": NO_REQUESTS,
+        "answer": "It sends the service's requests through its own transport.",
+        "sources": ["https://pypi.org/project/typing-extensions/4.12.2/"]
+    }]);
+    tree.check_under(
+        Some(CLIENT_ROUTE),
+        "discover-behavior",
+        &discovery,
+        &[("select-scope", &kept)],
+    )
+    .names(&format!(
+        "discover-behavior: reply-asks-question: {NO_REQUESTS}"
+    ));
+}
+
+/// Scope answering discovery's question may drop the client the question names, and only that
+/// client: dropping another is still a change on route back.
+pub(crate) fn scope_drops_only_the_client_discovery_asked_about() {
+    let tree = Tree::new("scope-drops-client");
+    let earlier = scope_with_dependency();
+    let asked = discovery_asking_about_dependency();
+    let mut reply = fixture("select-scope");
+    reply["evidence_answers"] = json!([{
+        "question": NO_REQUESTS,
+        "answer": "It is a dependency of the released client and sends no requests, so it \
+                   leaves the clients.",
+        "sources": ["https://pypi.org/project/typing-extensions/4.12.2/"]
+    }]);
+    let inputs = [("select-scope", &earlier), ("discover-behavior", &asked)];
+    tree.check_under(Some(CLIENT_ROUTE), "select-scope", &reply, &inputs)
+        .passes("select-scope");
+    let mut unanswered = reply.clone();
+    unanswered["evidence_answers"] = json!([]);
+    tree.check_under(Some(CLIENT_ROUTE), "select-scope", &unanswered, &inputs)
+        .names(&format!("select-scope: question-unanswered: {NO_REQUESTS}"));
+    let mut other = reply.clone();
+    other["clients"] = json!([dependency_client()]);
+    tree.check_under(Some(CLIENT_ROUTE), "select-scope", &other, &inputs)
+        .names("select-scope: changed-on-route-back: `clients`");
+}
+
+/// A run on contract 27 or earlier keeps the verdicts its check gave discovery: its pinned
+/// workflow has no route back to scope, so a result that asks scope about a dependency library
+/// fails the schema and leaves the library unanalyzed, and the attempt fails, as before contract
+/// [`CLIENT_ROUTE`]. A client the select-scope prompt's step 2 keeps fails the same way, without
+/// the reason contract 28 gives.
+pub(crate) fn discovery_keeps_its_verdicts_before_the_client_route() {
+    let tree = Tree::new("client-route-before");
+    let mut cases = vec![(scope_with_dependency(), discovery_asking_about_dependency())];
+    cases.extend(
+        clients_that_stay()
+            .into_iter()
+            .map(|(scope, discovery, _)| (scope, discovery)),
+    );
+    for (scope, discovery) in cases {
+        let checked = tree.check_under(
+            Some(BEFORE_CLIENT_ROUTE),
+            "discover-behavior",
+            &discovery,
+            &[("select-scope", &scope)],
+        );
+        checked.names("discover-behavior: schema-invalid: /");
+        checked.names("discover-behavior: client-unanalyzed: typing_extensions 4.12.2");
+        assert!(
+            checked.stderr.contains("needs_evidence")
+                && !checked.stderr.contains("discovery asked scope"),
+            "{}",
+            checked.stderr
+        );
+    }
+}
+
+/// A run on contract 27 or earlier keeps the verdicts its check gave scope: a scope that drops a
+/// client discovery asked about changes its earlier result on route back, whether or not the
+/// select-scope prompt's step 2 keeps the client, and the contract 28 reason doesn't apply.
+pub(crate) fn scope_keeps_its_verdicts_before_the_client_route() {
+    let tree = Tree::new("scope-route-before");
+    let mut cases = vec![(scope_with_dependency(), discovery_asking_about_dependency())];
+    cases.extend(
+        clients_that_stay()
+            .into_iter()
+            .map(|(scope, discovery, _)| (scope, discovery)),
+    );
+    for (earlier, asked) in cases {
+        let mut reply = earlier.clone();
+        reply["clients"] = fixture("select-scope")["clients"].clone();
+        let inputs = [("select-scope", &earlier), ("discover-behavior", &asked)];
+        let checked = tree.check_under(Some(BEFORE_CLIENT_ROUTE), "select-scope", &reply, &inputs);
+        checked.names("select-scope: changed-on-route-back: `clients`");
+        assert!(
+            !checked.stderr.contains("client-kept"),
+            "{}",
+            checked.stderr
+        );
+    }
 }
 
 /// Each operation the scope selects appears in the discovered contract.

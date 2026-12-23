@@ -1,6 +1,9 @@
 //! The production workflow under the real runner, with stand-ins for agents and acceptance.
 use crate::{
     adapter::script_acceptance,
+    early::{
+        NO_REQUESTS, dependency_client, discovery_asking_about_dependency, scope_with_dependency,
+    },
     external::scope_with_arm_operations,
     questions::{DECLINED, asked, declined_question},
     rerun::prior,
@@ -1874,6 +1877,69 @@ pub(crate) fn scenarios_question_routes_back_and_resumes() {
     );
 }
 
+/// A scope client that sends no requests routes back from discovery to scope. Discovery asks
+/// scope about the client instead of failing on it, scope drops it and answers, and discovery
+/// runs once more against the corrected scope, never twice against the scope that still lists
+/// the client, and the run completes.
+pub(crate) fn no_request_client_routes_back_to_scope() {
+    let dropped = scope_answering(
+        NO_REQUESTS,
+        &json!({
+            "answer": "It is a dependency of the released client and sends no requests, so it \
+                       leaves the clients.",
+            "sources": ["https://pypi.org/project/typing-extensions/4.12.2/"]
+        }),
+    );
+    let answers = [
+        ("select-scope", vec![scope_with_dependency(), dropped]),
+        (
+            "discover-behavior",
+            vec![
+                discovery_asking_about_dependency(),
+                fixture("discover-behavior"),
+            ],
+        ),
+    ];
+    let walk = Walk::new("walk-scope-client", &fixture("references"), &answers);
+    let out = checked(&walk.run("rg-scope-client"));
+    assert_eq!(out.code, Some(0), "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("run `rg-scope-client` is complete"),
+        "{}",
+        out.stdout
+    );
+    let mut expected = vec![
+        "select-scope",
+        "discover-behavior",
+        "select-scope",
+        "discover-behavior",
+        "write-and-validate-scenarios",
+        "build-protocol-crates",
+        "build-the-fake",
+    ];
+    expected.extend(AFTER_BUILD);
+    assert_eq!(walk.steps(), expected);
+    let orders = walk.orders();
+    let read = |order: &Value, name: &str| -> Value {
+        let file = order["inputs"][name].as_str().unwrap();
+        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
+    };
+    let asked = read(&orders[2], "discover-behavior");
+    assert_eq!(
+        asked["needs_evidence"]["select-scope"][0]["client"],
+        dependency_client(),
+        "{asked}"
+    );
+    let scope = read(&orders[3], "select-scope");
+    assert!(
+        !scope["clients"]
+            .as_array()
+            .unwrap()
+            .contains(&dependency_client()),
+        "discovery ran again against the scope that lists the client: {scope}"
+    );
+}
+
 /// A scenarios rerun that asks a question and then drops coverage still fails the coverage
 /// check: after the route back, the rerun reads the last scenario set the step wrote, not the
 /// question, as the set it replaces.
@@ -1993,8 +2059,9 @@ pub(crate) fn repeated_structured_question_stops_the_run() {
 }
 
 /// Only the steps that route back are told their questions route back. The scenarios and build
-/// prompts the runner renders say a question goes back to scope or discovery; the scope and
-/// discovery prompts say they have no route back and record a gap instead.
+/// prompts the runner renders say a question goes back to scope or discovery; the scope prompt
+/// says it has no route back and records a gap instead, and the discovery prompt asks scope only
+/// about a dependency library that sends no requests and records a gap for any other choice.
 pub(crate) fn only_steps_that_route_back_are_told_questions_route_back() {
     let walk = Walk::new("walk-routing-prompts", &fixture("references"), &[]);
     let out = checked(&walk.run("rg-routing-prompts"));
@@ -2025,13 +2092,16 @@ pub(crate) fn only_steps_that_route_back_are_told_questions_route_back() {
                 "{step} is told `{routing}`:\n{prompt}"
             );
         }
-        for rule in [
-            "This step has no route back, so a question in your reply reaches no one",
-            "can't settle in `gaps`",
-        ] {
+        let only = if step == "select-scope" {
+            "This step has no route back, so a question in your reply reaches no one"
+        } else {
+            "Ask scope only about a dependency library that sends no requests"
+        };
+        for rule in [only, "can't settle in `gaps`"] {
             assert!(prompt.contains(rule), "{step} lacks `{rule}`:\n{prompt}");
         }
     }
+    assert!(!rendered(&walk, "discover-behavior").contains("has no route back"));
     // No step routes a stated requirement that no source supports: scope and discovery record a
     // gap, and the build keeps it in `unresolved` and goes on, so it is never a reason to ask.
     let shared = walk

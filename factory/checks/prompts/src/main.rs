@@ -13,7 +13,7 @@
 //!   described under contract 10. Exit status 2 is a usage or file error.
 //!
 //!   `--contract` names the version of the step contract the workflow's validation asks for.
-//!   The service-build workflow passes `--contract 27` to every step, and the version-update
+//!   The service-build workflow passes `--contract 28` to every step, and the version-update
 //!   workflow `--contract 22`. A validation that passes none is checked under contract 1, which
 //!   holds a step to the base fields and rules and not to the fields and rules a later contract
 //!   adds.
@@ -201,6 +201,18 @@
 //!   asked it, or record a gap, with the sources read, from contract 7 each an `https://` URL or a
 //!   file in the repository. The check also reads the step's earlier result as `--input STEP FILE`,
 //!   and fails a reply that changes any of its fields other than `evidence_answers` and `gaps`.
+//!   From contract 28, when the workflow routes discover-behavior back to select-scope at
+//!   `/needs_evidence/select-scope`, discovery may ask scope there about a dependency library in
+//!   scope that sends no requests, naming it in `client`, instead of analyzing it, and the
+//!   select-scope check reads discovery as `--input discover-behavior FILE`: scope answers each
+//!   question and may drop the clients discovery named from `clients`, and no other client. A
+//!   named client stays, and a drop fails as `client-kept` and an ask as `client-unanalyzed`,
+//!   when the fake issues tokens, since the token validator stays a client, when discovery
+//!   records a credential form it sends, or when no client discovery analyzed lists it in
+//!   `dependencies`. A question discovery's reply ends with has no route back and fails as
+//!   `reply-asks-question`. A run on contract 27 or earlier keeps its verdicts: a discovery
+//!   result with `needs_evidence` fails the schema, and every scope client it leaves out fails as
+//!   `client-unanalyzed`.
 //!   With the `service` input, select-scope records the outcome the request's `Outcome:` line names
 //!   for a service with an official implementation, or holds the run until the request names one
 //!   clearly; without it, select-scope records only what a workflow from before outcomes routes.
@@ -335,13 +347,14 @@ pub(crate) fn defect(code: &'static str, detail: impl Into<String>) -> Defect {
 /// check holds the official result's cases, reference answers, and exact numbers.
 pub(crate) const ROUTING: u8 = 22;
 
-/// The newest step contract this check knows, [`operations::PACKAGE_BUILD`]. Contract 19 adds
+/// The newest step contract this check knows, [`scope::CLIENT_ROUTE`]. Contract 19 adds
 /// the list of provided operations to discovery's prompt, contract 20 adds the step check to the
 /// prompts of the agent steps, contract 21 registers a new service before its build, contract 22
 /// is [`ROUTING`], contract 25 reads the shared files from the registry, contract 26 requires
-/// the evaluation to name the record of its own package run, and contract 27 has the
-/// build-the-fake check build the package and run its tests itself.
-const CURRENT: u8 = operations::PACKAGE_BUILD;
+/// the evaluation to name the record of its own package run, contract 27 has the build-the-fake
+/// check build the package and run its tests itself, and contract 28 routes a scope client that
+/// sends no requests from discovery back to scope.
+const CURRENT: u8 = scope::CLIENT_ROUTE;
 
 /// The steps that route back to select-scope and discover-behavior with questions.
 const ASKERS: [&str; 2] = ["write-and-validate-scenarios", "build-the-fake"];
@@ -602,14 +615,47 @@ fn judge_routed<'v>(
     contract: u8,
     input: &dyn Fn(&str) -> Option<&'v Value>,
 ) -> Result<Vec<Defect>, String> {
-    let mut judged = schema::validate(schema, output, contract)?;
+    // Discovery's questions for scope belong only to a run that routes them back, so any other
+    // run's result that asks them fails the schema as it did before the route.
+    let omitted = (step == scope::CLIENT_ASKER && !routes_clients(workflow, contract))
+        .then_some("needs_evidence");
+    let mut judged = schema::validate_without(schema, output, contract, omitted)?;
     judged.extend(routed(step, output, workflow, contract, input)?);
     if let Some(earlier) = input(step) {
-        let mut before = schema::validate(schema, earlier, contract)?;
+        let mut before = schema::validate_without(schema, earlier, contract, omitted)?;
         before.extend(routed(step, earlier, workflow, contract, input)?);
         judged.retain(|found| !before.contains(found));
     }
     Ok(judged)
+}
+
+/// The defects in a routed step's clients. In a run that routes discovery back to scope, scope
+/// answers discovery's questions and may drop a dependency library discovery asked about, and
+/// no client step 2 of its prompt keeps; otherwise the step keeps every earlier client.
+fn answer_clients<'v>(
+    step: &str,
+    output: &Value,
+    workflow: &Path,
+    contract: u8,
+    input: &dyn Fn(&str) -> Option<&'v Value>,
+) -> Vec<Defect> {
+    let mut defects = Vec::new();
+    let discovery = input(scope::CLIENT_ASKER)
+        .filter(|_| step == "select-scope" && routes_clients(workflow, contract));
+    let mut droppable = Vec::new();
+    if let Some(discovery) = discovery {
+        defects.extend(scope::answered(
+            output,
+            Some(discovery),
+            step,
+            contract >= 7,
+        ));
+        let (dropped, kept) = scope::dropped(output, discovery, input(step));
+        droppable = dropped;
+        defects.extend(kept);
+    }
+    defects.extend(scope::kept(output, input(step), &droppable));
+    defects
 }
 
 /// Checks one step's output under `contract`; the defects, or an error that stops the check.
@@ -659,7 +705,7 @@ fn check_step(
             for asker in askers(contract) {
                 defects.extend(scope::answered(&output, input(asker), step, contract >= 7));
             }
-            defects.extend(scope::kept(&output, input(step)));
+            defects.extend(answer_clients(step, &output, workflow, contract, &input));
         }
         "write-and-validate-scenarios" => {
             defects.extend(write_scenarios(
@@ -772,6 +818,18 @@ fn replay<'v>(
 /// The steps a build routes back to.
 const ROUTED: [&str; 2] = ["select-scope", "discover-behavior"];
 
+/// Whether discovery may ask scope about the clients it names: from contract
+/// [`scope::CLIENT_ROUTE`], when `workflow` routes discover-behavior back to select-scope at
+/// [`scope::CLIENT_QUESTIONS`]. A run on an earlier contract reads the current workflow, which
+/// has the route back its pinned workflow lacks, so the contract keeps its verdicts.
+fn routes_clients(workflow: &Path, contract: u8) -> bool {
+    contract >= scope::CLIENT_ROUTE
+        && workflow::route_backs(workflow, scope::CLIENT_ASKER)
+            .unwrap_or_default()
+            .iter()
+            .any(|(to, when)| to == "select-scope" && when == scope::CLIENT_QUESTIONS)
+}
+
 /// The rules on the result of `step`, one of `ROUTED`, besides its schema and the answers to a
 /// route back.
 fn routed<'v>(
@@ -795,7 +853,21 @@ fn routed<'v>(
         let conditions = workflow::ambient_conditions(workflow)?;
         let registry = Registry::load(workflow)?;
         let scope = input("select-scope");
-        defects.extend(scope::discover(value, scope, &conditions, &registry));
+        // A run that routes discovery back to scope lets discovery ask about a dependency
+        // library that sends no requests instead of analyzing it, and about no other client.
+        let asked = if routes_clients(workflow, contract) {
+            defects.extend(scope::refused(value, scope));
+            scope::asked_clients(value)
+        } else {
+            Vec::new()
+        };
+        defects.extend(scope::discover(
+            value,
+            scope,
+            &asked,
+            &conditions,
+            &registry,
+        ));
         if contract >= 5 {
             defects.extend(forms::discovered(value, scope, &registry));
         }
