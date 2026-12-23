@@ -1743,3 +1743,112 @@ pub(crate) fn failed_case_needs_its_error() {
     check_tests_kept_at(&tree, CLIENT_ERROR, &report, Some(&report), &[])
         .passes("run-client-tests");
 }
+
+/// The `scenario-failed` findings test-client-view gives under `contract` when the kept report's
+/// first cases fail with `details`, in scenario order.
+fn failed_findings(tree: &Tree, contract: &str, details: &[&str]) -> Vec<String> {
+    let mut report = fixture("run-client-tests");
+    let mut view = cites_report();
+    for (index, detail) in details.iter().enumerate() {
+        report["scenarios"][index]["outcome"] = json!("failed");
+        report["scenarios"][index]["detail"] = json!(detail);
+        view["scenarios"][index]["outcome"] = json!("failed");
+    }
+    let checked = check_view_kept(tree, contract, &view, Some(&report), &report);
+    assert_eq!(checked.code, Some(1), "expected defects: {}", checked.stderr);
+    checked
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("test-client-view: scenario-failed: "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The error test-client-view's `scenario-failed` finding quotes, under the client-error
+/// contract, for a failed `appconfig-set-get` case whose detail is `detail`.
+fn quoted(tree: &Tree, detail: &str) -> String {
+    let findings = failed_findings(tree, CLIENT_ERROR, &[detail]);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    findings[0]
+        .strip_prefix("test-client-view: scenario-failed: appconfig-set-get: failed: ")
+        .unwrap_or_else(|| panic!("no quoted error in `{}`", findings[0]))
+        .to_owned()
+}
+
+/// The word after an authorization scheme is redacted however short it is.
+pub(crate) fn case_error_redacts_a_scheme_credential() {
+    let tree = tree("case-error-scheme");
+    assert_eq!(
+        quoted(&tree, "Status: 401. Authorization: Bearer abc"),
+        "Status: 401. Authorization: Bearer [redacted]"
+    );
+}
+
+/// A word that assigns a key, signature, token, password, or secret, such as a connection
+/// string's `AccountKey` or a SAS URL's `sig`, is redacted.
+pub(crate) fn case_error_redacts_assignments() {
+    let tree = tree("case-error-assigned");
+    assert_eq!(
+        quoted(
+            &tree,
+            "Status: 403. AccountKey=abc https://acct.blob.example/c?sv=1&sig=abc token=abc \
+             password=abc secret=abc signature=abc"
+        ),
+        "Status: 403. [redacted] [redacted] [redacted] [redacted] [redacted] [redacted]"
+    );
+}
+
+/// A credential's value is redacted in the `name: value`, `name = value`, and JSON forms too,
+/// for a name that ends in key, signature, token, password, or secret, whatever its case.
+pub(crate) fn case_error_redacts_named_values() {
+    let tree = tree("case-error-named");
+    assert_eq!(
+        quoted(
+            &tree,
+            r#"Status: 401. Password: hunter2 "client_secret": "abc123" api-key: abcd1234 password = hunter2 {"api_key":"abc"} API_KEY=abcd X-Api-Key: abcd"#
+        ),
+        r#"Status: 401. Password: [redacted] "client_secret": [redacted] api-key: [redacted] password = [redacted] [redacted] [redacted] X-Api-Key: [redacted]"#
+    );
+}
+
+/// The quoted error is on one line, its words joined by single spaces.
+pub(crate) fn case_error_is_one_line() {
+    let tree = tree("case-error-line");
+    assert_eq!(
+        quoted(
+            &tree,
+            "HttpResponseError: (BadRequest)\nStatus: 400.\r\n\tMessage: Syntax error."
+        ),
+        "HttpResponseError: (BadRequest) Status: 400. Message: Syntax error."
+    );
+}
+
+/// An error of 400 characters is quoted whole, and one of 401 is cut after its 400th character.
+pub(crate) fn case_error_is_cut_at_400_characters() {
+    let tree = tree("case-error-cut");
+    let at = format!("{}abcde", "abcd ".repeat(79));
+    let over = format!("{}abcdef", "abcd ".repeat(79));
+    assert_eq!((at.chars().count(), over.chars().count()), (400, 401));
+    let mut findings = failed_findings(&tree, CLIENT_ERROR, &[&at, &over]);
+    findings.sort();
+    assert_eq!(
+        findings,
+        [
+            format!("test-client-view: scenario-failed: appconfig-list: failed: {at}..."),
+            format!("test-client-view: scenario-failed: appconfig-set-get: failed: {at}"),
+        ]
+    );
+}
+
+/// Before the client-error contract, `scenario-failed` names the scenario and its outcome only.
+pub(crate) fn scenario_failed_before_the_client_error_contract_quotes_nothing() {
+    let tree = tree("case-error-before");
+    assert_eq!(
+        failed_findings(
+            &tree,
+            UNSERVED,
+            &["HttpResponseError: Status: 400. Message: Syntax error."]
+        ),
+        ["test-client-view: scenario-failed: appconfig-set-get: failed"]
+    );
+}
