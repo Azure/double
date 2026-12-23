@@ -45,6 +45,8 @@ fn host_help_and_management_choices_match_the_listeners_and_optional_filters_wor
             "0",
             "--blob-port",
             "0",
+            "--queue-port",
+            "0",
             "--app-configuration-port",
             "0",
             "--managed-identity-origin",

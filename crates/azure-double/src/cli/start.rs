@@ -61,7 +61,7 @@ struct Service {
 }
 
 /// The listeners `start` runs, in the order it reports them.
-const SERVICES: [Service; 8] = [
+const SERVICES: [Service; 9] = [
     Service {
         host: Host::Portal,
         label: "Portal",
@@ -123,6 +123,15 @@ const SERVICES: [Service; 8] = [
         option: "--blob-port",
         origin: Some("--blob-origin"),
         port: 7407,
+        opt_in: true,
+    },
+    Service {
+        host: Host::Queue,
+        label: "Azure Queue Storage",
+        listener: "Queue Storage",
+        option: "--queue-port",
+        origin: Some("--queue-origin"),
+        port: 7408,
         opt_in: true,
     },
     Service {

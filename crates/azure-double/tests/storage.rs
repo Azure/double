@@ -1,6 +1,6 @@
-//! Runs `azure-double start` and checks the Azure Blob Storage listener: it runs only when
-//! `--blob-port` or `--blob-origin` selects it, readiness lists it as `blob`, and, until a
-//! provider serves Blob's routes, it answers `501`.
+//! Runs `azure-double start` and checks the Azure Storage listeners, Blob Storage and Queue
+//! Storage: each runs only when its port or origin option selects it, readiness lists it by its
+//! host name, and, until a provider serves its routes, it answers `501`.
 
 use crate::support::child;
 use crate::support::instance;
@@ -10,63 +10,95 @@ use child::{Child, HANG_LIMIT};
 use instance::{Instance, send};
 
 const BIN: &str = env!("CARGO_BIN_EXE_azure-double");
-/// Blob's List Containers request, which a client sends to an account's Blob endpoint as
-/// `GET /?comp=list`
-/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2>).
-const LIST_CONTAINERS: &str = "/?comp=list";
+
+/// One Azure Storage listener: its host name, which also names its options, and the request that
+/// lists an account's resources there, which each service's reference documents as
+/// `GET /?comp=list`: List Containers
+/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2>) and List Queues
+/// (<https://learn.microsoft.com/en-us/rest/api/storageservices/list-queues1>).
+struct Listener {
+    host: &'static str,
+    label: &'static str,
+    list: &'static str,
+}
+
+const LISTENERS: [Listener; 2] = [
+    Listener {
+        host: "blob",
+        label: "Blob Storage",
+        list: "/?comp=list",
+    },
+    Listener {
+        host: "queue",
+        label: "Queue Storage",
+        list: "/?comp=list",
+    },
+];
 
 #[test]
 fn the_port_option_runs_the_listener_and_readiness_lists_it() {
-    let server = Instance::start(BIN, &["--blob-port", "0"]);
-    let port = server.port("blob");
-    assert_ne!(port, 0, "{}", server.ready);
-    assert!(
-        server.ready["hosts"]
-            .as_array()
-            .expect("a hosts list")
-            .iter()
-            .any(|entry| entry["service"] == "blob"),
-        "{}",
-        server.ready
-    );
+    for listener in LISTENERS {
+        let server = Instance::start(BIN, &[&format!("--{}-port", listener.host), "0"]);
+        let port = server.port(listener.host);
+        assert_ne!(port, 0, "{}", server.ready);
+        assert!(
+            server.ready["hosts"]
+                .as_array()
+                .expect("a hosts list")
+                .iter()
+                .any(|entry| entry["service"] == listener.host),
+            "{}",
+            server.ready
+        );
 
-    assert_eq!(send(port, "GET", LIST_CONTAINERS, &[], &[]).status, 501);
+        assert_eq!(send(port, "GET", listener.list, &[], &[]).status, 501);
+    }
 }
 
 #[test]
-fn start_without_its_options_runs_no_blob_listener() {
+fn start_without_their_options_runs_no_storage_listener() {
     let server = Instance::start(BIN, &[]);
     let ready = &server.ready;
-    assert!(ready["endpoints"].get("blob").is_none(), "{ready}");
-    assert!(
-        ready["hosts"]
-            .as_array()
-            .expect("a hosts list")
-            .iter()
-            .all(|entry| entry["service"] != "blob"),
-        "{ready}"
-    );
+    for listener in LISTENERS {
+        assert!(ready["endpoints"].get(listener.host).is_none(), "{ready}");
+        assert!(
+            ready["hosts"]
+                .as_array()
+                .expect("a hosts list")
+                .iter()
+                .all(|entry| entry["service"] != listener.host),
+            "{ready}"
+        );
+    }
 }
 
 #[test]
-fn start_help_describes_the_blob_options() {
+fn start_help_describes_the_storage_options() {
     let mut process = Child::spawn(Command::new(BIN).args(["start", "--help"]));
     let (status, help, _) = process.exit_within(HANG_LIMIT);
     assert_eq!(status.code(), Some(0));
-    for (option, says) in [
-        (
-            "--blob-port <port>",
-            "Run the Blob Storage listener on this plain-HTTP port. Off by default.",
-        ),
-        (
-            "--blob-origin <origin>",
-            "Serve the Blob Storage listener over HTTPS at <origin>.",
-        ),
-    ] {
-        let line = help
-            .lines()
-            .find(|line| line.trim_start().starts_with(option))
-            .unwrap_or_else(|| panic!("no {option} line in:\n{help}"));
-        assert!(line.contains(says), "{line}");
+    for listener in LISTENERS {
+        for (option, says) in [
+            (
+                format!("--{}-port <port>", listener.host),
+                format!(
+                    "Run the {} listener on this plain-HTTP port. Off by default.",
+                    listener.label
+                ),
+            ),
+            (
+                format!("--{}-origin <origin>", listener.host),
+                format!(
+                    "Serve the {} listener over HTTPS at <origin>.",
+                    listener.label
+                ),
+            ),
+        ] {
+            let line = help
+                .lines()
+                .find(|line| line.trim_start().starts_with(&option))
+                .unwrap_or_else(|| panic!("no {option} line in:\n{help}"));
+            assert!(line.contains(&says), "{line}");
+        }
     }
 }
