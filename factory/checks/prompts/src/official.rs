@@ -843,20 +843,17 @@ fn error_text(detail: &str) -> String {
 /// was such a `named` name, starts with `=` or `:`. A word that ends at the separator leaves the
 /// value to the next word.
 fn credential_value(word: &str, named: bool) -> (bool, bool) {
-    let value = word
-        .strip_prefix(['=', ':'])
-        .filter(|_| named)
-        .or_else(|| {
-            word.match_indices(['=', ':'])
-                .find(|(at, _)| {
-                    let name = word[..*at].trim_end_matches(['"', '\'']);
-                    let start = name
-                        .rfind(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
-                        .map_or(0, |index| index + 1);
-                    credential(&name[start..])
-                })
-                .map(|(at, _)| &word[at + 1..])
-        });
+    let value = word.strip_prefix(['=', ':']).filter(|_| named).or_else(|| {
+        word.match_indices(['=', ':'])
+            .find(|(at, _)| {
+                let name = word[..*at].trim_end_matches(['"', '\'']);
+                let start = name
+                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+                    .map_or(0, |index| index + 1);
+                credential(&name[start..])
+            })
+            .map(|(at, _)| &word[at + 1..])
+    });
     match value.map(|value| value.trim_matches(|c: char| "\"',;{}[]".contains(c))) {
         Some("") => (false, true),
         Some(_) => (true, false),
@@ -866,7 +863,9 @@ fn credential_value(word: &str, named: bool) -> (bool, bool) {
 
 /// Whether `name`, in lowercase, names a credential: it ends in a name [`CREDENTIALS`] lists.
 fn credential(name: &str) -> bool {
-    CREDENTIALS.iter().any(|credential| name.ends_with(credential))
+    CREDENTIALS
+        .iter()
+        .any(|credential| name.ends_with(credential))
 }
 
 /// A defect when the report kept at `kept`, relative to the state directory, is missing or
