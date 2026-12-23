@@ -141,6 +141,45 @@ fn provision(scratch: &Scratch, body: &str) -> Output {
         .expect("bash runs")
 }
 
+/// An image that provisioning committed keeps the mount point of its input cache as an empty
+/// folder, so a provisioning step inside it reads that folder as no cache.
+#[test]
+fn an_empty_folder_that_is_no_mount_is_not_an_input_cache() {
+    let scratch = Scratch::new("input-cache", "leftover");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace folder");
+    fs::create_dir_all(scratch.path("cache")).expect("the empty folder");
+    let output = provision(
+        &scratch,
+        "tdnf() { echo \"tdnf $*\"; }\nln() { :; }\nprovision_engine_client",
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stdout).contains("tdnf install -y podman-remote"),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+/// A mountinfo row names the mounted subtree's root before the mount point, and only the mount
+/// point says that a cache is mounted.
+#[test]
+fn only_a_mount_point_makes_an_empty_folder_an_input_cache() {
+    let scratch = Scratch::new("input-cache", "mountinfo");
+    fs::create_dir_all(scratch.path("app")).expect("the workspace folder");
+    fs::create_dir_all(scratch.path("cache")).expect("the empty folder");
+    let has_cache = |root: &str, mount_point: &str| {
+        let row = format!("36 35 98:0 {root} {mount_point} rw - ext4 /dev/root rw");
+        provision(
+            &scratch,
+            &format!("mounts=\"$SCRATCH/mountinfo\"\necho \"{row}\" > \"$mounts\"\nhas_cache"),
+        )
+        .status
+        .success()
+    };
+    assert!(has_cache("/", "$cache"));
+    assert!(!has_cache("$cache", "/elsewhere"));
+}
+
 #[test]
 fn cargo_builds_offline_from_the_crates_the_cache_restores() {
     let scratch = Scratch::new("input-cache", "restore");

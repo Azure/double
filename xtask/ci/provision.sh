@@ -22,6 +22,7 @@
 set -euo pipefail
 
 cache=/input-cache
+mounts=/proc/self/mountinfo
 here=$(dirname "${BASH_SOURCE[0]}")
 # shellcheck source=xtask/ci/prepare.sh
 source "$here/prepare.sh"
@@ -29,6 +30,21 @@ source "$here/prepare.sh"
 missing() {
     echo "The input cache lacks $1. Fill it with cargo xtask input-cache <directory> $2 while a network is available." >&2
     exit 1
+}
+
+# Whether the run mounted an input cache: a folder at $cache that holds files or is a mount.
+# `podman commit` keeps the mount point in the image as an empty folder, which is no cache.
+has_cache() {
+    [[ -d $cache ]] || return 1
+    [[ -z $(ls -A "$cache") ]] || return 0
+    # The fifth field of a mountinfo row is the mount point. The fourth, the root of the mounted
+    # subtree, can name the same path for a mount somewhere else.
+    [[ -r $mounts ]] || return 1
+    local mount_point
+    while read -r _ _ _ _ mount_point _; do
+        [[ $mount_point != "$cache" ]] || return 0
+    done < "$mounts"
+    return 1
 }
 
 # The remote engine client that the engine-client step installs.
@@ -237,7 +253,7 @@ EOF
 }
 
 provision_system() {
-    if [[ -d $cache ]]; then
+    if has_cache; then
         restore_system
     else
         bash "$here/prepare.sh" system
@@ -327,7 +343,7 @@ configured_source() {
 # so the cache the fetch fills is the configured mirror's alone, and the link that names it
 # crates.io's after the settings are removed can't pick another registry's.
 fresh_registry() {
-    if [[ ! -d $cache && -f $HOME/.cargo/config.toml ]]; then
+    if ! has_cache && [[ -f $HOME/.cargo/config.toml ]]; then
         rm -rf "$HOME/.cargo/registry"
     fi
 }
@@ -338,7 +354,7 @@ fresh_registry() {
 provision_packages() {
     [[ $(git rev-parse HEAD) == "$1" && $(git rev-parse 'HEAD^{tree}') == "$2" ]]
     export PATH="$HOME/.cargo/bin:$PATH"
-    if [[ -d $cache ]]; then
+    if has_cache; then
         restore_crates
         if [[ $portal == true ]]; then
             restore_npm
@@ -348,7 +364,7 @@ provision_packages() {
         # rustup installs no toolchain or component the image lacks.
         export RUSTUP_AUTO_INSTALL=0
         installed_toolchain
-        [[ -d $cache ]] || configured_source
+        has_cache || configured_source
         fresh_registry
         cargo fetch --locked
     else
@@ -357,7 +373,7 @@ provision_packages() {
         # installed dependencies.
         bash "$here/prepare.sh" tools
     fi
-    if [[ -d $cache ]]; then
+    if has_cache; then
         git checkout -- portal/package-lock.json
         rm -rf "$HOME/.cache/input-cache-npm"
     elif [[ -f $HOME/.cargo/config.toml ]]; then
@@ -388,7 +404,7 @@ provision_packages() {
 provision_engine_client() {
     local packages=() package
     while IFS= read -r package; do packages+=("$package"); done < <(engine_client_packages)
-    if [[ -d $cache ]]; then
+    if has_cache; then
         for package in "${packages[@]}"; do
             rpm -q --whatprovides "$package" >/dev/null || missing "system package $package" system
         done
