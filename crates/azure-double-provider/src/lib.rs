@@ -163,8 +163,8 @@ pub struct Route {
     /// non-empty segment, and one written with literal text around the capture, such as
     /// `items(key={key})`, captures the non-empty text between that literal text. Every other
     /// segment and the literal text around a capture match only themselves. Literal text matches
-    /// without regard to ASCII case on the [`Host::ResourceManager`] host and in its own case on
-    /// every other host. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
+    /// without regard to ASCII case on the [`Host::ResourceManager`] and [`Host::DevOps`] hosts and
+    /// in its own case on every other host. See [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes) for why. The query string is not part of the match. When a service puts its API version in the path, the version is a literal
     /// segment, such as `v1.0` in `/v1.0/groups`, so a version the provider doesn't declare is not
     /// a route. When a service sends the version as a query parameter, the provider reads it from
     /// the request and answers an unsupported version itself.
@@ -181,7 +181,11 @@ impl Route {
     /// case and still percent-encoded.
     #[must_use]
     pub fn capture<'p>(&self, path: &'p str) -> Option<Vec<(&'static str, &'p str)>> {
-        capture(self.path, path, matches!(self.host, Host::ResourceManager))
+        capture(
+            self.path,
+            path,
+            matches!(self.host, Host::ResourceManager | Host::DevOps),
+        )
     }
 }
 
@@ -230,8 +234,9 @@ fn split_capture(pattern: &'static str) -> Option<(&'static str, &'static str, &
 }
 
 /// Whether the request segment `segment` matches the template's literal segment `pattern`.
-/// Resource Manager routes match with `any_case`, and other hosts' literals keep their case, for
-/// the reasons in [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
+/// Resource Manager and Azure DevOps routes match with `any_case`, and other hosts' literals keep
+/// their case, for the reasons in
+/// [Routes](https://github.com/Azure/double/blob/main/docs/providers.md#routes).
 fn literal_matches(pattern: &str, segment: &str, any_case: bool) -> bool {
     if any_case {
         pattern.eq_ignore_ascii_case(segment)
@@ -667,6 +672,25 @@ mod tests {
             Some(vec![
                 ("subscriptionId", "Sub-A"),
                 ("resourceGroupName", "MyGroup")
+            ])
+        );
+    }
+
+    #[test]
+    fn an_azure_devops_literal_matches_in_any_case_and_a_captured_value_keeps_its_case() {
+        let route = Route {
+            id: "pull-request",
+            host: Host::DevOps,
+            method: http::Method::GET,
+            path: "/{organization}/{projectId}/_apis/git/pullRequests/{pullRequestId}",
+            operation: None,
+        };
+        assert_eq!(
+            route.capture("/Fabrikam/Review%20Sandbox/_apis/git/pullrequests/101"),
+            Some(vec![
+                ("organization", "Fabrikam"),
+                ("projectId", "Review%20Sandbox"),
+                ("pullRequestId", "101")
             ])
         );
     }

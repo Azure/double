@@ -4,6 +4,8 @@ The [provider](../../../crates/azure-double-devops/src/lib.rs) registers the fol
 
 The suites use `azure-devops-node-api` 17.0.2. Rows that refer to the extension suite identify the separate checks that require the Request Review VSIX; they do not imply those checks run in the default project and Git suites. A local client check is not a comparison with the live service; see [evidence and boundaries](evidence.md).
 
+Literal path segments match in any ASCII case; see [routes](../../providers.md#routes).
+
 ## Discovery and projects
 
 Paths are relative to the organization URL.
